@@ -706,7 +706,7 @@ static void on_ccd_contact_added(World &world, RigidBody &body_a, RigidBody &bod
 
 /** each ccd body's earliest hit along its displacement, after velocity integration */
 static void find_ccd_contacts(World &world, float delta_time) {
-    Filter body_filter = filter::create_empty();
+    Filter &body_filter = world.ccd.body_filter;
 
     for (uint32_t i = 0; i < world.ccd.ccd_bodies.length; i++) {
         CCD::Body &ccd_body = world.ccd.ccd_bodies[i];

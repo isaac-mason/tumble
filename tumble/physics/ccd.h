@@ -9,6 +9,7 @@
 #include "tumble/physics/body/rigid_body.h"
 #include "tumble/physics/body/sub_shape.h"
 #include "tumble/physics/constraints/contact_settings.h"
+#include "tumble/physics/filter.h"
 #include "tumble/util/collections.h"
 
 TUMBLE_NAMESPACE_BEGIN
@@ -35,6 +36,8 @@ struct CCD {
     };
 
     collections::Array<Body> ccd_bodies;
+    /** the sweeping body's layers, group and mask: kept, so its tables are filled again each sweep, not made */
+    Filter body_filter;
     /** indices into ccd_bodies in time of impact order, so the records and every body's ccd_body_index stay put */
     collections::Array<uint32_t> order;
 };
