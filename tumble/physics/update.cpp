@@ -955,7 +955,8 @@ void solve(World &world) {
 
         // sorted for a deterministic simulation; the order holds for the position solve
         constraints::sort_constraint_ids(world.constraints, island_constraints);
-        contact_constraints::sort_contact_indices(world.contact_constraints, world.bodies, island_contacts);
+        world.islands.sort_scratch.reserve(island_contacts.length);
+        contact_constraints::sort_contact_indices(world.contact_constraints, world.bodies, island_contacts, world.islands.sort_scratch.data);
 
         // warm started in the sorted order, so the result does not depend on the order the contacts were found
         if (world.settings.solver.warm_starting) {

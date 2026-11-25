@@ -13,7 +13,7 @@
 
 namespace {
 
-constexpr uint32_t WARM_UP_STEPS = 240;
+constexpr uint32_t WARM_UP_STEPS = 480;
 constexpr uint32_t MEASURED_STEPS = 120;
 
 void no_sleeping(WorldSettings &settings) { settings.sleeping.allow_sleeping = false; }
@@ -79,6 +79,32 @@ size_t allocations_over_steps(World &world, uint32_t steps) {
 }
 
 }  // namespace
+
+void test_allocations_box_pile_steps_without_allocating(TestCtx &ctx) {
+    WorldScene scene = make_world_scene(ctx, no_sleeping);
+    add_floor(scene);
+    add_box_pile(scene);
+    allocations_over_steps(*scene.world, WARM_UP_STEPS);
+    CHECK(ctx, allocations_over_steps(*scene.world, MEASURED_STEPS) == 0);
+    release_world_scene(scene);
+}
+
+void test_allocations_constraint_chain_steps_without_allocating(TestCtx &ctx) {
+    WorldScene scene = make_world_scene(ctx, no_sleeping);
+    add_floor(scene);
+    // a chain hanging from a static anchor, one island of constraints, beside a box pile, one island of contacts
+    RigidBody *previous = add_body(scene, box::create({.half_extents = vec3f::splat(0.1f)}), MotionType::STATIC, {-8.0f, 9.0f, 0.0f});
+    for (uint32_t i = 0; i < 24; i++) {
+        RigidBody *link = add_body(scene, box::create({.half_extents = vec3f::splat(0.1f)}), MotionType::DYNAMIC, {-8.0f, 9.0f - (float)(i + 1) * 0.3f, 0.0f});
+        DistanceConstraintSettings settings;
+        distance_constraint::create(*scene.world, previous, link, settings);
+        previous = link;
+    }
+    add_box_pile(scene);
+    allocations_over_steps(*scene.world, WARM_UP_STEPS);
+    CHECK(ctx, allocations_over_steps(*scene.world, MEASURED_STEPS) == 0);
+    release_world_scene(scene);
+}
 
 void test_allocations_edge_removal_on_a_mesh_steps_without_allocating(TestCtx &ctx) {
     WorldScene scene = make_world_scene(ctx, no_sleeping);

@@ -59,17 +59,19 @@ void test_sort_merge_matches_insertion(TestCtx &ctx) {
     const uint32_t max_count = 700;
     Item *merged = util::alloc<Item>(max_count);
     Item *inserted = util::alloc<Item>(max_count);
+    Item *scratch = util::alloc<Item>(max_count);
     bool ok = true;
     for (uint32_t round = 0; round < 30; round++) {
         const uint32_t count = round * 23 + round % 3;
         fill(merged, count, round + 100, 1 + round * 3);
         fill(inserted, count, round + 100, 1 + round * 3);
-        sort::merge_sort(merged, merged + count, key_before);
+        sort::merge_sort(merged, merged + count, key_before, scratch);
         sort::insertion_sort(inserted, inserted + count, key_before);
         ok = ok && sorted_stably(merged, count);
         for (uint32_t i = 0; i < count; i++) ok = ok && merged[i].key == inserted[i].key && merged[i].position == inserted[i].position;
     }
     CHECK(ctx, ok);
-    util::free(merged);
-    util::free(inserted);
+    util::free(merged, max_count);
+    util::free(inserted, max_count);
+    util::free(scratch, max_count);
 }

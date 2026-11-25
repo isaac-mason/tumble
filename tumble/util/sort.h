@@ -3,7 +3,6 @@
 #include <stdint.h>
 
 #include "tumble/config.h"
-#include "tumble/util/alloc.h"
 #include "tumble/util/construct.h"
 #include "tumble/util/mem.h"
 
@@ -76,26 +75,6 @@ inline void merge_sort(T *begin, T *end, Before before, T *scratch) {
     } else {
         for (uint32_t i = 0; i < count; i++) begin[i] = util::move(source[i]);
     }
-}
-
-/** through a scratch copy of the range */
-template <typename T, typename Before>
-inline void merge_sort(T *begin, T *end, Before before) {
-    const uint32_t count = (uint32_t)(end - begin);
-    if (count <= MERGE_RUN) {
-        insertion_sort(begin, end, before);
-        return;
-    }
-    T *scratch = util::alloc<T>(count);
-    // an element with a life is assigned into the scratch, so it is made first
-    if constexpr (!__is_trivially_copyable(T)) {
-        for (uint32_t i = 0; i < count; i++) util::construct<T>(&scratch[i]);
-    }
-    merge_sort(begin, end, before, scratch);
-    if constexpr (!__is_trivially_copyable(T)) {
-        for (uint32_t i = 0; i < count; i++) util::destruct(&scratch[i]);
-    }
-    util::free(scratch, count);
 }
 
 /** lsd over the bytes the keys don't all share, through `scratch`; returns whichever of the two holds the result */

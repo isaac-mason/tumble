@@ -134,8 +134,9 @@ bool solve_position_constraints_for_island(ContactConstraints &contact_constrain
  */
 uint64_t compute_contact_sort_key(BodyId body_id_a, SubShapeId sub_shape_id_a, BodyId body_id_b,
                                   SubShapeId sub_shape_id_b);
-/** by sort key, for a deterministic solve */
-void sort_contact_indices(const ContactConstraints &contact_constraints, const Bodies &bodies, collections::Span<uint32_t> contact_indices);
+/** by sort key, for a deterministic solve, through `scratch` (room for the indices) */
+void sort_contact_indices(const ContactConstraints &contact_constraints, const Bodies &bodies, collections::Span<uint32_t> contact_indices,
+                          uint32_t *scratch);
 
 }  // namespace contact_constraints
 

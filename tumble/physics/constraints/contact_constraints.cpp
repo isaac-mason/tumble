@@ -1101,9 +1101,10 @@ static bool contact_sorts_before(const ContactConstraints &contact_constraints, 
     return bodies.pool[constraint_a.body_index_b]->id < bodies.pool[constraint_b.body_index_b]->id;
 }
 
-void sort_contact_indices(const ContactConstraints &contact_constraints, const Bodies &bodies, collections::Span<uint32_t> contact_indices) {
+void sort_contact_indices(const ContactConstraints &contact_constraints, const Bodies &bodies, collections::Span<uint32_t> contact_indices,
+                          uint32_t *scratch) {
     sort::merge_sort(contact_indices.data, contact_indices.data + contact_indices.length,
-                     [&](uint32_t a, uint32_t b) { return contact_sorts_before(contact_constraints, bodies, a, b); });
+                     [&](uint32_t a, uint32_t b) { return contact_sorts_before(contact_constraints, bodies, a, b); }, scratch);
 }
 
 }  // namespace contact_constraints

@@ -61,9 +61,13 @@ struct Array {
         return data[i];
     }
 
-    /** room for at least `wanted`, the elements moved into it */
+    /**
+     * room for at least `wanted`, the elements moved into it. a list with room already at least doubles, so one reserved
+     * a little further each step reallocates as seldom as one pushed to; an empty one gets just what it asks for
+     */
     void reserve(uint32_t wanted) {
         if (wanted <= capacity) return;
+        if (capacity != 0 && wanted < capacity * 2) wanted = capacity * 2;
         T *grown = util::alloc<T>(wanted);
         if constexpr (TRIVIAL) {
             if (data != nullptr) util::copy(grown, data, length * sizeof(T));
@@ -82,6 +86,7 @@ struct Array {
     void grow_preserving(uint32_t wanted) {
         static_assert(TRIVIAL, "only plain data lives past the length");
         if (wanted <= capacity) return;
+        if (capacity != 0 && wanted < capacity * 2) wanted = capacity * 2;
         T *grown = util::alloc<T>(wanted);
         if (data != nullptr) util::copy(grown, data, capacity * sizeof(T));
         util::free(data, capacity);
