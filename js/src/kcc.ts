@@ -1,3 +1,4 @@
+import { emptyArray } from './arrays.js';
 import { type BodyId, INVALID_BODY_ID, type MotionType } from './body.js';
 import type { Filter } from './filter.js';
 import * as Low from './generated/tumble.js';
@@ -231,7 +232,7 @@ function pull(character: KCC): void {
     character.innerRigidBodyId = state.innerRigidBodyId;
 
     const contacts = character.contacts;
-    contacts.length = 0;
+    emptyArray(contacts);
     const base = state.contactCount > 0 ? Low.Kcc.contacts(character.handle) : 0;
     for (let i = 0; i < state.contactCount; i++) {
         let contact = character.contactPool[i];
@@ -244,7 +245,7 @@ function pull(character: KCC): void {
     }
 
     const events = character.contactEvents;
-    events.length = 0;
+    emptyArray(events);
     for (let i = 0; i < state.contactEventCount; i++) {
         Low.Kcc.readContactEvent(event, character.handle, i);
         let out = character.eventPool[i];
@@ -304,14 +305,17 @@ function layersOf(filter: Filter): Low.Filter {
     return filter.layers;
 }
 
-/** a call that moves the character: the velocity in, the call, the state out, any error thrown */
-function moving<T>(character: KCC, call: () => T): T {
+// a call that moves the character goes between these: the velocity in, the call, any error thrown, the state out. a
+// pair rather than a function taking the call, so a frame's calls make no closures
+
+function beginMoving(character: KCC): void {
     push(character);
     Low.errorClear();
-    const result = call();
+}
+
+function endMoving(character: KCC): void {
     Low.getWasm().check();
     pull(character);
-    return result;
 }
 
 /** a character at the pose; an inner body joins the world when added */
@@ -379,11 +383,15 @@ export function release(character: KCC): void {
 
 /** the inner body into the world: seen by bodies, queries, contacts and sensors; nothing without one */
 export function add(world: World, character: KCC): void {
-    moving(character, () => Low.Kcc.add(world, character.handle));
+    beginMoving(character);
+    Low.Kcc.add(world, character.handle);
+    endMoving(character);
 }
 
 export function remove(world: World, character: KCC): void {
-    moving(character, () => Low.Kcc.remove(world, character.handle));
+    beginMoving(character);
+    Low.Kcc.remove(world, character.handle);
+    endMoving(character);
 }
 
 /** a frame: move with contact tracking, velocity toward steep slopes cancelled, floor sticking and stair walking */
@@ -397,19 +405,19 @@ export function update(
     filter: Filter,
 ): void {
     const layers = layersOf(filter);
-    moving(character, () =>
-        Low.Kcc.update(
-            world,
-            character.handle,
-            deltaTime,
-            gravity,
-            settings,
-            policyOf(policy),
-            layers,
-            filter.collisionGroups >>> 0,
-            filter.collisionMask >>> 0,
-        ),
+    beginMoving(character);
+    Low.Kcc.update(
+        world,
+        character.handle,
+        deltaTime,
+        gravity,
+        settings,
+        policyOf(policy),
+        layers,
+        filter.collisionGroups >>> 0,
+        filter.collisionMask >>> 0,
     );
+    endMoving(character);
 }
 
 /** by the velocity with collision resolution, the ground and the inner body following; no tracking, stairs or sticking */
@@ -422,18 +430,18 @@ export function move(
     filter: Filter,
 ): void {
     const layers = layersOf(filter);
-    moving(character, () =>
-        Low.Kcc.move(
-            world,
-            character.handle,
-            deltaTime,
-            gravity,
-            policyOf(policy),
-            layers,
-            filter.collisionGroups >>> 0,
-            filter.collisionMask >>> 0,
-        ),
+    beginMoving(character);
+    Low.Kcc.move(
+        world,
+        character.handle,
+        deltaTime,
+        gravity,
+        policyOf(policy),
+        layers,
+        filter.collisionGroups >>> 0,
+        filter.collisionMask >>> 0,
     );
+    endMoving(character);
 }
 
 /** swept down by stepDown onto a floor: whether one was found */
@@ -445,17 +453,18 @@ export function stickToFloor(
     policy: KCCPolicy | undefined,
 ): boolean {
     const layers = layersOf(filter);
-    return moving(character, () =>
-        Low.Kcc.stickToFloor(
-            world,
-            character.handle,
-            stepDown,
-            layers,
-            filter.collisionGroups >>> 0,
-            filter.collisionMask >>> 0,
-            policyOf(policy),
-        ),
+    beginMoving(character);
+    const result = Low.Kcc.stickToFloor(
+        world,
+        character.handle,
+        stepDown,
+        layers,
+        filter.collisionGroups >>> 0,
+        filter.collisionMask >>> 0,
+        policyOf(policy),
     );
+    endMoving(character);
+    return result;
 }
 
 /** up, forward and down onto a walkable floor: whether the step succeeded */
@@ -471,36 +480,37 @@ export function walkStairs(
     policy: KCCPolicy | undefined,
 ): boolean {
     const layers = layersOf(filter);
-    return moving(character, () =>
-        Low.Kcc.walkStairs(
-            world,
-            character.handle,
-            deltaTime,
-            stepUp,
-            stepForward,
-            stepForwardTest,
-            stepDownExtra,
-            layers,
-            filter.collisionGroups >>> 0,
-            filter.collisionMask >>> 0,
-            policyOf(policy),
-        ),
+    beginMoving(character);
+    const result = Low.Kcc.walkStairs(
+        world,
+        character.handle,
+        deltaTime,
+        stepUp,
+        stepForward,
+        stepForwardTest,
+        stepDownExtra,
+        layers,
+        filter.collisionGroups >>> 0,
+        filter.collisionMask >>> 0,
+        policyOf(policy),
     );
+    endMoving(character);
+    return result;
 }
 
 /** the contacts and the ground where the character is now, a frame of tracking: for after a teleport */
 export function refreshContacts(world: World, character: KCC, filter: Filter, policy: KCCPolicy | undefined): void {
     const layers = layersOf(filter);
-    moving(character, () =>
-        Low.Kcc.refreshContacts(
-            world,
-            character.handle,
-            layers,
-            filter.collisionGroups >>> 0,
-            filter.collisionMask >>> 0,
-            policyOf(policy),
-        ),
+    beginMoving(character);
+    Low.Kcc.refreshContacts(
+        world,
+        character.handle,
+        layers,
+        filter.collisionGroups >>> 0,
+        filter.collisionMask >>> 0,
+        policyOf(policy),
     );
+    endMoving(character);
 }
 
 /** refused, false, when the new shape would sink deeper than maxPenetrationDepth; Infinity skips the test */
@@ -513,32 +523,39 @@ export function setShape(
     maxPenetrationDepth: number,
 ): boolean {
     const layers = layersOf(filter);
-    return moving(character, () =>
-        Low.Kcc.setShape(
-            world,
-            character.handle,
-            shape,
-            layers,
-            filter.collisionGroups >>> 0,
-            filter.collisionMask >>> 0,
-            policyOf(policy),
-            Math.min(maxPenetrationDepth, 3.4028234663852886e38),
-        ),
+    beginMoving(character);
+    const result = Low.Kcc.setShape(
+        world,
+        character.handle,
+        shape,
+        layers,
+        filter.collisionGroups >>> 0,
+        filter.collisionMask >>> 0,
+        policyOf(policy),
+        Math.min(maxPenetrationDepth, 3.4028234663852886e38),
     );
+    endMoving(character);
+    return result;
 }
 
 /** a teleport; the inner body follows */
 export function setPosition(world: World, character: KCC, position: Vec3): void {
-    moving(character, () => Low.Kcc.setPosition(world, character.handle, position));
+    beginMoving(character);
+    Low.Kcc.setPosition(world, character.handle, position);
+    endMoving(character);
 }
 
 export function setQuaternion(world: World, character: KCC, quaternion: Quat): void {
-    moving(character, () => Low.Kcc.setQuaternion(world, character.handle, quaternion));
+    beginMoving(character);
+    Low.Kcc.setQuaternion(world, character.handle, quaternion);
+    endMoving(character);
 }
 
 /** from the ground body, its turning and the policy's surface velocity included */
 export function updateGroundVelocity(world: World, character: KCC, policy: KCCPolicy | undefined): void {
-    moving(character, () => Low.Kcc.updateGroundVelocity(world, character.handle, policyOf(policy)));
+    beginMoving(character);
+    Low.Kcc.updateGroundVelocity(world, character.handle, policyOf(policy));
+    endMoving(character);
 }
 
 export function getTuning(out: KCCTuning, character: KCC): KCCTuning {
@@ -609,18 +626,18 @@ export function collide(
     policy: KCCPolicy | undefined,
 ): void {
     const layers = layersOf(filter);
-    moving(character, () =>
-        Low.Kcc.collide(
-            world,
-            character.handle,
-            position,
-            movementDirection,
-            layers,
-            filter.collisionGroups >>> 0,
-            filter.collisionMask >>> 0,
-            policyOf(policy),
-        ),
+    beginMoving(character);
+    Low.Kcc.collide(
+        world,
+        character.handle,
+        position,
+        movementDirection,
+        layers,
+        filter.collisionGroups >>> 0,
+        filter.collisionMask >>> 0,
+        policyOf(policy),
     );
+    endMoving(character);
 }
 
 /** the slide over the contacts for up to timeRemaining, each contact moved into met and pushed by the policy */
@@ -634,7 +651,9 @@ export function solve(
     policy: KCCPolicy | undefined,
 ): KCCSolveResult {
     pushContacts(character);
-    moving(character, () => Low.Kcc.solve(out, world, character.handle, velocity, deltaTime, timeRemaining, policyOf(policy)));
+    beginMoving(character);
+    Low.Kcc.solve(out, world, character.handle, velocity, deltaTime, timeRemaining, policyOf(policy));
+    endMoving(character);
     return out;
 }
 
@@ -691,22 +710,30 @@ export function updateGround(
     policy: KCCPolicy | undefined,
 ): void {
     pushContacts(character);
-    moving(character, () => Low.Kcc.updateGround(world, character.handle, deltaTime, skipContactVelocityCheck, policyOf(policy)));
+    beginMoving(character);
+    Low.Kcc.updateGround(world, character.handle, deltaTime, skipContactVelocityCheck, policyOf(policy));
+    endMoving(character);
 }
 
 /** the character's weight on a dynamic ground body */
 export function applyWeight(world: World, character: KCC, gravity: Vec3, deltaTime: number): void {
-    moving(character, () => Low.Kcc.applyWeight(world, character.handle, gravity, deltaTime));
+    beginMoving(character);
+    Low.Kcc.applyWeight(world, character.handle, gravity, deltaTime);
+    endMoving(character);
 }
 
 /** a frame of contact tracking begun: contactEvents cleared, what touches now remembered */
 export function beginContactTracking(character: KCC): void {
-    moving(character, () => Low.Kcc.beginContactTracking(character.handle));
+    beginMoving(character);
+    Low.Kcc.beginContactTracking(character.handle);
+    endMoving(character);
 }
 
 /** the frame ended: what was remembered and no longer touches reported removed */
 export function endContactTracking(character: KCC): void {
-    moving(character, () => Low.Kcc.endContactTracking(character.handle));
+    beginMoving(character);
+    Low.Kcc.endContactTracking(character.handle);
+    endMoving(character);
 }
 
 /** the velocity without its horizontal part into steep slopes the character touches, unless on ground or in the air */

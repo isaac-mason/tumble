@@ -46,3 +46,11 @@ export function withCopies<T>(use: (copy: Copier) => T): T {
         for (let i = 0; i < blocks.length; i += 2) Low.freeBytes(blocks[i]!, blocks[i + 1]!);
     }
 }
+
+/**
+ * empties a list kept from frame to frame, by popping: v8 frees an array's storage when its length is set to 0, and the
+ * next frame's pushes would grow it again
+ */
+export function emptyArray(array: unknown[]): void {
+    while (array.length > 0) array.pop();
+}

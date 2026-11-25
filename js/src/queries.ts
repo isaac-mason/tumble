@@ -1,3 +1,4 @@
+import { emptyArray } from './arrays.js';
 import type { BodyId } from './body.js';
 import type { Filter } from './filter.js';
 import * as Low from './generated/tumble.js';
@@ -32,7 +33,55 @@ class Pool<Hit> {
         return hit;
     }
     reset(): void {
-        this.hits.length = 0;
+        emptyArray(this.hits);
+    }
+    /**
+     * the hits ordered by `before`, stably, as sort.h's merge sort: runs insertion sorted, then merged bottom up
+     * through a scratch the pool keeps, so a sort makes nothing once the pool has seen as many hits
+     */
+    sort(before: (a: Hit, b: Hit) => boolean): void {
+        const hits = this.hits;
+        const count = hits.length;
+        for (let start = 0; start < count; start += MERGE_RUN)
+            insertionSort(hits, start, Math.min(start + MERGE_RUN, count), before);
+        if (count <= MERGE_RUN) return;
+        const scratch = this.#scratch;
+        while (scratch.length < count) scratch.push(hits[0]!);
+        let source = hits;
+        let target = scratch;
+        for (let width = MERGE_RUN; width < count; width *= 2) {
+            for (let start = 0; start < count; start += 2 * width) {
+                const middle = Math.min(start + width, count);
+                const stop = Math.min(start + 2 * width, count);
+                let left = start;
+                let right = middle;
+                for (let out = start; out < stop; out++) {
+                    // the left run wins ties, which keeps the sort stable
+                    if (left < middle && (right >= stop || !before(source[right]!, source[left]!))) target[out] = source[left++]!;
+                    else target[out] = source[right++]!;
+                }
+            }
+            const swap = source;
+            source = target;
+            target = swap;
+        }
+        if (source !== hits) for (let i = 0; i < count; i++) hits[i] = source[i]!;
+    }
+    readonly #scratch: Hit[] = [];
+}
+
+/** runs of this many are insertion sorted before the merges start */
+const MERGE_RUN = 8;
+
+function insertionSort<Hit>(hits: Hit[], begin: number, end: number, before: (a: Hit, b: Hit) => boolean): void {
+    for (let i = begin + 1; i < end; i++) {
+        const moving = hits[i]!;
+        let j = i;
+        while (j > begin && before(moving, hits[j - 1]!)) {
+            hits[j] = hits[j - 1]!;
+            j--;
+        }
+        hits[j] = moving;
     }
 }
 
@@ -110,6 +159,10 @@ export class AnyCastRayCollector {
     }
 }
 
+function rayCloser(a: CastRayHit, b: CastRayHit): boolean {
+    return a.fraction < b.fraction;
+}
+
 export class AllCastRayCollector {
     readonly kind = Low.CollectorKind.ALL;
     readonly #pool = new Pool(createCastRayHit);
@@ -120,7 +173,7 @@ export class AllCastRayCollector {
     }
     /** closest first */
     sort(): void {
-        this.#pool.hits.sort((a, b) => a.fraction - b.fraction);
+        this.#pool.sort(rayCloser);
     }
     reset(): void {
         this.#pool.reset();
@@ -275,6 +328,10 @@ export class AnyCastShapeCollector {
     }
 }
 
+function castShapeCloser(a: CastShapeHit, b: CastShapeHit): boolean {
+    return castShapeEarlyOut(a) < castShapeEarlyOut(b);
+}
+
 export class AllCastShapeCollector {
     readonly kind = Low.CollectorKind.ALL;
     readonly #pool = new Pool(createCastShapeHit);
@@ -285,7 +342,7 @@ export class AllCastShapeCollector {
     }
     /** closest first */
     sort(): void {
-        this.#pool.hits.sort((a, b) => castShapeEarlyOut(a) - castShapeEarlyOut(b));
+        this.#pool.sort(castShapeCloser);
     }
     reset(): void {
         this.#pool.reset();

@@ -54,6 +54,8 @@ void error_clear();
 void *alloc_bytes(uint32_t bytes);
 void free_bytes(void *block, uint32_t bytes);
 uint32_t allocated_bytes();
+/** every allocation made since the start: unchanged across calls that allocated nothing */
+uint32_t allocation_count();
 
 }  // namespace wasm
 

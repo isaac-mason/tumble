@@ -30,6 +30,7 @@
         "test": "vitest run",
         "bench": "cd bench && labs",
         "bench:smoke": "tsx bench/smoke.ts",
+        "bench:allocations": "node --expose-gc --min-semi-space-size=128 --max-semi-space-size=128 --import tsx bench/allocations.ts",
         "format": "biome format --write src test",
         "lint": "biome lint src test"
     },

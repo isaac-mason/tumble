@@ -7,7 +7,7 @@
 import type { Instance } from '../module.js';
 
 /** fnv-1a of the description the manifest produced; the wasm carries the same and the loader refuses a mismatch. */
-export const SCHEMA_HASH = 0x4cc69c29;
+export const SCHEMA_HASH = 0x5407ca03;
 /** bytes of scratch the loader allocates for value params: the most any one call needs. */
 export const SCRATCH_BYTES = 400;
 
@@ -6586,27 +6586,27 @@ export type World = Handle<'World'>;
 /** World's fields as a plain object, for World.writeTo / readFrom over another realm's buffer. */
 export type WorldValue = { events: WorldEventsValue };
 export const World = {
-    size: 110208,
+    size: 110240,
     align: 16,
     /** byte offset of each field, for hot paths that read the views directly. */
     offset: {
-        events: 110144,
+        events: 110176,
     },
     createValue(): WorldValue {
         return { events: WorldEvents.createValue() };
     },
     /** writes it at a byte offset of any buffer (little-endian), laid out as in the wasm's memory. */
     writeTo(view: DataView, offset: number, value: WorldValue): void {
-        view.setUint32(offset + 110192, value.events.woken, true);
+        view.setUint32(offset + 110224, value.events.woken, true);
     },
     /** reads it at a byte offset of any buffer (little-endian) into out, and returns out. */
     readFrom(out: WorldValue, view: DataView, offset: number): WorldValue {
-        out.events.woken = view.getUint32(offset + 110192, true);
+        out.events.woken = view.getUint32(offset + 110224, true);
         return out;
     },
 
     events(world: World): WorldEvents {
-        return (world + 110144) as WorldEvents;
+        return (world + 110176) as WorldEvents;
     },
 
     create(settings: WorldSettings): World {
@@ -8335,6 +8335,11 @@ export function allocatedBytes(): number {
     return r >>> 0;
 }
 
+export function allocationCount(): number {
+    const r = wasm.exports.tumble_wasm_allocation_count();
+    return r >>> 0;
+}
+
 export const Activation = {
     events(world: World): number {
         const r = wasm.exports.tumble_activation_events(world);
@@ -9751,6 +9756,7 @@ export type WasmExports = {
     tumble_wasm_alloc_bytes(bytes: number): number;
     tumble_wasm_free_bytes(block: number, bytes: number): void;
     tumble_wasm_allocated_bytes(): number;
+    tumble_wasm_allocation_count(): number;
     tumble_world_settings_create(): number;
     tumble_world_settings_destroy(worldSettings: number): void;
     tumble_world_settings_add_broadphase_layer(settings: number): number;

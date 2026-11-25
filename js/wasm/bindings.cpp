@@ -42,6 +42,7 @@ TUMBLE_BINDINGS {
     bind::fn(b, BIND(adapters::wasm::alloc_bytes), names("bytes"), GROWS);
     bind::fn(b, BIND(adapters::wasm::free_bytes), names("block", "bytes"));
     bind::fn(b, BIND(adapters::wasm::allocated_bytes));
+    bind::fn(b, BIND(adapters::wasm::allocation_count));
 
     TUPLE_AS(Float3, "Vec3").field(FIELD(Float3, x)).field(FIELD(Float3, y)).field(FIELD(Float3, z));
     TUPLE_AS(Float4, "Quat").field(FIELD(Float4, x)).field(FIELD(Float4, y)).field(FIELD(Float4, z)).field(FIELD(Float4, w));

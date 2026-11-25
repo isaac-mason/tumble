@@ -254,4 +254,32 @@ describe('queries', () => {
         expect(Low.allocatedBytes()).toBe(before);
         releaseStack(stack);
     });
+    test('every hit of a ray through many bodies, closest first, and reset and sorted again the same', async () => {
+        const scene = await makeScene();
+        const { world } = scene;
+        const plate = box.create({ halfExtents: [0.5, 0.1, 0.5] });
+        // 40 plates, made out of height order, so the hits come back unsorted; past the sort's insertion runs of 8
+        for (let i = 0; i < 40; i++) {
+            const level = (i * 17) % 40;
+            rigidBody.create(world, {
+                shape: plate,
+                objectLayer: scene.notMoving,
+                motionType: MotionType.STATIC,
+                position: [0, 1 + level * 0.5, 0],
+            });
+        }
+        const all = createAllCastRayCollector();
+        const settings = createDefaultCastRaySettings();
+        for (let round = 0; round < 3; round++) {
+            all.reset();
+            castRay(world, all, settings, [0, 30, 0], DOWN, 40);
+            all.sort();
+            // the 40 plates' tops, highest first, then the floor
+            expect(all.hits.length).toBe(41);
+            for (let i = 0; i < 40; i++) expect(all.hits[i]!.fraction).toBeCloseTo((30 - (1 + (39 - i) * 0.5 + 0.1)) / 40, 4);
+            expect(all.hits[40]!.fraction).toBeCloseTo(30 / 40, 4);
+        }
+        releaseScene(scene);
+        releaseShape(plate);
+    });
 });

@@ -52,6 +52,7 @@ void error_clear() { util::error_clear(); }
 void *alloc_bytes(uint32_t bytes) { return util::alloc_bytes(bytes); }
 void free_bytes(void *block, uint32_t bytes) { util::free_bytes(block, bytes); }
 uint32_t allocated_bytes() { return (uint32_t)util::allocated_bytes(); }
+uint32_t allocation_count() { return (uint32_t)util::allocation_count(); }
 
 }  // namespace wasm
 

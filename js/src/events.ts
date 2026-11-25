@@ -118,9 +118,13 @@ function handleContacts(
     }
 }
 
+/** no hooks: a step with no listener reads its hooks from this, rather than from an object made each step */
+const NO_LISTENER: Listener = Object.freeze({});
+
 /** a step, its hooks run between its phases */
 export function stepWith(world: World, listener: Listener | undefined, deltaTime: number): void {
-    const { onBodyPairValidate, onContactValidate, onContactAdded, onContactPersisted, onContactRemoved } = listener ?? {};
+    const hooks = listener ?? NO_LISTENER;
+    const { onBodyPairValidate, onContactValidate, onContactAdded, onContactPersisted, onContactRemoved } = hooks;
     failed = false;
     failure = undefined;
     if (
@@ -174,7 +178,7 @@ export function stepWith(world: World, listener: Listener | undefined, deltaTime
             }
         }
     }
-    const { onBodyActivated, onBodyDeactivated } = listener ?? {};
+    const { onBodyActivated, onBodyDeactivated } = hooks;
     if (onBodyActivated !== undefined || onBodyDeactivated !== undefined) {
         // the count read each time round: a hook that wakes a body records another change
         for (let i = 0; i < Low.Activation.events(world) && !failed; i++) {

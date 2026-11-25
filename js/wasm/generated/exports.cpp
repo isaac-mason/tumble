@@ -20,6 +20,7 @@ WASM_EXPORT void tumble_wasm_error_clear() { adapters::wasm::error_clear(); }
 WASM_EXPORT void * tumble_wasm_alloc_bytes(uint32_t bytes) { return adapters::wasm::alloc_bytes(bytes); }
 WASM_EXPORT void tumble_wasm_free_bytes(void * block, uint32_t bytes) { adapters::wasm::free_bytes(block, bytes); }
 WASM_EXPORT uint32_t tumble_wasm_allocated_bytes() { return adapters::wasm::allocated_bytes(); }
+WASM_EXPORT uint32_t tumble_wasm_allocation_count() { return adapters::wasm::allocation_count(); }
 WASM_EXPORT WorldSettings * tumble_world_settings_create() { return adapters::world_settings::create(); }
 WASM_EXPORT void tumble_world_settings_destroy(WorldSettings * worldSettings) { adapters::world_settings::destroy(worldSettings); }
 WASM_EXPORT uint32_t tumble_world_settings_add_broadphase_layer(WorldSettings * settings) { return adapters::world_settings::add_broadphase_layer(settings); }
