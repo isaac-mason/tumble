@@ -383,7 +383,7 @@ static void zero_friction_lambdas(Contacts::CachedManifold &write) {
 }
 
 /** the listener's onContactAdded / onContactPersisted, as an event with the manifold's world points */
-static void append_contact_event(WorldEvents &events, bool persisted, int32_t contact_index, const RigidBody &body_a,
+static void append_contact_event(WorldEvents &events, bool persisted, int32_t contact_index, int32_t constraint_index, const RigidBody &body_a,
                                  const RigidBody &body_b, SubShapeId sub_shape_id_a, SubShapeId sub_shape_id_b,
                                  int32_t material_id_a, int32_t material_id_b, Vec3f normal, float penetration,
                                  uint32_t num_points, const Float3 *points_a, const Float3 *points_b, const ContactSettings &settings) {
@@ -392,6 +392,7 @@ static void append_contact_event(WorldEvents &events, bool persisted, int32_t co
     event.rejected = false;
     event.settings_changed = false;
     event.contact_index = contact_index;
+    event.constraint_index = constraint_index;
     event.body_index_a = body_a.index;
     event.body_index_b = body_b.index;
     event.body_id_a = body_a.id;
@@ -490,17 +491,19 @@ bool add_contact_constraint(ContactConstraints &contact_constraints, Contacts &c
     const int32_t material_id_b = shapes::get_shape_material(body_b.shape, contact_manifold.sub_shape_id_b);
     const ContactSettings contact_settings = make_contact_settings(contact_constraints, body_a, material_id_a, body_b, material_id_b);
 
+    // a sensor makes no constraint, and one of the bodies must be dynamic and have mass; the one made takes the next slot
+    const bool constrained = !contact_settings.is_sensor && has_dynamic_mass(body_a, body_b, contact_settings);
+
     // the event the caller may reject or change before the solve
     if (persisted) write.flags |= Contacts::CachedManifoldFlags::MANIFOLD_FLAG_CONTACT_PERSISTED;
-    append_contact_event(events, persisted, contact->contact_index, body_a, body_b, contact_manifold.sub_shape_id_a,
-                         contact_manifold.sub_shape_id_b, material_id_a, material_id_b,
+    append_contact_event(events, persisted, contact->contact_index, constrained ? (int32_t)contact_constraints.count : -1, body_a, body_b,
+                         contact_manifold.sub_shape_id_a, contact_manifold.sub_shape_id_b, material_id_a, material_id_b,
                          contact_manifold.world_space_normal, contact_manifold.penetration_depth, num_points, positions_a, positions_b,
                          contact_settings);
 
-    // a sensor makes no constraint, and one of the bodies must be dynamic and have mass
     ContactConstraints::Constraint *constraint = nullptr;
     ContactInertia inertia;
-    if (!contact_settings.is_sensor && has_dynamic_mass(body_a, body_b, contact_settings)) {
+    if (constrained) {
         constraint = begin_contact_constraint(contact_constraints, body_a, body_b, contact_manifold.sub_shape_id_a,
                                               contact_manifold.sub_shape_id_b, contact->contact_index, world_space_normal,
                                               contact_settings, step_stamp, inertia);
@@ -620,14 +623,15 @@ bool add_contact_constraint_from_cache(ContactConstraints &contact_constraints, 
         const Vec3f difference = vec3f::subtract(vec3f::load(positions_a[i]), vec3f::load(positions_b[i]));
         max_penetration = scalar::max(max_penetration, vec3f::dot(difference, world_space_normal));
     }
-    append_contact_event(events, true, contact.contact_index, body_a, body_b, contact.sub_shape_id_a, contact.sub_shape_id_b, material_id_a,
-                         material_id_b, world_space_normal, num_points == 0 ? 0.0f : max_penetration, num_points, positions_a, positions_b,
-                         contact_settings);
+    // a sensor makes no constraint, and one of the bodies must be dynamic and have mass; the one made takes the next slot
+    const bool constrained = !contact_settings.is_sensor && has_dynamic_mass(body_a, body_b, contact_settings);
+    append_contact_event(events, true, contact.contact_index, constrained ? (int32_t)contact_constraints.count : -1, body_a, body_b,
+                         contact.sub_shape_id_a, contact.sub_shape_id_b, material_id_a, material_id_b, world_space_normal,
+                         num_points == 0 ? 0.0f : max_penetration, num_points, positions_a, positions_b, contact_settings);
 
-    // a sensor makes no constraint, and one of the bodies must be dynamic and have mass
     ContactConstraints::Constraint *constraint = nullptr;
     ContactInertia inertia;
-    if (!contact_settings.is_sensor && has_dynamic_mass(body_a, body_b, contact_settings)) {
+    if (constrained) {
         constraint = begin_contact_constraint(contact_constraints, body_a, body_b, contact.sub_shape_id_a, contact.sub_shape_id_b,
                                               contact.contact_index, world_space_normal, contact_settings, step_stamp, inertia);
     }
@@ -708,34 +712,17 @@ void apply_contact_event_changes(ContactConstraints &contact_constraints, Contac
     const uint32_t num_added = events.contacts_added.length;
     const uint32_t num_events = num_added + events.contacts_persisted.length;
 
-    bool any_changed = false;
-    for (uint32_t i = 0; i < num_events && !any_changed; i++) {
-        const ContactEvent &event = i < num_added ? events.contacts_added[i] : events.contacts_persisted[i - num_added];
-        any_changed = event.rejected || event.settings_changed;
-    }
-    if (!any_changed || contact_constraints.count == 0) return;
-
-    // contact index to the constraint built from it, -1 for none
-    collections::Array<int32_t> constraint_of_contact = {};
-    collections::Array<uint8_t> dropped = {};
-    constraint_of_contact.reserve(contacts.contacts.length);
-    dropped.reserve(contact_constraints.count);
-    constraint_of_contact.length = contacts.contacts.length;
-    for (uint32_t i = 0; i < constraint_of_contact.length; i++) constraint_of_contact[i] = -1;
-    dropped.length = contact_constraints.count;
-    for (uint32_t k = 0; k < contact_constraints.count; k++) {
-        constraint_of_contact[(uint32_t)contact_constraints.pool[k].contact_index] = (int32_t)k;
-        dropped[k] = 0;
-    }
-
+    // each event names its constraint, and nothing moves the pool between the narrowphase that built them and here
     bool any_dropped = false;
     for (uint32_t i = 0; i < num_events; i++) {
         const ContactEvent &event = i < num_added ? events.contacts_added[i] : events.contacts_persisted[i - num_added];
         if (!event.rejected && !event.settings_changed) continue;
-        const int32_t constraint_index = constraint_of_contact[(uint32_t)event.contact_index];
+        const int32_t constraint_index = event.constraint_index;
         if (constraint_index < 0) continue;
+        TUMBLE_ASSERT((uint32_t)constraint_index < contact_constraints.count &&
+                      contact_constraints.pool[(uint32_t)constraint_index].contact_index == event.contact_index);
 
-        const ContactConstraints::Constraint &constraint = contact_constraints.pool[(uint32_t)constraint_index];
+        ContactConstraints::Constraint &constraint = contact_constraints.pool[(uint32_t)constraint_index];
         const RigidBody &body_a = *bodies.pool[constraint.body_index_a];
         const RigidBody &body_b = *bodies.pool[constraint.body_index_b];
         const ContactSettings &settings = event.settings;
@@ -745,7 +732,8 @@ void apply_contact_event_changes(ContactConstraints &contact_constraints, Contac
             Contacts::CachedManifold &write = contacts::get_write_manifold(contacts.contacts[(uint32_t)event.contact_index], contacts);
             for (uint32_t j = 0; j < write.num_contact_points; j++) write.contact_points[j].normal_lambda = 0.0f;
             zero_friction_lambdas(write);
-            dropped[(uint32_t)constraint_index] = 1;
+            // marked dropped in place, for the compaction below
+            constraint.contact_index = -1;
             any_dropped = true;
             continue;
         }
@@ -755,7 +743,7 @@ void apply_contact_event_changes(ContactConstraints &contact_constraints, Contac
     if (any_dropped) {
         uint32_t kept = 0;
         for (uint32_t k = 0; k < contact_constraints.count; k++) {
-            if (dropped[k]) continue;
+            if (contact_constraints.pool[k].contact_index < 0) continue;
             if (kept != k) contact_constraints.pool[kept] = contact_constraints.pool[k];
             kept++;
         }

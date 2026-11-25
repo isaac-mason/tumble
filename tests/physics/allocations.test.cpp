@@ -78,6 +78,28 @@ size_t allocations_over_steps(World &world, uint32_t steps) {
     return util::allocation_count() - before;
 }
 
+void conveyor_and_reject(ContactEvent &contact) {
+    // every other contact changed, one in three rejected: the step patches its constraints every time
+    if (contact.contact_index % 3 == 0) {
+        contact.rejected = true;
+        return;
+    }
+    if (contact.contact_index % 2 == 0) {
+        ContactSettings &settings = events::change_contact(contact);
+        settings.relative_linear_surface_velocity = vec3f::make(-1.0f, 0.0f, 0.0f);
+    }
+}
+
+void step_changing_contacts(World &world) {
+    update::step_begin(world, WORLD_TEST_DELTA_TIME);
+    update::find_pairs(world);
+    update::narrowphase(world);
+    for (uint32_t i = 0; i < world.events.contacts_added.length; i++) conveyor_and_reject(world.events.contacts_added[i]);
+    for (uint32_t i = 0; i < world.events.contacts_persisted.length; i++) conveyor_and_reject(world.events.contacts_persisted[i]);
+    update::solve(world);
+    update::step_end(world);
+}
+
 }  // namespace
 
 void test_allocations_box_pile_steps_without_allocating(TestCtx &ctx) {
@@ -121,6 +143,17 @@ void test_allocations_edge_removal_on_a_mesh_steps_without_allocating(TestCtx &c
     }
     allocations_over_steps(*scene.world, WARM_UP_STEPS);
     CHECK(ctx, allocations_over_steps(*scene.world, MEASURED_STEPS) == 0);
+    release_world_scene(scene);
+}
+
+void test_allocations_rejected_and_changed_contacts_step_without_allocating(TestCtx &ctx) {
+    WorldScene scene = make_world_scene(ctx, no_sleeping);
+    add_floor(scene);
+    add_box_pile(scene);
+    for (uint32_t i = 0; i < WARM_UP_STEPS; i++) step_changing_contacts(*scene.world);
+    const size_t before = util::allocation_count();
+    for (uint32_t i = 0; i < MEASURED_STEPS; i++) step_changing_contacts(*scene.world);
+    CHECK(ctx, util::allocation_count() - before == 0);
     release_world_scene(scene);
 }
 

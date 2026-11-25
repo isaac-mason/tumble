@@ -672,6 +672,8 @@ static void on_ccd_contact_added(World &world, RigidBody &body_a, RigidBody &bod
     // the ccd contact as an added or persisted event, found after the caller's say over this step's contacts
     ContactEvent event;
     event.contact_index = contact->contact_index;
+    // found after the solve took the caller's say, so it names no constraint
+    event.constraint_index = -1;
     event.body_index_a = ordered_a->index;
     event.body_index_b = ordered_b->index;
     event.body_id_a = ordered_a->id;
