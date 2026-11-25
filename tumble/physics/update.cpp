@@ -948,28 +948,30 @@ void solve(World &world) {
     world.previous_time_step = delta_time;
 
     for (uint32_t i = 0; i < world.islands.islands.length; i++) {
-        Islands::Island &island = islands::sorted_island(world.islands, i);
-        if (island.contact_indices.length == 0 && island.constraint_ids.length == 0) continue;
+        const Islands::Island &island = islands::sorted_island(world.islands, i);
+        if (island.num_contacts == 0 && island.num_constraints == 0) continue;
+        const collections::Span<uint32_t> island_contacts = islands::contacts_of(world.islands, island);
+        const collections::Span<ConstraintId> island_constraints = islands::constraints_of(world.islands, island);
 
         // sorted for a deterministic simulation; the order holds for the position solve
-        constraints::sort_constraint_ids(world.constraints, island.constraint_ids);
-        contact_constraints::sort_contact_indices(world.contact_constraints, world.bodies, island.contact_indices);
+        constraints::sort_constraint_ids(world.constraints, island_constraints);
+        contact_constraints::sort_contact_indices(world.contact_constraints, world.bodies, island_contacts);
 
         // warm started in the sorted order, so the result does not depend on the order the contacts were found
         if (world.settings.solver.warm_starting) {
-            constraints::warm_start_velocity_constraints(world.constraints, world.bodies, island.constraint_ids, warm_start_impulse_ratio);
-            contact_constraints::warm_start_velocity_constraints(world.contact_constraints, world.bodies, island.contact_indices,
+            constraints::warm_start_velocity_constraints(world.constraints, world.bodies, island_constraints, warm_start_impulse_ratio);
+            contact_constraints::warm_start_velocity_constraints(world.contact_constraints, world.bodies, island_contacts,
                                                                  warm_start_impulse_ratio);
         }
 
         for (uint32_t step = 0; step < island.num_velocity_steps; step++) {
             bool applied_impulse = false;
-            if (island.contact_indices.length > 0) {
+            if (island_contacts.length > 0) {
                 applied_impulse =
-                    contact_constraints::solve_velocity_constraints_for_island(world.contact_constraints, world.bodies, island.contact_indices);
+                    contact_constraints::solve_velocity_constraints_for_island(world.contact_constraints, world.bodies, island_contacts);
             }
-            if (island.constraint_ids.length > 0) {
-                applied_impulse = constraints::solve_velocity_constraints_for_island(world.constraints, world.bodies, island.constraint_ids,
+            if (island_constraints.length > 0) {
+                applied_impulse = constraints::solve_velocity_constraints_for_island(world.constraints, world.bodies, island_constraints,
                                                                                      delta_time) ||
                                   applied_impulse;
             }
@@ -989,18 +991,20 @@ void solve(World &world) {
 
     const WorldSettings::Solver &solver = world.settings.solver;
     for (uint32_t i = 0; i < world.islands.islands.length; i++) {
-        Islands::Island &island = islands::sorted_island(world.islands, i);
-        if (island.contact_indices.length == 0 && island.constraint_ids.length == 0) continue;
+        const Islands::Island &island = islands::sorted_island(world.islands, i);
+        if (island.num_contacts == 0 && island.num_constraints == 0) continue;
+        const collections::Span<uint32_t> island_contacts = islands::contacts_of(world.islands, island);
+        const collections::Span<ConstraintId> island_constraints = islands::constraints_of(world.islands, island);
 
         for (uint32_t step = 0; step < island.num_position_steps; step++) {
             bool applied_impulse = false;
-            if (island.contact_indices.length > 0) {
+            if (island_contacts.length > 0) {
                 applied_impulse = contact_constraints::solve_position_constraints_for_island(
-                    world.contact_constraints, world.bodies, island.contact_indices, solver.penetration_slop, solver.baumgarte_factor,
+                    world.contact_constraints, world.bodies, island_contacts, solver.penetration_slop, solver.baumgarte_factor,
                     solver.max_penetration_distance);
             }
-            if (island.constraint_ids.length > 0) {
-                applied_impulse = constraints::solve_position_constraints_for_island(world.constraints, world.bodies, island.constraint_ids,
+            if (island_constraints.length > 0) {
+                applied_impulse = constraints::solve_position_constraints_for_island(world.constraints, world.bodies, island_constraints,
                                                                                      solver.baumgarte_factor, delta_time) ||
                                   applied_impulse;
             }
@@ -1009,7 +1013,8 @@ void solve(World &world) {
     }
 
     for (uint32_t i = 0; i < world.islands.islands.length; i++) {
-        islands::finish_island_step(islands::sorted_island(world.islands, i), world.bodies, world.broadphase, world.pairs, world.settings, delta_time);
+        islands::finish_island_step(world.islands, islands::sorted_island(world.islands, i), world.bodies, world.broadphase, world.pairs,
+                                    world.settings, delta_time);
     }
 }
 

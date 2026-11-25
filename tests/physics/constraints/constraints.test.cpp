@@ -225,7 +225,7 @@ void test_constraints_island_solves_in_creation_order_across_types(TestCtx &ctx)
     world::step(*scene.world, 1.0f / 60.0f);
 
     CHECK(ctx, scene.world->islands.islands.length == 1);
-    const collections::Array<ConstraintId> &ids = scene.world->islands.islands[0].constraint_ids;
+    const collections::Span<ConstraintId> ids = islands::constraints_of(scene.world->islands, scene.world->islands.islands[0]);
     CHECK(ctx, ids.length == 3 && ids[0] == hinge && ids[1] == point && ids[2] == distance);
     release_constraint_scene(scene);
 }

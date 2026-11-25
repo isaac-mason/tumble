@@ -19,10 +19,17 @@ TUMBLE_NAMESPACE_BEGIN
 // union-find over the active bodies through their contacts and constraints; the solver runs one island at a time
 
 struct Islands {
+    /**
+     * one island's runs in the flat lists below, as jolt's IslandBuilder keeps them: plain data, so the islands of a
+     * step reuse the lists' memory whatever their number
+     */
     struct Island {
-        collections::Array<uint32_t> body_indices;
-        collections::Array<uint32_t> contact_indices;
-        collections::Array<ConstraintId> constraint_ids;
+        uint32_t first_body;
+        uint32_t num_bodies;
+        uint32_t first_contact;
+        uint32_t num_contacts;
+        uint32_t first_constraint;
+        uint32_t num_constraints;
         /** the solver iterations this island runs, the world's unless a constraint overrides */
         uint32_t num_velocity_steps;
         uint32_t num_position_steps;
@@ -40,10 +47,13 @@ struct Islands {
     collections::Array<ConstraintId> constraint_ids;
     /** after finalize */
     collections::Array<Island> islands;
+    /** after finalize: the active body indices, contact indices and constraint ids by island, each in index order */
+    collections::Array<uint32_t> island_bodies;
+    collections::Array<uint32_t> island_contacts;
+    collections::Array<ConstraintId> island_constraints;
     /** after finalize: island indices, the most constraints first, the order the step solves and finishes them in */
     collections::Array<uint32_t> sorted;
-    /** finalize's scratch for that order: each island's constraint count, and the merge's buffer */
-    collections::Array<uint32_t> sort_counts;
+    /** finalize's merge buffer for that order, and the step's for sorting an island's contacts */
     collections::Array<uint32_t> sort_scratch;
 };
 
@@ -52,6 +62,19 @@ namespace islands {
 /** the i-th island in the solve order */
 inline Islands::Island &sorted_island(Islands &islands, uint32_t i) { return islands.islands[islands.sorted[i]]; }
 inline const Islands::Island &sorted_island(const Islands &islands, uint32_t i) { return islands.islands[islands.sorted[i]]; }
+
+/** an island's active body indices */
+inline collections::Span<uint32_t> bodies_of(const Islands &islands, const Islands::Island &island) {
+    return {islands.island_bodies.data + island.first_body, island.num_bodies};
+}
+/** an island's contact constraint indices */
+inline collections::Span<uint32_t> contacts_of(const Islands &islands, const Islands::Island &island) {
+    return {islands.island_contacts.data + island.first_contact, island.num_contacts};
+}
+/** an island's user constraints */
+inline collections::Span<ConstraintId> constraints_of(const Islands &islands, const Islands::Island &island) {
+    return {islands.island_constraints.data + island.first_constraint, island.num_constraints};
+}
 
 Islands create();
 
@@ -73,7 +96,7 @@ void finalize(Islands &islands, const Bodies &bodies, const Constraints &constra
  * to the broadphase, its forces cleared and its sleep test run; when every body can sleep the island's dynamic bodies go
  * to sleep
  */
-void finish_island_step(const Islands::Island &island, Bodies &bodies, Broadphase &broadphase, Pairs &pairs,
+void finish_island_step(const Islands &islands, const Islands::Island &island, Bodies &bodies, Broadphase &broadphase, Pairs &pairs,
                         const WorldSettings &settings, float delta_time);
 
 }  // namespace islands

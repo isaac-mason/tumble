@@ -268,7 +268,7 @@ static bool sorts_before(const Constraints &constraints, ConstraintId a, Constra
     return fields_a.index < fields_b.index;
 }
 
-void sort_constraint_ids(const Constraints &constraints, collections::Array<ConstraintId> &ids) {
+void sort_constraint_ids(const Constraints &constraints, collections::Span<ConstraintId> ids) {
     // an island's constraint list is short
     sort::insertion_sort(ids.data, ids.data + ids.length, [&](ConstraintId a, ConstraintId b) { return sorts_before(constraints, a, b); });
 }
@@ -330,7 +330,7 @@ void setup_velocity_constraints(Constraints &constraints, Bodies &bodies, float 
     }
 }
 
-void warm_start_velocity_constraints(Constraints &constraints, Bodies &bodies, const collections::Array<ConstraintId> &ids, float warm_start_impulse_ratio) {
+void warm_start_velocity_constraints(Constraints &constraints, Bodies &bodies, collections::Span<const ConstraintId> ids, float warm_start_impulse_ratio) {
     for (uint32_t i = 0; i < ids.length; i++) {
         const ConstraintId id = ids[i];
         const ConstraintType type = constraint_id::type(id);
@@ -371,7 +371,7 @@ void warm_start_velocity_constraints(Constraints &constraints, Bodies &bodies, c
     }
 }
 
-bool solve_velocity_constraints_for_island(Constraints &constraints, Bodies &bodies, const collections::Array<ConstraintId> &ids,
+bool solve_velocity_constraints_for_island(Constraints &constraints, Bodies &bodies, collections::Span<const ConstraintId> ids,
                                            float delta_time) {
     bool any_impulse_applied = false;
 
@@ -427,7 +427,7 @@ bool solve_velocity_constraints_for_island(Constraints &constraints, Bodies &bod
     return any_impulse_applied;
 }
 
-bool solve_position_constraints_for_island(Constraints &constraints, Bodies &bodies, const collections::Array<ConstraintId> &ids,
+bool solve_position_constraints_for_island(Constraints &constraints, Bodies &bodies, collections::Span<const ConstraintId> ids,
                                            float baumgarte_factor, float delta_time) {
     bool applied_impulse = false;
 

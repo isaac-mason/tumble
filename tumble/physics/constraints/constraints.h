@@ -128,17 +128,17 @@ void destroy_body_constraints(Constraints &constraints, Bodies &bodies, RigidBod
 void get_constraint_iteration_overrides(Constraints::IterationOverrides &out, const Constraints &constraints, ConstraintId id);
 void get_constraint_sort_fields(Constraints::SortFields &out, const Constraints &constraints, ConstraintId id);
 /** by priority ascending, then index */
-void sort_constraint_ids(const Constraints &constraints, collections::Array<ConstraintId> &ids);
+void sort_constraint_ids(const Constraints &constraints, collections::Span<ConstraintId> ids);
 
 /** marks each constraint sleeping when both its bodies are */
 void update_sleeping(Constraints &constraints, const Bodies &bodies);
 void setup_velocity_constraints(Constraints &constraints, Bodies &bodies, float delta_time);
 /** an island's user constraints, in their solve order */
-void warm_start_velocity_constraints(Constraints &constraints, Bodies &bodies, const collections::Array<ConstraintId> &ids, float warm_start_impulse_ratio);
+void warm_start_velocity_constraints(Constraints &constraints, Bodies &bodies, collections::Span<const ConstraintId> ids, float warm_start_impulse_ratio);
 /** true when any impulse was applied */
-bool solve_velocity_constraints_for_island(Constraints &constraints, Bodies &bodies, const collections::Array<ConstraintId> &ids,
+bool solve_velocity_constraints_for_island(Constraints &constraints, Bodies &bodies, collections::Span<const ConstraintId> ids,
                                            float delta_time);
-bool solve_position_constraints_for_island(Constraints &constraints, Bodies &bodies, const collections::Array<ConstraintId> &ids,
+bool solve_position_constraints_for_island(Constraints &constraints, Bodies &bodies, collections::Span<const ConstraintId> ids,
                                            float baumgarte_factor, float delta_time);
 
 /** the body's shape centre of mass moved by delta_com in its local space: each of its constraints moves its point on the body to match */

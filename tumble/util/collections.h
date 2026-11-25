@@ -190,6 +190,38 @@ private:
     }
 };
 
+template <typename T>
+struct RemoveConst {
+    using Type = T;
+};
+template <typename T>
+struct RemoveConst<const T> {
+    using Type = T;
+};
+
+/** a run of elements something else owns: what a function that reads or reorders a list, and no more, takes */
+template <typename T>
+struct Span {
+    using Element = typename RemoveConst<T>::Type;
+
+    T *data = nullptr;
+    uint32_t length = 0;
+
+    Span() = default;
+    Span(T *data_, uint32_t length_) : data(data_), length(length_) {}
+    /** the whole of a list */
+    Span(Array<Element> &array) : data(array.data), length(array.length) {}
+    Span(const Array<Element> &array) : data(array.data), length(array.length) {}
+    /** a span of U where U converts, as a span of T to one of const T */
+    template <typename U>
+    Span(const Span<U> &other) : data(other.data), length(other.length) {}
+
+    T &operator[](uint32_t i) const {
+        TUMBLE_ASSERT(i < length);
+        return data[i];
+    }
+};
+
 /**
  * a growable list of plain data whose first N elements live inside it, as jolt's STLLocalAllocator: scratch that is
  * usually small never reaches the heap, and past N it keeps what it grew to. it holds no pointer into itself, so it

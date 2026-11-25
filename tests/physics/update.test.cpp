@@ -25,8 +25,8 @@ const Islands::Island *island_of(const World &world, const RigidBody &body) {
     if (body.active_index == sleep::INACTIVE_BODY_INDEX) return nullptr;
     for (uint32_t i = 0; i < world.islands.islands.length; i++) {
         const Islands::Island &island = world.islands.islands[i];
-        for (uint32_t j = 0; j < island.body_indices.length; j++) {
-            if (island.body_indices[j] == body.active_index) return &island;
+        for (uint32_t j = 0; j < island.num_bodies; j++) {
+            if (islands::bodies_of(world.islands, island)[j] == body.active_index) return &island;
         }
     }
     return nullptr;
@@ -144,8 +144,8 @@ void test_update_islands_group_contacts_and_exclude_static(TestCtx &ctx) {
     CHECK(ctx, body_3->island_index >= 0 && body_3->island_index != body_1->island_index);
     CHECK(ctx, scene.world->islands.islands.length == 2);
     CHECK(ctx, island_of(*scene.world, *body_1) == island_of(*scene.world, *body_2));
-    CHECK(ctx, island_of(*scene.world, *body_1)->contact_indices.length == 1);
-    CHECK(ctx, island_of(*scene.world, *body_3)->contact_indices.length == 0);
+    CHECK(ctx, island_of(*scene.world, *body_1)->num_contacts == 1);
+    CHECK(ctx, island_of(*scene.world, *body_3)->num_contacts == 0);
     for (uint32_t i = 0; i < scene.world->bodies.active_body_count; i++) {
         CHECK(ctx, scene.world->bodies.active_body_indices[i] != static_body->index);
     }

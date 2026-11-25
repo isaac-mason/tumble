@@ -958,7 +958,7 @@ static constexpr SolveVelocityFn SOLVE_VELOCITY_TABLE[3][3] = {
      solve_velocity_constraint<MotionType::DYNAMIC, MotionType::DYNAMIC>},
 };
 
-void warm_start_velocity_constraints(ContactConstraints &contact_constraints, Bodies &bodies, const collections::Array<uint32_t> &constraint_indices,
+void warm_start_velocity_constraints(ContactConstraints &contact_constraints, Bodies &bodies, collections::Span<const uint32_t> constraint_indices,
                                      float warm_start_ratio) {
     for (uint32_t i = 0; i < constraint_indices.length; i++) {
         ContactConstraints::Constraint &constraint = contact_constraints.pool[constraint_indices[i]];
@@ -970,7 +970,7 @@ void warm_start_velocity_constraints(ContactConstraints &contact_constraints, Bo
 }
 
 bool solve_velocity_constraints_for_island(ContactConstraints &contact_constraints, Bodies &bodies,
-                                           const collections::Array<uint32_t> &constraint_indices) {
+                                           collections::Span<const uint32_t> constraint_indices) {
     bool any_impulse_applied = false;
     for (uint32_t i = 0; i < constraint_indices.length; i++) {
         ContactConstraints::Constraint &constraint = contact_constraints.pool[constraint_indices[i]];
@@ -1073,7 +1073,7 @@ static constexpr SolvePositionFn SOLVE_POSITION_TABLE[3][3] = {
 };
 
 bool solve_position_constraints_for_island(ContactConstraints &contact_constraints, Bodies &bodies,
-                                           const collections::Array<uint32_t> &constraint_indices, float penetration_slop, float baumgarte_factor,
+                                           collections::Span<const uint32_t> constraint_indices, float penetration_slop, float baumgarte_factor,
                                            float max_penetration_distance) {
     bool any_impulse_applied = false;
     for (uint32_t c = 0; c < constraint_indices.length; c++) {
@@ -1101,7 +1101,7 @@ static bool contact_sorts_before(const ContactConstraints &contact_constraints, 
     return bodies.pool[constraint_a.body_index_b]->id < bodies.pool[constraint_b.body_index_b]->id;
 }
 
-void sort_contact_indices(const ContactConstraints &contact_constraints, const Bodies &bodies, collections::Array<uint32_t> &contact_indices) {
+void sort_contact_indices(const ContactConstraints &contact_constraints, const Bodies &bodies, collections::Span<uint32_t> contact_indices) {
     sort::merge_sort(contact_indices.data, contact_indices.data + contact_indices.length,
                      [&](uint32_t a, uint32_t b) { return contact_sorts_before(contact_constraints, bodies, a, b); });
 }

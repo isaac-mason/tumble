@@ -132,7 +132,7 @@ void link_user_constraints(Islands &islands, const Constraints &constraints, con
     }
 }
 
-static uint32_t island_constraint_count(const Islands::Island &island) { return island.contact_indices.length + island.constraint_ids.length; }
+static uint32_t island_constraint_count(const Islands::Island &island) { return island.num_contacts + island.num_constraints; }
 
 /**
  * islands.sorted: the island indices by constraint count, largest first, stable, as jolt's IslandBuilder::SortIslands
@@ -141,22 +141,57 @@ static uint32_t island_constraint_count(const Islands::Island &island) { return 
 static void sort_islands_by_size(Islands &islands) {
     const uint32_t count = islands.islands.length;
     collections::Array<uint32_t> &sorted = islands.sorted;
-    collections::Array<uint32_t> &counts = islands.sort_counts;
     sorted.reserve(count);
-    counts.reserve(count);
     sorted.length = count;
-    counts.length = count;
     bool any_constraints = false;
     for (uint32_t i = 0; i < count; i++) {
         sorted[i] = i;
-        counts[i] = island_constraint_count(islands.islands[i]);
-        if (counts[i] != 0) any_constraints = true;
+        if (island_constraint_count(islands.islands[i]) != 0) any_constraints = true;
     }
     if (!any_constraints) return;
     islands.sort_scratch.reserve(count);
-    const uint32_t *island_counts = counts.data;
-    sort::merge_sort(sorted.data, sorted.data + count, [island_counts](uint32_t a, uint32_t b) { return island_counts[a] > island_counts[b]; },
-                     islands.sort_scratch.data);
+    const Islands::Island *list = islands.islands.data;
+    sort::merge_sort(
+        sorted.data, sorted.data + count,
+        [list](uint32_t a, uint32_t b) { return island_constraint_count(list[a]) > island_constraint_count(list[b]); },
+        islands.sort_scratch.data);
+}
+
+/**
+ * each island's run in `out`: `island_of(i)` is the island of item i, or INACTIVE_BODY_INDEX for none. a counting sort,
+ * so each run keeps the items in index order, which is the order they were pushed in when islands had lists of their
+ * own. `first` and `num` name the island's fields for the run
+ */
+template <typename T, typename IslandOf, typename Item>
+static void group_by_island(collections::Array<Islands::Island> &list, uint32_t Islands::Island::*first, uint32_t Islands::Island::*num,
+                            collections::Array<T> &out, uint32_t count, IslandOf island_of, Item item) {
+    for (uint32_t i = 0; i < list.length; i++) list[i].*num = 0;
+    uint32_t grouped = 0;
+    for (uint32_t i = 0; i < count; i++) {
+        const uint32_t island = island_of(i);
+        if (island == INACTIVE_BODY_INDEX) continue;
+        TUMBLE_ASSERT(island < list.length);
+        list[island].*num += 1;
+        grouped++;
+    }
+
+    // each run starts where the last ended; the counts are then the cursors the scatter advances
+    uint32_t start = 0;
+    for (uint32_t i = 0; i < list.length; i++) {
+        list[i].*first = start;
+        start += list[i].*num;
+        list[i].*num = 0;
+    }
+
+    out.reserve(grouped);
+    out.length = grouped;
+    for (uint32_t i = 0; i < count; i++) {
+        const uint32_t island = island_of(i);
+        if (island == INACTIVE_BODY_INDEX) continue;
+        Islands::Island &target = list[island];
+        out[target.*first + target.*num] = item(i);
+        target.*num += 1;
+    }
 }
 
 void finalize(Islands &islands, const Bodies &bodies, const Constraints &constraints,
@@ -178,53 +213,51 @@ void finalize(Islands &islands, const Bodies &bodies, const Constraints &constra
         }
     }
 
-    // island records and their arrays are reused across steps; the ones past this step's count give their memory back
+    // the island records are plain data over the flat lists, so none of this step's count allocates once a step has
+    // seen as many
     collections::Array<Islands::Island> &list = islands.islands;
-    list.resize(num_islands);
+    list.reserve(num_islands);
+    list.length = num_islands;
     for (uint32_t i = 0; i < num_islands; i++) {
-        Islands::Island &island = list[i];
-        island.body_indices.length = 0;
-        island.contact_indices.length = 0;
-        island.constraint_ids.length = 0;
-        island.num_velocity_steps = 0;
-        island.num_position_steps = 0;
+        list[i].num_velocity_steps = 0;
+        list[i].num_position_steps = 0;
     }
 
     // bodies by island, through the active list (which never holds a pooled slot)
-    for (uint32_t active_index = 0; active_index < num_active_bodies; active_index++) {
-        const uint32_t island_index = islands.body_islands[active_index];
-        TUMBLE_ASSERT(island_index < num_islands);
-        list[island_index].body_indices.push(active_index);
-    }
+    const uint32_t *body_islands = islands.body_islands.data;
+    group_by_island(list, &Islands::Island::first_body, &Islands::Island::num_bodies, islands.island_bodies, num_active_bodies,
+                    [body_islands](uint32_t active_index) { return body_islands[active_index]; },
+                    [](uint32_t active_index) { return active_index; });
 
-    // contacts by the island of the active body they link to
-    for (uint32_t contact_index = 0; contact_index < islands.contact_links.length; contact_index++) {
-        const uint32_t active_body_index = islands.contact_links[contact_index];
-
-        // both bodies static, or the contact never linked
-        if (active_body_index == INACTIVE_BODY_INDEX) continue;
-        TUMBLE_ASSERT(active_body_index < num_active_bodies);
-
-        list[islands.body_islands[active_body_index]].contact_indices.push(contact_index);
-    }
+    // contacts by the island of the active body they link to; none when both bodies are static, or the contact never linked
+    const uint32_t *contact_links = islands.contact_links.data;
+    group_by_island(list, &Islands::Island::first_contact, &Islands::Island::num_contacts, islands.island_contacts,
+                    islands.contact_links.length,
+                    [contact_links, body_islands](uint32_t contact_index) {
+                        const uint32_t active_body_index = contact_links[contact_index];
+                        return active_body_index == INACTIVE_BODY_INDEX ? INACTIVE_BODY_INDEX : body_islands[active_body_index];
+                    },
+                    [](uint32_t contact_index) { return contact_index; });
 
     // constraints likewise; the island keeps the id, which carries the type, index and sequence
-    for (uint32_t active_constraint_index = 0; active_constraint_index < islands.constraint_ids.length; active_constraint_index++) {
-        const uint32_t active_body_index = islands.constraint_links[active_constraint_index];
-        if (active_body_index == INACTIVE_BODY_INDEX) continue;
-        TUMBLE_ASSERT(active_body_index < num_active_bodies);
-
-        list[islands.body_islands[active_body_index]].constraint_ids.push(islands.constraint_ids[active_constraint_index]);
-    }
+    const uint32_t *constraint_links = islands.constraint_links.data;
+    const ConstraintId *constraint_ids = islands.constraint_ids.data;
+    group_by_island(list, &Islands::Island::first_constraint, &Islands::Island::num_constraints, islands.island_constraints,
+                    islands.constraint_ids.length,
+                    [constraint_links, body_islands](uint32_t active_constraint_index) {
+                        const uint32_t active_body_index = constraint_links[active_constraint_index];
+                        return active_body_index == INACTIVE_BODY_INDEX ? INACTIVE_BODY_INDEX : body_islands[active_body_index];
+                    },
+                    [constraint_ids](uint32_t active_constraint_index) { return constraint_ids[active_constraint_index]; });
 
     // the biggest islands first
     sort_islands_by_size(islands);
 
     // each body's island by its place in the sorted order
     for (uint32_t i = 0; i < list.length; i++) {
-        const Islands::Island &island = sorted_island(islands, i);
-        for (uint32_t b = 0; b < island.body_indices.length; b++) {
-            bodies.pool[bodies.active_body_indices[island.body_indices[b]]]->island_index = (int32_t)i;
+        const collections::Span<uint32_t> island_bodies = bodies_of(islands, sorted_island(islands, i));
+        for (uint32_t b = 0; b < island_bodies.length; b++) {
+            bodies.pool[bodies.active_body_indices[island_bodies[b]]]->island_index = (int32_t)i;
         }
     }
 
@@ -237,8 +270,9 @@ void finalize(Islands &islands, const Bodies &bodies, const Constraints &constra
         bool apply_default_velocity = false;
         bool apply_default_position = false;
 
-        for (uint32_t b = 0; b < island.body_indices.length; b++) {
-            const RigidBody &body = *bodies.pool[bodies.active_body_indices[island.body_indices[b]]];
+        const collections::Span<uint32_t> island_bodies = bodies_of(islands, island);
+        for (uint32_t b = 0; b < island_bodies.length; b++) {
+            const RigidBody &body = *bodies.pool[bodies.active_body_indices[island_bodies[b]]];
             if (body.motion_type != MotionType::DYNAMIC) continue;
             const uint32_t velocity_override = body.motion_properties.num_velocity_steps_override;
             const uint32_t position_override = body.motion_properties.num_position_steps_override;
@@ -248,9 +282,10 @@ void finalize(Islands &islands, const Bodies &bodies, const Constraints &constra
             if (position_override == 0) apply_default_position = true;
         }
 
-        for (uint32_t c = 0; c < island.constraint_ids.length; c++) {
+        const collections::Span<ConstraintId> island_constraints = constraints_of(islands, island);
+        for (uint32_t c = 0; c < island_constraints.length; c++) {
             Constraints::IterationOverrides overrides;
-            constraints::get_constraint_iteration_overrides(overrides, constraints, island.constraint_ids[c]);
+            constraints::get_constraint_iteration_overrides(overrides, constraints, island_constraints[c]);
             if (overrides.velocity > num_velocity_steps) num_velocity_steps = overrides.velocity;
             if (overrides.velocity == 0) apply_default_velocity = true;
             if (overrides.position > num_position_steps) num_position_steps = overrides.position;
@@ -269,17 +304,18 @@ void finalize(Islands &islands, const Bodies &bodies, const Constraints &constra
     }
 }
 
-void finish_island_step(const Islands::Island &island, Bodies &bodies, Broadphase &broadphase, Pairs &pairs,
+void finish_island_step(const Islands &islands, const Islands::Island &island, Bodies &bodies, Broadphase &broadphase, Pairs &pairs,
                         const WorldSettings &settings, float delta_time) {
     const bool allow_sleeping = settings.sleeping.allow_sleeping;
     const float time_before_sleep = settings.sleeping.time_before_sleep;
     const float max_movement = settings.sleeping.point_velocity_sleep_threshold * time_before_sleep;
 
     bool all_can_sleep = allow_sleeping;
+    const collections::Span<uint32_t> island_bodies = bodies_of(islands, island);
 
     // sleeping bodies are left out of islands when they are built
-    for (uint32_t i = 0; i < island.body_indices.length; i++) {
-        RigidBody *body = bodies.pool[bodies.active_body_indices[island.body_indices[i]]];
+    for (uint32_t i = 0; i < island_bodies.length; i++) {
+        RigidBody *body = bodies.pool[bodies.active_body_indices[island_bodies[i]]];
 
         rigid_body_step::derive_transform(body);
         if (broadphase::update_body(broadphase, body)) pairs::mark_moved(pairs, *body);
@@ -294,8 +330,8 @@ void finish_island_step(const Islands::Island &island, Bodies &bodies, Broadphas
     // which holds because a slot is only overwritten when the body living in it is the one being slept, and islands own
     // disjoint slots: no island resolves a slot another has clobbered, and here a slot is clobbered only after its own pass
     if (all_can_sleep) {
-        for (uint32_t i = 0; i < island.body_indices.length; i++) {
-            RigidBody *body = bodies.pool[bodies.active_body_indices[island.body_indices[i]]];
+        for (uint32_t i = 0; i < island_bodies.length; i++) {
+            RigidBody *body = bodies.pool[bodies.active_body_indices[island_bodies[i]]];
             if (body->motion_type == MotionType::DYNAMIC) sleep::sleep(bodies, body);
         }
     }

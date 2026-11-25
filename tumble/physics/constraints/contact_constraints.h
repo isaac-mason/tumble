@@ -118,15 +118,15 @@ void apply_contact_event_changes(ContactConstraints &contact_constraints, Contac
                                  const WorldEvents &events, const WorldSettings &world_settings, float delta_time);
 
 /** an island's contact constraints, in their solve order */
-void warm_start_velocity_constraints(ContactConstraints &contact_constraints, Bodies &bodies, const collections::Array<uint32_t> &constraint_indices,
+void warm_start_velocity_constraints(ContactConstraints &contact_constraints, Bodies &bodies, collections::Span<const uint32_t> constraint_indices,
                                      float warm_start_ratio);
 /** true when any impulse was applied */
 bool solve_velocity_constraints_for_island(ContactConstraints &contact_constraints, Bodies &bodies,
-                                           const collections::Array<uint32_t> &constraint_indices);
+                                           collections::Span<const uint32_t> constraint_indices);
 /** copies every constraint's accumulated impulses into its contact's write manifold */
 void store_applied_impulses(ContactConstraints &contact_constraints, Contacts &contacts);
 bool solve_position_constraints_for_island(ContactConstraints &contact_constraints, Bodies &bodies,
-                                           const collections::Array<uint32_t> &constraint_indices, float penetration_slop, float baumgarte_factor,
+                                           collections::Span<const uint32_t> constraint_indices, float penetration_slop, float baumgarte_factor,
                                            float max_penetration_distance);
 /**
  * the contact's sort key: the 64 bit fnv-1a hash of body id a, sub shape id a, body id b, sub shape id b, each id as
@@ -135,7 +135,7 @@ bool solve_position_constraints_for_island(ContactConstraints &contact_constrain
 uint64_t compute_contact_sort_key(BodyId body_id_a, SubShapeId sub_shape_id_a, BodyId body_id_b,
                                   SubShapeId sub_shape_id_b);
 /** by sort key, for a deterministic solve */
-void sort_contact_indices(const ContactConstraints &contact_constraints, const Bodies &bodies, collections::Array<uint32_t> &contact_indices);
+void sort_contact_indices(const ContactConstraints &contact_constraints, const Bodies &bodies, collections::Span<uint32_t> contact_indices);
 
 }  // namespace contact_constraints
 

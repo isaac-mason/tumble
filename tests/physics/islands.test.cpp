@@ -42,8 +42,8 @@ void build(IslandScene &scene, bool link_user) {
 int32_t island_of(const IslandScene &scene, const RigidBody *body) {
     for (uint32_t i = 0; i < scene.contact.world->islands.islands.length; i++) {
         const Islands::Island &island = islands::sorted_island(scene.contact.world->islands, i);
-        for (uint32_t b = 0; b < island.body_indices.length; b++) {
-            if (island.body_indices[b] == body->active_index) return (int32_t)i;
+        for (uint32_t b = 0; b < island.num_bodies; b++) {
+            if (islands::bodies_of(scene.contact.world->islands, island)[b] == body->active_index) return (int32_t)i;
         }
     }
     return -1;
@@ -74,7 +74,7 @@ void test_islands_link_bodies_unions_to_the_lowest(TestCtx &ctx) {
 
     islands::finalize(scene.contact.world->islands, scene.contact.world->bodies, scene.contact.world->constraints, scene.contact.world->settings);
     CHECK(ctx, scene.contact.world->islands.islands.length == 2);
-    CHECK(ctx, islands::sorted_island(scene.contact.world->islands, 0).body_indices.length + islands::sorted_island(scene.contact.world->islands, 1).body_indices.length == 5);
+    CHECK(ctx, islands::sorted_island(scene.contact.world->islands, 0).num_bodies + islands::sorted_island(scene.contact.world->islands, 1).num_bodies == 5);
 
     release_island_scene(scene);
 }
@@ -104,12 +104,12 @@ void test_islands_three_touching_bodies_one_island(TestCtx &ctx) {
     // the bigger island first: a, b, c with their two contacts and c's ground contact
     const Islands::Island &chain = islands::sorted_island(scene.contact.world->islands, 0);
     CHECK(ctx, island_of(scene, a) == 0 && island_of(scene, b) == 0 && island_of(scene, c) == 0);
-    CHECK(ctx, chain.body_indices.length == 3 && chain.contact_indices.length == 3);
+    CHECK(ctx, chain.num_bodies == 3 && chain.num_contacts == 3);
     CHECK(ctx, a->island_index == b->island_index && b->island_index == c->island_index);
 
     const Islands::Island &alone = islands::sorted_island(scene.contact.world->islands, 1);
     CHECK(ctx, island_of(scene, distant) == 1);
-    CHECK(ctx, alone.body_indices.length == 1 && alone.contact_indices.length == 1);
+    CHECK(ctx, alone.num_bodies == 1 && alone.num_contacts == 1);
     CHECK(ctx, a->island_index == 0 && distant->island_index == 1);
     CHECK(ctx, distant->island_index != a->island_index);
 
@@ -133,7 +133,7 @@ void test_islands_sleeping_body_excluded(TestCtx &ctx) {
 
     // the contact goes with the awake body; the sleeping one is in no island
     CHECK(ctx, scene.contact.world->islands.islands.length == 1);
-    CHECK(ctx, islands::sorted_island(scene.contact.world->islands, 0).body_indices.length == 1 && islands::sorted_island(scene.contact.world->islands, 0).contact_indices.length == 1);
+    CHECK(ctx, islands::sorted_island(scene.contact.world->islands, 0).num_bodies == 1 && islands::sorted_island(scene.contact.world->islands, 0).num_contacts == 1);
     CHECK(ctx, island_of(scene, awake) == 0 && awake->island_index == 0);
     CHECK(ctx, asleep->island_index == -1);
     CHECK(ctx, scene.contact.world->islands.contact_links[0] == awake->active_index);
@@ -157,16 +157,16 @@ void test_islands_user_constraint_links_two_islands(TestCtx &ctx) {
     build(scene, true);
     CHECK(ctx, scene.contact.world->islands.islands.length == 1);
     const Islands::Island &island = islands::sorted_island(scene.contact.world->islands, 0);
-    CHECK(ctx, island.body_indices.length == 2);
-    CHECK(ctx, island.constraint_ids.length == 1 && island.constraint_ids[0] == joint);
+    CHECK(ctx, island.num_bodies == 2);
+    CHECK(ctx, island.num_constraints == 1 && islands::constraints_of(scene.contact.world->islands, island)[0] == joint);
     CHECK(ctx, scene.contact.world->islands.constraint_ids.length == 1 && scene.contact.world->islands.constraint_links[0] == 0);
 
     // a joint to a static anchor goes with the dynamic body's island and links no static body in
     const ConstraintId hang = point_constraint::create(*scene.contact.world, anchor, b,
                                                                       {.point_a = vec3f::make(5.0f, 10.0f, 0.0f), .point_b = vec3f::make(5.0f, 10.0f, 0.0f)});
     build(scene, true);
-    CHECK(ctx, scene.contact.world->islands.islands.length == 1 && islands::sorted_island(scene.contact.world->islands, 0).constraint_ids.length == 2);
-    CHECK(ctx, islands::sorted_island(scene.contact.world->islands, 0).body_indices.length == 2);
+    CHECK(ctx, scene.contact.world->islands.islands.length == 1 && islands::sorted_island(scene.contact.world->islands, 0).num_constraints == 2);
+    CHECK(ctx, islands::sorted_island(scene.contact.world->islands, 0).num_bodies == 2);
     CHECK(ctx, anchor->island_index == -1);
 
     // a disabled joint links nothing
@@ -239,7 +239,7 @@ void test_islands_sorted_largest_first_and_reused(TestCtx &ctx) {
     const RigidBody *all[] = {lone, pair_a, pair_b, row[0], row[1], row[2]};
     for (const RigidBody *body : all) CHECK(ctx, body->island_index == island_of(scene, body));
 
-    // the next step with fewer islands reuses the records and drops the rest
+    // the next step with fewer islands reuses the records and the lists, and ends up with one
     begin_contact_step(scene.contact);
     touch(ctx, scene, lone, pair_a);
     touch(ctx, scene, pair_a, pair_b);
@@ -248,7 +248,7 @@ void test_islands_sorted_largest_first_and_reused(TestCtx &ctx) {
     touch(ctx, scene, row[1], row[2]);
     build(scene, false);
     CHECK(ctx, scene.contact.world->islands.islands.length == 1);
-    CHECK(ctx, islands::sorted_island(scene.contact.world->islands, 0).body_indices.length == 6 && islands::sorted_island(scene.contact.world->islands, 0).contact_indices.length == 5);
+    CHECK(ctx, islands::sorted_island(scene.contact.world->islands, 0).num_bodies == 6 && islands::sorted_island(scene.contact.world->islands, 0).num_contacts == 5);
 
     release_island_scene(scene);
 }

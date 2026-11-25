@@ -98,6 +98,32 @@ void test_allocations_edge_removal_on_a_mesh_steps_without_allocating(TestCtx &c
     release_world_scene(scene);
 }
 
+void test_allocations_islands_coming_and_going_step_without_allocating(TestCtx &ctx) {
+    WorldScene scene = make_world_scene(ctx, no_sleeping);
+    add_floor(scene);
+    // twelve boxes resting apart, twelve islands; every few steps they all sleep, then all wake, so the step goes
+    // between twelve islands and none
+    RigidBody *boxes[12];
+    for (uint32_t i = 0; i < 12; i++) {
+        boxes[i] = add_body(scene, box::create({.half_extents = vec3f::splat(0.5f)}), MotionType::DYNAMIC, {(float)i * 2.0f - 11.0f, 0.5f, 0.0f});
+    }
+    const auto cycle = [&](uint32_t steps) {
+        const size_t before = util::allocation_count();
+        for (uint32_t i = 0; i < steps; i++) {
+            if (i % 8 == 0) {
+                for (RigidBody *body : boxes) rigid_body::sleep(*scene.world, body);
+            } else if (i % 8 == 4) {
+                for (RigidBody *body : boxes) rigid_body::wake(*scene.world, body);
+            }
+            step_world(*scene.world);
+        }
+        return util::allocation_count() - before;
+    };
+    cycle(WARM_UP_STEPS);
+    CHECK(ctx, cycle(MEASURED_STEPS) == 0);
+    release_world_scene(scene);
+}
+
 void test_allocations_character_on_a_mesh_updates_without_allocating(TestCtx &ctx) {
     WorldScene scene = make_world_scene(ctx, no_sleeping);
     World &world = *scene.world;
