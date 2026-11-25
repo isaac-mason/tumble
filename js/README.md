@@ -258,6 +258,11 @@ cannot be used again.
 A view into wasm memory, such as one from `debugDraw.read`, breaks when the memory grows. Read new views each time
 instead of keeping them.
 
+After warm-up, a step, a character update and a query allocate no wasm memory. The objects they hand back are reused
+from call to call: event objects, collector hits, character contacts and the outs you pass in. The garbage collector
+has almost nothing to do. One thing does still allocate: when V8 cannot optimise a call into the wasm, it boxes each
+number argument that is not a whole number, at 16 bytes each. `pnpm run bench:allocations` in `js/` measures this.
+
 ## The world
 
 A world holds bodies, constraints and the simulation state. You can run several worlds at once.
