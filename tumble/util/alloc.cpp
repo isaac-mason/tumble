@@ -38,11 +38,13 @@ constinit static Allocator the_allocator = {nullptr, nullptr, nullptr};
 
 constinit static size_t the_bytes = 0;
 constinit static size_t the_blocks = 0;
+constinit static size_t the_allocations = 0;
 
 void set_allocator(const Allocator &allocator) { the_allocator = allocator; }
 
 size_t allocated_bytes() { return __atomic_load_n(&the_bytes, __ATOMIC_RELAXED); }
 size_t allocated_blocks() { return __atomic_load_n(&the_blocks, __ATOMIC_RELAXED); }
+size_t allocation_count() { return __atomic_load_n(&the_allocations, __ATOMIC_RELAXED); }
 
 void *alloc_bytes(size_t bytes, size_t alignment) {
     if (bytes == 0) return nullptr;
@@ -54,6 +56,7 @@ void *alloc_bytes(size_t bytes, size_t alignment) {
     }
     __atomic_fetch_add(&the_bytes, bytes, __ATOMIC_RELAXED);
     __atomic_fetch_add(&the_blocks, 1, __ATOMIC_RELAXED);
+    __atomic_fetch_add(&the_allocations, 1, __ATOMIC_RELAXED);
     return block;
 }
 

@@ -190,6 +190,110 @@ private:
     }
 };
 
+/**
+ * a growable list of plain data whose first N elements live inside it, as jolt's STLLocalAllocator: scratch that is
+ * usually small never reaches the heap, and past N it keeps what it grew to. it holds no pointer into itself, so it
+ * copies and moves; `data()` is where the elements are now, which growing changes
+ */
+template <typename T, uint32_t N>
+struct LocalArray {
+    static_assert(__is_trivially_copyable(T), "a LocalArray holds plain data");
+
+    /** the first N elements, or nothing once they have moved to the heap; left unwritten until used */
+    T local[N];
+    T *heap = nullptr;
+    uint32_t length = 0;
+    uint32_t capacity = N;
+
+    // user provided, so a value initialised LocalArray does not zero its local elements
+    LocalArray() {}
+    LocalArray(const LocalArray &other) { copy_from(other); }
+    LocalArray &operator=(const LocalArray &other) {
+        if (this != &other) {
+            length = 0;
+            reserve(other.length);
+            util::copy(data(), other.data(), other.length * sizeof(T));
+            length = other.length;
+        }
+        return *this;
+    }
+    LocalArray(LocalArray &&other) noexcept : heap(other.heap), length(other.length), capacity(other.capacity) {
+        if (heap == nullptr) util::copy(local, other.local, length * sizeof(T));
+        other.forget();
+    }
+    LocalArray &operator=(LocalArray &&other) noexcept {
+        if (this != &other) {
+            release();
+            heap = other.heap;
+            length = other.length;
+            capacity = other.capacity;
+            if (heap == nullptr) util::copy(local, other.local, length * sizeof(T));
+            other.forget();
+        }
+        return *this;
+    }
+    ~LocalArray() { release(); }
+
+    T *data() { return heap != nullptr ? heap : local; }
+    const T *data() const { return heap != nullptr ? heap : local; }
+
+    T &operator[](uint32_t i) {
+        TUMBLE_ASSERT(i < length);
+        return data()[i];
+    }
+    const T &operator[](uint32_t i) const {
+        TUMBLE_ASSERT(i < length);
+        return data()[i];
+    }
+
+    /** room for at least `wanted`, the elements moved into it */
+    void reserve(uint32_t wanted) { grow_to(wanted, length); }
+
+    /** as reserve, keeping every element up to the old capacity: for a stack written past its length */
+    void grow_preserving(uint32_t wanted) { grow_to(wanted, capacity); }
+
+    void push(const T &value) {
+        if (length == capacity) {
+            // the value may be one of ours, which growing moves: held aside first
+            const T held = value;
+            grow_to(capacity * 2, length);
+            data()[length++] = held;
+            return;
+        }
+        data()[length++] = value;
+    }
+
+    /** the heap memory freed, back to the local elements */
+    void release() {
+        util::free(heap, capacity);
+        forget();
+    }
+
+private:
+    /** room for `wanted`, at least double, the first `keep` elements carried over */
+    void grow_to(uint32_t wanted, uint32_t keep) {
+        if (wanted <= capacity) return;
+        const uint32_t grown = wanted > capacity * 2 ? wanted : capacity * 2;
+        T *bigger = util::alloc<T>(grown);
+        util::copy(bigger, data(), keep * sizeof(T));
+        util::free(heap, capacity);
+        heap = bigger;
+        capacity = grown;
+    }
+
+    void copy_from(const LocalArray &other) {
+        reserve(other.length);
+        util::copy(data(), other.data(), other.length * sizeof(T));
+        length = other.length;
+    }
+
+    void forget() {
+        heap = nullptr;
+        length = 0;
+        capacity = N;
+    }
+};
+
 /** open addressing with linear probing and backshift removal, at most half full; K needs `hash_of(const K &)` and `==` */
 template <typename K, typename V>
 struct Map {

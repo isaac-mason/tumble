@@ -194,15 +194,20 @@ void set(InternalEdgeRemovingCollector &wrapper, CollideShapeCollector &chained,
 }
 
 void flush(InternalEdgeRemovingCollector &wrapper) {
-    collections::Array<CollideShapeHit> &delayed = wrapper.delayed_results;
+    const uint32_t count = wrapper.delayed_results.length;
+    const CollideShapeHit *delayed = wrapper.delayed_results.data();
 
     // deepest first, stable
-    sort::insertion_sort(
-        delayed.data, delayed.data + delayed.length,
-        [](const CollideShapeHit &a, const CollideShapeHit &b) { return a.penetration > b.penetration; }, collide_shape::copy_hit);
+    collections::LocalArray<uint32_t, InternalEdgeRemovingCollector::LOCAL_DELAYED_RESULTS> &order = wrapper.delayed_order;
+    order.length = 0;
+    order.reserve(count);
+    for (uint32_t i = 0; i < count; i++) order.data()[i] = i;
+    order.length = count;
+    sort::insertion_sort(order.data(), order.data() + count,
+                         [delayed](uint32_t a, uint32_t b) { return delayed[a].penetration > delayed[b].penetration; });
 
-    for (uint32_t i = 0; i < delayed.length; i++) {
-        const CollideShapeHit &result = delayed[i];
+    for (uint32_t i = 0; i < count; i++) {
+        const CollideShapeHit &result = delayed[order[i]];
 
         // the closest feature, a vertex or an edge
         ClosestFeatureResult closest;
@@ -222,7 +227,7 @@ void flush(InternalEdgeRemovingCollector &wrapper) {
     }
 
     wrapper.voided_features.length = 0;
-    delayed.length = 0;
+    wrapper.delayed_results.length = 0;
 }
 
 void reset(InternalEdgeRemovingCollector &wrapper) {

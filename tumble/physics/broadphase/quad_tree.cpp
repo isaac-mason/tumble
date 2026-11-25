@@ -485,34 +485,13 @@ static void update_finalize(QuadTree &tree, QuadTree::NodeId root_id) {
 void rebuild(QuadTree &tree, const Bodies &bodies) { update_finalize(tree, update_prepare(tree, bodies, false)); }
 
 
+/** a walk's stack: 128 entries before it touches the heap, as jolt's */
 template <typename T>
-struct WalkStack {
-    static constexpr uint32_t INLINE_CAPACITY = 128;
-    T inline_items[INLINE_CAPACITY];
-    T *items = inline_items;
-    uint32_t capacity = INLINE_CAPACITY;
-
-    WalkStack() = default;
-    WalkStack(const WalkStack &) = delete;
-    WalkStack &operator=(const WalkStack &) = delete;
-    ~WalkStack() {
-        if (items != inline_items) util::free_bytes(items, capacity * sizeof(T));
-    }
-
-    void grow_keeping(uint32_t wanted) {
-        if (wanted <= capacity) return;
-        const uint32_t grown = wanted > capacity * 2 ? wanted : capacity * 2;
-        T *bigger = static_cast<T *>(util::alloc_bytes(grown * sizeof(T), alignof(T)));
-        __builtin_memcpy(bigger, items, capacity * sizeof(T));
-        if (items != inline_items) util::free_bytes(items, capacity * sizeof(T));
-        items = bigger;
-        capacity = grown;
-    }
-};
+using WalkStack = collections::LocalArray<T, 128>;
 
 static QuadTree::NodeId *reserve_stack(WalkStack<QuadTree::NodeId> &stack, uint32_t top) {
-    stack.grow_keeping(top + 5);
-    return stack.items;
+    stack.grow_preserving(top + 5);
+    return stack.data();
 }
 
 /** the closed overlap of the query box with the four children: a lane mask in the low four bits */
@@ -856,7 +835,7 @@ static void cast_walk(const Bodies &bodies, const QuadTree &tree, const SlabRay 
     WalkStack<QuadTree::NodeId> walk_stack;
     WalkStack<float> fraction_stack;
     QuadTree::NodeId *stack = reserve_stack(walk_stack, 0);
-    float *fractions = fraction_stack.items;
+    float *fractions = fraction_stack.data();
 
     float best_fraction = visitor.early_out_fraction;
     int32_t top = 0;
@@ -878,8 +857,8 @@ static void cast_walk(const Bodies &bodies, const QuadTree &tree, const SlabRay 
             }
         } else if (is_valid(id)) {
             stack = reserve_stack(walk_stack, (uint32_t)top);
-            fraction_stack.grow_keeping(walk_stack.capacity);
-            fractions = fraction_stack.items;
+            fraction_stack.grow_preserving(walk_stack.capacity);
+            fractions = fraction_stack.data();
             const QuadTree::Node &node = tree.nodes[node_index(id)];
             const V128 entry = slab_entry4(ray, expand, node);
             float lane_fraction[4];

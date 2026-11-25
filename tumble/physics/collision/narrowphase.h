@@ -11,6 +11,7 @@
 TUMBLE_NAMESPACE_BEGIN
 
 struct Shape;
+struct InternalEdgeRemovingCollector;
 
 // the query entry points: a ray or a point goes to the shape's own def, a pair of shapes to the pair's entry in the
 // collide or cast table; a pair with no entry is no collision
@@ -36,6 +37,13 @@ void collide_shape_vs_shape(CollideShapeCollector &collector, const CollideShape
  * held back hits are flushed into it after the collision
  */
 void collide_shape_vs_shape_with_internal_edge_removal(CollideShapeCollector &collector,
+                                                       const CollideShapeSettings &settings, const Shape *shape_a,
+                                                       const SubShapeIdBuilder &sub_shape_id_a, const Transform &transform_a,
+                                                       const Shape *shape_b, const SubShapeIdBuilder &sub_shape_id_b,
+                                                       const Transform &transform_b);
+
+/** as above through a wrapper the caller keeps, which `set`s it for this collision: one that lives on keeps what it grew to */
+void collide_shape_vs_shape_with_internal_edge_removal(InternalEdgeRemovingCollector &wrapper, CollideShapeCollector &collector,
                                                        const CollideShapeSettings &settings, const Shape *shape_a,
                                                        const SubShapeIdBuilder &sub_shape_id_a, const Transform &transform_a,
                                                        const Shape *shape_b, const SubShapeIdBuilder &sub_shape_id_b,

@@ -26,10 +26,18 @@ struct InternalEdgeRemovingCollector {
         SubShapeId sub_shape_id;
     };
 
+    // what a collision usually needs is kept inside the wrapper, as jolt's: a wrapper on the stack touches the heap
+    // only for a collision past these, and one that lives on (the world's) keeps what it grew to. a hit is ~2 KB with
+    // its two faces, so the delayed hits are some 35 KB
+    static constexpr uint32_t LOCAL_VOIDED_FEATURES = 128;
+    static constexpr uint32_t LOCAL_DELAYED_RESULTS = 16;
+
     CollideShapeCollector collector;
     CollideShapeCollector *chained;
-    collections::Array<VoidedFeature> voided_features;
-    collections::Array<CollideShapeHit> delayed_results;
+    collections::LocalArray<VoidedFeature, LOCAL_VOIDED_FEATURES> voided_features;
+    collections::LocalArray<CollideShapeHit, LOCAL_DELAYED_RESULTS> delayed_results;
+    /** flush's order over the delayed hits, deepest first: indices, so the hits themselves are not moved */
+    collections::LocalArray<uint32_t, LOCAL_DELAYED_RESULTS> delayed_order;
     /** max squared distance to consider a vertex to be the same as another vertex, used to determine if a feature is voided */
     float vertex_tolerance_sq;
 };

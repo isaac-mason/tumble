@@ -29,6 +29,8 @@ void set_allocator(const Allocator &allocator);
 /** what the library holds */
 size_t allocated_bytes();
 size_t allocated_blocks();
+/** every allocation made since the start, freed or not: unchanged across a span that allocated nothing */
+size_t allocation_count();
 
 /** every block is at least this aligned, for simd */
 constexpr size_t MIN_ALIGNMENT = 16;

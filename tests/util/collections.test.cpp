@@ -1,5 +1,6 @@
 #include "tumble/util/error.h"
 #include "test.h"
+#include "tumble/util/alloc.h"
 #include "tumble/util/collections.h"
 
 struct Key3 {
@@ -134,4 +135,44 @@ void test_collections_array_lifetimes(TestCtx &ctx) {
     CHECK(ctx, Counted::alive == 1);
     zeroed.release();
     CHECK(ctx, Counted::alive == 0 && util::allocated_bytes() == bytes);
+}
+
+void test_collections_local_array(TestCtx &ctx) {
+    // within its local room it never allocates, and its elements are its own
+    const size_t before = util::allocation_count();
+    collections::LocalArray<uint32_t, 4> a;
+    for (uint32_t i = 0; i < 4; i++) a.push(i + 1);
+    CHECK(ctx, util::allocation_count() == before);
+    CHECK(ctx, a.length == 4 && a.capacity == 4 && a.heap == nullptr && a.data() == a.local);
+
+    // past it the elements move to the heap, and emptied it keeps what it grew to
+    a.push(5);
+    CHECK(ctx, util::allocation_count() == before + 1);
+    CHECK(ctx, a.heap != nullptr && a.capacity == 8 && a.length == 5 && a[0] == 1 && a[4] == 5);
+    a.length = 0;
+    for (uint32_t i = 0; i < 8; i++) a.push(i);
+    CHECK(ctx, util::allocation_count() == before + 1);
+
+    // a copy is deep; a move takes the heap or the local elements, leaving the source empty and local
+    collections::LocalArray<uint32_t, 4> copied = a;
+    CHECK(ctx, copied.length == 8 && copied.data() != a.data() && copied[7] == 7);
+    collections::LocalArray<uint32_t, 4> moved = static_cast<collections::LocalArray<uint32_t, 4> &&>(a);
+    CHECK(ctx, moved.length == 8 && moved[3] == 3 && a.length == 0 && a.heap == nullptr && a.capacity == 4);
+    collections::LocalArray<uint32_t, 4> small;
+    small.push(42);
+    collections::LocalArray<uint32_t, 4> moved_small = static_cast<collections::LocalArray<uint32_t, 4> &&>(small);
+    CHECK(ctx, moved_small.length == 1 && moved_small[0] == 42 && moved_small.data() == moved_small.local);
+
+    // grow_preserving keeps the whole old capacity, for a stack written past its length
+    collections::LocalArray<uint32_t, 4> stack;
+    for (uint32_t i = 0; i < 4; i++) stack.local[i] = 10 + i;
+    stack.grow_preserving(6);
+    CHECK(ctx, stack.capacity == 8 && stack.data()[0] == 10 && stack.data()[3] == 13);
+
+    // pushing one of its own elements as it grows
+    collections::LocalArray<uint32_t, 2> self;
+    self.push(7);
+    self.push(8);
+    self.push(self[0]);
+    CHECK(ctx, self.length == 3 && self[2] == 7);
 }
