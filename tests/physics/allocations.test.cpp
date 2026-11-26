@@ -7,10 +7,6 @@
 #include "tumble/util/ref.h"
 #include "world_test_scene.h"
 
-// a warmed up world allocates nothing: every buffer a step, a character update or a query uses has grown to what the
-// scene needs, and is reused at that size. each scene runs long enough to reach that, then counts the allocations of
-// the steps after it. the simulation is deterministic, so a scene that passes once passes every time
-
 namespace {
 
 constexpr uint32_t WARM_UP_STEPS = 480;
@@ -18,7 +14,6 @@ constexpr uint32_t MEASURED_STEPS = 120;
 
 void no_sleeping(WorldSettings &settings) { settings.sleeping.allow_sleeping = false; }
 
-/** a flat grid of `cells` by `cells` squares of `size`, two triangles each, centred on the origin */
 struct Grid {
     static constexpr uint32_t MAX_CELLS = 16;
     float positions[(MAX_CELLS + 1) * (MAX_CELLS + 1) * 3];
@@ -59,7 +54,6 @@ RigidBody *add_floor(WorldScene &scene) {
     return add_body(scene, box::create({.half_extents = vec3f::make(20.0f, 0.5f, 20.0f)}), MotionType::STATIC, {0.0f, -0.5f, 0.0f});
 }
 
-/** a 4 x 4 x 4 pile of boxes, one island with many contacts */
 void add_box_pile(WorldScene &scene) {
     for (uint32_t y = 0; y < 4; y++) {
         for (uint32_t z = 0; z < 4; z++) {
@@ -71,7 +65,6 @@ void add_box_pile(WorldScene &scene) {
     }
 }
 
-/** the allocations of `steps` steps */
 size_t allocations_over_steps(World &world, uint32_t steps) {
     const size_t before = util::allocation_count();
     for (uint32_t i = 0; i < steps; i++) step_world(world);
@@ -79,7 +72,6 @@ size_t allocations_over_steps(World &world, uint32_t steps) {
 }
 
 void conveyor_and_reject(ContactEvent &contact) {
-    // every other contact changed, one in three rejected: the step patches its constraints every time
     if (contact.contact_index % 3 == 0) {
         contact.rejected = true;
         return;
@@ -114,7 +106,6 @@ void test_allocations_box_pile_steps_without_allocating(TestCtx &ctx) {
 void test_allocations_constraint_chain_steps_without_allocating(TestCtx &ctx) {
     WorldScene scene = make_world_scene(ctx, no_sleeping);
     add_floor(scene);
-    // a chain hanging from a static anchor, one island of constraints, beside a box pile, one island of contacts
     RigidBody *previous = add_body(scene, box::create({.half_extents = vec3f::splat(0.1f)}), MotionType::STATIC, {-8.0f, 9.0f, 0.0f});
     for (uint32_t i = 0; i < 24; i++) {
         RigidBody *link = add_body(scene, box::create({.half_extents = vec3f::splat(0.1f)}), MotionType::DYNAMIC, {-8.0f, 9.0f - (float)(i + 1) * 0.3f, 0.0f});
@@ -132,7 +123,6 @@ void test_allocations_edge_removal_on_a_mesh_steps_without_allocating(TestCtx &c
     WorldScene scene = make_world_scene(ctx, no_sleeping);
     static Grid grid;
     add_body(scene, make_grid_mesh(grid, 16, 1.0f), MotionType::STATIC, {0.0f, 0.0f, 0.0f});
-    // boxes and spheres sliding and rolling across the mesh's internal edges
     for (uint32_t i = 0; i < 8; i++) {
         const Float3 position = {(float)i * 1.5f - 5.0f, 0.6f, (float)(i % 3) - 1.0f};
         Shape *shape = i % 2 == 0 ? box::create({.half_extents = vec3f::splat(0.5f)}) : sphere::create({.radius = 0.5f});
@@ -160,8 +150,6 @@ void test_allocations_rejected_and_changed_contacts_step_without_allocating(Test
 void test_allocations_islands_coming_and_going_step_without_allocating(TestCtx &ctx) {
     WorldScene scene = make_world_scene(ctx, no_sleeping);
     add_floor(scene);
-    // twelve boxes resting apart, twelve islands; every few steps they all sleep, then all wake, so the step goes
-    // between twelve islands and none
     RigidBody *boxes[12];
     for (uint32_t i = 0; i < 12; i++) {
         boxes[i] = add_body(scene, box::create({.half_extents = vec3f::splat(0.5f)}), MotionType::DYNAMIC, {(float)i * 2.0f - 11.0f, 0.5f, 0.0f});
@@ -197,7 +185,6 @@ void test_allocations_character_on_a_mesh_updates_without_allocating(TestCtx &ct
     const KCCUpdateSettings update_settings;
     const Vec3f gravity = vec3f::make(0.0f, -10.0f, 0.0f);
 
-    // walking back and forth across the mesh's internal edges
     const auto walk = [&](uint32_t steps) {
         const size_t before = util::allocation_count();
         for (uint32_t i = 0; i < steps; i++) {
@@ -227,7 +214,6 @@ void test_allocations_queries_run_without_allocating(TestCtx &ctx) {
     CastRayCollector ray_collector = cast_ray::create_collector(CollectorKind::ALL);
     CollideShapeCollector collide_collector = collide_shape::create_collector(CollectorKind::ALL);
 
-    // the same queries over again into reused collectors: what they keep is the collectors'
     const auto run = [&](uint32_t rounds) {
         const size_t before = util::allocation_count();
         for (uint32_t i = 0; i < rounds; i++) {
@@ -254,7 +240,6 @@ void test_allocations_queries_run_without_allocating(TestCtx &ctx) {
 void test_allocations_continuous_collision_steps_without_allocating(TestCtx &ctx) {
     WorldScene scene = make_world_scene(ctx, no_sleeping);
     add_floor(scene);
-    // fast linear cast spheres thrown at the floor over and over, so every few steps sweeps them
     RigidBody *balls[8];
     for (uint32_t i = 0; i < 8; i++) {
         RigidBodySettings settings =

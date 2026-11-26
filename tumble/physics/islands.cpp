@@ -165,11 +165,7 @@ static void sort_islands_by_size(Islands &islands, TempAllocator &temp) {
     temp_allocator::rewind(temp, before_scratch);
 }
 
-/**
- * each island's run in `out`: `island_of(i)` is the island of item i, or INACTIVE_BODY_INDEX for none. a counting sort,
- * so each run keeps the items in index order, which is the order they were pushed in when islands had lists of their
- * own. `first` and `num` name the island's fields for the run
- */
+/** a counting sort of `count` items into each island's run of `out`, in index order */
 template <typename T, typename IslandOf, typename Item>
 static void group_by_island(TempAllocator &temp, collections::Span<Islands::Island> list, uint32_t Islands::Island::*first,
                             uint32_t Islands::Island::*num, collections::Span<T> &out, uint32_t count, IslandOf island_of, Item item) {
@@ -183,7 +179,6 @@ static void group_by_island(TempAllocator &temp, collections::Span<Islands::Isla
         grouped++;
     }
 
-    // each run starts where the last ended; the counts are then the cursors the scatter advances
     uint32_t start = 0;
     for (uint32_t i = 0; i < list.length; i++) {
         list[i].*first = start;

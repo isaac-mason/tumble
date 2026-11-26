@@ -1,17 +1,5 @@
-// what a warmed up step allocates, js side and wasm side.
-//
-// the library's own paths are checked: a step with no listener and with every hook set (changing and rejecting
-// contacts), a character roaming a mesh, and the all collectors' queries sorted. each must allocate nothing once warmed
-// up, and the run exits 1 when one does. the bench scenarios are reported too, but not checked: their own per-step
-// code (rng, trigonometry into objects) allocates, which is theirs and not the library's.
-//
-// known: a double passed into a wasm export is boxed, 16 bytes a call, wherever v8 does not inline the call into the
-// export (the bindings reach their exports through an object, so it often cannot). the checked paths still show it,
-// a box per call with a double argument that varies; passing doubles through the scratch memory instead would end it.
-//
-// js: the young generation is made too big to fill in a window, so no gc runs and the heap's growth over the window,
-// less an empty window's, is what it allocated. wasm: util::allocation_count.
-//
+// js bytes and wasm allocations per warmed up step. the library's own paths must allocate nothing; the bench scenarios
+// are reported but not checked. known: v8 boxes a double passed into a wasm export it does not inline, 16 bytes a call.
 // run: pnpm run bench:allocations
 
 import { PerformanceObserver } from 'node:perf_hooks';
@@ -59,7 +47,6 @@ function heapUsed(): number {
 
 type Measured = { name: string; jsBytesPerStep: number; wasmAllocations: number; gcs: number; checked: boolean };
 
-/** a window's heap growth, before the empty window's is taken off */
 function window(step: (i: number) => void): { bytes: number; wasm: number; gcs: number } {
     (globalThis as { gc?: () => void }).gc?.();
     const gcsBefore = gcs;
@@ -88,7 +75,6 @@ function measure(name: string, checked: boolean, step: (i: number) => void): Mea
     };
 }
 
-/** a scenario's steps after the bench's own warm-up, carrying on from where the windows left the world */
 function measureScenario(scenario: Scenario): Measured {
     const instance = scenario.create();
     warm(scenario, instance, 4);
@@ -97,7 +83,6 @@ function measureScenario(scenario: Scenario): Measured {
     return measure(scenario.name, false, () => instance.step(i++ % scenario.steps));
 }
 
-/** a 4 x 4 x 4 pile of boxes that never sleeps */
 function boxPile(): World {
     const world = createStandardWorld();
     const shape = box.create({ halfExtents: [0.5, 0.5, 0.5] });
@@ -122,7 +107,6 @@ function measurePlainStep(): Measured {
     return measure('step, no listener', true, () => updateWorld(world, undefined, TIME_STEP));
 }
 
-/** every hook set: one in three contacts rejected, others' friction changed */
 function measureHooks(): Measured {
     const world = boxPile();
     let seen = 0;
@@ -142,7 +126,6 @@ function measureHooks(): Measured {
     return measure('step, every hook', true, () => updateWorld(world, listener, TIME_STEP));
 }
 
-/** a character walking back and forth across a mesh terrain, as a game drives one */
 function measureCharacter(): Measured {
     const world = createStandardWorld([0, -20, 0]);
     rigidBody.create(world, {
@@ -171,7 +154,6 @@ function measureCharacter(): Measured {
     });
 }
 
-/** the all collectors through a column of 64 boxes, the rays sorted, every frame */
 function measureQueries(): Measured {
     const world = createStandardWorld();
     const plate = box.create({ halfExtents: [0.5, 0.2, 0.5] });
@@ -225,7 +207,6 @@ for (const scenario of SCENARIOS) {
 console.log(['what'.padEnd(36), 'js B/step'.padStart(10), 'wasm allocs'.padStart(12), 'gcs'.padStart(4)].join(' '));
 let failed = false;
 for (const r of results) {
-    // a gc in the window hides what it allocated
     const clean = r.gcs === 0 && r.jsBytesPerStep < 1 && r.wasmAllocations === 0;
     if (r.checked && !clean) failed = true;
     const mark = r.checked ? (clean ? '' : '  <- allocates') : '  (bench scenario, not checked)';

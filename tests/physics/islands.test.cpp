@@ -242,7 +242,6 @@ void test_islands_sorted_largest_first_and_reused(TestCtx &ctx) {
     const RigidBody *all[] = {lone, pair_a, pair_b, row[0], row[1], row[2]};
     for (const RigidBody *body : all) CHECK(ctx, body->island_index == island_of(scene, body));
 
-    // the next step with fewer islands reuses the records and the lists, and ends up with one
     begin_contact_step(scene.contact);
     touch(ctx, scene, lone, pair_a);
     touch(ctx, scene, pair_a, pair_b);

@@ -61,10 +61,7 @@ struct Array {
         return data[i];
     }
 
-    /**
-     * room for at least `wanted`, the elements moved into it. a list with room already at least doubles, so one reserved
-     * a little further each step reallocates as seldom as one pushed to; an empty one gets just what it asks for
-     */
+    /** room for at least `wanted`, the elements moved into it; growing a list that has room at least doubles it */
     void reserve(uint32_t wanted) {
         if (wanted <= capacity) return;
         if (capacity != 0 && wanted < capacity * 2) wanted = capacity * 2;
@@ -204,7 +201,7 @@ struct RemoveConst<const T> {
     using Type = T;
 };
 
-/** a run of elements something else owns: what a function that reads or reorders a list, and no more, takes */
+/** elements something else owns */
 template <typename T>
 struct Span {
     using Element = typename RemoveConst<T>::Type;
@@ -214,10 +211,8 @@ struct Span {
 
     Span() = default;
     Span(T *data_, uint32_t length_) : data(data_), length(length_) {}
-    /** the whole of a list */
     Span(Array<Element> &array) : data(array.data), length(array.length) {}
     Span(const Array<Element> &array) : data(array.data), length(array.length) {}
-    /** a span of U where U converts, as a span of T to one of const T */
     template <typename U>
     Span(const Span<U> &other) : data(other.data), length(other.length) {}
 
@@ -227,22 +222,17 @@ struct Span {
     }
 };
 
-/**
- * a growable list of plain data whose first N elements live inside it, as jolt's STLLocalAllocator: scratch that is
- * usually small never reaches the heap, and past N it keeps what it grew to. it holds no pointer into itself, so it
- * copies and moves; `data()` is where the elements are now, which growing changes
- */
+/** a growable list of plain data whose first N elements live inside it */
 template <typename T, uint32_t N>
 struct LocalArray {
     static_assert(__is_trivially_copyable(T), "a LocalArray holds plain data");
 
-    /** the first N elements, or nothing once they have moved to the heap; left unwritten until used */
     T local[N];
     T *heap = nullptr;
     uint32_t length = 0;
     uint32_t capacity = N;
 
-    // user provided, so a value initialised LocalArray does not zero its local elements
+    // user provided, so value initialisation leaves `local` unwritten
     LocalArray() {}
     LocalArray(const LocalArray &other) { copy_from(other); }
     LocalArray &operator=(const LocalArray &other) {
@@ -283,10 +273,9 @@ struct LocalArray {
         return data()[i];
     }
 
-    /** room for at least `wanted`, the elements moved into it */
     void reserve(uint32_t wanted) { grow_to(wanted, length); }
 
-    /** as reserve, keeping every element up to the old capacity: for a stack written past its length */
+    /** as reserve, keeping every element up to the old capacity */
     void grow_preserving(uint32_t wanted) { grow_to(wanted, capacity); }
 
     void push(const T &value) {
@@ -300,14 +289,12 @@ struct LocalArray {
         data()[length++] = value;
     }
 
-    /** the heap memory freed, back to the local elements */
     void release() {
         util::free(heap, capacity);
         forget();
     }
 
 private:
-    /** room for `wanted`, at least double, the first `keep` elements carried over */
     void grow_to(uint32_t wanted, uint32_t keep) {
         if (wanted <= capacity) return;
         const uint32_t grown = wanted > capacity * 2 ? wanted : capacity * 2;

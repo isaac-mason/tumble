@@ -485,7 +485,6 @@ static void update_finalize(QuadTree &tree, QuadTree::NodeId root_id) {
 void rebuild(QuadTree &tree, const Bodies &bodies) { update_finalize(tree, update_prepare(tree, bodies, false)); }
 
 
-/** a walk's stack: 128 entries before it touches the heap, as jolt's */
 template <typename T>
 using WalkStack = collections::LocalArray<T, 128>;
 

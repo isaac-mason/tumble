@@ -35,10 +35,7 @@ class Pool<Hit> {
     reset(): void {
         emptyArray(this.hits);
     }
-    /**
-     * the hits ordered by `before`, stably, as sort.h's merge sort: runs insertion sorted, then merged bottom up
-     * through a scratch the pool keeps, so a sort makes nothing once the pool has seen as many hits
-     */
+    /** stable, and allocation free once the pool has seen as many hits */
     sort(before: (a: Hit, b: Hit) => boolean): void {
         const hits = this.hits;
         const count = hits.length;
@@ -56,7 +53,6 @@ class Pool<Hit> {
                 let left = start;
                 let right = middle;
                 for (let out = start; out < stop; out++) {
-                    // the left run wins ties, which keeps the sort stable
                     if (left < middle && (right >= stop || !before(source[right]!, source[left]!))) target[out] = source[left++]!;
                     else target[out] = source[right++]!;
                 }
@@ -70,7 +66,6 @@ class Pool<Hit> {
     readonly #scratch: Hit[] = [];
 }
 
-/** runs of this many are insertion sorted before the merges start */
 const MERGE_RUN = 8;
 
 function insertionSort<Hit>(hits: Hit[], begin: number, end: number, before: (a: Hit, b: Hit) => boolean): void {

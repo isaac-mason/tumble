@@ -305,9 +305,6 @@ function layersOf(filter: Filter): Low.Filter {
     return filter.layers;
 }
 
-// a call that moves the character goes between these: the velocity in, the call, any error thrown, the state out. a
-// pair rather than a function taking the call, so a frame's calls make no closures
-
 function beginMoving(character: KCC): void {
     push(character);
     Low.errorClear();

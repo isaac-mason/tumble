@@ -47,10 +47,7 @@ export function withCopies<T>(use: (copy: Copier) => T): T {
     }
 }
 
-/**
- * empties a list kept from frame to frame, by popping: v8 frees an array's storage when its length is set to 0, and the
- * next frame's pushes would grow it again
- */
+/** popped rather than truncated: v8 frees an array's storage when its length is set to 0 */
 export function emptyArray(array: unknown[]): void {
     while (array.length > 0) array.pop();
 }

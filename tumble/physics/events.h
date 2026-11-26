@@ -33,10 +33,7 @@ struct PairEvent {
 /** a contact the narrowphase added or kept this step, with its manifold */
 struct ContactEvent {
     int32_t contact_index;
-    /**
-     * the contact constraint built from it this step, which the solve rejects or changes through it; -1 for none: a
-     * sensor, a contact with no dynamic body with mass, or a ccd contact
-     */
+    /** -1 for a contact that made no constraint */
     int32_t constraint_index;
     uint32_t body_index_a;
     uint32_t body_index_b;

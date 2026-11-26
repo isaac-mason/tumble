@@ -118,7 +118,6 @@ function handleContacts(
     }
 }
 
-/** no hooks: a step with no listener reads its hooks from this, rather than from an object made each step */
 const NO_LISTENER: Listener = Object.freeze({});
 
 /** a step, its hooks run between its phases */
