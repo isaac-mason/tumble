@@ -177,10 +177,6 @@ doubles each time. It never shrinks, and it is freed with whatever owns it. A sc
 as a pile that keeps growing, allocates a little each time it reaches one. `util::allocation_count` counts every
 allocation made, so you can check this in your own scenes. `tests/physics/allocations.test.cpp` checks it in tumble's.
 
-A query keeps scratch for enhanced internal edge removal on the stack, enough for about 16 edge or vertex hits on one
-body. A query that needs more takes it from the heap for that call. To keep that memory across queries, pass your own
-`InternalEdgeRemovingCollector` to `query::collide_shape_with_internal_edge_removal`. Use one per thread.
-
 ### Errors
 
 Running out of memory stops the program. When the allocator returns null, tumble sets `Error::OUT_OF_MEMORY` in the

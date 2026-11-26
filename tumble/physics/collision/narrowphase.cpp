@@ -31,7 +31,7 @@ void collide_shape_vs_shape(CollideShapeCollector &collector, const CollideShape
     fn(collector, settings, shape_a, sub_shape_id_a, transform_a, shape_b, sub_shape_id_b, transform_b);
 }
 
-void collide_shape_vs_shape_with_internal_edge_removal(InternalEdgeRemovingCollector &wrapper, CollideShapeCollector &collector,
+void collide_shape_vs_shape_with_internal_edge_removal(CollideShapeCollector &collector,
                                                        const CollideShapeSettings &settings, const Shape *shape_a,
                                                        const SubShapeIdBuilder &sub_shape_id_a, const Transform &transform_a,
                                                        const Shape *shape_b, const SubShapeIdBuilder &sub_shape_id_b,
@@ -41,22 +41,14 @@ void collide_shape_vs_shape_with_internal_edge_removal(InternalEdgeRemovingColle
     modified_settings.collide_only_with_active_edges = false;
     modified_settings.collect_faces = true;
 
+    // the wrapper lives for this call, its usual needs inside it, as jolt's: a static would hold allocations that no
+    // world owns
+    InternalEdgeRemovingCollector wrapper = internal_edge_removing::create();
     internal_edge_removing::set(wrapper, collector, settings.internal_edge_removal_vertex_tolerance_sq);
 
     collide_shape_vs_shape(wrapper.collector, modified_settings, shape_a, sub_shape_id_a, transform_a, shape_b, sub_shape_id_b, transform_b);
 
     internal_edge_removing::flush(wrapper);
-}
-
-void collide_shape_vs_shape_with_internal_edge_removal(CollideShapeCollector &collector,
-                                                       const CollideShapeSettings &settings, const Shape *shape_a,
-                                                       const SubShapeIdBuilder &sub_shape_id_a, const Transform &transform_a,
-                                                       const Shape *shape_b, const SubShapeIdBuilder &sub_shape_id_b,
-                                                       const Transform &transform_b) {
-    // the wrapper lives for this call, its usual needs on the stack: a static would hold allocations that no world owns
-    InternalEdgeRemovingCollector wrapper = internal_edge_removing::create();
-    collide_shape_vs_shape_with_internal_edge_removal(wrapper, collector, settings, shape_a, sub_shape_id_a, transform_a, shape_b,
-                                                      sub_shape_id_b, transform_b);
 }
 
 void collide_point_vs_shape(CollidePointCollector &collector, const CollidePointSettings &settings,

@@ -6,7 +6,6 @@
 #include "tumble/physics/body/bodies.h"
 #include "tumble/physics/broadphase/broadphase.h"
 #include "tumble/physics/ccd.h"
-#include "tumble/physics/collision/internal_edge_removing_collector.h"
 #include "tumble/physics/constraints/constraints.h"
 #include "tumble/physics/constraints/contact_constraints.h"
 #include "tumble/physics/contact_pairs.h"
@@ -24,8 +23,6 @@ struct NarrowphaseScratch {
     ContactManifold manifolds[MAX_REDUCTION_MANIFOLDS];
     Vec3f first_world_space_normals[MAX_REDUCTION_MANIFOLDS];
     ContactManifold temp_manifold;
-    /** for the pairs with enhanced internal edge removal: kept, so a step past its local room grows it once */
-    InternalEdgeRemovingCollector edge_removal = internal_edge_removing::create();
 };
 
 struct World {

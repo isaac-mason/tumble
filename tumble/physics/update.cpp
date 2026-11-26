@@ -284,9 +284,8 @@ static bool narrowphase_pair(World &world, RigidBody &body_a, RigidBody &body_b,
     const Transform transform_a = body_transform(body_a);
     const Transform transform_b = body_transform(body_b);
     if (body_a.enhanced_internal_edge_removal || body_b.enhanced_internal_edge_removal) {
-        narrowphase::collide_shape_vs_shape_with_internal_edge_removal(world.narrowphase_scratch.edge_removal, collector, settings,
-                                                                       body_a.shape, sub_shape::builder(), transform_a, body_b.shape,
-                                                                       sub_shape::builder(), transform_b);
+        narrowphase::collide_shape_vs_shape_with_internal_edge_removal(collector, settings, body_a.shape, sub_shape::builder(), transform_a,
+                                                                       body_b.shape, sub_shape::builder(), transform_b);
     } else {
         narrowphase::collide_shape_vs_shape(collector, settings, body_a.shape, sub_shape::builder(), transform_a, body_b.shape,
                                             sub_shape::builder(), transform_b);

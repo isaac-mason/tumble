@@ -6,7 +6,6 @@
 #include "tumble/physics/collision/cast_shape_vs_shape.h"
 #include "tumble/physics/collision/collide_point_vs_shape.h"
 #include "tumble/physics/collision/collide_shape_vs_shape.h"
-#include "tumble/physics/collision/internal_edge_removing_collector.h"
 #include "tumble/physics/filter.h"
 #include "tumble/physics/shapes/shapes.h"
 #include "tumble/physics/world.h"
@@ -29,14 +28,6 @@ void collide_shape(World &world, CollideShapeCollector &collector, const Collide
 
 /** collide_shape through the internal edge removing wrapper, flushed per body */
 void collide_shape_with_internal_edge_removal(World &world, CollideShapeCollector &collector,
-                                              const CollideShapeSettings &settings, const Shape *shape,
-                                              const Transform &transform, const Filter &filter);
-
-/**
- * as above through a wrapper the caller keeps, for queries that never allocate: what a query past the wrapper's local
- * room grew it to is kept for the next. one wrapper per thread
- */
-void collide_shape_with_internal_edge_removal(World &world, InternalEdgeRemovingCollector &wrapper, CollideShapeCollector &collector,
                                               const CollideShapeSettings &settings, const Shape *shape,
                                               const Transform &transform, const Filter &filter);
 

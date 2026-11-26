@@ -89,8 +89,7 @@ struct CollideShapeVisit {
     const CollideShapeSettings *settings;
     const Shape *shape;
     Transform transform;
-    /** null for no internal edge removal */
-    InternalEdgeRemovingCollector *edge_removal;
+    bool internal_edge_removal;
 };
 
 static void visit_collide_shape(BodyVisitor *visitor, RigidBody *body) {
@@ -100,10 +99,9 @@ static void visit_collide_shape(BodyVisitor *visitor, RigidBody *body) {
 
     collector.body_id_b = body->id;
     collide_shape::on_body(collector, body->id);
-    if (visit.edge_removal != nullptr) {
+    if (visit.internal_edge_removal) {
         // the wrapper flushes its held back hits into the collector before returning, so per body
-        narrowphase::collide_shape_vs_shape_with_internal_edge_removal(*visit.edge_removal, collector, *visit.settings, visit.shape,
-                                                                       sub_shape::builder(),
+        narrowphase::collide_shape_vs_shape_with_internal_edge_removal(collector, *visit.settings, visit.shape, sub_shape::builder(),
                                                                        visit.transform, body->shape, sub_shape::builder(),
                                                                        body_transform(*body));
     } else {
@@ -117,32 +115,23 @@ static void visit_collide_shape(BodyVisitor *visitor, RigidBody *body) {
 
 static void collide_shape_walk(World &world, CollideShapeCollector &collector,
                                const CollideShapeSettings &settings, const Shape *shape, const Transform &transform,
-                               const Filter &filter, InternalEdgeRemovingCollector *edge_removal) {
+                               const Filter &filter, bool internal_edge_removal) {
     const AABox bounds = aabox::expand_by_margin(shape_world_bounds(shape, transform), settings.max_separation_distance);
 
-    CollideShapeVisit visit = {&collector, &settings, shape, transform, edge_removal};
+    CollideShapeVisit visit = {&collector, &settings, shape, transform, internal_edge_removal};
     BodyVisitor visitor = body_visitor::create(visit_collide_shape, &visit);
     broadphase::intersect_aabb(world.broadphase, world.bodies, bounds, filter, visitor);
 }
 
 void collide_shape(World &world, CollideShapeCollector &collector, const CollideShapeSettings &settings,
                    const Shape *shape, const Transform &transform, const Filter &filter) {
-    collide_shape_walk(world, collector, settings, shape, transform, filter, nullptr);
+    collide_shape_walk(world, collector, settings, shape, transform, filter, false);
 }
 
 void collide_shape_with_internal_edge_removal(World &world, CollideShapeCollector &collector,
                                               const CollideShapeSettings &settings, const Shape *shape,
                                               const Transform &transform, const Filter &filter) {
-    // one wrapper for the whole query, its usual needs on the stack; queries run on many threads at once, so the
-    // world cannot lend its own
-    InternalEdgeRemovingCollector wrapper = internal_edge_removing::create();
-    collide_shape_walk(world, collector, settings, shape, transform, filter, &wrapper);
-}
-
-void collide_shape_with_internal_edge_removal(World &world, InternalEdgeRemovingCollector &wrapper, CollideShapeCollector &collector,
-                                              const CollideShapeSettings &settings, const Shape *shape,
-                                              const Transform &transform, const Filter &filter) {
-    collide_shape_walk(world, collector, settings, shape, transform, filter, &wrapper);
+    collide_shape_walk(world, collector, settings, shape, transform, filter, true);
 }
 
 struct CollidePointVisit {
