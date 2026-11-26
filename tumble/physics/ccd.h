@@ -35,11 +35,10 @@ struct CCD {
         ContactSettings contact_settings;
     };
 
-    collections::Array<Body> ccd_bodies;
-    /** the sweeping body's layers, group and mask: kept, so its tables are filled again each sweep, not made */
+    collections::Span<Body> ccd_bodies;
     Filter body_filter;
     /** indices into ccd_bodies in time of impact order, so the records and every body's ccd_body_index stay put */
-    collections::Array<uint32_t> order;
+    collections::Span<uint32_t> order;
 };
 
 namespace ccd {

@@ -13,16 +13,14 @@
 #include "tumble/physics/pairs.h"
 #include "tumble/physics/world_settings.h"
 #include "tumble/util/collections.h"
+#include "tumble/util/temp_allocator.h"
 
 TUMBLE_NAMESPACE_BEGIN
 
 // union-find over the active bodies through their contacts and constraints; the solver runs one island at a time
 
 struct Islands {
-    /**
-     * one island's runs in the flat lists below, as jolt's IslandBuilder keeps them: plain data, so the islands of a
-     * step reuse the lists' memory whatever their number
-     */
+    /** one island's runs in island_bodies, island_contacts and island_constraints */
     struct Island {
         uint32_t first_body;
         uint32_t num_bodies;
@@ -36,25 +34,26 @@ struct Islands {
     };
 
     /** union-find parent per active body (active index to active index) */
-    collections::Array<uint32_t> body_links;
+    collections::Span<uint32_t> body_links;
     /** island per active body after finalize */
-    collections::Array<uint32_t> body_islands;
+    collections::Span<uint32_t> body_islands;
     /** contact index to the lowest active body index it links */
-    collections::Array<uint32_t> contact_links;
+    collections::Span<uint32_t> contact_links;
     /** active constraint index to the lowest active body index it links */
-    collections::Array<uint32_t> constraint_links;
+    collections::Span<uint32_t> constraint_links;
     /** the active constraints in order, parallel to constraint_links */
-    collections::Array<ConstraintId> constraint_ids;
+    collections::Span<ConstraintId> constraint_ids;
+    uint32_t constraint_capacity;
     /** after finalize */
-    collections::Array<Island> islands;
+    collections::Span<Island> islands;
     /** after finalize: the active body indices, contact indices and constraint ids by island, each in index order */
-    collections::Array<uint32_t> island_bodies;
-    collections::Array<uint32_t> island_contacts;
-    collections::Array<ConstraintId> island_constraints;
+    collections::Span<uint32_t> island_bodies;
+    collections::Span<uint32_t> island_contacts;
+    collections::Span<ConstraintId> island_constraints;
     /** after finalize: island indices, the most constraints first, the order the step solves and finishes them in */
-    collections::Array<uint32_t> sorted;
-    /** finalize's merge buffer for that order, and the step's for sorting an island's contacts */
-    collections::Array<uint32_t> sort_scratch;
+    collections::Span<uint32_t> sorted;
+    temp_allocator::Mark mark;
+    bool held;
 };
 
 namespace islands {
@@ -78,8 +77,9 @@ inline collections::Span<ConstraintId> constraints_of(const Islands &islands, co
 
 Islands create();
 
-/** sizes the links for this step's active bodies and contact constraints, every body its own root */
-void prepare(Islands &islands, const Bodies &bodies, uint32_t num_contact_constraints);
+/** the links for this step's active bodies, contact constraints and constraints, every body its own root */
+void prepare(Islands &islands, TempAllocator &temp, const Bodies &bodies, const Constraints &constraints, uint32_t num_contact_constraints);
+void release(Islands &islands, TempAllocator &temp);
 void link_bodies(Islands &islands, const Bodies &bodies, uint32_t active_index_a, uint32_t active_index_b);
 void link_contact(Islands &islands, uint32_t contact_index, const RigidBody &body_a, const RigidBody &body_b);
 void link_constraint(Islands &islands, const Bodies &bodies, ConstraintId id, const RigidBody &body_a,
@@ -88,7 +88,7 @@ void link_contact_constraints(Islands &islands, const ContactConstraints &contac
                               const Contacts &contacts, const Bodies &bodies);
 void link_user_constraints(Islands &islands, const Constraints &constraints, const Bodies &bodies);
 /** groups the roots into islands, each with its bodies, contacts, constraints and iteration counts */
-void finalize(Islands &islands, const Bodies &bodies, const Constraints &constraints,
+void finalize(Islands &islands, TempAllocator &temp, const Bodies &bodies, const Constraints &constraints,
               const WorldSettings &settings);
 
 /**

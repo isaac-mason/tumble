@@ -17,29 +17,37 @@ Islands create() {
     return islands;
 }
 
-void prepare(Islands &islands, const Bodies &bodies, uint32_t num_contact_constraints) {
+void prepare(Islands &islands, TempAllocator &temp, const Bodies &bodies, const Constraints &constraints, uint32_t num_contact_constraints) {
     // body.island_index is assigned for every active body in finalize and cleared when a body leaves the active set
     // (sleep::remove_body_from_active_bodies), so there is no pool-wide reset here
+    release(islands, temp);
+    islands.mark = temp_allocator::mark(temp);
+    islands.held = true;
 
     const uint32_t num_active_bodies = bodies.active_body_count;
-    islands.body_links.reserve(num_active_bodies);
-    islands.body_islands.reserve(num_active_bodies);
-    islands.contact_links.reserve(num_contact_constraints);
-    islands.body_links.length = num_active_bodies;
-    islands.body_islands.length = num_active_bodies;
-
-    // contact_links is indexed by contact constraint index, every entry unlinked until link_contact
-    islands.contact_links.length = num_contact_constraints;
-    for (uint32_t i = 0; i < num_contact_constraints; i++) islands.contact_links[i] = INACTIVE_BODY_INDEX;
-
+    islands.body_links = temp_allocator::allocate_span<uint32_t>(temp, num_active_bodies);
+    islands.body_islands = temp_allocator::allocate_span<uint32_t>(temp, num_active_bodies);
     for (uint32_t i = 0; i < num_active_bodies; i++) {
         islands.body_links[i] = i;
         islands.body_islands[i] = 0;
     }
 
+    // contact_links is indexed by contact constraint index, every entry unlinked until link_contact
+    islands.contact_links = temp_allocator::allocate_span<uint32_t>(temp, num_contact_constraints);
+    for (uint32_t i = 0; i < num_contact_constraints; i++) islands.contact_links[i] = INACTIVE_BODY_INDEX;
+
     // filled by link_constraint
-    islands.constraint_links.length = 0;
-    islands.constraint_ids.length = 0;
+    uint32_t num_constraints = 0;
+    for (uint32_t type = 0; type < constraint_id::CONSTRAINT_TYPE_COUNT; type++) num_constraints += constraints.pools[type].count;
+    islands.constraint_capacity = num_constraints;
+    islands.constraint_links = {temp_allocator::allocate<uint32_t>(temp, num_constraints), 0};
+    islands.constraint_ids = {temp_allocator::allocate<ConstraintId>(temp, num_constraints), 0};
+}
+
+void release(Islands &islands, TempAllocator &temp) {
+    if (!islands.held) return;
+    temp_allocator::rewind(temp, islands.mark);
+    islands = {};
 }
 
 /** the lowest body index in an island chain; follows the chain without path compression, which link_bodies does */
@@ -93,8 +101,9 @@ void link_constraint(Islands &islands, const Bodies &bodies, ConstraintId id, co
     }
 
     // the id and its dynamic body's active index, the two arrays grow together
-    islands.constraint_ids.push(id);
-    islands.constraint_links.push(first_dynamic(body_a, body_b).active_index);
+    TUMBLE_ASSERT(islands.constraint_ids.length < islands.constraint_capacity);
+    islands.constraint_ids.data[islands.constraint_ids.length++] = id;
+    islands.constraint_links.data[islands.constraint_links.length++] = first_dynamic(body_a, body_b).active_index;
 }
 
 void link_contact_constraints(Islands &islands, const ContactConstraints &contact_constraints,
@@ -138,23 +147,22 @@ static uint32_t island_constraint_count(const Islands::Island &island) { return 
  * islands.sorted: the island indices by constraint count, largest first, stable, as jolt's IslandBuilder::SortIslands
  * orders them. with no constraints in any island the order stays as built
  */
-static void sort_islands_by_size(Islands &islands) {
+static void sort_islands_by_size(Islands &islands, TempAllocator &temp) {
     const uint32_t count = islands.islands.length;
-    collections::Array<uint32_t> &sorted = islands.sorted;
-    sorted.reserve(count);
-    sorted.length = count;
+    islands.sorted = temp_allocator::allocate_span<uint32_t>(temp, count);
     bool any_constraints = false;
     for (uint32_t i = 0; i < count; i++) {
-        sorted[i] = i;
+        islands.sorted[i] = i;
         if (island_constraint_count(islands.islands[i]) != 0) any_constraints = true;
     }
     if (!any_constraints) return;
-    islands.sort_scratch.reserve(count);
+    const temp_allocator::Mark before_scratch = temp_allocator::mark(temp);
+    uint32_t *scratch = temp_allocator::allocate<uint32_t>(temp, count);
     const Islands::Island *list = islands.islands.data;
     sort::merge_sort(
-        sorted.data, sorted.data + count,
-        [list](uint32_t a, uint32_t b) { return island_constraint_count(list[a]) > island_constraint_count(list[b]); },
-        islands.sort_scratch.data);
+        islands.sorted.data, islands.sorted.data + count,
+        [list](uint32_t a, uint32_t b) { return island_constraint_count(list[a]) > island_constraint_count(list[b]); }, scratch);
+    temp_allocator::rewind(temp, before_scratch);
 }
 
 /**
@@ -163,8 +171,8 @@ static void sort_islands_by_size(Islands &islands) {
  * own. `first` and `num` name the island's fields for the run
  */
 template <typename T, typename IslandOf, typename Item>
-static void group_by_island(collections::Array<Islands::Island> &list, uint32_t Islands::Island::*first, uint32_t Islands::Island::*num,
-                            collections::Array<T> &out, uint32_t count, IslandOf island_of, Item item) {
+static void group_by_island(TempAllocator &temp, collections::Span<Islands::Island> list, uint32_t Islands::Island::*first,
+                            uint32_t Islands::Island::*num, collections::Span<T> &out, uint32_t count, IslandOf island_of, Item item) {
     for (uint32_t i = 0; i < list.length; i++) list[i].*num = 0;
     uint32_t grouped = 0;
     for (uint32_t i = 0; i < count; i++) {
@@ -183,8 +191,7 @@ static void group_by_island(collections::Array<Islands::Island> &list, uint32_t 
         list[i].*num = 0;
     }
 
-    out.reserve(grouped);
-    out.length = grouped;
+    out = temp_allocator::allocate_span<T>(temp, grouped);
     for (uint32_t i = 0; i < count; i++) {
         const uint32_t island = island_of(i);
         if (island == INACTIVE_BODY_INDEX) continue;
@@ -194,7 +201,7 @@ static void group_by_island(collections::Array<Islands::Island> &list, uint32_t 
     }
 }
 
-void finalize(Islands &islands, const Bodies &bodies, const Constraints &constraints,
+void finalize(Islands &islands, TempAllocator &temp, const Bodies &bodies, const Constraints &constraints,
               const WorldSettings &settings) {
     const uint32_t num_active_bodies = bodies.active_body_count;
 
@@ -213,11 +220,8 @@ void finalize(Islands &islands, const Bodies &bodies, const Constraints &constra
         }
     }
 
-    // the island records are plain data over the flat lists, so none of this step's count allocates once a step has
-    // seen as many
-    collections::Array<Islands::Island> &list = islands.islands;
-    list.reserve(num_islands);
-    list.length = num_islands;
+    islands.islands = temp_allocator::allocate_span<Islands::Island>(temp, num_islands);
+    const collections::Span<Islands::Island> list = islands.islands;
     for (uint32_t i = 0; i < num_islands; i++) {
         list[i].num_velocity_steps = 0;
         list[i].num_position_steps = 0;
@@ -225,13 +229,13 @@ void finalize(Islands &islands, const Bodies &bodies, const Constraints &constra
 
     // bodies by island, through the active list (which never holds a pooled slot)
     const uint32_t *body_islands = islands.body_islands.data;
-    group_by_island(list, &Islands::Island::first_body, &Islands::Island::num_bodies, islands.island_bodies, num_active_bodies,
+    group_by_island(temp, list, &Islands::Island::first_body, &Islands::Island::num_bodies, islands.island_bodies, num_active_bodies,
                     [body_islands](uint32_t active_index) { return body_islands[active_index]; },
                     [](uint32_t active_index) { return active_index; });
 
     // contacts by the island of the active body they link to; none when both bodies are static, or the contact never linked
     const uint32_t *contact_links = islands.contact_links.data;
-    group_by_island(list, &Islands::Island::first_contact, &Islands::Island::num_contacts, islands.island_contacts,
+    group_by_island(temp, list, &Islands::Island::first_contact, &Islands::Island::num_contacts, islands.island_contacts,
                     islands.contact_links.length,
                     [contact_links, body_islands](uint32_t contact_index) {
                         const uint32_t active_body_index = contact_links[contact_index];
@@ -242,7 +246,7 @@ void finalize(Islands &islands, const Bodies &bodies, const Constraints &constra
     // constraints likewise; the island keeps the id, which carries the type, index and sequence
     const uint32_t *constraint_links = islands.constraint_links.data;
     const ConstraintId *constraint_ids = islands.constraint_ids.data;
-    group_by_island(list, &Islands::Island::first_constraint, &Islands::Island::num_constraints, islands.island_constraints,
+    group_by_island(temp, list, &Islands::Island::first_constraint, &Islands::Island::num_constraints, islands.island_constraints,
                     islands.constraint_ids.length,
                     [constraint_links, body_islands](uint32_t active_constraint_index) {
                         const uint32_t active_body_index = constraint_links[active_constraint_index];
@@ -251,7 +255,7 @@ void finalize(Islands &islands, const Bodies &bodies, const Constraints &constra
                     [constraint_ids](uint32_t active_constraint_index) { return constraint_ids[active_constraint_index]; });
 
     // the biggest islands first
-    sort_islands_by_size(islands);
+    sort_islands_by_size(islands, temp);
 
     // each body's island by its place in the sorted order
     for (uint32_t i = 0; i < list.length; i++) {

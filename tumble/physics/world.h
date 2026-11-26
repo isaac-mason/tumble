@@ -15,6 +15,7 @@
 #include "tumble/physics/manifold/manifold.h"
 #include "tumble/physics/pairs.h"
 #include "tumble/physics/world_settings.h"
+#include "tumble/util/temp_allocator.h"
 
 TUMBLE_NAMESPACE_BEGIN
 
@@ -43,6 +44,7 @@ struct World {
     Islands islands;
     CCD ccd;
     NarrowphaseScratch narrowphase_scratch;
+    TempAllocator temp_allocator;
     WorldEvents events;
     /** the step in flight, set by update::step_begin */
     float delta_time;

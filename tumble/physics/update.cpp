@@ -86,6 +86,9 @@ void step_begin(World &world, float delta_time) {
     contacts::flush_pending_contact_removed(world.contacts, world.events);
 
     ccd::clear(world.ccd, world.bodies);
+    islands::release(world.islands, world.temp_allocator);
+    temp_allocator::rewind(world.temp_allocator, 0);
+    temp_allocator::grow(world.temp_allocator);
 
     // the step before's contact constraints
     world.contact_constraints.count = 0;
@@ -451,6 +454,7 @@ static void wake_bodies_in_user_constraints(World &world) {
  * rotates here and becomes a ccd body; the ccd resolution moves it
  */
 static void velocity_integration_update(World &world, float delta_time) {
+    world.ccd.ccd_bodies = {temp_allocator::allocate<CCD::Body>(world.temp_allocator, world.bodies.active_body_count), 0};
     for (uint32_t i = 0; i < world.bodies.active_body_count; i++) {
         RigidBody *body = world.bodies.pool[world.bodies.active_body_indices[i]];
         MotionProperties &mp = body->motion_properties;
@@ -486,7 +490,7 @@ static void velocity_integration_update(World &world, float delta_time) {
                 ccd_body.linear_cast_threshold_sq = threshold * threshold;
                 ccd_body.max_penetration =
                     scalar::min(world.settings.solver.penetration_slop, world.settings.ccd.linear_cast_max_penetration * inner_radius);
-                world.ccd.ccd_bodies.push(ccd_body);
+                world.ccd.ccd_bodies.data[world.ccd.ccd_bodies.length++] = ccd_body;
                 body->ccd_body_index = (int32_t)(world.ccd.ccd_bodies.length - 1);
 
                 rigid_body::set_quaternion(world, body, body->quaternion, false);
@@ -876,19 +880,17 @@ static bool ccd_body_sorts_before(const CCD::Body &a, const CCD::Body &b) {
  * the ccd bodies in time of impact order (fraction_plus_slop, which includes the penetration allowance, for stability), as
  * indices into ccd.order so the records and every body's ccd_body_index stay where they are
  */
-static void sort_ccd_bodies(CCD &ccd) {
-    collections::Array<uint32_t> &order = ccd.order;
-    order.length = 0;
-    order.reserve(ccd.ccd_bodies.length);
-    for (uint32_t i = 0; i < ccd.ccd_bodies.length; i++) order.data[i] = i;
-    order.length = ccd.ccd_bodies.length;
+static void sort_ccd_bodies(CCD &ccd, TempAllocator &temp) {
+    collections::Span<uint32_t> &order = ccd.order;
+    order = temp_allocator::allocate_span<uint32_t>(temp, ccd.ccd_bodies.length);
+    for (uint32_t i = 0; i < order.length; i++) order[i] = i;
     sort::insertion_sort(order.data, order.data + order.length,
                          [&](uint32_t a, uint32_t b) { return ccd_body_sorts_before(ccd.ccd_bodies[a], ccd.ccd_bodies[b]); });
 }
 
 /** in time of impact order: each ccd body moves to its impact (or the whole way), with the impulse of its contact */
 static void resolve_ccd_contacts(World &world) {
-    const collections::Array<uint32_t> &order = world.ccd.order;
+    const collections::Span<uint32_t> order = world.ccd.order;
     for (uint32_t i = 0; i < order.length; i++) {
         CCD::Body &ccd_body = world.ccd.ccd_bodies[order[i]];
         RigidBody &body_a = *world.bodies.pool[ccd_body.body_index];
@@ -929,10 +931,10 @@ void solve(World &world) {
 
     wake_bodies_in_user_constraints(world);
 
-    islands::prepare(world.islands, world.bodies, world.contact_constraints.count);
+    islands::prepare(world.islands, world.temp_allocator, world.bodies, world.constraints, world.contact_constraints.count);
     islands::link_contact_constraints(world.islands, world.contact_constraints, world.contacts, world.bodies);
     islands::link_user_constraints(world.islands, world.constraints, world.bodies);
-    islands::finalize(world.islands, world.bodies, world.constraints, world.settings);
+    islands::finalize(world.islands, world.temp_allocator, world.bodies, world.constraints, world.settings);
 
     // a constraint whose bodies all sleep sleeps
     constraints::update_sleeping(world.constraints, world.bodies);
@@ -948,6 +950,13 @@ void solve(World &world) {
 
     world.previous_time_step = delta_time;
 
+    uint32_t most_island_contacts = 0;
+    for (uint32_t i = 0; i < world.islands.islands.length; i++) {
+        if (world.islands.islands[i].num_contacts > most_island_contacts) most_island_contacts = world.islands.islands[i].num_contacts;
+    }
+    const temp_allocator::Mark before_sort = temp_allocator::mark(world.temp_allocator);
+    uint32_t *sort_scratch = temp_allocator::allocate<uint32_t>(world.temp_allocator, most_island_contacts);
+
     for (uint32_t i = 0; i < world.islands.islands.length; i++) {
         const Islands::Island &island = islands::sorted_island(world.islands, i);
         if (island.num_contacts == 0 && island.num_constraints == 0) continue;
@@ -956,8 +965,7 @@ void solve(World &world) {
 
         // sorted for a deterministic simulation; the order holds for the position solve
         constraints::sort_constraint_ids(world.constraints, island_constraints);
-        world.islands.sort_scratch.reserve(island_contacts.length);
-        contact_constraints::sort_contact_indices(world.contact_constraints, world.bodies, island_contacts, world.islands.sort_scratch.data);
+        contact_constraints::sort_contact_indices(world.contact_constraints, world.bodies, island_contacts, sort_scratch);
 
         // warm started in the sorted order, so the result does not depend on the order the contacts were found
         if (world.settings.solver.warm_starting) {
@@ -982,13 +990,15 @@ void solve(World &world) {
         }
     }
 
+    temp_allocator::rewind(world.temp_allocator, before_sort);
+
     // the impulses warm start the next step
     contact_constraints::store_applied_impulses(world.contact_constraints, world.contacts);
 
     velocity_integration_update(world, delta_time);
 
     find_ccd_contacts(world, delta_time);
-    sort_ccd_bodies(world.ccd);
+    sort_ccd_bodies(world.ccd, world.temp_allocator);
     resolve_ccd_contacts(world);
 
     const WorldSettings::Solver &solver = world.settings.solver;

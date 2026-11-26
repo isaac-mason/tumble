@@ -29,8 +29,8 @@ void clear(CCD &ccd, Bodies &bodies) {
     for (uint32_t i = 0; i < ccd.ccd_bodies.length; i++) {
         bodies.pool[ccd.ccd_bodies[i].body_index]->ccd_body_index = -1;
     }
-    ccd.ccd_bodies.length = 0;
-    ccd.order.length = 0;
+    ccd.ccd_bodies = {};
+    ccd.order = {};
 }
 
 AABox compute_swept_aabb(const RigidBody &body, Vec3f displacement) {

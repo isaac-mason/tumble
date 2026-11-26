@@ -32,10 +32,12 @@ void touch(TestCtx &ctx, IslandScene &scene, RigidBody *a, RigidBody *b) {
 
 /** the islands of this step's contact constraints and, with `link_user`, the user constraints */
 void build(IslandScene &scene, bool link_user) {
-    islands::prepare(scene.contact.world->islands, scene.contact.world->bodies, scene.contact.world->contact_constraints.count);
+    islands::prepare(scene.contact.world->islands, scene.contact.world->temp_allocator, scene.contact.world->bodies, scene.contact.world->constraints,
+                     scene.contact.world->contact_constraints.count);
     islands::link_contact_constraints(scene.contact.world->islands, scene.contact.world->contact_constraints, scene.contact.world->contacts, scene.contact.world->bodies);
     if (link_user) islands::link_user_constraints(scene.contact.world->islands, scene.contact.world->constraints, scene.contact.world->bodies);
-    islands::finalize(scene.contact.world->islands, scene.contact.world->bodies, scene.contact.world->constraints, scene.contact.world->settings);
+    islands::finalize(scene.contact.world->islands, scene.contact.world->temp_allocator, scene.contact.world->bodies, scene.contact.world->constraints,
+                      scene.contact.world->settings);
 }
 
 /** the island holding the body, by its active index; -1 when none does */
@@ -54,7 +56,7 @@ int32_t island_of(const IslandScene &scene, const RigidBody *body) {
 void test_islands_link_bodies_unions_to_the_lowest(TestCtx &ctx) {
     IslandScene scene = make_island_scene();
     for (uint32_t i = 0; i < 5; i++) add_sphere(scene, MotionType::DYNAMIC, {(float)i * 3.0f, 0.0f, 0.0f});
-    islands::prepare(scene.contact.world->islands, scene.contact.world->bodies, 0);
+    islands::prepare(scene.contact.world->islands, scene.contact.world->temp_allocator, scene.contact.world->bodies, scene.contact.world->constraints, 0);
     CHECK(ctx, scene.contact.world->islands.body_links.length == 5);
     for (uint32_t i = 0; i < 5; i++) CHECK(ctx, scene.contact.world->islands.body_links[i] == i);
 
@@ -72,7 +74,8 @@ void test_islands_link_bodies_unions_to_the_lowest(TestCtx &ctx) {
     islands::link_bodies(scene.contact.world->islands, scene.contact.world->bodies, 0, sleep::INACTIVE_BODY_INDEX);
     CHECK(ctx, scene.contact.world->islands.body_links[0] == 0);
 
-    islands::finalize(scene.contact.world->islands, scene.contact.world->bodies, scene.contact.world->constraints, scene.contact.world->settings);
+    islands::finalize(scene.contact.world->islands, scene.contact.world->temp_allocator, scene.contact.world->bodies, scene.contact.world->constraints,
+                      scene.contact.world->settings);
     CHECK(ctx, scene.contact.world->islands.islands.length == 2);
     CHECK(ctx, islands::sorted_island(scene.contact.world->islands, 0).num_bodies + islands::sorted_island(scene.contact.world->islands, 1).num_bodies == 5);
 
