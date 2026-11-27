@@ -310,7 +310,6 @@ void warm_start_velocity(HingeConstraint &constraint, Bodies &bodies, float warm
 }
 
 bool solve_velocity(HingeConstraint &constraint, Bodies &bodies, float delta_time, const Softness *soft) {
-    (void)soft;
     if (!is_body_live(bodies, constraint.base.body_index_a) || !is_body_live(bodies, constraint.base.body_index_b)) return false;
     RigidBody &body_a = *bodies.pool[constraint.base.body_index_a];
     RigidBody &body_b = *bodies.pool[constraint.base.body_index_b];
@@ -335,8 +334,13 @@ bool solve_velocity(HingeConstraint &constraint, Bodies &bodies, float delta_tim
         }
     }
 
-    const bool pos = point_constraint_part::solve_velocity_constraint(constraint.point_constraint_part, body_a, body_b);
-    const bool rot = hinge_rotation_constraint_part::solve_velocity_constraint(constraint.rotation_constraint_part, body_a, body_b);
+    const bool pos = soft != nullptr
+                         ? point_constraint_part::solve_velocity_constraint_soft(constraint.point_constraint_part, body_a, body_b, *soft)
+                         : point_constraint_part::solve_velocity_constraint(constraint.point_constraint_part, body_a, body_b);
+    const bool rot =
+        soft != nullptr
+            ? hinge_rotation_constraint_part::solve_velocity_constraint_soft(constraint.rotation_constraint_part, body_a, body_b, *soft)
+            : hinge_rotation_constraint_part::solve_velocity_constraint(constraint.rotation_constraint_part, body_a, body_b);
 
     bool limit = false;
     if (angle_constraint_part::is_active(constraint.rotation_limits_constraint_part)) {
@@ -352,8 +356,12 @@ bool solve_velocity(HingeConstraint &constraint, Bodies &bodies, float delta_tim
             min_lambda = -scalar::FLOAT_MAX;
             max_lambda = 0.0f;
         }
-        limit = angle_constraint_part::solve_velocity_constraint(constraint.rotation_limits_constraint_part, body_a, body_b,
-                                                                 constraint.world_space_hinge_axis1, min_lambda, max_lambda);
+        limit = soft != nullptr
+                    ? angle_constraint_part::solve_velocity_constraint_soft(
+                          constraint.rotation_limits_constraint_part, body_a, body_b, constraint.world_space_hinge_axis1,
+                          get_smallest_angle_to_limit(constraint), min_lambda, max_lambda, *soft)
+                    : angle_constraint_part::solve_velocity_constraint(constraint.rotation_limits_constraint_part, body_a, body_b,
+                                                                       constraint.world_space_hinge_axis1, min_lambda, max_lambda);
     }
 
     return motor || pos || rot || limit;

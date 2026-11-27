@@ -173,19 +173,25 @@ void warm_start_velocity(ConeConstraint &constraint, Bodies &bodies, float warm_
 }
 
 bool solve_velocity(ConeConstraint &constraint, Bodies &bodies, float delta_time, const Softness *soft) {
-    (void)soft;
     (void)delta_time;
     if (!is_body_live(bodies, constraint.base.body_index_a) || !is_body_live(bodies, constraint.base.body_index_b)) return false;
     RigidBody &body_a = *bodies.pool[constraint.base.body_index_a];
     RigidBody &body_b = *bodies.pool[constraint.base.body_index_b];
 
-    const bool pos = point_constraint_part::solve_velocity_constraint(constraint.point_constraint_part, body_a, body_b);
+    const bool pos = soft != nullptr
+                         ? point_constraint_part::solve_velocity_constraint_soft(constraint.point_constraint_part, body_a, body_b, *soft)
+                         : point_constraint_part::solve_velocity_constraint(constraint.point_constraint_part, body_a, body_b);
 
     // the limit only pushes the axes back into the cone: lambda >= 0
     bool rot = false;
     if (angle_constraint_part::is_active(constraint.angle_constraint_part)) {
-        rot = angle_constraint_part::solve_velocity_constraint(constraint.angle_constraint_part, body_a, body_b,
-                                                               constraint.world_space_rotation_axis, 0.0f, scalar::FLOAT_MAX);
+        rot = soft != nullptr
+                  ? angle_constraint_part::solve_velocity_constraint_soft(constraint.angle_constraint_part, body_a, body_b,
+                                                                          constraint.world_space_rotation_axis,
+                                                                          constraint.cos_theta - constraint.cos_half_cone_angle, 0.0f,
+                                                                          scalar::FLOAT_MAX, *soft)
+                  : angle_constraint_part::solve_velocity_constraint(constraint.angle_constraint_part, body_a, body_b,
+                                                                     constraint.world_space_rotation_axis, 0.0f, scalar::FLOAT_MAX);
     }
 
     return pos || rot;
