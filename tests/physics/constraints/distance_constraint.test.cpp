@@ -101,8 +101,9 @@ void test_distance_constraint_pendulum(TestCtx &ctx) {
     scene.ids.push(id);
     for (int i = 0; i < 30; i++) step_constraint_scene(scene, 1.0f / 60.0f, vec3f::load(GRAVITY));
     CHECK_NEAR(ctx, vec3f::distance(anchor->position, bob->position), 5.0f, 0.05f);
-    // hanging straight down, the rope carries the weight: m g dt per step
-    const float weight_impulse = 9.81f / 60.0f / bob->motion_properties.inv_mass;
+    // hanging straight down, the rope carries the weight: m g h per substep
+    const float substep_time = 1.0f / 60.0f / (float)scene.world->settings.solver.substeps;
+    const float weight_impulse = 9.81f * substep_time / bob->motion_properties.inv_mass;
     CHECK_NEAR(ctx, scalar::abs(distance_constraint::get_total_lambda(*distance_constraint::get(*scene.world, id))), weight_impulse,
                weight_impulse * 1e-2f);
     release_constraint_scene(scene);

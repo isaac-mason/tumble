@@ -201,13 +201,25 @@ void warm_start_velocity(DistanceConstraint &constraint, Bodies &bodies, float w
 }
 
 bool solve_velocity(DistanceConstraint &constraint, Bodies &bodies, float delta_time, const Softness *soft) {
-    (void)soft;
     (void)delta_time;
     if (!axis_constraint_part::is_active(constraint.axis_constraint)) return false;
     if (!is_body_live(bodies, constraint.base.body_index_a) || !is_body_live(bodies, constraint.base.body_index_b)) return false;
     RigidBody &body_a = *bodies.pool[constraint.base.body_index_a];
     RigidBody &body_b = *bodies.pool[constraint.base.body_index_b];
 
+    if (soft != nullptr) {
+        const float distance =
+            vec3f::dot(vec3f::subtract(constraint.world_space_position2, constraint.world_space_position1), constraint.world_space_normal);
+        float position_error = 0.0f;
+        if (distance < constraint.min_distance) {
+            position_error = distance - constraint.min_distance;
+        } else if (distance > constraint.max_distance) {
+            position_error = distance - constraint.max_distance;
+        }
+        return axis_constraint_part::solve_velocity_constraint_soft(constraint.axis_constraint, body_a, body_b,
+                                                                    constraint.world_space_normal, position_error,
+                                                                    constraint.min_lambda, constraint.max_lambda, *soft);
+    }
     return axis_constraint_part::solve_velocity_constraint(constraint.axis_constraint, body_a, body_b, constraint.world_space_normal,
                                                            constraint.min_lambda, constraint.max_lambda);
 }

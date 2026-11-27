@@ -144,10 +144,11 @@ void test_fixed_constraint_holds_pose(TestCtx &ctx) {
     CHECK(ctx, rotation_error(*constraint, wall, body) < 1e-2f);
     CHECK(ctx, vec3f::length(body->motion_properties.angular_velocity) < 1e-2f);
 
-    // the impulses that hold it: the translation one carries its weight each step
+    // the impulses that hold it: the translation one carries its weight each substep
     const Vec3f lambda_position = fixed_constraint::get_total_lambda_position(*constraint);
     const Vec3f lambda_rotation = fixed_constraint::get_total_lambda_rotation(*constraint);
-    const float weight_impulse = 9.81f * dt / body->motion_properties.inv_mass;
+    const float substep_time = dt / (float)scene.world->settings.solver.substeps;
+    const float weight_impulse = 9.81f * substep_time / body->motion_properties.inv_mass;
     CHECK_NEAR(ctx, scalar::abs(vec3f::y(lambda_position)), weight_impulse, weight_impulse * 0.05f);
     CHECK(ctx, vec3f::exact_equals(lambda_rotation, constraint->rotation_constraint_part.total_lambda));
     release_constraint_scene(scene);

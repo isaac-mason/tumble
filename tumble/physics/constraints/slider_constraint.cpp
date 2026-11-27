@@ -384,7 +384,6 @@ void warm_start_velocity(SliderConstraint &constraint, Bodies &bodies, float war
 }
 
 bool solve_velocity(SliderConstraint &constraint, Bodies &bodies, float delta_time, const Softness *soft) {
-    (void)soft;
     if (!is_body_live(bodies, constraint.base.body_index_a) || !is_body_live(bodies, constraint.base.body_index_b)) return false;
     RigidBody &body_a = *bodies.pool[constraint.base.body_index_a];
     RigidBody &body_b = *bodies.pool[constraint.base.body_index_b];
@@ -409,9 +408,18 @@ bool solve_velocity(SliderConstraint &constraint, Bodies &bodies, float delta_ti
         }
     }
 
-    const bool pos = dual_axis_constraint_part::solve_velocity_constraint(constraint.position_constraint_part, body_a, body_b,
-                                                                          constraint.n1, constraint.n2);
-    const bool rot = rotation_euler_constraint_part::solve_velocity_constraint(constraint.rotation_constraint_part, body_a, body_b);
+    bool pos;
+    bool rot;
+    if (soft != nullptr) {
+        pos = dual_axis_constraint_part::solve_velocity_constraint_soft(constraint.position_constraint_part, body_a, body_b,
+                                                                        constraint.u, constraint.n1, constraint.n2, *soft);
+        rot = rotation_euler_constraint_part::solve_velocity_constraint_soft(constraint.rotation_constraint_part, body_a, body_b,
+                                                                             constraint.inv_initial_orientation, *soft);
+    } else {
+        pos = dual_axis_constraint_part::solve_velocity_constraint(constraint.position_constraint_part, body_a, body_b,
+                                                                   constraint.n1, constraint.n2);
+        rot = rotation_euler_constraint_part::solve_velocity_constraint(constraint.rotation_constraint_part, body_a, body_b);
+    }
 
     bool limit = false;
     if (axis_constraint_part::is_active(constraint.position_limits_constraint_part)) {
@@ -427,8 +435,16 @@ bool solve_velocity(SliderConstraint &constraint, Bodies &bodies, float delta_ti
             min_lambda = -scalar::FLOAT_MAX;
             max_lambda = 0.0f;
         }
-        limit = axis_constraint_part::solve_velocity_constraint(constraint.position_limits_constraint_part, body_a, body_b,
-                                                                constraint.world_space_slider_axis, min_lambda, max_lambda);
+        if (soft != nullptr) {
+            const float position_error = constraint.d <= constraint.limits_min ? constraint.d - constraint.limits_min
+                                                                               : constraint.d - constraint.limits_max;
+            limit = axis_constraint_part::solve_velocity_constraint_soft(constraint.position_limits_constraint_part, body_a, body_b,
+                                                                         constraint.world_space_slider_axis, position_error,
+                                                                         min_lambda, max_lambda, *soft);
+        } else {
+            limit = axis_constraint_part::solve_velocity_constraint(constraint.position_limits_constraint_part, body_a, body_b,
+                                                                    constraint.world_space_slider_axis, min_lambda, max_lambda);
+        }
     }
 
     return motor || pos || rot || limit;
