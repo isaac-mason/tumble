@@ -103,8 +103,6 @@ struct SliderConstraintSettings {
     /** maximum friction force while the motor is off */
     float max_friction_force = 0.0f;
     MotorSettings motor_settings = {};
-    /** higher numbers are more likely to be solved correctly (solved later) */
-    uint32_t constraint_priority = 0;
     /** 0 takes the world's iteration counts */
     uint32_t num_velocity_steps_override = 0;
     uint32_t num_position_steps_override = 0;
@@ -138,7 +136,6 @@ bool solve_velocity(SliderConstraint &constraint, Bodies &bodies, float delta_ti
 void notify_shape_changed(SliderConstraint &constraint, BodyId body_id, Vec3f delta_com);
 void reset_warm_start(SliderConstraint &constraint);
 void get_iteration_overrides(Constraints::IterationOverrides &out, const SliderConstraint &constraint);
-void get_sort_fields(Constraints::SortFields &out, const SliderConstraint &constraint);
 
 Vec2f &get_total_lambda_position(Vec2f &out, const SliderConstraint &constraint);
 float get_total_lambda_position_limits(const SliderConstraint &constraint);

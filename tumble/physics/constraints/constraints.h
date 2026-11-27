@@ -34,8 +34,6 @@ struct ConstraintBase {
     uint32_t sequence;
     /** the place in Constraints::list, which orders the solve at equal priority, as jolt's constraint index; ~0u when not in it */
     uint32_t list_index;
-    /** solved in ascending order, so the highest priority is solved last and is most likely to hold */
-    uint32_t constraint_priority;
     /** 0 takes the world's iteration counts */
     uint32_t num_velocity_steps_override;
     uint32_t num_position_steps_override;
@@ -79,10 +77,6 @@ struct Constraints {
         uint32_t position;
     };
 
-    struct SortFields {
-        uint32_t priority;
-        uint32_t index;
-    };
 
     /** indexed by ConstraintType; a pool with stride 0 has never been used */
     Pool pools[constraint_id::CONSTRAINT_TYPE_COUNT];
@@ -127,8 +121,7 @@ bool remove(World &world, ConstraintId id);
 void destroy_body_constraints(Constraints &constraints, Bodies &bodies, RigidBody &body);
 
 void get_constraint_iteration_overrides(Constraints::IterationOverrides &out, const Constraints &constraints, ConstraintId id);
-void get_constraint_sort_fields(Constraints::SortFields &out, const Constraints &constraints, ConstraintId id);
-/** by priority ascending, then index */
+/** by the order they were created */
 void sort_constraint_ids(const Constraints &constraints, collections::Span<ConstraintId> ids);
 
 /** marks each constraint sleeping when both its bodies are */

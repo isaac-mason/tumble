@@ -3,7 +3,7 @@ import * as Low from '../generated/tumble.js';
 import type { Vec3 } from '../math.js';
 import { defaultsOf, over } from '../settings.js';
 import type { World } from '../world.js';
-import { type Common, type ConstraintId, created, expect, expectCommon, PI } from './common.js';
+import { type Common, type ConstraintId, created, expect, PI } from './common.js';
 
 export type ConeConstraintSettings = {
     pointA?: Vec3;
@@ -23,7 +23,6 @@ function expectHalfConeAngle(angle: number): void {
 
 /** a point on each body held together, the twist axes kept within a cone; twisting about them stays free */
 export function create(world: World, bodyA: BodyId, bodyB: BodyId, settings: ConeConstraintSettings = {}): ConstraintId {
-    expectCommon(settings);
     const native = over(coneDefaults(), settings);
     expectHalfConeAngle(native.halfConeAngle);
     Low.errorClear();

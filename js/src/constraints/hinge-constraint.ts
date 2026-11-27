@@ -7,7 +7,6 @@ import {
     type Common,
     type ConstraintId,
     created,
-    expectCommon,
     expectHingeLimits,
     expectMotor,
     expectRange,
@@ -43,7 +42,6 @@ const hingeDefaults = defaultsOf(Low.HingeConstraint.defaultSettings, Low.HingeC
 
 /** turning only about one axis, with optional angle limits, friction and a motor: a door, a wheel */
 export function create(world: World, bodyA: BodyId, bodyB: BodyId, settings: HingeConstraintSettings = {}): ConstraintId {
-    expectCommon(settings);
     const native = over(hingeDefaults(), settings);
     expectHingeLimits(native.limitsMin, native.limitsMax);
     expectRange(native.limitsMin, native.limitsMax, native.limitsSpringSettings);

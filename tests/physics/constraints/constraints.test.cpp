@@ -38,14 +38,14 @@ void test_constraints_pools(TestCtx &ctx) {
     RigidBody *b = add_body(scene, MotionType::DYNAMIC, {1.0f, 0.0f, 0.0f});
     ConstraintId ids[20];
     for (uint32_t i = 0; i < 20; i++) {
-        ids[i] = point_constraint::create(*scene.world, a, b, {.constraint_priority = i});
+        ids[i] = point_constraint::create(*scene.world, a, b, {});
     }
     const ConstraintId fixed = fixed_constraint::create(*scene.world, a, b, {});
     CHECK(ctx, points.count == 20 && scene.world->constraints.pools[(uint32_t)ConstraintType::FIXED].count == 1);
     bool intact = true;
     for (uint32_t i = 0; i < 20; i++) {
         const ConstraintBase *base = constraints::get(scene.world->constraints, ids[i]);
-        intact = intact && base != nullptr && base->index == i && base->constraint_priority == i && base->id == ids[i];
+        intact = intact && base != nullptr && base->index == i && base->id == ids[i];
     }
     CHECK(ctx, intact);
     CHECK(ctx, constraint_id::index(fixed) == 0 && constraints::get(scene.world->constraints, fixed)->id == fixed);
@@ -166,14 +166,14 @@ void test_constraints_overrides_and_sort(TestCtx &ctx) {
     ConstraintScene scene = make_constraint_scene();
     RigidBody *a = add_body(scene, MotionType::DYNAMIC, {0.0f, 0.0f, 0.0f});
     RigidBody *b = add_body(scene, MotionType::DYNAMIC, {1.0f, 0.0f, 0.0f});
-    const ConstraintId p0 = point_constraint::create(*scene.world, a, b, {.constraint_priority = 3});
-    const ConstraintId p1 = point_constraint::create(*scene.world, a, b, {.constraint_priority = 1});
+    const ConstraintId p0 = point_constraint::create(*scene.world, a, b, {});
+    const ConstraintId p1 = point_constraint::create(*scene.world, a, b, {});
     const ConstraintId d0 = distance_constraint::create(
         *scene.world, a, b,
-        {.constraint_priority = 2, .num_velocity_steps_override = 12, .num_position_steps_override = 4});
-    const ConstraintId f0 = fixed_constraint::create(*scene.world, a, b, {.constraint_priority = 3});
-    const ConstraintId c0 = cone_constraint::create(*scene.world, a, b, {.constraint_priority = 0});
-    const ConstraintId p2 = point_constraint::create(*scene.world, a, b, {.constraint_priority = 1});
+        {.num_velocity_steps_override = 12, .num_position_steps_override = 4});
+    const ConstraintId f0 = fixed_constraint::create(*scene.world, a, b, {});
+    const ConstraintId c0 = cone_constraint::create(*scene.world, a, b, {});
+    const ConstraintId p2 = point_constraint::create(*scene.world, a, b, {});
 
     Constraints::IterationOverrides overrides;
     constraints::get_constraint_iteration_overrides(overrides, scene.world->constraints, d0);
@@ -185,13 +185,8 @@ void test_constraints_overrides_and_sort(TestCtx &ctx) {
     constraints::get_constraint_iteration_overrides(overrides, scene.world->constraints, constraint_id::ser(0, ConstraintType::USER_1, 0));
     CHECK(ctx, overrides.velocity == 0 && overrides.position == 0);
 
-    // the index is the place in the list of every constraint, across types, as jolt's constraint index
-    Constraints::SortFields fields;
-    constraints::get_constraint_sort_fields(fields, scene.world->constraints, p2);
-    CHECK(ctx, fields.priority == 1 && fields.index == 5);
+    CHECK(ctx, constraints::get(scene.world->constraints, p2)->list_index == 5);
 
-    // lower priority first (the highest is solved last, so most likely satisfied), then by index, whatever the types:
-    // p0 was made before f0, so it goes first
     collections::Array<ConstraintId> ids = {};
     ids.push(f0);
     ids.push(p0);
@@ -200,13 +195,11 @@ void test_constraints_overrides_and_sort(TestCtx &ctx) {
     ids.push(c0);
     ids.push(p1);
     constraints::sort_constraint_ids(scene.world->constraints, ids);
-    CHECK(ctx, ids[0] == c0 && ids[1] == p1 && ids[2] == p2 && ids[3] == d0 && ids[4] == p0 && ids[5] == f0);
+    CHECK(ctx, ids[0] == p0 && ids[1] == p1 && ids[2] == d0 && ids[3] == f0 && ids[4] == c0 && ids[5] == p2);
     ids.release();
 
-    // a removal moves the last constraint into the gap, as jolt's
     constraints::remove(*scene.world, p1);
-    constraints::get_constraint_sort_fields(fields, scene.world->constraints, p2);
-    CHECK(ctx, fields.index == 1 && scene.world->constraints.list.length == 5 && scene.world->constraints.list[1] == p2);
+    CHECK(ctx, constraints::get(scene.world->constraints, p2)->list_index == 1 && scene.world->constraints.list.length == 5 && scene.world->constraints.list[1] == p2);
     // and a body's removal takes its constraints out too
     rigid_body::remove(*scene.world, a);
     CHECK(ctx, scene.world->constraints.list.length == 0);

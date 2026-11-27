@@ -48,8 +48,6 @@ struct FixedConstraintSettings {
     ConstraintSpace space = ConstraintSpace::WORLD;
     /** world space only: place the attachment point between the bodies' centers of mass, weighted towards the lighter body */
     bool auto_detect_point = false;
-    /** higher numbers are more likely to be solved correctly (solved later) */
-    uint32_t constraint_priority = 0;
     /** 0 takes the world's iteration counts */
     uint32_t num_velocity_steps_override = 0;
     uint32_t num_position_steps_override = 0;
@@ -71,7 +69,6 @@ bool solve_velocity(FixedConstraint &constraint, Bodies &bodies, float delta_tim
 void notify_shape_changed(FixedConstraint &constraint, BodyId body_id, Vec3f delta_com);
 void reset_warm_start(FixedConstraint &constraint);
 void get_iteration_overrides(Constraints::IterationOverrides &out, const FixedConstraint &constraint);
-void get_sort_fields(Constraints::SortFields &out, const FixedConstraint &constraint);
 
 /** total lambda of the position constraint (for debugging/inspection) */
 Vec3f get_total_lambda_position(const FixedConstraint &constraint);

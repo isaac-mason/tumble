@@ -93,8 +93,6 @@ struct HingeConstraintSettings {
     /** maximum friction torque while the motor is off */
     float max_friction_torque = 0.0f;
     MotorSettings motor_settings = {};
-    /** higher numbers are more likely to be solved correctly (solved later) */
-    uint32_t constraint_priority = 0;
     /** 0 takes the world's iteration counts */
     uint32_t num_velocity_steps_override = 0;
     uint32_t num_position_steps_override = 0;
@@ -126,7 +124,6 @@ bool solve_velocity(HingeConstraint &constraint, Bodies &bodies, float delta_tim
 void notify_shape_changed(HingeConstraint &constraint, BodyId body_id, Vec3f delta_com);
 void reset_warm_start(HingeConstraint &constraint);
 void get_iteration_overrides(Constraints::IterationOverrides &out, const HingeConstraint &constraint);
-void get_sort_fields(Constraints::SortFields &out, const HingeConstraint &constraint);
 
 }  // namespace hinge_constraint
 

@@ -87,8 +87,6 @@ struct SwingTwistConstraintSettings {
     float max_friction_torque = 0.0f;
     MotorSettings swing_motor_settings = {};
     MotorSettings twist_motor_settings = {};
-    /** higher numbers are more likely to be solved correctly (solved later) */
-    uint32_t constraint_priority = 0;
     /** 0 takes the world's iteration counts */
     uint32_t num_velocity_steps_override = 0;
     uint32_t num_position_steps_override = 0;
@@ -127,7 +125,6 @@ bool solve_velocity(SwingTwistConstraint &constraint, Bodies &bodies, float delt
 void notify_shape_changed(SwingTwistConstraint &constraint, BodyId body_id, Vec3f delta_com);
 void reset_warm_start(SwingTwistConstraint &constraint);
 void get_iteration_overrides(Constraints::IterationOverrides &out, const SwingTwistConstraint &constraint);
-void get_sort_fields(Constraints::SortFields &out, const SwingTwistConstraint &constraint);
 
 Vec3f get_total_lambda_position(const SwingTwistConstraint &constraint);
 float get_total_lambda_twist(const SwingTwistConstraint &constraint);

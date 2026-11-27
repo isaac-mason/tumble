@@ -62,7 +62,6 @@ ConstraintId create(World &world, RigidBody *body_a, RigidBody *body_b,
     constraint.base.index = index;
     constraint.base.sequence = sequence;
 
-    constraint.base.constraint_priority = settings.constraint_priority;
     constraint.base.num_velocity_steps_override = settings.num_velocity_steps_override;
     constraint.base.num_position_steps_override = settings.num_position_steps_override;
 
@@ -214,11 +213,6 @@ void reset_warm_start(ConeConstraint &constraint) {
 void get_iteration_overrides(Constraints::IterationOverrides &out, const ConeConstraint &constraint) {
     out.velocity = constraint.base.num_velocity_steps_override;
     out.position = constraint.base.num_position_steps_override;
-}
-
-void get_sort_fields(Constraints::SortFields &out, const ConeConstraint &constraint) {
-    out.priority = constraint.base.constraint_priority;
-    out.index = constraint.base.list_index;
 }
 
 Vec3f get_total_lambda_position(const ConeConstraint &constraint) { return constraint.point_constraint_part.total_lambda; }

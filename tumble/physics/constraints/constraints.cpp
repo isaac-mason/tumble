@@ -219,58 +219,14 @@ void get_constraint_iteration_overrides(Constraints::IterationOverrides &out, co
     }
 }
 
-void get_constraint_sort_fields(Constraints::SortFields &out, const Constraints &constraints, ConstraintId id) {
-    out.priority = 0;
-    out.index = 0;
-    const ConstraintType type = constraint_id::type(id);
-    if ((uint32_t)type >= constraint_id::CONSTRAINT_TYPE_COUNT) return;
-    const Constraints::Pool &pool = constraints.pools[(uint32_t)type];
-    if (pool.stride == 0) return;
-    const uint32_t index = constraint_id::index(id);
-    TUMBLE_ASSERT(index < pool.count);
-    switch (type) {
-        case ConstraintType::POINT:
-            point_constraint::get_sort_fields(out, record_at<PointConstraint>(pool, index));
-            break;
-        case ConstraintType::DISTANCE:
-            distance_constraint::get_sort_fields(out, record_at<DistanceConstraint>(pool, index));
-            break;
-        case ConstraintType::FIXED:
-            fixed_constraint::get_sort_fields(out, record_at<FixedConstraint>(pool, index));
-            break;
-        case ConstraintType::CONE:
-            cone_constraint::get_sort_fields(out, record_at<ConeConstraint>(pool, index));
-            break;
-        case ConstraintType::HINGE:
-            hinge_constraint::get_sort_fields(out, record_at<HingeConstraint>(pool, index));
-            break;
-        case ConstraintType::SLIDER:
-            slider_constraint::get_sort_fields(out, record_at<SliderConstraint>(pool, index));
-            break;
-        case ConstraintType::SWING_TWIST:
-            swing_twist_constraint::get_sort_fields(out, record_at<SwingTwistConstraint>(pool, index));
-            break;
-        case ConstraintType::SIX_DOF:
-            six_dof_constraint::get_sort_fields(out, record_at<SixDOFConstraint>(pool, index));
-            break;
-        default:
-            break;
-    }
-}
-
-/** solve order: lower priority first, so the highest priority is solved last and most likely satisfied; then by index */
-static bool sorts_before(const Constraints &constraints, ConstraintId a, ConstraintId b) {
-    Constraints::SortFields fields_a;
-    Constraints::SortFields fields_b;
-    get_constraint_sort_fields(fields_a, constraints, a);
-    get_constraint_sort_fields(fields_b, constraints, b);
-    if (fields_a.priority != fields_b.priority) return fields_a.priority < fields_b.priority;
-    return fields_a.index < fields_b.index;
+static uint32_t list_index_of(const Constraints &constraints, ConstraintId id) {
+    const Constraints::Pool &pool = constraints.pools[(uint32_t)constraint_id::type(id)];
+    return base_at(pool, constraint_id::index(id))->list_index;
 }
 
 void sort_constraint_ids(const Constraints &constraints, collections::Span<ConstraintId> ids) {
     // an island's constraint list is short
-    sort::insertion_sort(ids.data, ids.data + ids.length, [&](ConstraintId a, ConstraintId b) { return sorts_before(constraints, a, b); });
+    sort::insertion_sort(ids.data, ids.data + ids.length, [&](ConstraintId a, ConstraintId b) { return list_index_of(constraints, a) < list_index_of(constraints, b); });
 }
 
 void update_sleeping(Constraints &constraints, const Bodies &bodies) {

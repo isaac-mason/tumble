@@ -314,12 +314,6 @@ describe('constraints', () => {
         expect(() => sliderConstraint.create(world, frame, door, { limitsMax: -1 })).toThrow(RangeError);
         expect(() => distanceConstraint.create(world, frame, door, { minDistance: 2, maxDistance: 1 })).toThrow(RangeError);
         expect(() => coneConstraint.create(world, frame, door, { halfConeAngle: 4 })).toThrow(RangeError);
-        // a priority is jolt's uint32, which a negative or fractional one would not round trip through
-        expect(() => pointConstraint.create(world, frame, door, { constraintPriority: -1 })).toThrow(RangeError);
-        expect(() => sixDOFConstraint.create(world, frame, door, { constraintPriority: 1.5 })).toThrow(RangeError);
-        expect(() => fixedConstraint.create(world, frame, door, { constraintPriority: 2 ** 32 })).toThrow(RangeError);
-        const highest = fixedConstraint.create(world, frame, door, { constraintPriority: 0xffffffff });
-        expect(constraints.exists(world, highest)).toBe(true);
         // equal limits on a soft spring are allowed
         const soft = hingeConstraint.create(world, frame, door, {
             limitsMin: 0,

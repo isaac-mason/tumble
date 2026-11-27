@@ -9,7 +9,6 @@ import {
     created,
     expect,
     expectAxis,
-    expectCommon,
     expectMotor,
     type MotorSettings,
     type MotorState,
@@ -51,7 +50,6 @@ const sixDOFDefaults = defaultsOf(Low.SixDofConstraint.defaultSettings, Low.SixD
 
 /** each of the six axes free, fixed or limited, with optional friction and a motor */
 export function create(world: World, bodyA: BodyId, bodyB: BodyId, settings: SixDOFConstraintSettings = {}): ConstraintId {
-    expectCommon(settings);
     expect((settings.limitsSpringSettings?.length ?? 0) <= 3, 'limitsSpringSettings has one per translation axis');
     expect((settings.motorSettings?.length ?? 0) <= 6, 'motorSettings has one per axis');
     const native = over(sixDOFDefaults(), settings);

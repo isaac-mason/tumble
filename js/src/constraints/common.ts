@@ -43,8 +43,6 @@ export type MotorSettings = {
 export type Common = {
     /** WORLD (the default), or LOCAL: relative to each body's centre of mass and orientation */
     space?: ConstraintSpace;
-    /** an integer in [0, 2^32), solved in ascending order, so the highest is solved last and is most likely to hold */
-    constraintPriority?: number;
     /** 0 (the default) takes the world's iteration counts */
     numVelocityStepsOverride?: number;
     numPositionStepsOverride?: number;
@@ -115,15 +113,6 @@ export function expectSliderLimits(min: number, max: number): void {
 
 export function expectAxis(axis: number, count: number): void {
     expect(Number.isInteger(axis) && axis >= 0 && axis < count, `an axis is an integer in [0, ${count})`);
-}
-
-/** a priority is an integer in [0, 2^32), as jolt's uint32 */
-export function expectCommon(settings: Common): void {
-    const priority = settings.constraintPriority;
-    expect(
-        priority === undefined || (Number.isInteger(priority) && priority >= 0 && priority <= 0xffffffff),
-        'constraintPriority is an integer in [0, 2^32)',
-    );
 }
 
 export function created(id: ConstraintId): ConstraintId {

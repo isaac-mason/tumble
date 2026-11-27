@@ -64,7 +64,6 @@ ConstraintId create(World &world, RigidBody *body_a, RigidBody *body_b,
     constraint.base.index = index;
     constraint.base.sequence = sequence;
 
-    constraint.base.constraint_priority = settings.constraint_priority;
     constraint.base.num_velocity_steps_override = settings.num_velocity_steps_override;
     constraint.base.num_position_steps_override = settings.num_position_steps_override;
 
@@ -238,11 +237,6 @@ void reset_warm_start(DistanceConstraint &constraint) { axis_constraint_part::de
 void get_iteration_overrides(Constraints::IterationOverrides &out, const DistanceConstraint &constraint) {
     out.velocity = constraint.base.num_velocity_steps_override;
     out.position = constraint.base.num_position_steps_override;
-}
-
-void get_sort_fields(Constraints::SortFields &out, const DistanceConstraint &constraint) {
-    out.priority = constraint.base.constraint_priority;
-    out.index = constraint.base.list_index;
 }
 
 float get_total_lambda(const DistanceConstraint &constraint) { return constraint.axis_constraint.total_lambda; }

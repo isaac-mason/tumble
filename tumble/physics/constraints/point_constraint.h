@@ -31,8 +31,6 @@ struct PointConstraintSettings {
     /** point on body b in world space or local space depending on `space` */
     Vec3f point_b = vec3f::zero();
     ConstraintSpace space = ConstraintSpace::WORLD;
-    /** higher numbers are more likely to be solved correctly (solved later) */
-    uint32_t constraint_priority = 0;
     /** 0 takes the world's iteration counts */
     uint32_t num_velocity_steps_override = 0;
     uint32_t num_position_steps_override = 0;
@@ -54,7 +52,6 @@ bool solve_velocity(PointConstraint &constraint, Bodies &bodies, float delta_tim
 void notify_shape_changed(PointConstraint &constraint, BodyId body_id, Vec3f delta_com);
 void reset_warm_start(PointConstraint &constraint);
 void get_iteration_overrides(Constraints::IterationOverrides &out, const PointConstraint &constraint);
-void get_sort_fields(Constraints::SortFields &out, const PointConstraint &constraint);
 
 /** total accumulated impulse, for debugging, telemetry, or breaking constraints by force */
 Vec3f get_total_lambda(const PointConstraint &constraint);

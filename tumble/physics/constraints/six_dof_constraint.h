@@ -108,8 +108,6 @@ struct SixDOFConstraintSettings {
     /** per axis motor settings; 2 hz critically damped, no force or torque limits by default */
     MotorSettings motor_settings[SixDOFConstraint::Axis::NUM] = {MotorSettings{}, MotorSettings{}, MotorSettings{},
                                                                  MotorSettings{}, MotorSettings{}, MotorSettings{}};
-    /** higher numbers are more likely to be solved correctly (solved later) */
-    uint32_t constraint_priority = 0;
     /** 0 takes the world's iteration counts */
     uint32_t num_velocity_steps_override = 0;
     uint32_t num_position_steps_override = 0;
@@ -147,7 +145,6 @@ bool solve_velocity(SixDOFConstraint &constraint, Bodies &bodies, float delta_ti
 void notify_shape_changed(SixDOFConstraint &constraint, BodyId body_id, Vec3f delta_com);
 void reset_warm_start(SixDOFConstraint &constraint);
 void get_iteration_overrides(Constraints::IterationOverrides &out, const SixDOFConstraint &constraint);
-void get_sort_fields(Constraints::SortFields &out, const SixDOFConstraint &constraint);
 
 }  // namespace six_dof_constraint
 

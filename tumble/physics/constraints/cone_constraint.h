@@ -54,8 +54,6 @@ struct ConeConstraintSettings {
     /** half cone angle in radians (0 = no swing, pi/2 = a 90 degree cone) */
     float half_cone_angle = 0.0f;
     ConstraintSpace space = ConstraintSpace::WORLD;
-    /** higher numbers are more likely to be solved correctly (solved later) */
-    uint32_t constraint_priority = 0;
     /** 0 takes the world's iteration counts */
     uint32_t num_velocity_steps_override = 0;
     uint32_t num_position_steps_override = 0;
@@ -83,7 +81,6 @@ bool solve_velocity(ConeConstraint &constraint, Bodies &bodies, float delta_time
 void notify_shape_changed(ConeConstraint &constraint, BodyId body_id, Vec3f delta_com);
 void reset_warm_start(ConeConstraint &constraint);
 void get_iteration_overrides(Constraints::IterationOverrides &out, const ConeConstraint &constraint);
-void get_sort_fields(Constraints::SortFields &out, const ConeConstraint &constraint);
 
 /** total lambda of the position constraint */
 Vec3f get_total_lambda_position(const ConeConstraint &constraint);

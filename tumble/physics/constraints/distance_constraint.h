@@ -51,8 +51,6 @@ struct DistanceConstraintSettings {
     /** spring settings for soft limits */
     SpringSettings spring_settings = {};
     ConstraintSpace space = ConstraintSpace::WORLD;
-    /** higher numbers are more likely to be solved correctly (solved later) */
-    uint32_t constraint_priority = 0;
     /** 0 takes the world's iteration counts */
     uint32_t num_velocity_steps_override = 0;
     uint32_t num_position_steps_override = 0;
@@ -74,7 +72,6 @@ bool solve_velocity(DistanceConstraint &constraint, Bodies &bodies, float delta_
 void notify_shape_changed(DistanceConstraint &constraint, BodyId body_id, Vec3f delta_com);
 void reset_warm_start(DistanceConstraint &constraint);
 void get_iteration_overrides(Constraints::IterationOverrides &out, const DistanceConstraint &constraint);
-void get_sort_fields(Constraints::SortFields &out, const DistanceConstraint &constraint);
 
 /** total accumulated impulse, for debugging, telemetry, or breaking constraints by force */
 float get_total_lambda(const DistanceConstraint &constraint);

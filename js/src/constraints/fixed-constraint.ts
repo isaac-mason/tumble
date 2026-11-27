@@ -3,7 +3,7 @@ import * as Low from '../generated/tumble.js';
 import type { Vec3 } from '../math.js';
 import { defaultsOf, over } from '../settings.js';
 import type { World } from '../world.js';
-import { type Common, type ConstraintId, created, expectCommon } from './common.js';
+import { type Common, type ConstraintId, created } from './common.js';
 
 export type FixedConstraintSettings = {
     pointA?: Vec3;
@@ -21,7 +21,6 @@ const fixedDefaults = defaultsOf(Low.FixedConstraint.defaultSettings, Low.FixedC
 
 /** two bodies welded, moving as one */
 export function create(world: World, bodyA: BodyId, bodyB: BodyId, settings: FixedConstraintSettings = {}): ConstraintId {
-    expectCommon(settings);
     Low.errorClear();
     return created(Low.FixedConstraint.create(world, bodyA, bodyB, over(fixedDefaults(), settings)));
 }

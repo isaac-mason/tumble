@@ -548,7 +548,6 @@ TUMBLE_BINDINGS {
         .field(FIELD(PointConstraintSettings, point_a))
         .field(FIELD(PointConstraintSettings, point_b))
         .field(FIELD(PointConstraintSettings, space))
-        .field(FIELD(PointConstraintSettings, constraint_priority))
         .field(FIELD(PointConstraintSettings, num_velocity_steps_override))
         .field(FIELD(PointConstraintSettings, num_position_steps_override));
     bind::fn(b, BIND(adapters::point_constraint::default_settings), names("out"));
@@ -562,7 +561,6 @@ TUMBLE_BINDINGS {
         .field(FIELD(DistanceConstraintSettings, max_distance))
         .field(FIELD(DistanceConstraintSettings, spring_settings))
         .field(FIELD(DistanceConstraintSettings, space))
-        .field(FIELD(DistanceConstraintSettings, constraint_priority))
         .field(FIELD(DistanceConstraintSettings, num_velocity_steps_override))
         .field(FIELD(DistanceConstraintSettings, num_position_steps_override));
     bind::fn(b, BIND(adapters::distance_constraint::default_settings), names("out"));
@@ -584,7 +582,6 @@ TUMBLE_BINDINGS {
         .field(FIELD(HingeConstraintSettings, limits_spring_settings))
         .field(FIELD(HingeConstraintSettings, max_friction_torque))
         .field(FIELD(HingeConstraintSettings, motor_settings))
-        .field(FIELD(HingeConstraintSettings, constraint_priority))
         .field(FIELD(HingeConstraintSettings, num_velocity_steps_override))
         .field(FIELD(HingeConstraintSettings, num_position_steps_override));
     bind::fn(b, BIND(adapters::hinge_constraint::default_settings), names("out"));
@@ -613,7 +610,6 @@ TUMBLE_BINDINGS {
         .field(FIELD(SliderConstraintSettings, limits_spring_settings))
         .field(FIELD(SliderConstraintSettings, max_friction_force))
         .field(FIELD(SliderConstraintSettings, motor_settings))
-        .field(FIELD(SliderConstraintSettings, constraint_priority))
         .field(FIELD(SliderConstraintSettings, num_velocity_steps_override))
         .field(FIELD(SliderConstraintSettings, num_position_steps_override));
     bind::fn(b, BIND(adapters::slider_constraint::default_settings), names("out"));
@@ -642,7 +638,6 @@ TUMBLE_BINDINGS {
         .field(FIELD(FixedConstraintSettings, axis_y_b))
         .field(FIELD(FixedConstraintSettings, space))
         .field(FIELD(FixedConstraintSettings, auto_detect_point))
-        .field(FIELD(FixedConstraintSettings, constraint_priority))
         .field(FIELD(FixedConstraintSettings, num_velocity_steps_override))
         .field(FIELD(FixedConstraintSettings, num_position_steps_override));
     bind::fn(b, BIND(adapters::fixed_constraint::default_settings), names("out"));
@@ -657,7 +652,6 @@ TUMBLE_BINDINGS {
         .field(FIELD(ConeConstraintSettings, twist_axis_b))
         .field(FIELD(ConeConstraintSettings, half_cone_angle))
         .field(FIELD(ConeConstraintSettings, space))
-        .field(FIELD(ConeConstraintSettings, constraint_priority))
         .field(FIELD(ConeConstraintSettings, num_velocity_steps_override))
         .field(FIELD(ConeConstraintSettings, num_position_steps_override));
     bind::fn(b, BIND(adapters::cone_constraint::default_settings), names("out"));
@@ -684,7 +678,6 @@ TUMBLE_BINDINGS {
         .field(FIELD(SwingTwistConstraintSettings, max_friction_torque))
         .field(FIELD(SwingTwistConstraintSettings, swing_motor_settings))
         .field(FIELD(SwingTwistConstraintSettings, twist_motor_settings))
-        .field(FIELD(SwingTwistConstraintSettings, constraint_priority))
         .field(FIELD(SwingTwistConstraintSettings, num_velocity_steps_override))
         .field(FIELD(SwingTwistConstraintSettings, num_position_steps_override));
     bind::fn(b, BIND(adapters::swing_twist_constraint::default_settings), names("out"));
@@ -724,7 +717,6 @@ TUMBLE_BINDINGS {
         .field(FIELD(SixDOFConstraintSettings, max_friction))
         .field(FIELD(SixDOFConstraintSettings, limits_spring_settings))
         .field(FIELD(SixDOFConstraintSettings, motor_settings))
-        .field(FIELD(SixDOFConstraintSettings, constraint_priority))
         .field(FIELD(SixDOFConstraintSettings, num_velocity_steps_override))
         .field(FIELD(SixDOFConstraintSettings, num_position_steps_override));
     bind::fn(b, BIND(adapters::six_dof_constraint::default_settings), names("out"));

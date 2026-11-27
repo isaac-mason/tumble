@@ -217,7 +217,6 @@ ConstraintId create(World &world, RigidBody *body_a, RigidBody *body_b,
     constraint.base.index = index;
     constraint.base.sequence = sequence;
 
-    constraint.base.constraint_priority = settings.constraint_priority;
     constraint.base.num_velocity_steps_override = settings.num_velocity_steps_override;
     constraint.base.num_position_steps_override = settings.num_position_steps_override;
 
@@ -793,11 +792,6 @@ void set_limited_axis(SixDOFConstraint &constraint, uint32_t axis, float min, fl
 void get_iteration_overrides(Constraints::IterationOverrides &out, const SixDOFConstraint &constraint) {
     out.velocity = constraint.base.num_velocity_steps_override;
     out.position = constraint.base.num_position_steps_override;
-}
-
-void get_sort_fields(Constraints::SortFields &out, const SixDOFConstraint &constraint) {
-    out.priority = constraint.base.constraint_priority;
-    out.index = constraint.base.list_index;
 }
 
 }  // namespace six_dof_constraint
