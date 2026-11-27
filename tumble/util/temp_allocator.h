@@ -9,21 +9,11 @@
 TUMBLE_NAMESPACE_BEGIN
 
 struct TempAllocator {
-    static constexpr uint32_t MAX_ALLOCATIONS = 32;
-
-    struct Allocation {
-        uint8_t *data;
-        uint32_t bytes;
-        bool heap;
-    };
-
     uint8_t *block = nullptr;
     uint32_t capacity = 0;
     uint32_t top = 0;
     uint32_t demand = 0;
     uint32_t peak_demand = 0;
-    Allocation allocations[MAX_ALLOCATIONS];
-    uint32_t count = 0;
 
     TempAllocator() = default;
     TempAllocator(const TempAllocator &) = delete;
@@ -33,15 +23,12 @@ struct TempAllocator {
 
 namespace temp_allocator {
 
-using Mark = uint32_t;
-
-/** from the block when it fits, else from the heap until the next grow */
+/** from the block when it fits, else from the heap until the next grow; nullptr for 0 bytes */
 void *allocate(TempAllocator &temp, uint32_t bytes);
-void rewind(TempAllocator &temp, Mark mark);
+/** the most recent allocation still out, with the bytes it asked for */
+void free(TempAllocator &temp, void *data, uint32_t bytes);
 /** with nothing allocated: the block resized to 1.5x the peak demand when that has outgrown it */
 void grow(TempAllocator &temp);
-
-inline Mark mark(const TempAllocator &temp) { return temp.count; }
 
 template <typename T>
 inline T *allocate(TempAllocator &temp, uint32_t count) {
@@ -51,8 +38,18 @@ inline T *allocate(TempAllocator &temp, uint32_t count) {
 }
 
 template <typename T>
+inline void free(TempAllocator &temp, T *data, uint32_t count) {
+    free(temp, static_cast<void *>(data), count * (uint32_t)sizeof(T));
+}
+
+template <typename T>
 inline collections::Span<T> allocate_span(TempAllocator &temp, uint32_t length) {
     return {allocate<T>(temp, length), length};
+}
+
+template <typename T>
+inline void free_span(TempAllocator &temp, collections::Span<T> span) {
+    free(temp, span.data, span.length);
 }
 
 }  // namespace temp_allocator

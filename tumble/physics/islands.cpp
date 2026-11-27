@@ -21,8 +21,6 @@ void prepare(Islands &islands, TempAllocator &temp, const Bodies &bodies, const 
     // body.island_index is assigned for every active body in finalize and cleared when a body leaves the active set
     // (sleep::remove_body_from_active_bodies), so there is no pool-wide reset here
     release(islands, temp);
-    islands.mark = temp_allocator::mark(temp);
-    islands.held = true;
 
     const uint32_t num_active_bodies = bodies.active_body_count;
     islands.body_links = temp_allocator::allocate_span<uint32_t>(temp, num_active_bodies);
@@ -45,8 +43,16 @@ void prepare(Islands &islands, TempAllocator &temp, const Bodies &bodies, const 
 }
 
 void release(Islands &islands, TempAllocator &temp) {
-    if (!islands.held) return;
-    temp_allocator::rewind(temp, islands.mark);
+    temp_allocator::free_span(temp, islands.sorted);
+    temp_allocator::free_span(temp, islands.island_constraints);
+    temp_allocator::free_span(temp, islands.island_contacts);
+    temp_allocator::free_span(temp, islands.island_bodies);
+    temp_allocator::free_span(temp, islands.islands);
+    temp_allocator::free(temp, islands.constraint_ids.data, islands.constraint_capacity);
+    temp_allocator::free(temp, islands.constraint_links.data, islands.constraint_capacity);
+    temp_allocator::free_span(temp, islands.contact_links);
+    temp_allocator::free_span(temp, islands.body_islands);
+    temp_allocator::free_span(temp, islands.body_links);
     islands = {};
 }
 
@@ -156,13 +162,12 @@ static void sort_islands_by_size(Islands &islands, TempAllocator &temp) {
         if (island_constraint_count(islands.islands[i]) != 0) any_constraints = true;
     }
     if (!any_constraints) return;
-    const temp_allocator::Mark before_scratch = temp_allocator::mark(temp);
     uint32_t *scratch = temp_allocator::allocate<uint32_t>(temp, count);
     const Islands::Island *list = islands.islands.data;
     sort::merge_sort(
         islands.sorted.data, islands.sorted.data + count,
         [list](uint32_t a, uint32_t b) { return island_constraint_count(list[a]) > island_constraint_count(list[b]); }, scratch);
-    temp_allocator::rewind(temp, before_scratch);
+    temp_allocator::free(temp, scratch, count);
 }
 
 /** a counting sort of `count` items into each island's run of `out`, in index order */

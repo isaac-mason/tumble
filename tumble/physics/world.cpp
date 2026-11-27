@@ -31,7 +31,11 @@ World *create(const WorldSettings &settings) {
     return world;
 }
 
-void destroy(World *world) { util::destroy(world); }
+void destroy(World *world) {
+    ccd::clear(world->ccd, world->bodies, world->temp_allocator);
+    islands::release(world->islands, world->temp_allocator);
+    util::destroy(world);
+}
 
 void set_materials(World &world, const WorldMaterial *materials, uint32_t count) {
     collections::Array<WorldMaterial> &table = world.contact_constraints.materials;

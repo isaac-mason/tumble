@@ -22,14 +22,17 @@ void reset_ccd_body(CCD::Body &ccd_body) {
     ccd_body.contact_settings = ContactSettings();
 }
 
-void clear(CCD &ccd, Bodies &bodies) {
+void clear(CCD &ccd, Bodies &bodies, TempAllocator &temp) {
     // unlink the bodies with a ccd record. only those ever point at one, so this stays proportional to the ccd body count
     // rather than the body pool. a slot recycled by a body removed and re-created between steps already reads -1, so the
     // write is harmless.
     for (uint32_t i = 0; i < ccd.ccd_bodies.length; i++) {
         bodies.pool[ccd.ccd_bodies[i].body_index]->ccd_body_index = -1;
     }
+    temp_allocator::free_span(temp, ccd.order);
+    temp_allocator::free(temp, ccd.ccd_bodies.data, ccd.ccd_body_capacity);
     ccd.ccd_bodies = {};
+    ccd.ccd_body_capacity = 0;
     ccd.order = {};
 }
 

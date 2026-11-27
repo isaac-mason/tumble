@@ -52,8 +52,6 @@ struct Islands {
     collections::Span<ConstraintId> island_constraints;
     /** after finalize: island indices, the most constraints first, the order the step solves and finishes them in */
     collections::Span<uint32_t> sorted;
-    temp_allocator::Mark mark;
-    bool held;
 };
 
 namespace islands {

@@ -85,9 +85,8 @@ void step_begin(World &world, float delta_time) {
     // the contact removals queued by body removal since the last step
     contacts::flush_pending_contact_removed(world.contacts, world.events);
 
-    ccd::clear(world.ccd, world.bodies);
+    ccd::clear(world.ccd, world.bodies, world.temp_allocator);
     islands::release(world.islands, world.temp_allocator);
-    temp_allocator::rewind(world.temp_allocator, 0);
     temp_allocator::grow(world.temp_allocator);
 
     // the step before's contact constraints
@@ -454,7 +453,8 @@ static void wake_bodies_in_user_constraints(World &world) {
  * rotates here and becomes a ccd body; the ccd resolution moves it
  */
 static void velocity_integration_update(World &world, float delta_time) {
-    world.ccd.ccd_bodies = {temp_allocator::allocate<CCD::Body>(world.temp_allocator, world.bodies.active_body_count), 0};
+    world.ccd.ccd_body_capacity = world.bodies.active_body_count;
+    world.ccd.ccd_bodies = {temp_allocator::allocate<CCD::Body>(world.temp_allocator, world.ccd.ccd_body_capacity), 0};
     for (uint32_t i = 0; i < world.bodies.active_body_count; i++) {
         RigidBody *body = world.bodies.pool[world.bodies.active_body_indices[i]];
         MotionProperties &mp = body->motion_properties;
@@ -953,7 +953,6 @@ void solve(World &world) {
     for (uint32_t i = 0; i < world.islands.islands.length; i++) {
         if (world.islands.islands[i].num_contacts > most_island_contacts) most_island_contacts = world.islands.islands[i].num_contacts;
     }
-    const temp_allocator::Mark before_sort = temp_allocator::mark(world.temp_allocator);
     uint32_t *sort_scratch = temp_allocator::allocate<uint32_t>(world.temp_allocator, most_island_contacts);
 
     for (uint32_t i = 0; i < world.islands.islands.length; i++) {
@@ -989,7 +988,7 @@ void solve(World &world) {
         }
     }
 
-    temp_allocator::rewind(world.temp_allocator, before_sort);
+    temp_allocator::free(world.temp_allocator, sort_scratch, most_island_contacts);
 
     // the impulses warm start the next step
     contact_constraints::store_applied_impulses(world.contact_constraints, world.contacts);
