@@ -83,7 +83,7 @@ void test_point_constraint_remove(TestCtx &ctx) {
 }
 
 void test_point_constraint_total_lambda(TestCtx &ctx) {
-    // a static anchor holding a body against gravity: the impulse per step is m g dt, upward on b
+    // a static anchor holding a body against gravity: the impulse per substep is m g h, upward on b
     ConstraintScene scene = make_constraint_scene();
     RigidBody *anchor = add_body(scene, MotionType::STATIC, {0.0f, 0.0f, 0.0f});
     RigidBody *body = add_body(scene, MotionType::DYNAMIC, {0.0f, 0.0f, 0.0f});
@@ -93,7 +93,9 @@ void test_point_constraint_total_lambda(TestCtx &ctx) {
     for (int i = 0; i < 10; i++) step_constraint_scene(scene, dt, vec3f::load(GRAVITY));
     const PointConstraint *constraint = point_constraint::get(*scene.world, id);
     const float mass = 1.0f / body->motion_properties.inv_mass;
-    CHECK_NEAR(ctx, scalar::abs(vec3f::y(point_constraint::get_total_lambda(*constraint))), mass * 9.81f * dt, mass * 9.81f * dt * 1e-3f);
+    const float substep_time = dt / (float)scene.world->settings.solver.substeps;
+    CHECK_NEAR(ctx, scalar::abs(vec3f::y(point_constraint::get_total_lambda(*constraint))), mass * 9.81f * substep_time,
+               mass * 9.81f * substep_time * 1e-3f);
     CHECK(ctx, vec3f::length(body->center_of_mass_position) < 1e-4f);
     CHECK(ctx, vec3f::length(body->motion_properties.linear_velocity) < 1e-4f);
     release_constraint_scene(scene);
