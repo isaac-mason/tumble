@@ -7,7 +7,7 @@
 import type { Instance } from '../module.js';
 
 /** fnv-1a of the description the manifest produced; the wasm carries the same and the loader refuses a mismatch. */
-export const SCHEMA_HASH = 0xab1599e5;
+export const SCHEMA_HASH = 0x6ef392f1;
 /** bytes of scratch the loader allocates for value params: the most any one call needs. */
 export const SCRATCH_BYTES = 400;
 
@@ -1182,7 +1182,7 @@ export type SolverSettings = {
     maxPenetrationDistance: number;
 };
 export const SolverSettings = {
-    size: 56,
+    size: 60,
     create(): SolverSettings {
         return {
             minVelocityForRestitution: 0,
@@ -6476,8 +6476,8 @@ export const WorldSettings = {
         contacts: 84,
         narrowphase: 88,
         solver: 132,
-        sleeping: 188,
-        ccd: 200,
+        sleeping: 192,
+        ccd: 204,
     },
     createValue(): WorldSettingsValue {
         return {
@@ -6519,12 +6519,12 @@ export const WorldSettings = {
         view.setFloat32(offset + 152, value.solver.baumgarteFactor, true);
         view.setFloat32(offset + 156, value.solver.warmStartImpulseRatio, true);
         view.setFloat32(offset + 160, value.solver.maxPenetrationDistance, true);
-        view.setUint8(offset + 188, value.sleeping.allowSleeping ? 1 : 0);
-        view.setFloat32(offset + 192, value.sleeping.timeBeforeSleep, true);
-        view.setFloat32(offset + 196, value.sleeping.pointVelocitySleepThreshold, true);
-        view.setFloat32(offset + 200, value.ccd.linearCastThreshold, true);
-        view.setFloat32(offset + 204, value.ccd.linearCastMaxPenetration, true);
-        view.setFloat32(offset + 208, value.ccd.minVelocityForRestitution, true);
+        view.setUint8(offset + 192, value.sleeping.allowSleeping ? 1 : 0);
+        view.setFloat32(offset + 196, value.sleeping.timeBeforeSleep, true);
+        view.setFloat32(offset + 200, value.sleeping.pointVelocitySleepThreshold, true);
+        view.setFloat32(offset + 204, value.ccd.linearCastThreshold, true);
+        view.setFloat32(offset + 208, value.ccd.linearCastMaxPenetration, true);
+        view.setFloat32(offset + 212, value.ccd.minVelocityForRestitution, true);
     },
     /** reads it at a byte offset of any buffer (little-endian) into out, and returns out. */
     readFrom(out: WorldSettingsValue, view: DataView, offset: number): WorldSettingsValue {
@@ -6554,12 +6554,12 @@ export const WorldSettings = {
         out.solver.baumgarteFactor = view.getFloat32(offset + 152, true);
         out.solver.warmStartImpulseRatio = view.getFloat32(offset + 156, true);
         out.solver.maxPenetrationDistance = view.getFloat32(offset + 160, true);
-        out.sleeping.allowSleeping = view.getUint8(offset + 188) !== 0;
-        out.sleeping.timeBeforeSleep = view.getFloat32(offset + 192, true);
-        out.sleeping.pointVelocitySleepThreshold = view.getFloat32(offset + 196, true);
-        out.ccd.linearCastThreshold = view.getFloat32(offset + 200, true);
-        out.ccd.linearCastMaxPenetration = view.getFloat32(offset + 204, true);
-        out.ccd.minVelocityForRestitution = view.getFloat32(offset + 208, true);
+        out.sleeping.allowSleeping = view.getUint8(offset + 192) !== 0;
+        out.sleeping.timeBeforeSleep = view.getFloat32(offset + 196, true);
+        out.sleeping.pointVelocitySleepThreshold = view.getFloat32(offset + 200, true);
+        out.ccd.linearCastThreshold = view.getFloat32(offset + 204, true);
+        out.ccd.linearCastMaxPenetration = view.getFloat32(offset + 208, true);
+        out.ccd.minVelocityForRestitution = view.getFloat32(offset + 212, true);
         return out;
     },
 
@@ -6601,17 +6601,17 @@ export const WorldSettings = {
     },
 
     readSleeping(out: SleepingSettings, worldSettings: WorldSettings): SleepingSettings {
-        return SleepingSettings.read(out, worldSettings + 188);
+        return SleepingSettings.read(out, worldSettings + 192);
     },
     writeSleeping(worldSettings: WorldSettings, value: SleepingSettings): void {
-        SleepingSettings.write(worldSettings + 188, value);
+        SleepingSettings.write(worldSettings + 192, value);
     },
 
     readCcd(out: CcdSettings, worldSettings: WorldSettings): CcdSettings {
-        return CcdSettings.read(out, worldSettings + 200);
+        return CcdSettings.read(out, worldSettings + 204);
     },
     writeCcd(worldSettings: WorldSettings, value: CcdSettings): void {
-        CcdSettings.write(worldSettings + 200, value);
+        CcdSettings.write(worldSettings + 204, value);
     },
 
     create(): WorldSettings {

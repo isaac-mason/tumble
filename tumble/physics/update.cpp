@@ -987,14 +987,14 @@ void solve(World &world) {
         deltas[i].rotation = quatf::identity();
     }
 
-    const float contact_hertz = scalar::min(solver_settings.contact_hertz, 0.25f * inv_substep_time);
+    const float contact_hertz = scalar::min(solver_settings.contact_hertz, 0.125f * inv_substep_time);
     const Softness contact_softness = softness::make(contact_hertz, solver_settings.contact_damping_ratio, substep_time);
-    const Softness static_softness = softness::make(2.0f * contact_hertz, solver_settings.contact_damping_ratio, substep_time);
+    const Softness static_softness = softness::make(2.0f * contact_hertz, 0.5f * solver_settings.contact_damping_ratio, substep_time);
     const Softness joint_softness = softness::make(solver_settings.joint_hertz, solver_settings.joint_damping_ratio, substep_time);
 
     ContactSolver contact_solver = {};
     contact_solver::prepare(contact_solver, world.temp_allocator, world.contact_constraints, world.bodies, contact_order, warm_start_ratio,
-                            contact_softness, static_softness);
+                            contact_softness, static_softness, world.settings.narrowphase.speculative_contact_distance);
 
     for (uint32_t substep = 0; substep < substeps; substep++) {
         world.bodies.step_stamp++;
@@ -1004,18 +1004,20 @@ void solve(World &world) {
         constraints::setup_velocity_constraints(world.constraints, world.bodies, substep_time);
 
         solve_island_constraints(world, substep_time, nullptr, substep == 0 ? warm_start_ratio : 1.0f, true);
-        if (substep > 0 || warm_start_ratio > 0.0f) contact_solver::warm_start(contact_solver, deltas);
+        if (substep > 0 || warm_start_ratio > 0.0f) contact_solver::warm_start(contact_solver);
 
         solve_island_constraints(world, substep_time, &joint_softness, 0.0f, false);
-        contact_solver::solve(contact_solver, deltas, true, inv_substep_time, solver_settings.contact_push_max_velocity);
+        contact_solver::push(contact_solver, deltas, inv_substep_time, solver_settings.contact_push_max_velocity);
 
         integrate_positions(world, deltas, substep_time);
 
         solve_island_constraints(world, substep_time, nullptr, 0.0f, false);
-        contact_solver::solve(contact_solver, deltas, false, inv_substep_time, solver_settings.contact_push_max_velocity);
+        contact_solver::relax(contact_solver, deltas, inv_substep_time);
     }
 
-    contact_solver::apply_restitution(contact_solver, solver_settings.min_velocity_for_restitution);
+    for (uint32_t i = 0; i < solver_settings.restitution_iterations; i++) {
+        contact_solver::apply_restitution(contact_solver, deltas, inv_substep_time, solver_settings.min_velocity_for_restitution);
+    }
     contact_solver::store_impulses(contact_solver, world.contact_constraints);
     contact_constraints::store_applied_impulses(world.contact_constraints, world.contacts);
 

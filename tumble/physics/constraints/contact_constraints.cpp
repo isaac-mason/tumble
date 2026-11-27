@@ -371,14 +371,17 @@ static void calculate_contact_constraint_properties(ContactConstraints::Constrai
  * store_applied_impulses overwrites them once solved
  */
 static void mirror_friction_lambdas(Contacts::CachedManifold &write, const ContactConstraints::Constraint &constraint) {
-    write.friction_lambda_1 = constraint.friction_constraint_1.total_lambda;
-    write.friction_lambda_2 = constraint.friction_constraint_2.total_lambda;
+    vec3f::store(write.friction_impulse, vec3f::scale_and_add(vec3f::scale(vec3f::load(constraint.tangent_1), constraint.friction_constraint_1.total_lambda),
+                                                              vec3f::load(constraint.tangent_2), constraint.friction_constraint_2.total_lambda));
     write.angular_friction_lambda = constraint.angular_friction_constraint.total_lambda;
 }
 
+static float cached_friction_along(const Contacts::CachedManifold &read, const Float3 &tangent) {
+    return vec3f::dot(vec3f::load(read.friction_impulse), vec3f::load(tangent));
+}
+
 static void zero_friction_lambdas(Contacts::CachedManifold &write) {
-    write.friction_lambda_1 = 0.0f;
-    write.friction_lambda_2 = 0.0f;
+    write.friction_impulse = {0.0f, 0.0f, 0.0f};
     write.angular_friction_lambda = 0.0f;
 }
 
@@ -547,7 +550,7 @@ bool add_contact_constraint(ContactConstraints &contact_constraints, Contacts &c
 
         if (persisted) {
             calculate_contact_constraint_properties(*constraint, body_a, body_b, inertia, r_as, r_bs, penetrations, contact_settings, settings,
-                                                    delta_time, read.friction_lambda_1, read.friction_lambda_2, read.angular_friction_lambda);
+                                                    delta_time, cached_friction_along(read, constraint->tangent_1), cached_friction_along(read, constraint->tangent_2), read.angular_friction_lambda);
         } else {
             calculate_contact_constraint_properties(*constraint, body_a, body_b, inertia, r_as, r_bs, penetrations, contact_settings, settings,
                                                     delta_time, 0.0f, 0.0f, 0.0f);
@@ -591,8 +594,7 @@ bool add_contact_constraint_from_cache(ContactConstraints &contact_constraints, 
     write.contact_normal = read.contact_normal;
     write.num_contact_points = num_points;
     for (uint32_t i = 0; i < num_points; i++) write.contact_points[i] = read.contact_points[i];
-    write.friction_lambda_1 = read.friction_lambda_1;
-    write.friction_lambda_2 = read.friction_lambda_2;
+    write.friction_impulse = read.friction_impulse;
     write.angular_friction_lambda = read.angular_friction_lambda;
     write.flags |= Contacts::CachedManifoldFlags::MANIFOLD_FLAG_CONTACT_PERSISTED;
 
@@ -656,7 +658,7 @@ bool add_contact_constraint_from_cache(ContactConstraints &contact_constraints, 
         }
 
         calculate_contact_constraint_properties(*constraint, body_a, body_b, inertia, r_as, r_bs, penetrations, contact_settings, settings,
-                                                delta_time, read.friction_lambda_1, read.friction_lambda_2, read.angular_friction_lambda);
+                                                delta_time, cached_friction_along(read, constraint->tangent_1), cached_friction_along(read, constraint->tangent_2), read.angular_friction_lambda);
         mirror_friction_lambdas(write, *constraint);
         return true;
     }
@@ -699,8 +701,8 @@ void apply_contact_settings(ContactConstraints &contact_constraints, uint32_t co
     float angular_friction = constraint.angular_friction_constraint.total_lambda;
     if (friction_1 == 0.0f && friction_2 == 0.0f && angular_friction == 0.0f && settings.combined_friction > 0.0f) {
         const Contacts::CachedManifold &read = contacts::get_read_manifold(contacts.contacts[(uint32_t)constraint.contact_index], contacts);
-        friction_1 = read.friction_lambda_1;
-        friction_2 = read.friction_lambda_2;
+        friction_1 = cached_friction_along(read, constraint.tangent_1);
+        friction_2 = cached_friction_along(read, constraint.tangent_2);
         angular_friction = read.angular_friction_lambda;
     }
     calculate_contact_constraint_properties(constraint, body_a, body_b, inertia, r_as, r_bs, penetrations, settings, world_settings, delta_time,

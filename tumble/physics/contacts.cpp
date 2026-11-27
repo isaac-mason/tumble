@@ -45,8 +45,7 @@ void flush_pending_contact_removed(Contacts &contacts, WorldEvents &events) {
 static void reset_cached_manifold(Contacts::CachedManifold &m) {
     m.contact_normal = {0.0f, 0.0f, 0.0f};
     m.num_contact_points = 0;
-    m.friction_lambda_1 = 0.0f;
-    m.friction_lambda_2 = 0.0f;
+    m.friction_impulse = {0.0f, 0.0f, 0.0f};
     m.angular_friction_lambda = 0.0f;
     m.flags = Contacts::CachedManifoldFlags::MANIFOLD_FLAG_NONE;
     for (uint32_t i = 0; i < manifold::MAX_CONTACT_POINTS; i++) {
@@ -101,6 +100,7 @@ Contacts::Contact *create_contact(Contacts &contacts, Pairs &pairs, int32_t reco
     } else {
         contact_index = (int32_t)contacts.contacts.length;
         contacts.contacts.push(Contacts::Contact{});
+        contacts.free_indices.reserve(contacts.contacts.capacity);
     }
     Contacts::Contact &contact = contacts.contacts[contact_index];
 

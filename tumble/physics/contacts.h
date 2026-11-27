@@ -49,8 +49,7 @@ struct Contacts {
         uint32_t num_contact_points;
         CachedContactPoint contact_points[manifold::MAX_CONTACT_POINTS];
         /** the manifold's friction impulses, for warm starting */
-        float friction_lambda_1;
-        float friction_lambda_2;
+        Float3 friction_impulse;
         float angular_friction_lambda;
         /** CachedManifoldFlags */
         uint32_t flags;

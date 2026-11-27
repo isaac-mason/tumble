@@ -339,7 +339,7 @@ void test_contact_constraints_soft_solve_pushes_out_no_faster_than_the_cap(TestC
     begin_contact_step(scene);
     CHECK(ctx, add_contact(scene, ground, ball, sunk));
     begin_contact_solve(scene, soft);
-    solve_contacts(scene, 1);
+    contact_solver::push(scene.solver, scene.deltas.data, 1.0f / substep_time, solver.contact_push_max_velocity);
     end_contact_solve(scene);
     const float push = vec3f::y(ball->motion_properties.linear_velocity);
     CHECK(ctx, push > 0.0f && push <= solver.contact_push_max_velocity + 1e-4f);
@@ -351,7 +351,7 @@ void test_contact_constraints_soft_solve_pushes_out_no_faster_than_the_cap(TestC
     sunk.relative_contact_points_on_b[0] = vec3f::make(0.0f, 0.01f, 0.0f);
     CHECK(ctx, add_contact(scene, ground, ball, sunk));
     begin_contact_solve(scene, soft);
-    solve_contacts(scene, 1);
+    contact_solver::push(scene.solver, scene.deltas.data, 1.0f / substep_time, solver.contact_push_max_velocity);
     end_contact_solve(scene);
     CHECK(ctx, vec3f::exact_equals(ball->motion_properties.linear_velocity, vec3f::zero()));
 
@@ -571,7 +571,7 @@ void test_contact_constraints_reject_drops_and_zeroes_the_cache(TestCtx &ctx) {
     CHECK(ctx, scene.world->contact_constraints.pool[0].contact_index == kept_contact);
     const Contacts::CachedManifold &write =
         contacts::get_write_manifold(scene.world->contacts.contacts[(uint32_t)rejected_contact], scene.world->contacts);
-    CHECK(ctx, write.contact_points[0].normal_lambda == 0.0f && write.friction_lambda_1 == 0.0f);
+    CHECK(ctx, write.contact_points[0].normal_lambda == 0.0f && vec3f::exact_equals(vec3f::load(write.friction_impulse), vec3f::zero()));
 
     // nothing holds the rejected ball up
     solve_contact_velocities(scene, 10);
