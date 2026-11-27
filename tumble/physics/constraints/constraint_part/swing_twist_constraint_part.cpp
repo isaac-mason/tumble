@@ -479,6 +479,87 @@ bool solve_velocity_constraint_soft(SwingTwistConstraintPart &part, RigidBody &b
     return solve_limits_velocity_constraint(part, body_a, body_b, &soft);
 }
 
+static Vec3f angular_rate(Quatf q, float gx, float gy, float gz, float gw) {
+    const float x = quatf::x(q);
+    const float y = quatf::y(q);
+    const float z = quatf::z(q);
+    const float w = quatf::w(q);
+    return vec3f::make(0.5f * (gx * w - gy * z + gz * y - gw * x), 0.5f * (gx * z + gy * w - gz * x - gw * y),
+                       0.5f * (gy * x - gx * y + gz * w - gw * z));
+}
+
+static SwingAngle pyramid_swing(Quatf relative, float numerator, float nx, float ny, float nz, float nw) {
+    const float z = quatf::z(relative);
+    const float w = quatf::w(relative);
+    const float denominator = w * w + z * z;
+    const float angle = 2.0f * scalar::atan2(numerator, denominator);
+    const float squared = numerator * numerator + denominator * denominator;
+    if (squared <= 1000.0f * scalar::FLOAT_MIN_NORMAL) return {angle, vec3f::zero()};
+    const float scale = 2.0f / squared;
+    const float dz = 2.0f * z;
+    const float dw = 2.0f * w;
+    return {angle, angular_rate(relative, scale * denominator * nx, scale * denominator * ny, scale * (denominator * nz - numerator * dz),
+                                scale * (denominator * nw - numerator * dw))};
+}
+
+SwingAngle pyramid_swing_x(Quatf relative) {
+    const float x = quatf::x(relative);
+    const float y = quatf::y(relative);
+    const float z = quatf::z(relative);
+    const float w = quatf::w(relative);
+    return pyramid_swing(relative, w * x - z * y, w, -z, -y, x);
+}
+
+SwingAngle pyramid_swing_y(Quatf relative) {
+    const float x = quatf::x(relative);
+    const float y = quatf::y(relative);
+    const float z = quatf::z(relative);
+    const float w = quatf::w(relative);
+    return pyramid_swing(relative, w * y + z * x, z, w, x, y);
+}
+
+ConeMargin elliptical_cone_margin(Quatf relative, float half_angle_x, float half_angle_y) {
+    const float x = quatf::x(relative);
+    const float y = quatf::y(relative);
+    const float z = quatf::z(relative);
+    const float w = quatf::w(relative);
+    const float twist_length = scalar::sqrt(w * w + z * z);
+    const float swing_sine = scalar::sqrt(x * x + y * y);
+    const float swing = 2.0f * scalar::atan2(swing_sine, twist_length);
+    if (swing_sine * twist_length <= 1000.0f * scalar::FLOAT_MIN_NORMAL) {
+        return {scalar::min(half_angle_x, half_angle_y) - swing, vec3f::zero()};
+    }
+
+    const float cos_direction = (w * x - z * y) / (twist_length * swing_sine);
+    const float sin_direction = (w * y + z * x) / (twist_length * swing_sine);
+    const float sin_half_x = scalar::sin(0.5f * half_angle_x);
+    const float sin_half_y = scalar::sin(0.5f * half_angle_y);
+    const float inv_x = 1.0f / (sin_half_x * sin_half_x);
+    const float inv_y = 1.0f / (sin_half_y * sin_half_y);
+    const float edge_sine = 1.0f / scalar::sqrt(cos_direction * cos_direction * inv_x + sin_direction * sin_direction * inv_y);
+
+    float edge = scalar::PI;
+    float edge_slope = 0.0f;
+    if (edge_sine < 1.0f) {
+        const float edge_cosine = scalar::sqrt(1.0f - edge_sine * edge_sine);
+        edge = 2.0f * scalar::atan2(edge_sine, edge_cosine);
+        const float edge_sine_slope = -edge_sine * edge_sine * edge_sine * sin_direction * cos_direction * (inv_y - inv_x);
+        edge_slope = 2.0f * edge_sine_slope / edge_cosine;
+    }
+
+    const float cot_swing = (twist_length * twist_length - swing_sine * swing_sine) / (2.0f * twist_length * swing_sine);
+    const Vec3f radial = vec3f::make(cos_direction, sin_direction, 0.0f);
+    const Vec3f direction_rate = vec3f::make(-cot_swing * sin_direction, cot_swing * cos_direction, 1.0f);
+    return {edge - swing, vec3f::scale_and_add(radial, direction_rate, -edge_slope)};
+}
+
+Vec3f cone_swing_axis(Vec3f cone_axis, Vec3f twist_axis) {
+    const Vec3f axis = vec3f::cross(cone_axis, twist_axis);
+    const float squared = vec3f::squared_length(axis);
+    if (squared > 1000.0f * scalar::FLOAT_MIN_NORMAL) return vec3f::scale(axis, 1.0f / scalar::sqrt(squared));
+    return vec3f::dot(cone_axis, twist_axis) < 0.0f ? vec3f::perpendicular(cone_axis) : vec3f::zero();
+}
+
 float get_total_swing_y_lambda(const SwingTwistConstraintPart &part) { return part.swing_limit_y_constraint_part.total_lambda; }
 
 float get_total_swing_z_lambda(const SwingTwistConstraintPart &part) { return part.swing_limit_z_constraint_part.total_lambda; }

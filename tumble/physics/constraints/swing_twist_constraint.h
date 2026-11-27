@@ -3,13 +3,10 @@
 #include <stdint.h>
 
 #include "tumble/config.h"
-#include "tumble/physics/constraints/constraint_part/softness.h"
 #include "tumble/math/types.h"
 #include "tumble/physics/body/bodies.h"
 #include "tumble/physics/body/body_id.h"
-#include "tumble/physics/constraints/constraint_part/angle_constraint_part.h"
 #include "tumble/physics/constraints/constraint_part/motor_settings.h"
-#include "tumble/physics/constraints/constraint_part/point_constraint_part.h"
 #include "tumble/physics/constraints/constraint_part/swing_twist_constraint_part.h"
 #include "tumble/physics/constraints/constraints.h"
 
@@ -17,50 +14,49 @@ TUMBLE_NAMESPACE_BEGIN
 
 struct RigidBody;
 
-// a point on each body held together, the rotation limited apart in swing (about y and z, a cone or a pyramid) and
-// twist (about x), with optional friction and swing and twist motors: a ragdoll joint
-
 struct SwingTwistConstraint {
     ConstraintBase base;
-    /** attachment point on body 1 relative to its center of mass, in body space */
     Vec3f local_space_position1;
-    /** attachment point on body 2 relative to its center of mass, in body space */
     Vec3f local_space_position2;
-
-    /** rotation from constraint space to body 1 space */
     Quatf constraint_to_body1;
-    /** rotation from constraint space to body 2 space */
     Quatf constraint_to_body2;
-
-    /** swing limit about the z axis (radians) */
+    Quatf local_space_frame1;
+    Quatf local_space_frame2;
+    SwingType swing_type;
+    uint32_t rotation_flags;
     float normal_half_cone_angle;
-    /** swing limit about the y axis (radians) */
     float plane_half_cone_angle;
-    /** twist limits (radians), in [-pi, pi] */
     float twist_min_angle;
     float twist_max_angle;
-
-    /** maximum friction torque (N m) while not driven by a motor */
     float max_friction_torque;
-
     MotorState swing_motor_state;
     MotorState twist_motor_state;
-    /** target angular velocity in constraint space of body 2 */
     Vec3f target_angular_velocity;
-    /** target orientation in constraint space */
     Quatf target_orientation;
     MotorSettings swing_motor_settings;
     MotorSettings twist_motor_settings;
-
-    /** world space motor axes (x, y, z) */
-    Vec3f world_space_motor_axis[3];
-
-    /** point constraint for translation (3 DOF) */
-    PointConstraintPart point_constraint_part;
-    /** the rotation limits */
-    SwingTwistConstraintPart swing_twist_constraint_part;
-    /** motors: twist = 0, swing y = 1, swing z = 2 */
-    AngleConstraintPart motor_constraint_parts[3];
+    Quatf frame_a;
+    Quatf frame_b;
+    Vec3f anchor_a;
+    Vec3f anchor_b;
+    Vec3f delta_center;
+    Vec3f motor_axes[3];
+    float motor_masses[3];
+    Softness drive_softness[3];
+    Vec3f twist_jacobian;
+    float twist_mass;
+    Vec3f swing_axis;
+    float swing_mass;
+    Vec3f pyramid_jacobians[2];
+    float pyramid_masses[2];
+    Vec3f linear_impulse;
+    float drive_impulses[3];
+    float motor_impulses[3];
+    float lower_twist_impulse;
+    float upper_twist_impulse;
+    float swing_impulse;
+    float lower_swing_impulses[2];
+    float upper_swing_impulses[2];
 };
 
 struct SwingTwistConstraintSettings {
@@ -117,10 +113,9 @@ void set_target_orientation_bs(SwingTwistConstraint &constraint, Quatf orientati
 /** the current rotation of the constraint in constraint space, (q1 c1)^-1 (q2 c2) */
 Quatf get_rotation_in_constraint_space(const SwingTwistConstraint &constraint, const Bodies &bodies);
 
-void setup_velocity(SwingTwistConstraint &constraint, Bodies &bodies, float delta_time);
-void warm_start_velocity(SwingTwistConstraint &constraint, Bodies &bodies, float warm_start_impulse_ratio);
-/** soft null is the relax pass: rigid, no position error */
-bool solve_velocity(SwingTwistConstraint &constraint, Bodies &bodies, float delta_time, const Softness *soft);
+void prepare(SwingTwistConstraint &constraint, Bodies &bodies, const JointContext &context);
+void warm_start(SwingTwistConstraint &constraint, const JointContext &context);
+void solve(SwingTwistConstraint &constraint, const JointContext &context, bool use_bias);
 /** the body's centre of mass moved by delta_com in its local space: the point on it follows, so the joint holds where it was */
 void notify_shape_changed(SwingTwistConstraint &constraint, BodyId body_id, Vec3f delta_com);
 void reset_warm_start(SwingTwistConstraint &constraint);

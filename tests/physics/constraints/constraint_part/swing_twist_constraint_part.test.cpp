@@ -5,6 +5,7 @@
 #include "tumble/physics/body/rigid_body.h"
 #include "tumble/physics/constraints/constraint_part/angle_constraint_part.h"
 #include "tumble/physics/constraints/constraint_part/swing_twist_constraint_part.h"
+#include "tumble/physics/constraints/joint_solver.h"
 #include "physics/constraints/constraint_part/part_body.h"
 #include "physics/constraints/constraint_part/soft_position_step.h"
 #include "test.h"
@@ -307,4 +308,104 @@ void test_swing_twist_constraint_part_eccentric_cone_clamp_converges(TestCtx &ct
     const float z = quatf::z(swing) / part.sin_swing_z_half_max_angle;
     CHECK(ctx, scalar::abs(y * y + z * z - 1.0f) < 2e-6f);
     CHECK_NEAR(ctx, quat_length(swing), 1.0f, 1e-6f);
+}
+
+static const float RATE_STEP = 2e-3f;
+
+static Quatf turned(Quatf q, Vec3f angular_velocity, float time) {
+    const float speed = vec3f::length(angular_velocity);
+    return quatf::multiply(quatf::set_axis_angle(vec3f::scale(angular_velocity, 1.0f / speed), speed * time), q);
+}
+
+template <typename Measure>
+static float measured_rate(Quatf q, Vec3f angular_velocity, Measure &&measure) {
+    return (measure(turned(q, angular_velocity, RATE_STEP)) - measure(turned(q, angular_velocity, -RATE_STEP))) / (2.0f * RATE_STEP);
+}
+
+static Quatf sample_rotation(uint32_t i) {
+    const Vec3f axes[4] = {vec3f::make(0.3f, -0.5f, 0.8f), vec3f::make(1.0f, 0.4f, -0.2f), vec3f::make(-0.6f, 0.9f, 0.1f),
+                           vec3f::make(0.2f, 0.7f, -0.9f)};
+    const float angles[4] = {1.1f, 0.7f, 2.0f, -1.4f};
+    return axis_angle(axes[i], angles[i]);
+}
+
+static Vec3f sample_velocity(uint32_t i) {
+    const Vec3f velocities[3] = {vec3f::make(1.0f, 0.0f, 0.0f), vec3f::make(0.0f, 1.0f, 0.0f), vec3f::make(-0.4f, 0.8f, 1.3f)};
+    return velocities[i];
+}
+
+void test_swing_twist_constraint_part_pyramid_swing_angles(TestCtx &ctx) {
+    const Quatf twist = axis_angle(vec3f::axis_z(), 0.9f);
+    const SwingAngle about_x = swing_twist_constraint_part::pyramid_swing_x(quatf::multiply(axis_angle(vec3f::axis_x(), 0.4f), twist));
+    CHECK_NEAR(ctx, about_x.angle, 0.4f, 1e-5f);
+    CHECK_NEAR(ctx, swing_twist_constraint_part::pyramid_swing_y(quatf::multiply(axis_angle(vec3f::axis_x(), 0.4f), twist)).angle, 0.0f, 1e-6f);
+    CHECK_NEAR(ctx, swing_twist_constraint_part::pyramid_swing_y(quatf::multiply(axis_angle(vec3f::axis_y(), -0.3f), twist)).angle, -0.3f, 1e-5f);
+    CHECK(ctx, near3(swing_twist_constraint_part::pyramid_swing_x(quatf::identity()).jacobian, vec3f::axis_x(), 1e-6f));
+    CHECK(ctx, near3(swing_twist_constraint_part::pyramid_swing_y(quatf::identity()).jacobian, vec3f::axis_y(), 1e-6f));
+
+    const Quatf flipped = quatf::scale(sample_rotation(0), -1.0f);
+    CHECK_NEAR(ctx, swing_twist_constraint_part::pyramid_swing_x(flipped).angle, swing_twist_constraint_part::pyramid_swing_x(sample_rotation(0)).angle,
+               1e-6f);
+
+    for (uint32_t i = 0; i < 4; i++) {
+        for (uint32_t j = 0; j < 3; j++) {
+            const Quatf q = sample_rotation(i);
+            const Vec3f omega = sample_velocity(j);
+            const float rate_x = measured_rate(q, omega, [](Quatf r) { return swing_twist_constraint_part::pyramid_swing_x(r).angle; });
+            const float rate_y = measured_rate(q, omega, [](Quatf r) { return swing_twist_constraint_part::pyramid_swing_y(r).angle; });
+            CHECK_NEAR(ctx, vec3f::dot(swing_twist_constraint_part::pyramid_swing_x(q).jacobian, omega), rate_x, 2e-3f);
+            CHECK_NEAR(ctx, vec3f::dot(swing_twist_constraint_part::pyramid_swing_y(q).jacobian, omega), rate_y, 2e-3f);
+        }
+    }
+}
+
+void test_swing_twist_constraint_part_circular_cone_margin(TestCtx &ctx) {
+    for (uint32_t i = 0; i < 4; i++) {
+        const Quatf q = sample_rotation(i);
+        const ConeMargin cone = swing_twist_constraint_part::elliptical_cone_margin(q, 0.6f, 0.6f);
+        CHECK_NEAR(ctx, cone.margin, 0.6f - joint_solver::swing_angle(q), 1e-5f);
+        const Vec3f swing_axis = vec3f::normalize(vec3f::cross(vec3f::axis_z(), vec3f::transform_quat(vec3f::axis_z(), q)));
+        CHECK(ctx, near3(cone.swing_axis, swing_axis, 1e-5f));
+    }
+    const ConeMargin aligned = swing_twist_constraint_part::elliptical_cone_margin(axis_angle(vec3f::axis_z(), 0.5f), 0.6f, 0.4f);
+    CHECK_NEAR(ctx, aligned.margin, 0.4f, 1e-6f);
+    CHECK(ctx, vec3f::exact_equals(aligned.swing_axis, vec3f::zero()));
+}
+
+void test_swing_twist_constraint_part_elliptical_cone_margin(TestCtx &ctx) {
+    const float half_x = 0.5f;
+    const float half_y = 1.2f;
+
+    const float direction = 0.7f;
+    const float a = scalar::sin(0.5f * half_x);
+    const float b = scalar::sin(0.5f * half_y);
+    const float c = scalar::cos(direction);
+    const float s = scalar::sin(direction);
+    const float edge_sine = 1.0f / scalar::sqrt(c * c / (a * a) + s * s / (b * b));
+    const Quatf on_edge = quatf::make(edge_sine * c, edge_sine * s, 0.0f, scalar::sqrt(1.0f - edge_sine * edge_sine));
+    CHECK_NEAR(ctx, swing_twist_constraint_part::elliptical_cone_margin(on_edge, half_x, half_y).margin, 0.0f, 1e-5f);
+    const Quatf twisted = quatf::multiply(on_edge, axis_angle(vec3f::axis_z(), 1.3f));
+    CHECK_NEAR(ctx, swing_twist_constraint_part::elliptical_cone_margin(twisted, half_x, half_y).margin, 0.0f, 1e-5f);
+
+    CHECK_NEAR(ctx, swing_twist_constraint_part::elliptical_cone_margin(axis_angle(vec3f::axis_x(), 0.3f), half_x, half_y).margin, 0.2f, 1e-5f);
+    CHECK_NEAR(ctx, swing_twist_constraint_part::elliptical_cone_margin(axis_angle(vec3f::axis_y(), 1.5f), half_x, half_y).margin, -0.3f, 1e-5f);
+
+    for (uint32_t i = 0; i < 4; i++) {
+        for (uint32_t j = 0; j < 3; j++) {
+            const Quatf q = sample_rotation(i);
+            const Vec3f omega = sample_velocity(j);
+            const float rate =
+                measured_rate(q, omega, [&](Quatf r) { return swing_twist_constraint_part::elliptical_cone_margin(r, half_x, half_y).margin; });
+            CHECK_NEAR(ctx, -vec3f::dot(swing_twist_constraint_part::elliptical_cone_margin(q, half_x, half_y).swing_axis, omega), rate, 2e-3f);
+        }
+    }
+}
+
+void test_swing_twist_constraint_part_cone_swing_axis(TestCtx &ctx) {
+    const Vec3f cone_axis = vec3f::axis_z();
+    CHECK(ctx, near3(swing_twist_constraint_part::cone_swing_axis(cone_axis, unit(vec3f::make(1.0f, 0.0f, 1.0f))), vec3f::axis_y(), 1e-6f));
+    CHECK(ctx, vec3f::exact_equals(swing_twist_constraint_part::cone_swing_axis(cone_axis, cone_axis), vec3f::zero()));
+    const Vec3f opposed = swing_twist_constraint_part::cone_swing_axis(cone_axis, vec3f::negate(cone_axis));
+    CHECK_NEAR(ctx, vec3f::length(opposed), 1.0f, 1e-6f);
+    CHECK(ctx, scalar::abs(vec3f::dot(opposed, cone_axis)) < 1e-6f);
 }

@@ -69,21 +69,21 @@ void test_swing_twist_constraint_create(TestCtx &ctx) {
     const SwingTwistAngles rest = angles(*constraint, scene.world->bodies);
     CHECK(ctx, rest.swing < 1e-3f && scalar::abs(rest.twist) < 1e-3f);
 
-    // the limits reach the part: twist half angles, the plane angle about y and the normal angle about z
-    const SwingTwistConstraintPart &part = constraint->swing_twist_constraint_part;
-    CHECK_NEAR(ctx, part.sin_twist_half_max_angle, scalar::sin(0.1f), 1e-6f);
-    CHECK_NEAR(ctx, part.sin_twist_half_min_angle, scalar::sin(-0.05f), 1e-6f);
-    CHECK_NEAR(ctx, part.swing_y_half_max_angle, 0.125f, 1e-6f);
-    CHECK_NEAR(ctx, part.swing_z_half_max_angle, 0.25f, 1e-6f);
+    const Quatf frame1 = quatf::multiply(a->quaternion, constraint->local_space_frame1);
+    CHECK(ctx, vec3f::distance(vec3f::transform_quat(vec3f::axis_z(), frame1), vec3f::make(0.0f, -1.0f, 0.0f)) < 1e-5f);
+    CHECK(ctx, vec3f::distance(vec3f::transform_quat(vec3f::axis_y(), frame1), vec3f::make(1.0f, 0.0f, 0.0f)) < 1e-5f);
+    const Quatf frame2 = quatf::multiply(b->quaternion, constraint->local_space_frame2);
+    CHECK(ctx, vec3f::distance(vec3f::transform_quat(vec3f::axis_z(), frame2), vec3f::make(0.0f, -1.0f, 0.0f)) < 1e-5f);
+
+    CHECK(ctx, constraint->rotation_flags == 0);
     swing_twist_constraint::set_normal_half_cone_angle(*constraint, 0.3f);
-    CHECK_NEAR(ctx, part.swing_z_half_max_angle, 0.15f, 1e-6f);
-    CHECK_NEAR(ctx, part.swing_z_half_min_angle, -0.15f, 1e-6f);
     swing_twist_constraint::set_plane_half_cone_angle(*constraint, 0.6f);
-    CHECK_NEAR(ctx, part.swing_y_half_max_angle, 0.3f, 1e-6f);
     swing_twist_constraint::set_twist_min_angle(*constraint, -0.4f);
     swing_twist_constraint::set_twist_max_angle(*constraint, 0.4f);
-    CHECK_NEAR(ctx, part.sin_twist_half_min_angle, scalar::sin(-0.2f), 1e-6f);
-    CHECK_NEAR(ctx, part.sin_twist_half_max_angle, scalar::sin(0.2f), 1e-6f);
+    CHECK(ctx, constraint->normal_half_cone_angle == 0.3f && constraint->plane_half_cone_angle == 0.6f);
+    CHECK(ctx, constraint->twist_min_angle == -0.4f && constraint->twist_max_angle == 0.4f);
+    swing_twist_constraint::set_plane_half_cone_angle(*constraint, 0.0f);
+    CHECK(ctx, constraint->rotation_flags == SwingTwistConstraintPart::RotationFlags::SWING_Y_LOCKED);
 
     // local space positions are as given
     const ConstraintId local_id = swing_twist_constraint::create(
@@ -123,12 +123,13 @@ void test_swing_twist_constraint_target_orientation(TestCtx &ctx) {
     CHECK(ctx, same_rotation(constraint->target_orientation, quatf::load(inside)));
 
     // changing a motor's state clears its warm start
-    constraint->motor_constraint_parts[0].total_lambda = 1.0f;
-    constraint->motor_constraint_parts[1].total_lambda = 1.0f;
+    constraint->motor_impulses[0] = 1.0f;
+    constraint->motor_impulses[1] = 1.0f;
+    constraint->drive_impulses[2] = 1.0f;
     swing_twist_constraint::set_twist_motor_state(*constraint, MotorState::VELOCITY);
-    CHECK(ctx, constraint->motor_constraint_parts[0].total_lambda == 0.0f && constraint->motor_constraint_parts[1].total_lambda == 1.0f);
+    CHECK(ctx, constraint->motor_impulses[0] == 0.0f && constraint->motor_impulses[1] == 1.0f);
     swing_twist_constraint::set_swing_motor_state(*constraint, MotorState::VELOCITY);
-    CHECK(ctx, constraint->motor_constraint_parts[1].total_lambda == 0.0f);
+    CHECK(ctx, constraint->motor_impulses[1] == 0.0f && constraint->drive_impulses[2] == 0.0f);
     release_constraint_scene(scene);
 }
 
@@ -290,10 +291,135 @@ void test_swing_twist_constraint_position_and_velocity_motors(TestCtx &ctx) {
     swing_twist_constraint::set_swing_motor_state(*constraint, MotorState::POSITION_AND_VELOCITY);
     swing_twist_constraint::set_target_angular_velocity_cs(*constraint, vec3f::make(2.0f, 0.0f, 2.0f));
 
-    swing_twist_constraint::setup_velocity(*constraint, scene.world->bodies, DT);
-    swing_twist_constraint::warm_start_velocity(*constraint, scene.world->bodies, 1.0f);
-    for (uint32_t i = 0; i < 10; i++) swing_twist_constraint::solve_velocity(*constraint, scene.world->bodies, DT, nullptr);
+    solve_joint_velocities(scene, id, 10);
     CHECK_NEAR(ctx, vec3f::x(ball->motion_properties.angular_velocity), 1.0f, 1e-4f);
     CHECK(ctx, vec3f::z(ball->motion_properties.angular_velocity) > 0.0f);
+    release_constraint_scene(scene);
+}
+
+struct PyramidAngles {
+    float about_y;
+    float about_z;
+};
+
+static PyramidAngles pyramid_angles(const SwingTwistConstraint &constraint, const Bodies &bodies) {
+    Quatf swing, twist;
+    swing_twist_constraint_part::get_swing_twist(swing, twist, swing_twist_constraint::get_rotation_in_constraint_space(constraint, bodies));
+    return {2.0f * scalar::atan2(quatf::y(swing), quatf::w(swing)), 2.0f * scalar::atan2(quatf::z(swing), quatf::w(swing))};
+}
+
+static float swing_after_spin(SwingTwistConstraintSettings settings, Vec3f spin) {
+    ConstraintScene scene = make_constraint_scene();
+    RigidBody *ball = nullptr;
+    const SwingTwistConstraint *constraint = make_joint(scene, ball, settings);
+    ball->motion_properties.angular_velocity = spin;
+    for (int i = 0; i < 90; i++) step_constraint_scene(scene, DT, vec3f::zero());
+    const float swing = angles(*constraint, scene.world->bodies).swing;
+    release_constraint_scene(scene);
+    return swing;
+}
+
+void test_swing_twist_constraint_elliptical_cone(TestCtx &ctx) {
+    const SwingTwistConstraintSettings settings = {
+        .normal_half_cone_angle = 0.7f, .plane_half_cone_angle = 0.3f, .twist_min_angle = -0.3f, .twist_max_angle = 0.3f};
+    CHECK_NEAR(ctx, swing_after_spin(settings, vec3f::make(0.0f, 3.0f, 0.0f)), 0.3f, 1e-2f);
+    CHECK_NEAR(ctx, swing_after_spin(settings, vec3f::make(0.0f, 0.0f, 3.0f)), 0.7f, 1e-2f);
+
+    ConstraintScene scene = make_constraint_scene();
+    RigidBody *ball = nullptr;
+    const SwingTwistConstraint *constraint = make_joint(scene, ball, settings);
+    ball->motion_properties.angular_velocity = vec3f::make(0.0f, 2.0f, 2.0f);
+    for (int i = 0; i < 90; i++) step_constraint_scene(scene, DT, vec3f::zero());
+    Quatf swing, twist;
+    swing_twist_constraint_part::get_swing_twist(swing, twist, swing_twist_constraint::get_rotation_in_constraint_space(*constraint, scene.world->bodies));
+    const float y = quatf::y(swing) / scalar::sin(0.15f);
+    const float z = quatf::z(swing) / scalar::sin(0.35f);
+    CHECK_NEAR(ctx, y * y + z * z, 1.0f, 3e-2f);
+    release_constraint_scene(scene);
+}
+
+void test_swing_twist_constraint_pyramid(TestCtx &ctx) {
+    ConstraintScene scene = make_constraint_scene();
+    RigidBody *ball = nullptr;
+    const SwingTwistConstraint *constraint = make_joint(scene, ball,
+                                                        {.swing_type = SwingType::PYRAMID,
+                                                         .normal_half_cone_angle = 0.5f,
+                                                         .plane_half_cone_angle = 0.3f,
+                                                         .twist_min_angle = -0.3f,
+                                                         .twist_max_angle = 0.3f});
+    ball->motion_properties.angular_velocity = vec3f::make(0.0f, 2.0f, 2.0f);
+    PyramidAngles widest = {0.0f, 0.0f};
+    float hardest = 0.0f;
+    for (int i = 0; i < 120; i++) {
+        step_constraint_scene(scene, DT, vec3f::zero());
+        const PyramidAngles now = pyramid_angles(*constraint, scene.world->bodies);
+        widest = {scalar::max(widest.about_y, scalar::abs(now.about_y)), scalar::max(widest.about_z, scalar::abs(now.about_z))};
+        hardest = scalar::max(hardest, scalar::abs(swing_twist_constraint::get_total_lambda_swing_y(*constraint)));
+    }
+    CHECK(ctx, widest.about_y > 0.3f - 1e-2f && widest.about_y < 0.3f + 2.0f * DT);
+    CHECK(ctx, widest.about_z > 0.5f - 1e-2f && widest.about_z < 0.5f + 2.0f * DT);
+    CHECK(ctx, hardest > 0.0f);
+    CHECK(ctx, angles(*constraint, scene.world->bodies).swing > 0.5f);
+    release_constraint_scene(scene);
+}
+
+void test_swing_twist_constraint_one_swing_axis_locked(TestCtx &ctx) {
+    ConstraintScene scene = make_constraint_scene();
+    RigidBody *ball = nullptr;
+    const SwingTwistConstraint *constraint = make_joint(scene, ball,
+                                                        {.normal_half_cone_angle = 0.5f,
+                                                         .plane_half_cone_angle = 0.0f,
+                                                         .twist_min_angle = -0.3f,
+                                                         .twist_max_angle = 0.3f});
+    ball->motion_properties.angular_velocity = vec3f::make(0.0f, 2.0f, 2.0f);
+    float worst_locked = 0.0f;
+    for (int i = 0; i < 90; i++) {
+        step_constraint_scene(scene, DT, vec3f::zero());
+        worst_locked = scalar::max(worst_locked, scalar::abs(pyramid_angles(*constraint, scene.world->bodies).about_y));
+    }
+    CHECK(ctx, worst_locked < 2.0f * DT);
+    const PyramidAngles end = pyramid_angles(*constraint, scene.world->bodies);
+    CHECK(ctx, scalar::abs(end.about_y) < 1e-2f);
+    CHECK_NEAR(ctx, end.about_z, 0.5f, 1e-2f);
+    release_constraint_scene(scene);
+}
+
+void test_swing_twist_constraint_position_motors_reach_the_target(TestCtx &ctx) {
+    ConstraintScene scene = make_constraint_scene();
+    RigidBody *ball = nullptr;
+    SwingTwistConstraint *constraint = make_joint(scene, ball,
+                                                  {.normal_half_cone_angle = 1.0f,
+                                                   .plane_half_cone_angle = 1.0f,
+                                                   .twist_min_angle = -1.0f,
+                                                   .twist_max_angle = 1.0f});
+    swing_twist_constraint::set_swing_motor_state(*constraint, MotorState::POSITION);
+    swing_twist_constraint::set_twist_motor_state(*constraint, MotorState::POSITION);
+    const Quatf target = quatf::multiply(axis_angle(vec3f::make(0.0f, 1.0f, 1.0f), 0.4f), axis_angle(vec3f::axis_x(), 0.3f));
+    swing_twist_constraint::set_target_orientation_cs(*constraint, target);
+    for (int i = 0; i < 240; i++) step_constraint_scene(scene, DT, vec3f::zero());
+    const Quatf now = swing_twist_constraint::get_rotation_in_constraint_space(*constraint, scene.world->bodies);
+    CHECK(ctx, scalar::abs(quatf::dot(now, target)) > 1.0f - 1e-4f);
+    CHECK(ctx, vec3f::length(ball->motion_properties.angular_velocity) < 1e-2f);
+    release_constraint_scene(scene);
+}
+
+void test_swing_twist_constraint_motor_torque_limits(TestCtx &ctx) {
+    ConstraintScene scene = make_constraint_scene();
+    RigidBody *ball = nullptr;
+    SwingTwistConstraintSettings settings = {.normal_half_cone_angle = 0.4f, .plane_half_cone_angle = 0.4f};
+    settings.twist_min_angle = -scalar::PI;
+    settings.twist_max_angle = scalar::PI;
+    settings.twist_motor_settings.min_torque_limit = -4.0f * SPHERE_INERTIA;
+    settings.twist_motor_settings.max_torque_limit = SPHERE_INERTIA;
+    SwingTwistConstraint *constraint = make_joint(scene, ball, settings);
+    swing_twist_constraint::set_twist_motor_state(*constraint, MotorState::VELOCITY);
+    swing_twist_constraint::set_target_angular_velocity_cs(*constraint, vec3f::make(5.0f, 0.0f, 0.0f));
+    for (int i = 0; i < 60; i++) step_constraint_scene(scene, DT, vec3f::zero());
+    CHECK_NEAR(ctx, vec3f::x(ball->motion_properties.angular_velocity), 1.0f, 1e-3f);
+
+    swing_twist_constraint::set_target_angular_velocity_cs(*constraint, vec3f::make(-5.0f, 0.0f, 0.0f));
+    for (int i = 0; i < 30; i++) step_constraint_scene(scene, DT, vec3f::zero());
+    CHECK_NEAR(ctx, vec3f::x(ball->motion_properties.angular_velocity), -1.0f, 1e-3f);
+    CHECK(ctx, vec3f::x(swing_twist_constraint::get_total_lambda_motor(*constraint)) >= -4.0f * SPHERE_INERTIA * DT - 1e-4f);
     release_constraint_scene(scene);
 }

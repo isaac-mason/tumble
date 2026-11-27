@@ -92,6 +92,16 @@ struct SwingTwistConstraintPart {
     AngleConstraintPart twist_limit_constraint_part;
 };
 
+struct SwingAngle {
+    float angle;
+    Vec3f jacobian;
+};
+
+struct ConeMargin {
+    float margin;
+    Vec3f swing_axis;
+};
+
 namespace swing_twist_constraint_part {
 
 inline SwingTwistConstraintPart create() {
@@ -145,6 +155,11 @@ bool solve_velocity_constraint(SwingTwistConstraintPart &part, RigidBody &body_a
 
 /** solve_velocity_constraint driving each active limit's angle past its limit to zero softly. true if any impulse was applied */
 bool solve_velocity_constraint_soft(SwingTwistConstraintPart &part, RigidBody &body_a, RigidBody &body_b, const Softness &soft);
+
+SwingAngle pyramid_swing_x(Quatf relative);
+SwingAngle pyramid_swing_y(Quatf relative);
+ConeMargin elliptical_cone_margin(Quatf relative, float half_angle_x, float half_angle_y);
+Vec3f cone_swing_axis(Vec3f cone_axis, Vec3f twist_axis);
 
 float get_total_swing_y_lambda(const SwingTwistConstraintPart &part);
 float get_total_swing_z_lambda(const SwingTwistConstraintPart &part);
