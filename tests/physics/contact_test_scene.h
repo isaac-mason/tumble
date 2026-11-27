@@ -105,17 +105,26 @@ inline void begin_contact_solve(ContactScene &scene, Softness softness = softnes
     World &world = *scene.world;
     scene.deltas = temp_allocator::allocate_span<SolverDelta>(world.temp_allocator, world.bodies.active_body_count + 1);
     for (uint32_t i = 0; i < scene.deltas.length; i++) scene.deltas[i] = {vec3f::zero(), quatf::identity()};
+    contact_solver::begin_colouring(scene.solver, world.temp_allocator, world.bodies);
     contact_solver::prepare(scene.solver, world.temp_allocator, world.contact_constraints, world.bodies, all_contact_indices(scene), 1.0f, softness,
                             softness, world.settings.narrowphase.speculative_contact_distance);
 }
 
-inline void warm_start_contacts(ContactScene &scene) { contact_solver::warm_start(scene.solver); }
+inline void warm_start_contacts(ContactScene &scene) {
+    for (uint32_t group = 0; group < contact_solver::GRAPH_GROUP_COUNT; group++) contact_solver::warm_start(scene.solver, group);
+}
+
+inline void push_contacts(ContactScene &scene, float inv_substep_time) {
+    for (uint32_t group = 0; group < contact_solver::GRAPH_GROUP_COUNT; group++) {
+        contact_solver::push(scene.solver, scene.deltas.data, group, inv_substep_time, scene.world->settings.solver.contact_push_max_velocity);
+    }
+}
 
 inline void solve_contacts(ContactScene &scene, uint32_t iterations) {
     for (uint32_t i = 0; i < iterations; i++) {
         const float inv_h = 1.0f / CONTACT_SCENE_DELTA_TIME;
-        contact_solver::push(scene.solver, scene.deltas.data, inv_h, scene.world->settings.solver.contact_push_max_velocity);
-        contact_solver::relax(scene.solver, scene.deltas.data, inv_h);
+        push_contacts(scene, inv_h);
+        for (uint32_t group = 0; group < contact_solver::GRAPH_GROUP_COUNT; group++) contact_solver::relax(scene.solver, scene.deltas.data, group, inv_h);
     }
 }
 

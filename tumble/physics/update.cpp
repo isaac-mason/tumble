@@ -945,9 +945,7 @@ void solve(World &world) {
     constraints::update_sleeping(world.constraints, world.bodies);
 
     const WorldSettings::Solver &solver_settings = world.settings.solver;
-    const float warm_start_ratio = !solver_settings.warm_starting      ? 0.0f
-                                   : world.previous_time_step > 0.0f ? scalar::min(delta_time / world.previous_time_step, 4.0f)
-                                                                       : 0.0f;
+    const float warm_start_ratio = solver_settings.warm_starting ? 1.0f : 0.0f;
     world.previous_time_step = delta_time;
 
     const uint32_t substeps = solver_settings.substeps > 0 ? solver_settings.substeps : 1;
@@ -994,7 +992,36 @@ void solve(World &world) {
         constraints::prepare_joints(world.constraints, world.bodies, ids, joint_context);
     });
 
+    uint32_t total_joints = 0;
+    each_island_constraints(world, [&](collections::Span<const ConstraintId> ids) { total_joints += ids.length; });
+    collections::Span<ConstraintId> joints_in_island_order = temp_allocator::allocate_span<ConstraintId>(world.temp_allocator, total_joints);
+    collections::Span<uint32_t> joint_groups = temp_allocator::allocate_span<uint32_t>(world.temp_allocator, total_joints);
+    collections::Span<ConstraintId> joints_by_group = temp_allocator::allocate_span<ConstraintId>(world.temp_allocator, total_joints);
+
     ContactSolver contact_solver = {};
+    contact_solver::begin_colouring(contact_solver, world.temp_allocator, world.bodies);
+    uint32_t group_joint_start[contact_solver::GRAPH_GROUP_COUNT + 1] = {};
+    uint32_t next_joint = 0;
+    each_island_constraints(world, [&](collections::Span<const ConstraintId> ids) {
+        for (uint32_t i = 0; i < ids.length; i++) {
+            const ConstraintBase &joint = *constraints::get(world.constraints, ids[i]);
+            const uint32_t group =
+                contact_solver::colour_group(contact_solver, *world.bodies.pool[joint.body_index_a], *world.bodies.pool[joint.body_index_b]);
+            joints_in_island_order[next_joint] = ids[i];
+            joint_groups[next_joint++] = group;
+            group_joint_start[group + 1]++;
+        }
+    });
+    for (uint32_t group = 0; group < contact_solver::GRAPH_GROUP_COUNT; group++) group_joint_start[group + 1] += group_joint_start[group];
+    {
+        uint32_t fill[contact_solver::GRAPH_GROUP_COUNT];
+        for (uint32_t group = 0; group < contact_solver::GRAPH_GROUP_COUNT; group++) fill[group] = group_joint_start[group];
+        for (uint32_t i = 0; i < total_joints; i++) joints_by_group[fill[joint_groups[i]]++] = joints_in_island_order[i];
+    }
+    const auto joints_of = [&](uint32_t group) {
+        return collections::Span<const ConstraintId>(joints_by_group.data + group_joint_start[group], group_joint_start[group + 1] - group_joint_start[group]);
+    };
+
     contact_solver::prepare(contact_solver, world.temp_allocator, world.contact_constraints, world.bodies, contact_order, warm_start_ratio,
                             contact_softness, static_softness, world.settings.narrowphase.speculative_contact_distance);
 
@@ -1005,22 +1032,22 @@ void solve(World &world) {
         acceleration_integration_update(world, substep_time);
         constraints::setup_velocity_constraints(world.constraints, world.bodies, substep_time);
 
-        each_island_constraints(world, [&](collections::Span<const ConstraintId> ids) {
-            constraints::warm_start_joints(world.constraints, world.bodies, ids, joint_context, substep == 0 ? warm_start_ratio : 1.0f);
-        });
-        if (substep > 0 || warm_start_ratio > 0.0f) contact_solver::warm_start(contact_solver);
+        for (uint32_t group = 0; group < contact_solver::GRAPH_GROUP_COUNT; group++) {
+            constraints::warm_start_joints(world.constraints, world.bodies, joints_of(group), joint_context, substep == 0 ? warm_start_ratio : 1.0f);
+            if (substep > 0 || warm_start_ratio > 0.0f) contact_solver::warm_start(contact_solver, group);
+        }
 
-        each_island_constraints(world, [&](collections::Span<const ConstraintId> ids) {
-            constraints::solve_joints(world.constraints, world.bodies, ids, joint_context, true, &joint_softness);
-        });
-        contact_solver::push(contact_solver, deltas, inv_substep_time, solver_settings.contact_push_max_velocity);
+        for (uint32_t group = 0; group < contact_solver::GRAPH_GROUP_COUNT; group++) {
+            constraints::solve_joints(world.constraints, world.bodies, joints_of(group), joint_context, true, &joint_softness);
+            contact_solver::push(contact_solver, deltas, group, inv_substep_time, solver_settings.contact_push_max_velocity);
+        }
 
         integrate_positions(world, deltas, substep_time);
 
-        each_island_constraints(world, [&](collections::Span<const ConstraintId> ids) {
-            constraints::solve_joints(world.constraints, world.bodies, ids, joint_context, false, nullptr);
-        });
-        contact_solver::relax(contact_solver, deltas, inv_substep_time);
+        for (uint32_t group = 0; group < contact_solver::GRAPH_GROUP_COUNT; group++) {
+            constraints::solve_joints(world.constraints, world.bodies, joints_of(group), joint_context, false, nullptr);
+            contact_solver::relax(contact_solver, deltas, group, inv_substep_time);
+        }
     }
 
     for (uint32_t i = 0; i < solver_settings.restitution_iterations; i++) {
@@ -1030,6 +1057,9 @@ void solve(World &world) {
     contact_constraints::store_applied_impulses(world.contact_constraints, world.contacts);
 
     contact_solver::release(contact_solver, world.temp_allocator);
+    temp_allocator::free_span(world.temp_allocator, joints_by_group);
+    temp_allocator::free_span(world.temp_allocator, joint_groups);
+    temp_allocator::free_span(world.temp_allocator, joints_in_island_order);
     finish_positions(world, deltas);
     temp_allocator::free(world.temp_allocator, deltas, active_body_count + 1);
     temp_allocator::free_span(world.temp_allocator, contact_order);

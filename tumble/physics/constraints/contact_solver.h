@@ -13,6 +13,13 @@
 
 TUMBLE_NAMESPACE_BEGIN
 
+namespace contact_solver {
+
+constexpr uint32_t GRAPH_COLOUR_COUNT = 24;
+constexpr uint32_t GRAPH_GROUP_COUNT = GRAPH_COLOUR_COUNT;
+
+}  // namespace contact_solver
+
 struct ContactBatch {
     float *velocity_a[4];
     float *velocity_b[4];
@@ -76,21 +83,23 @@ struct ContactSolver {
     collections::Span<uint32_t> order;
     collections::Span<uint32_t> buckets;
     collections::Span<uint32_t> body_colours;
+    uint32_t group_batch_start[contact_solver::GRAPH_GROUP_COUNT + 1];
     alignas(16) float static_velocity[8];
 };
 
 namespace contact_solver {
 
-constexpr uint32_t GRAPH_COLOUR_COUNT = 24;
 constexpr uint32_t OVERFLOW_COLOUR = GRAPH_COLOUR_COUNT - 1;
 constexpr uint32_t DYNAMIC_COLOUR_COUNT = GRAPH_COLOUR_COUNT - 4;
 
+void begin_colouring(ContactSolver &solver, TempAllocator &temp, const Bodies &bodies);
+uint32_t colour_group(ContactSolver &solver, const RigidBody &body_a, const RigidBody &body_b);
 void prepare(ContactSolver &solver, TempAllocator &temp, ContactConstraints &contact_constraints, Bodies &bodies,
              collections::Span<const uint32_t> constraint_indices, float warm_start_ratio, Softness contact_softness,
              Softness static_softness, float speculative_distance);
-void warm_start(ContactSolver &solver);
-void push(ContactSolver &solver, const SolverDelta *deltas, float inv_substep_time, float contact_speed);
-void relax(ContactSolver &solver, const SolverDelta *deltas, float inv_substep_time);
+void warm_start(ContactSolver &solver, uint32_t group);
+void push(ContactSolver &solver, const SolverDelta *deltas, uint32_t group, float inv_substep_time, float contact_speed);
+void relax(ContactSolver &solver, const SolverDelta *deltas, uint32_t group, float inv_substep_time);
 void apply_restitution(ContactSolver &solver, const SolverDelta *deltas, float inv_substep_time, float threshold);
 void store_impulses(const ContactSolver &solver, ContactConstraints &contact_constraints);
 void release(ContactSolver &solver, TempAllocator &temp);

@@ -339,7 +339,7 @@ void test_contact_constraints_soft_solve_pushes_out_no_faster_than_the_cap(TestC
     begin_contact_step(scene);
     CHECK(ctx, add_contact(scene, ground, ball, sunk));
     begin_contact_solve(scene, soft);
-    contact_solver::push(scene.solver, scene.deltas.data, 1.0f / substep_time, solver.contact_push_max_velocity);
+    push_contacts(scene, 1.0f / substep_time);
     end_contact_solve(scene);
     const float push = vec3f::y(ball->motion_properties.linear_velocity);
     CHECK(ctx, push > 0.0f && push <= solver.contact_push_max_velocity + 1e-4f);
@@ -351,7 +351,7 @@ void test_contact_constraints_soft_solve_pushes_out_no_faster_than_the_cap(TestC
     sunk.relative_contact_points_on_b[0] = vec3f::make(0.0f, 0.01f, 0.0f);
     CHECK(ctx, add_contact(scene, ground, ball, sunk));
     begin_contact_solve(scene, soft);
-    contact_solver::push(scene.solver, scene.deltas.data, 1.0f / substep_time, solver.contact_push_max_velocity);
+    push_contacts(scene, 1.0f / substep_time);
     end_contact_solve(scene);
     CHECK(ctx, vec3f::exact_equals(ball->motion_properties.linear_velocity, vec3f::zero()));
 

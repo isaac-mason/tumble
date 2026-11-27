@@ -304,10 +304,9 @@ uint32_t assign_colour(uint32_t *body_colours, const RigidBody &body_a, const Ri
     return OVERFLOW_COLOUR;
 }
 
-uint32_t bucket_of(uint32_t colour, uint32_t num_points) {
-    const uint32_t group = colour == OVERFLOW_COLOUR ? 0 : colour + 1;
-    return group * manifold::MAX_CONTACT_POINTS + (num_points - 1);
-}
+uint32_t group_of(uint32_t colour) { return colour == OVERFLOW_COLOUR ? 0 : colour + 1; }
+
+uint32_t bucket_of(uint32_t colour, uint32_t num_points) { return group_of(colour) * manifold::MAX_CONTACT_POINTS + (num_points - 1); }
 
 V128 normal_velocity(const BodyLanes &a, const BodyLanes &b, const W3 &normal, const ContactPointBlock &point) {
     return v4f::sub(v4f::add(dot(normal, sub(b.linear, a.linear)), dot(load3(point.r2_x_normal), b.angular)),
@@ -343,16 +342,23 @@ BatchMotion gather_motion(const ContactBatch &batch, const SolverDelta *deltas) 
 
 }  // namespace
 
+void begin_colouring(ContactSolver &solver, TempAllocator &temp, const Bodies &bodies) {
+    solver.body_colours = temp_allocator::allocate_span<uint32_t>(temp, bodies.active_body_count);
+    for (uint32_t i = 0; i < solver.body_colours.length; i++) solver.body_colours[i] = 0;
+}
+
+uint32_t colour_group(ContactSolver &solver, const RigidBody &body_a, const RigidBody &body_b) {
+    return group_of(assign_colour(solver.body_colours.data, body_a, body_b));
+}
+
 void prepare(ContactSolver &solver, TempAllocator &temp, ContactConstraints &contact_constraints, Bodies &bodies,
              collections::Span<const uint32_t> constraint_indices, float warm_start_ratio, Softness contact_softness, Softness static_softness,
              float speculative_distance) {
     const uint32_t count = constraint_indices.length;
     constexpr uint32_t BUCKETS = GRAPH_COLOUR_COUNT * manifold::MAX_CONTACT_POINTS;
 
-    solver.body_colours = temp_allocator::allocate_span<uint32_t>(temp, bodies.active_body_count);
     solver.buckets = temp_allocator::allocate_span<uint32_t>(temp, count);
     solver.order = temp_allocator::allocate_span<uint32_t>(temp, count);
-    for (uint32_t i = 0; i < solver.body_colours.length; i++) solver.body_colours[i] = 0;
     for (uint32_t i = 0; i < 8; i++) solver.static_velocity[i] = 0.0f;
 
     uint32_t bucket_counts[BUCKETS] = {};
@@ -388,6 +394,7 @@ void prepare(ContactSolver &solver, TempAllocator &temp, ContactConstraints &con
     uint32_t point_index = 0;
     uint32_t next = 0;
     for (uint32_t bucket = 0; bucket < BUCKETS; bucket++) {
+        if (bucket % manifold::MAX_CONTACT_POINTS == 0) solver.group_batch_start[bucket / manifold::MAX_CONTACT_POINTS] = batch_index;
         const uint32_t points_per_lane = bucket % manifold::MAX_CONTACT_POINTS + 1;
         const uint32_t lanes_per_batch = bucket < manifold::MAX_CONTACT_POINTS ? 1 : 4;
         const uint32_t end = next + bucket_counts[bucket];
@@ -415,10 +422,11 @@ void prepare(ContactSolver &solver, TempAllocator &temp, ContactConstraints &con
             point_index += points_per_lane;
         }
     }
+    solver.group_batch_start[GRAPH_GROUP_COUNT] = batch_index;
 }
 
-void warm_start(ContactSolver &solver) {
-    for (uint32_t i = 0; i < solver.batches.length; i++) {
+void warm_start(ContactSolver &solver, uint32_t group) {
+    for (uint32_t i = solver.group_batch_start[group]; i < solver.group_batch_start[group + 1]; i++) {
         const ContactBatch &batch = solver.batches[i];
         BodyLanes a, b;
         gather_bodies(batch, a, b);
@@ -438,12 +446,12 @@ void warm_start(ContactSolver &solver) {
     }
 }
 
-void push(ContactSolver &solver, const SolverDelta *deltas, float inv_substep_time, float contact_speed) {
+void push(ContactSolver &solver, const SolverDelta *deltas, uint32_t group, float inv_substep_time, float contact_speed) {
     const V128 zero = v4f::zero();
     const V128 one = v4f::splat(1.0f);
     const V128 inv_h = v4f::splat(inv_substep_time);
     const V128 min_bias = v4f::splat(-contact_speed);
-    for (uint32_t i = 0; i < solver.batches.length; i++) {
+    for (uint32_t i = solver.group_batch_start[group]; i < solver.group_batch_start[group + 1]; i++) {
         const ContactBatch &batch = solver.batches[i];
         BodyLanes a, b;
         gather_bodies(batch, a, b);
@@ -470,11 +478,11 @@ void push(ContactSolver &solver, const SolverDelta *deltas, float inv_substep_ti
     }
 }
 
-void relax(ContactSolver &solver, const SolverDelta *deltas, float inv_substep_time) {
+void relax(ContactSolver &solver, const SolverDelta *deltas, uint32_t group, float inv_substep_time) {
     const V128 zero = v4f::zero();
     const V128 one = v4f::splat(1.0f);
     const V128 inv_h = v4f::splat(inv_substep_time);
-    for (uint32_t i = 0; i < solver.batches.length; i++) {
+    for (uint32_t i = solver.group_batch_start[group]; i < solver.group_batch_start[group + 1]; i++) {
         ContactBatch &batch = solver.batches[i];
         BodyLanes a, b;
         gather_bodies(batch, a, b);
