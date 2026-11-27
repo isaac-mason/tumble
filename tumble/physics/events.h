@@ -6,6 +6,7 @@
 #include "tumble/math/types.h"
 #include "tumble/physics/body/body_id.h"
 #include "tumble/physics/body/sub_shape.h"
+#include "tumble/physics/constraints/constraint_id.h"
 #include "tumble/physics/constraints/contact_settings.h"
 #include "tumble/physics/manifold/manifold.h"
 #include "tumble/util/collections.h"
@@ -71,6 +72,12 @@ struct ContactRemovedEvent {
     SubShapeId sub_shape_id_b;
 };
 
+/** a joint whose constraint force or torque reached its threshold this step */
+struct JointEvent {
+    ConstraintId constraint_id;
+    uint64_t user_data;
+};
+
 struct WorldEvents {
     /** by find_pairs */
     collections::Array<PairEvent> pairs;
@@ -79,6 +86,8 @@ struct WorldEvents {
     collections::Array<ContactEvent> contacts_persisted;
     /** by step_end: this step's removals, and the ones queued by bodies removed since the step before */
     collections::Array<ContactRemovedEvent> contacts_removed;
+    /** by solve, in the solve's order */
+    collections::Array<JointEvent> joints;
     /**
      * by narrowphase: the bodies its contacts woke, whose pairs are not found yet. while it is above zero the caller runs
      * find_pairs, may reject the pairs it appended, and runs narrowphase again

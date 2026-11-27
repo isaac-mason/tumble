@@ -69,8 +69,7 @@ ConstraintId create(World &world, RigidBody *body_a, RigidBody *body_b,
     constraint.base.index = index;
     constraint.base.sequence = sequence;
 
-    constraint.base.num_velocity_steps_override = settings.num_velocity_steps_override;
-    constraint.base.num_position_steps_override = settings.num_position_steps_override;
+    constraints::apply_settings(constraint.base, settings);
 
     constraint.base.body_index_a = body_a->index;
     constraint.base.body_index_b = body_b->index;
@@ -155,13 +154,17 @@ void prepare(ConeConstraint &constraint, Bodies &bodies, const JointContext &con
     }
 }
 
+Vec3f get_linear_impulse(const ConeConstraint &constraint) { return constraint.linear_impulse; }
+
+Vec3f get_angular_impulse(const ConeConstraint &constraint) { return vec3f::scale(constraint.swing_axis, -constraint.swing_impulse); }
+
 void warm_start(ConeConstraint &constraint, const JointContext &context) {
     const ConstraintBase &base = constraint.base;
     JointVelocities v = joint_solver::load_velocities(base.body_a, base.body_b);
     const Vec3f r_a = joint_solver::rotate(joint_solver::delta(context, base.body_a).rotation, constraint.anchor_a);
     const Vec3f r_b = joint_solver::rotate(joint_solver::delta(context, base.body_b).rotation, constraint.anchor_b);
 
-    const Vec3f angular_impulse = vec3f::scale(constraint.swing_axis, -constraint.swing_impulse);
+    const Vec3f angular_impulse = get_angular_impulse(constraint);
 
     v.linear_a = vec3f::scale_and_add(v.linear_a, constraint.linear_impulse, -base.inv_mass_a);
     v.angular_a = vec3f::subtract(v.angular_a, mat4f::multiply3x3_vec(base.inv_inertia_a, vec3f::add(vec3f::cross(r_a, constraint.linear_impulse), angular_impulse)));

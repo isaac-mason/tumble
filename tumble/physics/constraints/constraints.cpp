@@ -114,6 +114,8 @@ ConstraintBase *get(Constraints &constraints, ConstraintId id) {
     return constraint;
 }
 
+const ConstraintBase *get(const Constraints &constraints, ConstraintId id) { return get(const_cast<Constraints &>(constraints), id); }
+
 /** unlinks a live constraint from both bodies and the list, and frees its record */
 static void free_constraint(Constraints &constraints, Bodies &bodies, ConstraintBase &constraint) {
     const uint32_t a = constraint.body_index_a;
@@ -262,6 +264,7 @@ static void prepare_base(ConstraintBase &base, Bodies &bodies, const JointContex
     base.inv_inertia_a = joint_solver::inv_inertia(body_a, context.step_stamp);
     base.inv_inertia_b = joint_solver::inv_inertia(body_b, context.step_stamp);
     base.fixed_rotation = determinant3x3(mat4f::add(base.inv_inertia_a, base.inv_inertia_b)) < 1000.0f * scalar::FLOAT_MIN_NORMAL;
+    base.threshold_reached = false;
 }
 
 template <typename Each>
@@ -342,6 +345,58 @@ void warm_start_joints(Constraints &constraints, collections::Span<const Constra
     });
 }
 
+struct ReactionImpulse {
+    Vec3f linear;
+    Vec3f angular;
+};
+
+static ReactionImpulse reaction_impulse(ConstraintType type, const Constraints::Pool &pool, uint32_t index) {
+    switch (type) {
+        case ConstraintType::HINGE: {
+            const HingeConstraint &constraint = record_at<HingeConstraint>(pool, index);
+            return {hinge_constraint::get_linear_impulse(constraint), hinge_constraint::get_angular_impulse(constraint)};
+        }
+        case ConstraintType::SLIDER: {
+            const SliderConstraint &constraint = record_at<SliderConstraint>(pool, index);
+            return {slider_constraint::get_linear_impulse(constraint), slider_constraint::get_angular_impulse(constraint)};
+        }
+        case ConstraintType::POINT: {
+            const PointConstraint &constraint = record_at<PointConstraint>(pool, index);
+            return {point_constraint::get_linear_impulse(constraint), point_constraint::get_angular_impulse(constraint)};
+        }
+        case ConstraintType::FIXED: {
+            const FixedConstraint &constraint = record_at<FixedConstraint>(pool, index);
+            return {fixed_constraint::get_linear_impulse(constraint), fixed_constraint::get_angular_impulse(constraint)};
+        }
+        case ConstraintType::DISTANCE: {
+            const DistanceConstraint &constraint = record_at<DistanceConstraint>(pool, index);
+            return {distance_constraint::get_linear_impulse(constraint), distance_constraint::get_angular_impulse(constraint)};
+        }
+        case ConstraintType::CONE: {
+            const ConeConstraint &constraint = record_at<ConeConstraint>(pool, index);
+            return {cone_constraint::get_linear_impulse(constraint), cone_constraint::get_angular_impulse(constraint)};
+        }
+        case ConstraintType::SWING_TWIST: {
+            const SwingTwistConstraint &constraint = record_at<SwingTwistConstraint>(pool, index);
+            return {swing_twist_constraint::get_linear_impulse(constraint), swing_twist_constraint::get_angular_impulse(constraint)};
+        }
+        case ConstraintType::SIX_DOF: {
+            const SixDOFConstraint &constraint = record_at<SixDOFConstraint>(pool, index);
+            return {six_dof_constraint::get_linear_impulse(constraint), six_dof_constraint::get_angular_impulse(constraint)};
+        }
+        default:
+            return {vec3f::zero(), vec3f::zero()};
+    }
+}
+
+static void check_thresholds(ConstraintBase &base, ConstraintType type, const Constraints::Pool &pool, uint32_t index, float inv_substep_time) {
+    if (base.threshold_reached || (base.force_threshold == scalar::FLOAT_MAX && base.torque_threshold == scalar::FLOAT_MAX)) return;
+    const ReactionImpulse impulse = reaction_impulse(type, pool, index);
+    const float force = vec3f::length(impulse.linear) * inv_substep_time;
+    const float torque = vec3f::length(impulse.angular) * inv_substep_time;
+    base.threshold_reached = force >= base.force_threshold || torque >= base.torque_threshold;
+}
+
 void solve_joints(Constraints &constraints, collections::Span<const ConstraintId> ids, const JointContext &context, bool use_bias) {
     each_joint(constraints, ids, [&](ConstraintType type, Constraints::Pool &pool, uint32_t index) {
         switch (type) {
@@ -372,7 +427,84 @@ void solve_joints(Constraints &constraints, collections::Span<const ConstraintId
             default:
                 break;
         }
+        if (use_bias) check_thresholds(*base_at(pool, index), type, pool, index, context.inv_substep_time);
     });
+}
+
+void append_joint_events(const Constraints &constraints, collections::Span<const ConstraintId> ids, collections::Array<JointEvent> &events) {
+    for (uint32_t i = 0; i < ids.length; i++) {
+        const ConstraintBase *base = get(constraints, ids[i]);
+        if (base != nullptr && base->threshold_reached) events.push({base->id, base->user_data});
+    }
+}
+
+static ReactionImpulse reaction_impulse_of(const Constraints &constraints, ConstraintId id) {
+    if (get(constraints, id) == nullptr) return {vec3f::zero(), vec3f::zero()};
+    const ConstraintType type = constraint_id::type(id);
+    return reaction_impulse(type, constraints.pools[(uint32_t)type], constraint_id::index(id));
+}
+
+Vec3f get_constraint_force(const Constraints &constraints, ConstraintId id) {
+    return vec3f::scale(reaction_impulse_of(constraints, id).linear, constraints.inv_substep_time);
+}
+
+Vec3f get_constraint_torque(const Constraints &constraints, ConstraintId id) {
+    return vec3f::scale(reaction_impulse_of(constraints, id).angular, constraints.inv_substep_time);
+}
+
+bool set_constraint_tuning(Constraints &constraints, ConstraintId id, float hertz, float damping_ratio) {
+    TUMBLE_ASSERT(hertz >= 0.0f && hertz <= scalar::FLOAT_MAX);
+    TUMBLE_ASSERT(damping_ratio >= 0.0f && damping_ratio <= scalar::FLOAT_MAX);
+    ConstraintBase *base = get(constraints, id);
+    if (base == nullptr) return false;
+    base->constraint_hertz = hertz;
+    base->constraint_damping_ratio = damping_ratio;
+    return true;
+}
+
+bool get_constraint_tuning(const Constraints &constraints, ConstraintId id, float &out_hertz, float &out_damping_ratio) {
+    const ConstraintBase *base = get(constraints, id);
+    out_hertz = base == nullptr ? 0.0f : base->constraint_hertz;
+    out_damping_ratio = base == nullptr ? 0.0f : base->constraint_damping_ratio;
+    return base != nullptr;
+}
+
+bool set_force_threshold(Constraints &constraints, ConstraintId id, float threshold) {
+    TUMBLE_ASSERT(threshold >= 0.0f);
+    ConstraintBase *base = get(constraints, id);
+    if (base == nullptr) return false;
+    base->force_threshold = threshold;
+    return true;
+}
+
+float get_force_threshold(const Constraints &constraints, ConstraintId id) {
+    const ConstraintBase *base = get(constraints, id);
+    return base == nullptr ? 0.0f : base->force_threshold;
+}
+
+bool set_torque_threshold(Constraints &constraints, ConstraintId id, float threshold) {
+    TUMBLE_ASSERT(threshold >= 0.0f);
+    ConstraintBase *base = get(constraints, id);
+    if (base == nullptr) return false;
+    base->torque_threshold = threshold;
+    return true;
+}
+
+float get_torque_threshold(const Constraints &constraints, ConstraintId id) {
+    const ConstraintBase *base = get(constraints, id);
+    return base == nullptr ? 0.0f : base->torque_threshold;
+}
+
+bool set_user_data(Constraints &constraints, ConstraintId id, uint64_t user_data) {
+    ConstraintBase *base = get(constraints, id);
+    if (base == nullptr) return false;
+    base->user_data = user_data;
+    return true;
+}
+
+uint64_t get_user_data(const Constraints &constraints, ConstraintId id) {
+    const ConstraintBase *base = get(constraints, id);
+    return base == nullptr ? 0 : base->user_data;
 }
 
 void remove_constraint_id_from_body(RigidBody &body, ConstraintId id) {

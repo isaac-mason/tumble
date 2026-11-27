@@ -77,8 +77,7 @@ ConstraintId create(World &world, RigidBody *body_a, RigidBody *body_b,
     constraint.base.index = index;
     constraint.base.sequence = sequence;
 
-    constraint.base.num_velocity_steps_override = settings.num_velocity_steps_override;
-    constraint.base.num_position_steps_override = settings.num_position_steps_override;
+    constraints::apply_settings(constraint.base, settings);
 
     constraint.base.body_index_a = body_a->index;
     constraint.base.body_index_b = body_b->index;
@@ -266,6 +265,18 @@ void prepare(SliderConstraint &constraint, Bodies &bodies, const JointContext &c
     }
 }
 
+static Vec3f linear_impulse_along(const SliderConstraint &constraint, Vec3f axis, Vec3f perpendicular_y, Vec3f perpendicular_z) {
+    const float axial_impulse = constraint.drive_impulse + constraint.motor_impulse + constraint.lower_impulse - constraint.upper_impulse;
+    return vec3f::add(vec3f::add(vec3f::scale(axis, axial_impulse), vec3f::scale(perpendicular_y, constraint.perpendicular_impulse_y)),
+                      vec3f::scale(perpendicular_z, constraint.perpendicular_impulse_z));
+}
+
+Vec3f get_linear_impulse(const SliderConstraint &constraint) {
+    return linear_impulse_along(constraint, constraint.slider_axis, constraint.perpendicular_axis_y, constraint.perpendicular_axis_z);
+}
+
+Vec3f get_angular_impulse(const SliderConstraint &constraint) { return constraint.angular_impulse; }
+
 void warm_start(SliderConstraint &constraint, const JointContext &context) {
     const ConstraintBase &base = constraint.base;
     const SolverDelta &delta_a = joint_solver::delta(context, base.body_a);
@@ -281,12 +292,7 @@ void warm_start(SliderConstraint &constraint, const JointContext &context) {
     const Vec3f perpendicular_y = joint_solver::rotate(delta_a.rotation, constraint.perpendicular_axis_y);
     const Vec3f perpendicular_z = joint_solver::rotate(delta_a.rotation, constraint.perpendicular_axis_z);
 
-    const float axial_impulse = constraint.drive_impulse + constraint.motor_impulse + constraint.lower_impulse - constraint.upper_impulse;
-    const float impulse_y = constraint.perpendicular_impulse_y;
-    const float impulse_z = constraint.perpendicular_impulse_z;
-
-    const Vec3f impulse =
-        vec3f::add(vec3f::add(vec3f::scale(axis, axial_impulse), vec3f::scale(perpendicular_y, impulse_y)), vec3f::scale(perpendicular_z, impulse_z));
+    const Vec3f impulse = linear_impulse_along(constraint, axis, perpendicular_y, perpendicular_z);
     const Vec3f angular_impulse_a = vec3f::add(vec3f::cross(r_a_plus_d, impulse), constraint.angular_impulse);
     const Vec3f angular_impulse_b = vec3f::add(vec3f::cross(r_b, impulse), constraint.angular_impulse);
 

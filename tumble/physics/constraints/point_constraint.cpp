@@ -58,8 +58,7 @@ ConstraintId create(World &world, RigidBody *body_a, RigidBody *body_b,
     constraint.base.index = index;
     constraint.base.sequence = sequence;
 
-    constraint.base.num_velocity_steps_override = settings.num_velocity_steps_override;
-    constraint.base.num_position_steps_override = settings.num_position_steps_override;
+    constraints::apply_settings(constraint.base, settings);
 
     constraint.base.body_index_a = body_a->index;
     constraint.base.body_index_b = body_b->index;
@@ -145,6 +144,10 @@ void get_iteration_overrides(Constraints::IterationOverrides &out, const PointCo
 }
 
 Vec3f get_total_lambda(const PointConstraint &constraint) { return constraint.linear_impulse; }
+
+Vec3f get_linear_impulse(const PointConstraint &constraint) { return constraint.linear_impulse; }
+
+Vec3f get_angular_impulse(const PointConstraint &) { return vec3f::zero(); }
 
 }  // namespace point_constraint
 

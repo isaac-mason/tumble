@@ -8,6 +8,8 @@
 #include "tumble/physics/constraints/constraint_id.h"
 #include "tumble/physics/constraints/constraint_part/softness.h"
 #include "tumble/physics/constraints/joint_solver.h"
+#include "tumble/physics/events.h"
+#include "tumble/util/assert.h"
 #include "tumble/util/collections.h"
 
 TUMBLE_NAMESPACE_BEGIN
@@ -45,6 +47,8 @@ struct ConstraintBase {
     float constraint_damping_ratio;
     float force_threshold;
     float torque_threshold;
+    /** reached a threshold in this step's solve, so its joint event is due */
+    bool threshold_reached;
     Softness softness;
     JointBody body_a;
     JointBody body_b;
@@ -74,6 +78,21 @@ inline ConstraintBase make_constraint_base() {
     return base;
 }
 
+/** what every type's settings carry over to the base on create */
+template <typename Settings>
+void apply_settings(ConstraintBase &base, const Settings &settings) {
+    TUMBLE_ASSERT(settings.constraint_hertz >= 0.0f && settings.constraint_hertz <= scalar::FLOAT_MAX);
+    TUMBLE_ASSERT(settings.constraint_damping_ratio >= 0.0f && settings.constraint_damping_ratio <= scalar::FLOAT_MAX);
+    TUMBLE_ASSERT(settings.force_threshold >= 0.0f && settings.torque_threshold >= 0.0f);
+    base.num_velocity_steps_override = settings.num_velocity_steps_override;
+    base.num_position_steps_override = settings.num_position_steps_override;
+    base.constraint_hertz = settings.constraint_hertz;
+    base.constraint_damping_ratio = settings.constraint_damping_ratio;
+    base.force_threshold = settings.force_threshold;
+    base.torque_threshold = settings.torque_threshold;
+    base.user_data = settings.user_data;
+}
+
 }  // namespace constraints
 
 struct Constraints {
@@ -99,6 +118,8 @@ struct Constraints {
     Pool pools[constraint_id::CONSTRAINT_TYPE_COUNT];
     /** every live constraint, in creation order but for removal moving the last into the gap, as jolt's constraint manager */
     collections::Array<ConstraintId> list;
+    /** the last step's substeps per second, which turns a substep impulse into a force; 0 before the first step */
+    float inv_substep_time;
 };
 
 namespace constraints {
@@ -131,6 +152,7 @@ void add_to_list(Constraints &constraints, ConstraintBase &constraint);
 void remove_from_list(Constraints &constraints, ConstraintBase &constraint);
 /** the record of the id, or null when its sequence no longer matches */
 ConstraintBase *get(Constraints &constraints, ConstraintId id);
+const ConstraintBase *get(const Constraints &constraints, ConstraintId id);
 
 /** frees a constraint of any type and unlinks it from both bodies; false when the id names no constraint */
 bool remove(World &world, ConstraintId id);
@@ -145,7 +167,29 @@ void sort_constraint_ids(const Constraints &constraints, collections::Span<Const
 void update_sleeping(Constraints &constraints, const Bodies &bodies);
 void prepare_joints(Constraints &constraints, Bodies &bodies, collections::Span<const ConstraintId> ids, const JointContext &context);
 void warm_start_joints(Constraints &constraints, collections::Span<const ConstraintId> ids, const JointContext &context);
+/** with use_bias, marks threshold_reached on each joint whose reaction reaches its force or torque threshold */
 void solve_joints(Constraints &constraints, collections::Span<const ConstraintId> ids, const JointContext &context, bool use_bias);
+/** a joint event for each of the ids whose threshold this step's solve reached, in the order of the ids */
+void append_joint_events(const Constraints &constraints, collections::Span<const ConstraintId> ids, collections::Array<JointEvent> &events);
+
+/** world space, N, on body b, as of the last step; zero for an id naming no constraint */
+Vec3f get_constraint_force(const Constraints &constraints, ConstraintId id);
+/** world space, N m, on body b, the torque of the force about the anchor aside; zero for an id naming no constraint */
+Vec3f get_constraint_torque(const Constraints &constraints, ConstraintId id);
+
+// false, or 0 read, for an id naming no constraint
+
+/** the stiffness the constraint holds with, hertz, and its damping ratio, each at least 0 */
+bool set_constraint_tuning(Constraints &constraints, ConstraintId id, float hertz, float damping_ratio);
+bool get_constraint_tuning(const Constraints &constraints, ConstraintId id, float &out_hertz, float &out_damping_ratio);
+/** N, at least 0: a joint event each step the constraint force reaches it, so 0 reports each step it is awake */
+bool set_force_threshold(Constraints &constraints, ConstraintId id, float threshold);
+float get_force_threshold(const Constraints &constraints, ConstraintId id);
+/** N m, at least 0 */
+bool set_torque_threshold(Constraints &constraints, ConstraintId id, float threshold);
+float get_torque_threshold(const Constraints &constraints, ConstraintId id);
+bool set_user_data(Constraints &constraints, ConstraintId id, uint64_t user_data);
+uint64_t get_user_data(const Constraints &constraints, ConstraintId id);
 
 /** the body's shape centre of mass moved by delta_com in its local space: each of its constraints moves its point on the body to match */
 void notify_shape_changed(Constraints &constraints, const RigidBody &body, Vec3f delta_com);

@@ -110,12 +110,14 @@ void test_allocations_constraint_chain_steps_without_allocating(TestCtx &ctx) {
     for (uint32_t i = 0; i < 24; i++) {
         RigidBody *link = add_body(scene, box::create({.half_extents = vec3f::splat(0.1f)}), MotionType::DYNAMIC, {-8.0f, 9.0f - (float)(i + 1) * 0.3f, 0.0f});
         DistanceConstraintSettings settings;
+        settings.force_threshold = 0.0f;
         distance_constraint::create(*scene.world, previous, link, settings);
         previous = link;
     }
     add_box_pile(scene);
     allocations_over_steps(*scene.world, WARM_UP_STEPS);
     CHECK(ctx, allocations_over_steps(*scene.world, MEASURED_STEPS) == 0);
+    CHECK(ctx, scene.world->events.joints.length == 24);
     release_world_scene(scene);
 }
 

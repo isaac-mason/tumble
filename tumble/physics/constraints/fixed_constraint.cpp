@@ -74,8 +74,7 @@ ConstraintId create(World &world, RigidBody *body_a, RigidBody *body_b,
     constraint.base.index = index;
     constraint.base.sequence = sequence;
 
-    constraint.base.num_velocity_steps_override = settings.num_velocity_steps_override;
-    constraint.base.num_position_steps_override = settings.num_position_steps_override;
+    constraints::apply_settings(constraint.base, settings);
 
     constraint.base.body_index_a = body_a->index;
     constraint.base.body_index_b = body_b->index;
@@ -225,6 +224,10 @@ void get_iteration_overrides(Constraints::IterationOverrides &out, const FixedCo
 Vec3f get_total_lambda_position(const FixedConstraint &constraint) { return constraint.linear_impulse; }
 
 Vec3f get_total_lambda_rotation(const FixedConstraint &constraint) { return constraint.angular_impulse; }
+
+Vec3f get_linear_impulse(const FixedConstraint &constraint) { return constraint.linear_impulse; }
+
+Vec3f get_angular_impulse(const FixedConstraint &constraint) { return constraint.angular_impulse; }
 
 }  // namespace fixed_constraint
 

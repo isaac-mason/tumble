@@ -160,8 +160,7 @@ ConstraintId create(World &world, RigidBody *body_a, RigidBody *body_b,
     constraint.base.index = index;
     constraint.base.sequence = sequence;
 
-    constraint.base.num_velocity_steps_override = settings.num_velocity_steps_override;
-    constraint.base.num_position_steps_override = settings.num_position_steps_override;
+    constraints::apply_settings(constraint.base, settings);
 
     constraint.base.body_index_a = body_a->index;
     constraint.base.body_index_b = body_b->index;
@@ -401,6 +400,29 @@ static TranslationFrame translation_frame(const SixDOFConstraint &constraint, co
     return frame;
 }
 
+static Vec3f axial_impulse_along(const SixDOFConstraint &constraint, const Vec3f axes[3]) {
+    Vec3f axial_impulse = vec3f::zero();
+    for (uint32_t i = 0; i < 3; i++) {
+        const float impulse = constraint.drive_impulses[i] + constraint.motor_impulses[i] + constraint.lower_impulses[i] - constraint.upper_impulses[i] +
+                              constraint.translation_impulses[i];
+        axial_impulse = vec3f::scale_and_add(axial_impulse, axes[i], impulse);
+    }
+    return axial_impulse;
+}
+
+Vec3f get_linear_impulse(const SixDOFConstraint &constraint) {
+    return vec3f::add(constraint.linear_impulse, axial_impulse_along(constraint, constraint.translation_axes));
+}
+
+Vec3f get_angular_impulse(const SixDOFConstraint &constraint) {
+    Vec3f angular_impulse = vec3f::add(constraint.angular_impulse, swing_twist_constraint_part::accumulated_impulse(constraint.limit_rows));
+    for (uint32_t i = 0; i < 3; i++) {
+        const uint32_t axis = SixDOFConstraint::Axis::ROTATION_X + i;
+        angular_impulse = vec3f::scale_and_add(angular_impulse, constraint.motor_axes[i], constraint.drive_impulses[axis] + constraint.motor_impulses[axis]);
+    }
+    return angular_impulse;
+}
+
 void warm_start(SixDOFConstraint &constraint, const JointContext &context) {
     const ConstraintBase &base = constraint.base;
     const SolverDelta &delta_a = joint_solver::delta(context, base.body_a);
@@ -408,18 +430,8 @@ void warm_start(SixDOFConstraint &constraint, const JointContext &context) {
     JointVelocities v = joint_solver::load_velocities(base.body_a, base.body_b);
     const TranslationFrame frame = translation_frame(constraint, delta_a, delta_b);
 
-    Vec3f axial_impulse = vec3f::zero();
-    for (uint32_t i = 0; i < 3; i++) {
-        const float impulse = constraint.drive_impulses[i] + constraint.motor_impulses[i] + constraint.lower_impulses[i] - constraint.upper_impulses[i] +
-                              constraint.translation_impulses[i];
-        axial_impulse = vec3f::scale_and_add(axial_impulse, frame.axes[i], impulse);
-    }
-
-    Vec3f angular_impulse = vec3f::add(constraint.angular_impulse, swing_twist_constraint_part::accumulated_impulse(constraint.limit_rows));
-    for (uint32_t i = 0; i < 3; i++) {
-        const uint32_t axis = SixDOFConstraint::Axis::ROTATION_X + i;
-        angular_impulse = vec3f::scale_and_add(angular_impulse, constraint.motor_axes[i], constraint.drive_impulses[axis] + constraint.motor_impulses[axis]);
-    }
+    const Vec3f axial_impulse = axial_impulse_along(constraint, frame.axes);
+    const Vec3f angular_impulse = get_angular_impulse(constraint);
 
     const Vec3f linear_impulse = vec3f::add(constraint.linear_impulse, axial_impulse);
     const Vec3f angular_impulse_a =
