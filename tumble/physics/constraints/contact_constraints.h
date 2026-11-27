@@ -75,6 +75,11 @@ struct ContactConstraints {
     collections::Array<WorldMaterial> materials;
 };
 
+struct ContactSortEntry {
+    uint64_t key;
+    uint32_t index;
+};
+
 namespace contact_constraints {
 
 ContactConstraints create();
@@ -125,9 +130,9 @@ void store_applied_impulses(ContactConstraints &contact_constraints, Contacts &c
  */
 uint64_t compute_contact_sort_key(BodyId body_id_a, SubShapeId sub_shape_id_a, BodyId body_id_b,
                                   SubShapeId sub_shape_id_b);
-/** by sort key, for a deterministic solve, through `scratch` (room for the indices) */
+/** by sort key, for a deterministic solve, through `scratch` (room for twice the indices) */
 void sort_contact_indices(const ContactConstraints &contact_constraints, const Bodies &bodies, collections::Span<uint32_t> contact_indices,
-                          uint32_t *scratch);
+                          ContactSortEntry *scratch);
 
 }  // namespace contact_constraints
 

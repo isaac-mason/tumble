@@ -766,10 +766,11 @@ void store_applied_impulses(ContactConstraints &contact_constraints, Contacts &c
 }
 
 /** by sort key, then body a's id, then body b's id */
-static bool contact_sorts_before(const ContactConstraints &contact_constraints, const Bodies &bodies, uint32_t a, uint32_t b) {
-    const ContactConstraints::Constraint &constraint_a = contact_constraints.pool[a];
-    const ContactConstraints::Constraint &constraint_b = contact_constraints.pool[b];
-    if (constraint_a.sort_key != constraint_b.sort_key) return constraint_a.sort_key < constraint_b.sort_key;
+static bool contact_sorts_before(const ContactConstraints &contact_constraints, const Bodies &bodies, const ContactSortEntry &a,
+                                 const ContactSortEntry &b) {
+    if (a.key != b.key) return a.key < b.key;
+    const ContactConstraints::Constraint &constraint_a = contact_constraints.pool[a.index];
+    const ContactConstraints::Constraint &constraint_b = contact_constraints.pool[b.index];
     const BodyId body_a_id_a = bodies.pool[constraint_a.body_index_a]->id;
     const BodyId body_a_id_b = bodies.pool[constraint_b.body_index_a]->id;
     if (body_a_id_a != body_a_id_b) return body_a_id_a < body_a_id_b;
@@ -777,9 +778,14 @@ static bool contact_sorts_before(const ContactConstraints &contact_constraints, 
 }
 
 void sort_contact_indices(const ContactConstraints &contact_constraints, const Bodies &bodies, collections::Span<uint32_t> contact_indices,
-                          uint32_t *scratch) {
-    sort::merge_sort(contact_indices.data, contact_indices.data + contact_indices.length,
-                     [&](uint32_t a, uint32_t b) { return contact_sorts_before(contact_constraints, bodies, a, b); }, scratch);
+                          ContactSortEntry *scratch) {
+    const uint32_t count = contact_indices.length;
+    ContactSortEntry *entries = scratch;
+    for (uint32_t i = 0; i < count; i++) entries[i] = {contact_constraints.pool[contact_indices[i]].sort_key, contact_indices[i]};
+    sort::merge_sort(entries, entries + count,
+                     [&](const ContactSortEntry &a, const ContactSortEntry &b) { return contact_sorts_before(contact_constraints, bodies, a, b); },
+                     scratch + count);
+    for (uint32_t i = 0; i < count; i++) contact_indices[i] = entries[i].index;
 }
 
 }  // namespace contact_constraints

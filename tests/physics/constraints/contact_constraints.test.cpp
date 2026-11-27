@@ -603,7 +603,7 @@ void test_contact_constraints_sort_is_by_key_then_ids(TestCtx &ctx) {
 
     collections::Array<uint32_t> indices = {};
     for (uint32_t i = 5; i-- > 0;) indices.push(i);
-    uint32_t scratch[5];
+    ContactSortEntry scratch[10];
     contact_constraints::sort_contact_indices(scene.world->contact_constraints, scene.world->bodies, indices, scratch);
     CHECK(ctx, indices.length == 5);
     for (uint32_t i = 1; i < indices.length; i++) {

@@ -212,6 +212,7 @@ void fill_lane(ContactBatch &batch, ContactPointBlock *points, uint32_t lane, Co
         put3(block.anchor_b, lane, anchor_b);
         put(block.mass, lane, part.effective_mass);
         put(block.impulse, lane, part.total_lambda * warm_start_ratio);
+        put(block.max_impulse, lane, 0.0f);
         put(block.adjusted_separation, lane, separation - vec3f::dot(vec3f::subtract(anchor_b, anchor_a), normal));
         put(block.relative_velocity, lane, vec3f::dot(relative_velocity, normal));
         put(block.friction_distance, lane, point.distance_to_friction_center);
@@ -273,8 +274,6 @@ void prepare(ContactSolver &solver, TempAllocator &temp, ContactConstraints &con
 
     solver.batches = temp_allocator::allocate_span<ContactBatch>(temp, num_batches);
     solver.points = temp_allocator::allocate_span<ContactPointBlock>(temp, num_points);
-    if (num_batches > 0) __builtin_memset(solver.batches.data, 0, num_batches * sizeof(ContactBatch));
-    if (num_points > 0) __builtin_memset(solver.points.data, 0, num_points * sizeof(ContactPointBlock));
 
     const uint32_t static_slot = bodies.active_body_count;
     uint32_t batch_index = 0;
@@ -286,6 +285,11 @@ void prepare(ContactSolver &solver, TempAllocator &temp, ContactConstraints &con
         const uint32_t end = next + bucket_counts[bucket];
         while (next < end) {
             ContactBatch &batch = solver.batches[batch_index++];
+            if (lanes_per_batch == 1 || end - next < 4) {
+                __builtin_memset(&batch, 0, sizeof(ContactBatch));
+                __builtin_memset(&solver.points[point_index], 0, points_per_lane * sizeof(ContactPointBlock));
+            }
+            batch.locked_lanes = 0;
             batch.first_point = point_index;
             batch.num_points = points_per_lane;
             for (uint32_t lane = 0; lane < 4; lane++) {

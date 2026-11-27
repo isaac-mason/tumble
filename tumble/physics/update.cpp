@@ -969,7 +969,7 @@ void solve(World &world) {
     world.ccd.ccd_bodies = {temp_allocator::allocate<CCD::Body>(world.temp_allocator, world.ccd.ccd_body_capacity), 0};
 
     collections::Span<uint32_t> contact_order = temp_allocator::allocate_span<uint32_t>(world.temp_allocator, total_contacts);
-    uint32_t *sort_scratch = temp_allocator::allocate<uint32_t>(world.temp_allocator, most_island_contacts);
+    ContactSortEntry *sort_scratch = temp_allocator::allocate<ContactSortEntry>(world.temp_allocator, 2 * most_island_contacts);
     uint32_t next_contact = 0;
     for (uint32_t i = 0; i < world.islands.islands.length; i++) {
         const Islands::Island &island = islands::sorted_island(world.islands, i);
@@ -978,7 +978,7 @@ void solve(World &world) {
         contact_constraints::sort_contact_indices(world.contact_constraints, world.bodies, island_contacts, sort_scratch);
         for (uint32_t j = 0; j < island_contacts.length; j++) contact_order[next_contact++] = island_contacts[j];
     }
-    temp_allocator::free(world.temp_allocator, sort_scratch, most_island_contacts);
+    temp_allocator::free(world.temp_allocator, sort_scratch, 2 * most_island_contacts);
 
     const uint32_t active_body_count = world.bodies.active_body_count;
     SolverDelta *deltas = temp_allocator::allocate<SolverDelta>(world.temp_allocator, active_body_count + 1);
