@@ -204,18 +204,7 @@ export function castRay(
     const { bodyFilter } = filter;
     const kind = bodyFilter === null ? collector.kind : Low.CollectorKind.ALL;
     Low.errorClear();
-    const count = Low.Query.castRay(
-        world,
-        kind,
-        collector.earlyOutFraction,
-        settings,
-        origin,
-        direction,
-        length,
-        filter.layers,
-        filter.collisionGroups >>> 0,
-        filter.collisionMask >>> 0,
-    );
+    const count = Low.Query.castRay(world, kind, collector, settings, origin, direction, length, filter.layers, filter);
     Low.getWasm().check();
     const hits = Low.Query.castRayHits();
     for (let i = 0; i < count && !rayDone(collector); i++) {
@@ -378,7 +367,7 @@ export function castShape(
     const count = Low.Query.castShape(
         world,
         kind,
-        collector.earlyOutFraction,
+        collector,
         settings,
         shape,
         position,
@@ -386,8 +375,7 @@ export function castShape(
         scale,
         displacement,
         filter.layers,
-        filter.collisionGroups >>> 0,
-        filter.collisionMask >>> 0,
+        filter,
     );
     Low.getWasm().check();
     for (let i = 0; i < count && !boundDone(collector); i++) {
@@ -522,7 +510,7 @@ function collide(
     const count = Low.Query.collideShape(
         world,
         kind,
-        collector.earlyOutFraction,
+        collector,
         settings,
         shape,
         position,
@@ -530,8 +518,7 @@ function collide(
         scale,
         internalEdgeRemoval,
         filter.layers,
-        filter.collisionGroups >>> 0,
-        filter.collisionMask >>> 0,
+        filter,
     );
     Low.getWasm().check();
     for (let i = 0; i < count && !boundDone(collector); i++) {
@@ -644,15 +631,7 @@ export function collidePoint(
     const { bodyFilter } = filter;
     const kind = bodyFilter === null ? collector.kind : Low.CollectorKind.ALL;
     Low.errorClear();
-    const count = Low.Query.collidePoint(
-        world,
-        kind,
-        settings,
-        point,
-        filter.layers,
-        filter.collisionGroups >>> 0,
-        filter.collisionMask >>> 0,
-    );
+    const count = Low.Query.collidePoint(world, kind, settings, point, filter.layers, filter);
     Low.getWasm().check();
     const hits = Low.Query.collidePointHits();
     for (let i = 0; i < count && !boundDone(collector); i++) {

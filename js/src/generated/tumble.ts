@@ -7,7 +7,7 @@
 import type { Instance } from '../module.js';
 
 /** fnv-1a of the description the manifest produced; the wasm carries the same and the loader refuses a mismatch. */
-export const SCHEMA_HASH = 0xe345165b;
+export const SCHEMA_HASH = 0x8a4bcf32;
 /** bytes of scratch the loader allocates for value params: the most any one call needs. */
 export const SCRATCH_BYTES = 400;
 
@@ -4714,6 +4714,66 @@ export const CastRayHit = {
     },
 };
 
+export type FilterGroups = { collisionGroups: number; collisionMask: number };
+export const FilterGroups = {
+    size: 8,
+    create(): FilterGroups {
+        return { collisionGroups: 0, collisionMask: 0 };
+    },
+    /** reads the value at a byte address of the wasm's memory into out, and returns out. */
+    read(out: FilterGroups, address: number): FilterGroups {
+        const mem = wasm.mem;
+        out.collisionGroups = mem.u32[(address + 0) >> 2]!;
+        out.collisionMask = mem.u32[(address + 4) >> 2]!;
+        return out;
+    },
+    /** writes the value at a byte address of the wasm's memory. */
+    write(address: number, value: FilterGroups): void {
+        const mem = wasm.mem;
+        mem.u32[(address + 0) >> 2] = value.collisionGroups;
+        mem.u32[(address + 4) >> 2] = value.collisionMask;
+    },
+    /** writes it at a byte offset of any buffer (little-endian), laid out as in the wasm's memory. */
+    writeTo(view: DataView, offset: number, value: FilterGroups): void {
+        view.setUint32(offset + 0, value.collisionGroups, true);
+        view.setUint32(offset + 4, value.collisionMask, true);
+    },
+    /** reads it at a byte offset of any buffer (little-endian) into out, and returns out. */
+    readFrom(out: FilterGroups, view: DataView, offset: number): FilterGroups {
+        out.collisionGroups = view.getUint32(offset + 0, true);
+        out.collisionMask = view.getUint32(offset + 4, true);
+        return out;
+    },
+};
+
+export type CollectorBound = { earlyOutFraction: number };
+export const CollectorBound = {
+    size: 4,
+    create(): CollectorBound {
+        return { earlyOutFraction: 0 };
+    },
+    /** reads the value at a byte address of the wasm's memory into out, and returns out. */
+    read(out: CollectorBound, address: number): CollectorBound {
+        const mem = wasm.mem;
+        out.earlyOutFraction = mem.f32[(address + 0) >> 2]!;
+        return out;
+    },
+    /** writes the value at a byte address of the wasm's memory. */
+    write(address: number, value: CollectorBound): void {
+        const mem = wasm.mem;
+        mem.f32[(address + 0) >> 2] = value.earlyOutFraction;
+    },
+    /** writes it at a byte offset of any buffer (little-endian), laid out as in the wasm's memory. */
+    writeTo(view: DataView, offset: number, value: CollectorBound): void {
+        view.setFloat32(offset + 0, value.earlyOutFraction, true);
+    },
+    /** reads it at a byte offset of any buffer (little-endian) into out, and returns out. */
+    readFrom(out: CollectorBound, view: DataView, offset: number): CollectorBound {
+        out.earlyOutFraction = view.getFloat32(offset + 0, true);
+        return out;
+    },
+};
+
 export type CastShapeSettings = {
     collideWithBackfacesTriangles: boolean;
     collideWithBackfacesConvex: boolean;
@@ -8980,30 +9040,30 @@ export const Query = {
     castRay(
         world: World,
         kind: number,
-        earlyOutFraction: number,
+        bound: CollectorBound,
         settings: CastRaySettings,
         origin: Vec3,
         direction: Vec3,
         length: number,
         filter: Filter,
-        collisionGroups: number,
-        collisionMask: number,
+        groups: FilterGroups,
     ): number {
         const scratch = wasm.scratch;
-        CastRaySettings.write(scratch + 0, settings);
-        Vec3.write(scratch + 16, origin);
-        Vec3.write(scratch + 32, direction);
+        CollectorBound.write(scratch + 0, bound);
+        CastRaySettings.write(scratch + 16, settings);
+        Vec3.write(scratch + 32, origin);
+        Vec3.write(scratch + 48, direction);
+        FilterGroups.write(scratch + 64, groups);
         const r = wasm.exports.tumble_query_cast_ray(
             world,
             kind,
-            earlyOutFraction,
             scratch + 0,
             scratch + 16,
             scratch + 32,
+            scratch + 48,
             length,
             filter,
-            collisionGroups,
-            collisionMask,
+            scratch + 64,
         );
         wasm.grew();
         return r >>> 0;
@@ -9024,7 +9084,7 @@ export const Query = {
     castShape(
         world: World,
         kind: number,
-        earlyOutFraction: number,
+        bound: CollectorBound,
         settings: CastShapeSettings,
         shape: Shape,
         position: Vec3,
@@ -9032,28 +9092,28 @@ export const Query = {
         scale: Vec3,
         displacement: Vec3,
         filter: Filter,
-        collisionGroups: number,
-        collisionMask: number,
+        groups: FilterGroups,
     ): number {
         const scratch = wasm.scratch;
-        CastShapeSettings.write(scratch + 0, settings);
-        Vec3.write(scratch + 32, position);
-        Quat.write(scratch + 48, quaternion);
-        Vec3.write(scratch + 64, scale);
-        Vec3.write(scratch + 80, displacement);
+        CollectorBound.write(scratch + 0, bound);
+        CastShapeSettings.write(scratch + 16, settings);
+        Vec3.write(scratch + 48, position);
+        Quat.write(scratch + 64, quaternion);
+        Vec3.write(scratch + 80, scale);
+        Vec3.write(scratch + 96, displacement);
+        FilterGroups.write(scratch + 112, groups);
         const r = wasm.exports.tumble_query_cast_shape(
             world,
             kind,
-            earlyOutFraction,
             scratch + 0,
+            scratch + 16,
             shape,
-            scratch + 32,
             scratch + 48,
             scratch + 64,
             scratch + 80,
+            scratch + 96,
             filter,
-            collisionGroups,
-            collisionMask,
+            scratch + 112,
         );
         wasm.grew();
         return r >>> 0;
@@ -9077,7 +9137,7 @@ export const Query = {
     collideShape(
         world: World,
         kind: number,
-        earlyOutFraction: number,
+        bound: CollectorBound,
         settings: CollideShapeSettings,
         shape: Shape,
         position: Vec3,
@@ -9085,27 +9145,27 @@ export const Query = {
         scale: Vec3,
         internalEdgeRemoval: boolean,
         filter: Filter,
-        collisionGroups: number,
-        collisionMask: number,
+        groups: FilterGroups,
     ): number {
         const scratch = wasm.scratch;
-        CollideShapeSettings.write(scratch + 0, settings);
-        Vec3.write(scratch + 32, position);
-        Quat.write(scratch + 48, quaternion);
-        Vec3.write(scratch + 64, scale);
+        CollectorBound.write(scratch + 0, bound);
+        CollideShapeSettings.write(scratch + 16, settings);
+        Vec3.write(scratch + 48, position);
+        Quat.write(scratch + 64, quaternion);
+        Vec3.write(scratch + 80, scale);
+        FilterGroups.write(scratch + 96, groups);
         const r = wasm.exports.tumble_query_collide_shape(
             world,
             kind,
-            earlyOutFraction,
             scratch + 0,
+            scratch + 16,
             shape,
-            scratch + 32,
             scratch + 48,
             scratch + 64,
+            scratch + 80,
             internalEdgeRemoval ? 1 : 0,
             filter,
-            collisionGroups,
-            collisionMask,
+            scratch + 96,
         );
         wasm.grew();
         return r >>> 0;
@@ -9132,21 +9192,13 @@ export const Query = {
         settings: CollidePointSettings,
         point: Vec3,
         filter: Filter,
-        collisionGroups: number,
-        collisionMask: number,
+        groups: FilterGroups,
     ): number {
         const scratch = wasm.scratch;
         CollidePointSettings.write(scratch + 0, settings);
         Vec3.write(scratch + 16, point);
-        const r = wasm.exports.tumble_query_collide_point(
-            world,
-            kind,
-            scratch + 0,
-            scratch + 16,
-            filter,
-            collisionGroups,
-            collisionMask,
-        );
+        FilterGroups.write(scratch + 32, groups);
+        const r = wasm.exports.tumble_query_collide_point(world, kind, scratch + 0, scratch + 16, filter, scratch + 32);
         wasm.grew();
         return r >>> 0;
     },
@@ -9339,15 +9391,10 @@ export const Kcc = {
         wasm.exports.tumble_kcc_update_ground_velocity(world, character, policy);
     },
 
-    refreshContacts(
-        world: World,
-        character: KCC,
-        filter: Filter,
-        collisionGroups: number,
-        collisionMask: number,
-        policy: Policy,
-    ): void {
-        wasm.exports.tumble_kcc_refresh_contacts(world, character, filter, collisionGroups, collisionMask, policy);
+    refreshContacts(world: World, character: KCC, filter: Filter, groups: FilterGroups, policy: Policy): void {
+        const scratch = wasm.scratch;
+        FilterGroups.write(scratch + 0, groups);
+        wasm.exports.tumble_kcc_refresh_contacts(world, character, filter, scratch + 0, policy);
         wasm.grew();
     },
 
@@ -9356,21 +9403,13 @@ export const Kcc = {
         character: KCC,
         shape: Shape,
         filter: Filter,
-        collisionGroups: number,
-        collisionMask: number,
+        groups: FilterGroups,
         policy: Policy,
         maxPenetrationDepth: number,
     ): boolean {
-        const r = wasm.exports.tumble_kcc_set_shape(
-            world,
-            character,
-            shape,
-            filter,
-            collisionGroups,
-            collisionMask,
-            policy,
-            maxPenetrationDepth,
-        );
+        const scratch = wasm.scratch;
+        FilterGroups.write(scratch + 0, groups);
+        const r = wasm.exports.tumble_kcc_set_shape(world, character, shape, filter, scratch + 0, policy, maxPenetrationDepth);
         wasm.grew();
         return r !== 0;
     },
@@ -9382,35 +9421,20 @@ export const Kcc = {
         gravity: Vec3,
         policy: Policy,
         filter: Filter,
-        collisionGroups: number,
-        collisionMask: number,
+        groups: FilterGroups,
     ): void {
         const scratch = wasm.scratch;
         Vec3.write(scratch + 0, gravity);
-        wasm.exports.tumble_kcc_move(world, character, deltaTime, scratch + 0, policy, filter, collisionGroups, collisionMask);
+        FilterGroups.write(scratch + 16, groups);
+        wasm.exports.tumble_kcc_move(world, character, deltaTime, scratch + 0, policy, filter, scratch + 16);
         wasm.grew();
     },
 
-    stickToFloor(
-        world: World,
-        character: KCC,
-        stepDown: Vec3,
-        filter: Filter,
-        collisionGroups: number,
-        collisionMask: number,
-        policy: Policy,
-    ): boolean {
+    stickToFloor(world: World, character: KCC, stepDown: Vec3, filter: Filter, groups: FilterGroups, policy: Policy): boolean {
         const scratch = wasm.scratch;
         Vec3.write(scratch + 0, stepDown);
-        const r = wasm.exports.tumble_kcc_stick_to_floor(
-            world,
-            character,
-            scratch + 0,
-            filter,
-            collisionGroups,
-            collisionMask,
-            policy,
-        );
+        FilterGroups.write(scratch + 16, groups);
+        const r = wasm.exports.tumble_kcc_stick_to_floor(world, character, scratch + 0, filter, scratch + 16, policy);
         wasm.grew();
         return r !== 0;
     },
@@ -9424,8 +9448,7 @@ export const Kcc = {
         stepForwardTest: Vec3,
         stepDownExtra: Vec3,
         filter: Filter,
-        collisionGroups: number,
-        collisionMask: number,
+        groups: FilterGroups,
         policy: Policy,
     ): boolean {
         const scratch = wasm.scratch;
@@ -9433,6 +9456,7 @@ export const Kcc = {
         Vec3.write(scratch + 16, stepForward);
         Vec3.write(scratch + 32, stepForwardTest);
         Vec3.write(scratch + 48, stepDownExtra);
+        FilterGroups.write(scratch + 64, groups);
         const r = wasm.exports.tumble_kcc_walk_stairs(
             world,
             character,
@@ -9442,8 +9466,7 @@ export const Kcc = {
             scratch + 32,
             scratch + 48,
             filter,
-            collisionGroups,
-            collisionMask,
+            scratch + 64,
             policy,
         );
         wasm.grew();
@@ -9458,23 +9481,13 @@ export const Kcc = {
         settings: KCCUpdateSettings,
         policy: Policy,
         filter: Filter,
-        collisionGroups: number,
-        collisionMask: number,
+        groups: FilterGroups,
     ): void {
         const scratch = wasm.scratch;
         Vec3.write(scratch + 0, gravity);
         KCCUpdateSettings.write(scratch + 16, settings);
-        wasm.exports.tumble_kcc_update(
-            world,
-            character,
-            deltaTime,
-            scratch + 0,
-            scratch + 16,
-            policy,
-            filter,
-            collisionGroups,
-            collisionMask,
-        );
+        FilterGroups.write(scratch + 80, groups);
+        wasm.exports.tumble_kcc_update(world, character, deltaTime, scratch + 0, scratch + 16, policy, filter, scratch + 80);
         wasm.grew();
     },
 
@@ -9484,23 +9497,14 @@ export const Kcc = {
         position: Vec3,
         movementDirection: Vec3,
         filter: Filter,
-        collisionGroups: number,
-        collisionMask: number,
+        groups: FilterGroups,
         policy: Policy,
     ): void {
         const scratch = wasm.scratch;
         Vec3.write(scratch + 0, position);
         Vec3.write(scratch + 16, movementDirection);
-        wasm.exports.tumble_kcc_collide(
-            world,
-            character,
-            scratch + 0,
-            scratch + 16,
-            filter,
-            collisionGroups,
-            collisionMask,
-            policy,
-        );
+        FilterGroups.write(scratch + 32, groups);
+        wasm.exports.tumble_kcc_collide(world, character, scratch + 0, scratch + 16, filter, scratch + 32, policy);
         wasm.grew();
     },
 
@@ -9528,13 +9532,13 @@ export const Kcc = {
         position: Vec3,
         displacement: Vec3,
         filter: Filter,
-        collisionGroups: number,
-        collisionMask: number,
+        groups: FilterGroups,
         policy: Policy,
     ): boolean {
         const scratch = wasm.scratch;
         Vec3.write(scratch + 80, position);
         Vec3.write(scratch + 96, displacement);
+        FilterGroups.write(scratch + 112, groups);
         const r = wasm.exports.tumble_kcc_cast(
             scratch + 0,
             world,
@@ -9542,8 +9546,7 @@ export const Kcc = {
             scratch + 80,
             scratch + 96,
             filter,
-            collisionGroups,
-            collisionMask,
+            scratch + 112,
             policy,
         );
         wasm.grew();
@@ -9967,21 +9970,20 @@ export type WasmExports = {
     tumble_query_cast_ray(
         world: number,
         kind: number,
-        earlyOutFraction: number,
+        bound: number,
         settings: number,
         origin: number,
         direction: number,
         length: number,
         filter: number,
-        collisionGroups: number,
-        collisionMask: number,
+        groups: number,
     ): number;
     tumble_query_cast_ray_hits(): number;
     tumble_query_default_cast_shape_settings(out: number): void;
     tumble_query_cast_shape(
         world: number,
         kind: number,
-        earlyOutFraction: number,
+        bound: number,
         settings: number,
         shape: number,
         position: number,
@@ -9989,15 +9991,14 @@ export type WasmExports = {
         scale: number,
         displacement: number,
         filter: number,
-        collisionGroups: number,
-        collisionMask: number,
+        groups: number,
     ): number;
     tumble_query_read_cast_shape_hit(out: number, index: number): number;
     tumble_query_default_collide_shape_settings(out: number): void;
     tumble_query_collide_shape(
         world: number,
         kind: number,
-        earlyOutFraction: number,
+        bound: number,
         settings: number,
         shape: number,
         position: number,
@@ -10005,8 +10006,7 @@ export type WasmExports = {
         scale: number,
         internalEdgeRemoval: number,
         filter: number,
-        collisionGroups: number,
-        collisionMask: number,
+        groups: number,
     ): number;
     tumble_query_read_collide_shape_hit(out: number, index: number): number;
     tumble_query_default_collide_point_settings(out: number): void;
@@ -10016,8 +10016,7 @@ export type WasmExports = {
         settings: number,
         point: number,
         filter: number,
-        collisionGroups: number,
-        collisionMask: number,
+        groups: number,
     ): number;
     tumble_query_collide_point_hits(): number;
     tumble_kcc_policy_default_body_policy(out: number): void;
@@ -10048,21 +10047,13 @@ export type WasmExports = {
     tumble_kcc_can_walk_stairs(character: number, velocity: number): number;
     tumble_kcc_cancel_velocity_towards_steep_slopes(out: number, character: number, velocity: number): void;
     tumble_kcc_update_ground_velocity(world: number, character: number, policy: number): void;
-    tumble_kcc_refresh_contacts(
-        world: number,
-        character: number,
-        filter: number,
-        collisionGroups: number,
-        collisionMask: number,
-        policy: number,
-    ): void;
+    tumble_kcc_refresh_contacts(world: number, character: number, filter: number, groups: number, policy: number): void;
     tumble_kcc_set_shape(
         world: number,
         character: number,
         shape: number,
         filter: number,
-        collisionGroups: number,
-        collisionMask: number,
+        groups: number,
         policy: number,
         maxPenetrationDepth: number,
     ): number;
@@ -10073,16 +10064,14 @@ export type WasmExports = {
         gravity: number,
         policy: number,
         filter: number,
-        collisionGroups: number,
-        collisionMask: number,
+        groups: number,
     ): void;
     tumble_kcc_stick_to_floor(
         world: number,
         character: number,
         stepDown: number,
         filter: number,
-        collisionGroups: number,
-        collisionMask: number,
+        groups: number,
         policy: number,
     ): number;
     tumble_kcc_walk_stairs(
@@ -10094,8 +10083,7 @@ export type WasmExports = {
         stepForwardTest: number,
         stepDownExtra: number,
         filter: number,
-        collisionGroups: number,
-        collisionMask: number,
+        groups: number,
         policy: number,
     ): number;
     tumble_kcc_update(
@@ -10106,8 +10094,7 @@ export type WasmExports = {
         settings: number,
         policy: number,
         filter: number,
-        collisionGroups: number,
-        collisionMask: number,
+        groups: number,
     ): void;
     tumble_kcc_collide(
         world: number,
@@ -10115,8 +10102,7 @@ export type WasmExports = {
         position: number,
         movementDirection: number,
         filter: number,
-        collisionGroups: number,
-        collisionMask: number,
+        groups: number,
         policy: number,
     ): void;
     tumble_kcc_solve(
@@ -10135,8 +10121,7 @@ export type WasmExports = {
         position: number,
         displacement: number,
         filter: number,
-        collisionGroups: number,
-        collisionMask: number,
+        groups: number,
         policy: number,
     ): number;
     tumble_kcc_update_ground(

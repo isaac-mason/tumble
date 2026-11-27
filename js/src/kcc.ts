@@ -403,17 +403,7 @@ export function update(
 ): void {
     const layers = layersOf(filter);
     beginMoving(character);
-    Low.Kcc.update(
-        world,
-        character.handle,
-        deltaTime,
-        gravity,
-        settings,
-        policyOf(policy),
-        layers,
-        filter.collisionGroups >>> 0,
-        filter.collisionMask >>> 0,
-    );
+    Low.Kcc.update(world, character.handle, deltaTime, gravity, settings, policyOf(policy), layers, filter);
     endMoving(character);
 }
 
@@ -428,16 +418,7 @@ export function move(
 ): void {
     const layers = layersOf(filter);
     beginMoving(character);
-    Low.Kcc.move(
-        world,
-        character.handle,
-        deltaTime,
-        gravity,
-        policyOf(policy),
-        layers,
-        filter.collisionGroups >>> 0,
-        filter.collisionMask >>> 0,
-    );
+    Low.Kcc.move(world, character.handle, deltaTime, gravity, policyOf(policy), layers, filter);
     endMoving(character);
 }
 
@@ -451,15 +432,7 @@ export function stickToFloor(
 ): boolean {
     const layers = layersOf(filter);
     beginMoving(character);
-    const result = Low.Kcc.stickToFloor(
-        world,
-        character.handle,
-        stepDown,
-        layers,
-        filter.collisionGroups >>> 0,
-        filter.collisionMask >>> 0,
-        policyOf(policy),
-    );
+    const result = Low.Kcc.stickToFloor(world, character.handle, stepDown, layers, filter, policyOf(policy));
     endMoving(character);
     return result;
 }
@@ -487,8 +460,7 @@ export function walkStairs(
         stepForwardTest,
         stepDownExtra,
         layers,
-        filter.collisionGroups >>> 0,
-        filter.collisionMask >>> 0,
+        filter,
         policyOf(policy),
     );
     endMoving(character);
@@ -499,14 +471,7 @@ export function walkStairs(
 export function refreshContacts(world: World, character: KCC, filter: Filter, policy: KCCPolicy | undefined): void {
     const layers = layersOf(filter);
     beginMoving(character);
-    Low.Kcc.refreshContacts(
-        world,
-        character.handle,
-        layers,
-        filter.collisionGroups >>> 0,
-        filter.collisionMask >>> 0,
-        policyOf(policy),
-    );
+    Low.Kcc.refreshContacts(world, character.handle, layers, filter, policyOf(policy));
     endMoving(character);
 }
 
@@ -526,8 +491,7 @@ export function setShape(
         character.handle,
         shape,
         layers,
-        filter.collisionGroups >>> 0,
-        filter.collisionMask >>> 0,
+        filter,
         policyOf(policy),
         Math.min(maxPenetrationDepth, 3.4028234663852886e38),
     );
@@ -624,16 +588,7 @@ export function collide(
 ): void {
     const layers = layersOf(filter);
     beginMoving(character);
-    Low.Kcc.collide(
-        world,
-        character.handle,
-        position,
-        movementDirection,
-        layers,
-        filter.collisionGroups >>> 0,
-        filter.collisionMask >>> 0,
-        policyOf(policy),
-    );
+    Low.Kcc.collide(world, character.handle, position, movementDirection, layers, filter, policyOf(policy));
     endMoving(character);
 }
 
@@ -667,17 +622,7 @@ export function cast(
     const layers = layersOf(filter);
     pushContacts(character);
     Low.errorClear();
-    const hit = Low.Kcc.cast(
-        sweep,
-        world,
-        character.handle,
-        position,
-        displacement,
-        layers,
-        filter.collisionGroups >>> 0,
-        filter.collisionMask >>> 0,
-        policyOf(policy),
-    );
+    const hit = Low.Kcc.cast(sweep, world, character.handle, position, displacement, layers, filter, policyOf(policy));
     Low.getWasm().check();
     if (!hit) return false;
     copyVec3(out.position, sweep.position);

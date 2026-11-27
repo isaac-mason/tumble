@@ -785,9 +785,13 @@ TUMBLE_BINDINGS {
     bind::float_constant(b, "UNBOUNDED_EARLY_OUT", collector::UNBOUNDED, "a collide collector's before any hit: no bound on the penetration");
     bind::float_constant(b, "SHOULD_EARLY_OUT_FRACTION", collector::SHOULD_EARLY_OUT_FRACTION,
                          "the bound at or below which a ray stops; a shape cast, a collide and a point stop at -UNBOUNDED_EARLY_OUT");
+    VALUE_AS(adapters::FilterGroups, "FilterGroups")
+        .field(FIELD(adapters::FilterGroups, collision_groups))
+        .field(FIELD(adapters::FilterGroups, collision_mask));
+    VALUE_AS(adapters::CollectorBound, "CollectorBound").field(FIELD(adapters::CollectorBound, early_out_fraction));
     bind::fn(b, BIND(adapters::query::default_cast_ray_settings), names("out"));
     bind::fn(b, BIND(adapters::query::cast_ray),
-             names("world", "kind", "earlyOutFraction", "settings", "origin", "direction", "length", "filter", "collisionGroups", "collisionMask"),
+             names("world", "kind", "bound", "settings", "origin", "direction", "length", "filter", "groups"),
              GROWS);
     bind::fn(b, BIND(adapters::query::cast_ray_hits));
 
@@ -814,8 +818,8 @@ TUMBLE_BINDINGS {
         .field(FIELD(adapters::CastShapeHit, body_id_b));
     bind::fn(b, BIND(adapters::query::default_cast_shape_settings), names("out"));
     bind::fn(b, BIND(adapters::query::cast_shape),
-             names("world", "kind", "earlyOutFraction", "settings", "shape", "position", "quaternion", "scale", "displacement", "filter",
-                   "collisionGroups", "collisionMask"),
+             names("world", "kind", "bound", "settings", "shape", "position", "quaternion", "scale", "displacement", "filter",
+                   "groups"),
              GROWS);
     bind::fn(b, BIND(adapters::query::read_cast_shape_hit), names("out", "index"));
 
@@ -837,8 +841,8 @@ TUMBLE_BINDINGS {
         .field(FIELD(adapters::CollideShapeHit, body_id_b));
     bind::fn(b, BIND(adapters::query::default_collide_shape_settings), names("out"));
     bind::fn(b, BIND(adapters::query::collide_shape),
-             names("world", "kind", "earlyOutFraction", "settings", "shape", "position", "quaternion", "scale", "internalEdgeRemoval", "filter",
-                   "collisionGroups", "collisionMask"),
+             names("world", "kind", "bound", "settings", "shape", "position", "quaternion", "scale", "internalEdgeRemoval", "filter",
+                   "groups"),
              GROWS);
     bind::fn(b, BIND(adapters::query::read_collide_shape_hit), names("out", "index"));
 
@@ -847,7 +851,7 @@ TUMBLE_BINDINGS {
         .field(FIELD(CollidePointHit, sub_shape_id_b))
         .field(FIELD(CollidePointHit, body_id_b));
     bind::fn(b, BIND(adapters::query::default_collide_point_settings), names("out"));
-    bind::fn(b, BIND(adapters::query::collide_point), names("world", "kind", "settings", "point", "filter", "collisionGroups", "collisionMask"),
+    bind::fn(b, BIND(adapters::query::collide_point), names("world", "kind", "settings", "point", "filter", "groups"),
              GROWS);
     bind::fn(b, BIND(adapters::query::collide_point_hits));
 
@@ -1007,24 +1011,23 @@ TUMBLE_BINDINGS {
     bind::fn(b, BIND(adapters::kcc::can_walk_stairs), names("character", "velocity"));
     bind::fn(b, BIND(adapters::kcc::cancel_velocity_towards_steep_slopes), names("out", "character", "velocity"));
     bind::fn(b, BIND(adapters::kcc::update_ground_velocity), names("world", "character", "policy"));
-    bind::fn(b, BIND(adapters::kcc::refresh_contacts), names("world", "character", "filter", "collisionGroups", "collisionMask", "policy"), GROWS);
+    bind::fn(b, BIND(adapters::kcc::refresh_contacts), names("world", "character", "filter", "groups", "policy"), GROWS);
     bind::fn(b, BIND(adapters::kcc::set_shape),
-             names("world", "character", "shape", "filter", "collisionGroups", "collisionMask", "policy", "maxPenetrationDepth"), GROWS);
+             names("world", "character", "shape", "filter", "groups", "policy", "maxPenetrationDepth"), GROWS);
     bind::fn(b, BIND(adapters::kcc::move),
-             names("world", "character", "deltaTime", "gravity", "policy", "filter", "collisionGroups", "collisionMask"), GROWS);
+             names("world", "character", "deltaTime", "gravity", "policy", "filter", "groups"), GROWS);
     bind::fn(b, BIND(adapters::kcc::stick_to_floor),
-             names("world", "character", "stepDown", "filter", "collisionGroups", "collisionMask", "policy"), GROWS);
+             names("world", "character", "stepDown", "filter", "groups", "policy"), GROWS);
     bind::fn(b, BIND(adapters::kcc::walk_stairs),
-             names("world", "character", "deltaTime", "stepUp", "stepForward", "stepForwardTest", "stepDownExtra", "filter", "collisionGroups",
-                   "collisionMask", "policy"),
+             names("world", "character", "deltaTime", "stepUp", "stepForward", "stepForwardTest", "stepDownExtra", "filter", "groups", "policy"),
              GROWS);
     bind::fn(b, BIND(adapters::kcc::update),
-             names("world", "character", "deltaTime", "gravity", "settings", "policy", "filter", "collisionGroups", "collisionMask"), GROWS);
+             names("world", "character", "deltaTime", "gravity", "settings", "policy", "filter", "groups"), GROWS);
     bind::fn(b, BIND(adapters::kcc::collide),
-             names("world", "character", "position", "movementDirection", "filter", "collisionGroups", "collisionMask", "policy"), GROWS);
+             names("world", "character", "position", "movementDirection", "filter", "groups", "policy"), GROWS);
     bind::fn(b, BIND(adapters::kcc::solve), names("out", "world", "character", "velocity", "deltaTime", "timeRemaining", "policy"), GROWS);
     bind::fn(b, BIND(adapters::kcc::cast),
-             names("out", "world", "character", "position", "displacement", "filter", "collisionGroups", "collisionMask", "policy"), GROWS);
+             names("out", "world", "character", "position", "displacement", "filter", "groups", "policy"), GROWS);
     bind::fn(b, BIND(adapters::kcc::update_ground), names("world", "character", "deltaTime", "skipContactVelocityCheck", "policy"), GROWS);
     bind::fn(b, BIND(adapters::kcc::apply_weight), names("world", "character", "gravity", "deltaTime"), GROWS);
     bind::fn(b, BIND(adapters::kcc::begin_contact_tracking), names("character"), GROWS);

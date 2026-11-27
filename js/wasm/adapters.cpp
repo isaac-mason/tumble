@@ -1309,14 +1309,13 @@ static Scratch &scratch() {
 static bool built_in(uint32_t kind) { return kind <= (uint32_t)CollectorKind::CLOSEST; }
 
 /** the filter with the query's group and mask; a null filter enables every layer of the world */
-static const tumble::Filter &with_groups(const tumble::World &world, tumble::Filter *filter, uint32_t collision_groups,
-                                                 uint32_t collision_mask) {
+static const tumble::Filter &with_groups(const tumble::World &world, tumble::Filter *filter, const FilterGroups &groups) {
     if (filter == nullptr) {
         tumble::filter::set_all_enabled(scratch().every_layer, world.settings.layers);
         filter = &scratch().every_layer;
     }
-    filter->collision_groups = collision_groups;
-    filter->collision_mask = collision_mask;
+    filter->collision_groups = groups.collision_groups;
+    filter->collision_mask = groups.collision_mask;
     return *filter;
 }
 
@@ -1326,15 +1325,14 @@ static Transform transform_of(const Float3 &position, const Float4 &quaternion, 
 
 void default_cast_ray_settings(CastRaySettings &out) { out = cast_ray::default_settings(); }
 
-uint32_t cast_ray(tumble::World *world, uint32_t kind, float early_out_fraction, const CastRaySettings &settings,
-                  const Float3 &origin, const Float3 &direction, float length, tumble::Filter *filter, uint32_t collision_groups,
-                  uint32_t collision_mask) {
+uint32_t cast_ray(tumble::World *world, uint32_t kind, const CollectorBound &bound, const CastRaySettings &settings,
+                  const Float3 &origin, const Float3 &direction, float length, tumble::Filter *filter, const FilterGroups &groups) {
     if (!built_in(kind)) return 0;
     scratch().ray_collector.kind = (CollectorKind)kind;
     cast_ray::reset(scratch().ray_collector);
-    scratch().ray_collector.early_out_fraction = early_out_fraction;
+    scratch().ray_collector.early_out_fraction = bound.early_out_fraction;
     const Rayf ray = {vec3f::load(origin), vec3f::load(direction), length};
-    tumble::query::cast_ray(*world, scratch().ray_collector, settings, ray, with_groups(*world, filter, collision_groups, collision_mask));
+    tumble::query::cast_ray(*world, scratch().ray_collector, settings, ray, with_groups(*world, filter, groups));
     return scratch().ray_collector.hits.length;
 }
 
@@ -1354,9 +1352,9 @@ void default_cast_shape_settings(CastShapeSettings &out) {
     vec3f::store(out.active_edge_movement_direction, d.active_edge_movement_direction);
 }
 
-uint32_t cast_shape(tumble::World *world, uint32_t kind, float early_out_fraction, const CastShapeSettings &s,
+uint32_t cast_shape(tumble::World *world, uint32_t kind, const CollectorBound &bound, const CastShapeSettings &s,
                     const Shape *shape, const Float3 &position, const Float4 &quaternion, const Float3 &scale,
-                    const Float3 &displacement, tumble::Filter *filter, uint32_t collision_groups, uint32_t collision_mask) {
+                    const Float3 &displacement, tumble::Filter *filter, const FilterGroups &groups) {
     if (!built_in(kind)) return 0;
     tumble::CastShapeSettings settings = cast_shape::default_settings();
     settings.collide_with_backfaces_triangles = s.collide_with_backfaces_triangles;
@@ -1371,9 +1369,9 @@ uint32_t cast_shape(tumble::World *world, uint32_t kind, float early_out_fractio
     settings.extra_convex_radius = s.extra_convex_radius;
     scratch().cast_shape_collector.kind = (CollectorKind)kind;
     cast_shape::reset(scratch().cast_shape_collector);
-    scratch().cast_shape_collector.early_out_fraction = early_out_fraction;
+    scratch().cast_shape_collector.early_out_fraction = bound.early_out_fraction;
     tumble::query::cast_shape(*world, scratch().cast_shape_collector, settings, shape, transform_of(position, quaternion, scale), vec3f::load(displacement),
-                              with_groups(*world, filter, collision_groups, collision_mask));
+                              with_groups(*world, filter, groups));
     return scratch().cast_shape_collector.hits.length;
 }
 
@@ -1405,9 +1403,9 @@ void default_collide_shape_settings(CollideShapeSettings &out) {
     vec3f::store(out.active_edge_movement_direction, d.active_edge_movement_direction);
 }
 
-uint32_t collide_shape(tumble::World *world, uint32_t kind, float early_out_fraction, const CollideShapeSettings &s,
+uint32_t collide_shape(tumble::World *world, uint32_t kind, const CollectorBound &bound, const CollideShapeSettings &s,
                        const Shape *shape, const Float3 &position, const Float4 &quaternion, const Float3 &scale,
-                       bool internal_edge_removal, tumble::Filter *filter, uint32_t collision_groups, uint32_t collision_mask) {
+                       bool internal_edge_removal, tumble::Filter *filter, const FilterGroups &groups) {
     if (!built_in(kind)) return 0;
     tumble::CollideShapeSettings settings = collide_shape::default_settings();
     settings.max_separation_distance = s.max_separation_distance;
@@ -1420,9 +1418,9 @@ uint32_t collide_shape(tumble::World *world, uint32_t kind, float early_out_frac
     settings.internal_edge_removal_vertex_tolerance_sq = s.internal_edge_removal_vertex_tolerance_sq;
     scratch().collide_shape_collector.kind = (CollectorKind)kind;
     collide_shape::reset(scratch().collide_shape_collector);
-    scratch().collide_shape_collector.early_out_fraction = early_out_fraction;
+    scratch().collide_shape_collector.early_out_fraction = bound.early_out_fraction;
     const Transform transform = transform_of(position, quaternion, scale);
-    const tumble::Filter &query_filter = with_groups(*world, filter, collision_groups, collision_mask);
+    const tumble::Filter &query_filter = with_groups(*world, filter, groups);
     if (internal_edge_removal) {
         tumble::query::collide_shape_with_internal_edge_removal(*world, scratch().collide_shape_collector, settings, shape, transform, query_filter);
     } else {
@@ -1447,11 +1445,11 @@ bool read_collide_shape_hit(CollideShapeHit &out, uint32_t index) {
 void default_collide_point_settings(CollidePointSettings &out) { out = collide_point::default_settings(); }
 
 uint32_t collide_point(tumble::World *world, uint32_t kind, const CollidePointSettings &settings, const Float3 &point,
-                       tumble::Filter *filter, uint32_t collision_groups, uint32_t collision_mask) {
+                       tumble::Filter *filter, const FilterGroups &groups) {
     if (!built_in(kind)) return 0;
     scratch().collide_point_collector.kind = (CollectorKind)kind;
     collide_point::reset(scratch().collide_point_collector);
-    tumble::query::collide_point(*world, scratch().collide_point_collector, settings, vec3f::load(point), with_groups(*world, filter, collision_groups, collision_mask));
+    tumble::query::collide_point(*world, scratch().collide_point_collector, settings, vec3f::load(point), with_groups(*world, filter, groups));
     return scratch().collide_point_collector.hits.length;
 }
 
@@ -1640,45 +1638,42 @@ void update_ground_velocity(tumble::World *world, KCC *character, const tumble::
     tumble::kcc::update_ground_velocity(*world, *character, PolicyListener(policy).pointer);
 }
 
-void refresh_contacts(tumble::World *world, KCC *character, tumble::Filter *filter, uint32_t collision_groups,
-                      uint32_t collision_mask, const tumble::KCC::Policy *policy) {
-    tumble::kcc::refresh_contacts(*world, *character, query::with_groups(*world, filter, collision_groups, collision_mask), PolicyListener(policy).pointer);
+void refresh_contacts(tumble::World *world, KCC *character, tumble::Filter *filter, const FilterGroups &groups, const tumble::KCC::Policy *policy) {
+    tumble::kcc::refresh_contacts(*world, *character, query::with_groups(*world, filter, groups), PolicyListener(policy).pointer);
 }
 
-bool set_shape(tumble::World *world, KCC *character, Shape *shape, tumble::Filter *filter, uint32_t collision_groups,
-               uint32_t collision_mask, const tumble::KCC::Policy *policy, float max_penetration_depth) {
-    return tumble::kcc::set_shape(*world, *character, shape, query::with_groups(*world, filter, collision_groups, collision_mask), PolicyListener(policy).pointer,
+bool set_shape(tumble::World *world, KCC *character, Shape *shape, tumble::Filter *filter, const FilterGroups &groups, const tumble::KCC::Policy *policy, float max_penetration_depth) {
+    return tumble::kcc::set_shape(*world, *character, shape, query::with_groups(*world, filter, groups), PolicyListener(policy).pointer,
                                   max_penetration_depth);
 }
 
 void move(tumble::World *world, KCC *character, float delta_time, const Float3 &gravity, const tumble::KCC::Policy *policy,
-          tumble::Filter *filter, uint32_t collision_groups, uint32_t collision_mask) {
-    tumble::kcc::move(*world, *character, delta_time, vec3f::load(gravity), PolicyListener(policy).pointer, query::with_groups(*world, filter, collision_groups, collision_mask));
+          tumble::Filter *filter, const FilterGroups &groups) {
+    tumble::kcc::move(*world, *character, delta_time, vec3f::load(gravity), PolicyListener(policy).pointer, query::with_groups(*world, filter, groups));
 }
 
 bool stick_to_floor(tumble::World *world, KCC *character, const Float3 &step_down, tumble::Filter *filter,
-                    uint32_t collision_groups, uint32_t collision_mask, const tumble::KCC::Policy *policy) {
-    return tumble::kcc::stick_to_floor(*world, *character, vec3f::load(step_down), query::with_groups(*world, filter, collision_groups, collision_mask),
+                    const FilterGroups &groups, const tumble::KCC::Policy *policy) {
+    return tumble::kcc::stick_to_floor(*world, *character, vec3f::load(step_down), query::with_groups(*world, filter, groups),
                                        PolicyListener(policy).pointer);
 }
 
 bool walk_stairs(tumble::World *world, KCC *character, float delta_time, const Float3 &step_up, const Float3 &step_forward,
-                 const Float3 &step_forward_test, const Float3 &step_down_extra, tumble::Filter *filter, uint32_t collision_groups,
-                 uint32_t collision_mask, const tumble::KCC::Policy *policy) {
+                 const Float3 &step_forward_test, const Float3 &step_down_extra, tumble::Filter *filter, const FilterGroups &groups, const tumble::KCC::Policy *policy) {
     return tumble::kcc::walk_stairs(*world, *character, delta_time, vec3f::load(step_up), vec3f::load(step_forward), vec3f::load(step_forward_test),
-                                    vec3f::load(step_down_extra), query::with_groups(*world, filter, collision_groups, collision_mask), PolicyListener(policy).pointer);
+                                    vec3f::load(step_down_extra), query::with_groups(*world, filter, groups), PolicyListener(policy).pointer);
 }
 
 void update(tumble::World *world, KCC *character, float delta_time, const Float3 &gravity, const tumble::KCCUpdateSettings &settings,
-            const tumble::KCC::Policy *policy, tumble::Filter *filter, uint32_t collision_groups, uint32_t collision_mask) {
+            const tumble::KCC::Policy *policy, tumble::Filter *filter, const FilterGroups &groups) {
     tumble::kcc::update(*world, *character, delta_time, vec3f::load(gravity), settings, PolicyListener(policy).pointer,
-                        query::with_groups(*world, filter, collision_groups, collision_mask));
+                        query::with_groups(*world, filter, groups));
 }
 
 void collide(tumble::World *world, KCC *character, const Float3 &position, const Float3 &movement_direction, tumble::Filter *filter,
-             uint32_t collision_groups, uint32_t collision_mask, const tumble::KCC::Policy *policy) {
+             const FilterGroups &groups, const tumble::KCC::Policy *policy) {
     tumble::kcc::collide(*world, *character, vec3f::load(position), vec3f::load(movement_direction),
-                         query::with_groups(*world, filter, collision_groups, collision_mask), PolicyListener(policy).pointer);
+                         query::with_groups(*world, filter, groups), PolicyListener(policy).pointer);
 }
 
 void solve(KCCSolve &out, tumble::World *world, KCC *character, const Float3 &velocity, float delta_time, float time_remaining,
@@ -1691,10 +1686,10 @@ void solve(KCCSolve &out, tumble::World *world, KCC *character, const Float3 &ve
 }
 
 bool cast(KCCContact &out, tumble::World *world, KCC *character, const Float3 &position, const Float3 &displacement,
-          tumble::Filter *filter, uint32_t collision_groups, uint32_t collision_mask, const tumble::KCC::Policy *policy) {
+          tumble::Filter *filter, const FilterGroups &groups, const tumble::KCC::Policy *policy) {
     tumble::KCC::Contact hit;
     if (!tumble::kcc::cast(hit, *world, *character, vec3f::load(position), vec3f::load(displacement),
-                           query::with_groups(*world, filter, collision_groups, collision_mask), PolicyListener(policy).pointer)) {
+                           query::with_groups(*world, filter, groups), PolicyListener(policy).pointer)) {
         return false;
     }
     out = {float3_of(hit.position), float3_of(hit.linear_velocity), float3_of(hit.contact_normal), float3_of(hit.surface_normal), hit.distance,

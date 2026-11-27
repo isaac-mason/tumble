@@ -608,38 +608,48 @@ struct CollideShapeSettings {
     float internal_edge_removal_vertex_tolerance_sq;
 };
 
+/** js's Filter as a query or a character takes its group and mask */
+struct FilterGroups {
+    uint32_t collision_groups;
+    uint32_t collision_mask;
+};
+
+/** js's collectors as a query takes the fraction it starts from */
+struct CollectorBound {
+    float early_out_fraction;
+};
+
 // each query into the adapters' own collector of its type, of `kind` (a CollectorKind but CUSTOM) and
-// starting at early_out_fraction, under the filter with the group and mask given (written into it): how many hits it
+// starting at the bound's early_out_fraction, under the filter with the group and mask given (written into it): how many hits it
 // holds, until the next query of the type; 0 for a CUSTOM kind. a ray's and a point's hits are read where they lie, the
 // others by index (false past the count)
 namespace query {
 
 void default_cast_ray_settings(tumble::CastRaySettings &out);
-uint32_t cast_ray(tumble::World *world, uint32_t kind, float early_out_fraction, const tumble::CastRaySettings &settings,
+uint32_t cast_ray(tumble::World *world, uint32_t kind, const CollectorBound &bound, const tumble::CastRaySettings &settings,
                   const tumble::Float3 &origin, const tumble::Float3 &direction, float length, tumble::Filter *filter,
-                  uint32_t collision_groups, uint32_t collision_mask);
+                  const FilterGroups &groups);
 /** the first of the hits, the rest CastRayHit's size apart */
 const uint32_t *cast_ray_hits();
 
 void default_cast_shape_settings(CastShapeSettings &out);
-uint32_t cast_shape(tumble::World *world, uint32_t kind, float early_out_fraction, const CastShapeSettings &settings,
+uint32_t cast_shape(tumble::World *world, uint32_t kind, const CollectorBound &bound, const CastShapeSettings &settings,
                     const tumble::Shape *shape, const tumble::Float3 &position, const tumble::Float4 &quaternion,
                     const tumble::Float3 &scale, const tumble::Float3 &displacement, tumble::Filter *filter,
-                    uint32_t collision_groups, uint32_t collision_mask);
+                    const FilterGroups &groups);
 bool read_cast_shape_hit(CastShapeHit &out, uint32_t index);
 
 void default_collide_shape_settings(CollideShapeSettings &out);
 /** with internal_edge_removal, through the internal edge removing wrapper, flushed per body */
-uint32_t collide_shape(tumble::World *world, uint32_t kind, float early_out_fraction, const CollideShapeSettings &settings,
+uint32_t collide_shape(tumble::World *world, uint32_t kind, const CollectorBound &bound, const CollideShapeSettings &settings,
                        const tumble::Shape *shape, const tumble::Float3 &position, const tumble::Float4 &quaternion,
                        const tumble::Float3 &scale, bool internal_edge_removal, tumble::Filter *filter,
-                       uint32_t collision_groups, uint32_t collision_mask);
+                       const FilterGroups &groups);
 bool read_collide_shape_hit(CollideShapeHit &out, uint32_t index);
 
 void default_collide_point_settings(tumble::CollidePointSettings &out);
 uint32_t collide_point(tumble::World *world, uint32_t kind, const tumble::CollidePointSettings &settings,
-                       const tumble::Float3 &point, tumble::Filter *filter, uint32_t collision_groups,
-                       uint32_t collision_mask);
+                       const tumble::Float3 &point, tumble::Filter *filter, const FilterGroups &groups);
 /** the first of the hits, the rest CollidePointHit's size apart */
 const uint32_t *collide_point_hits();
 
@@ -789,28 +799,27 @@ bool can_walk_stairs(const tumble::KCC *character, const tumble::Float3 &velocit
 void cancel_velocity_towards_steep_slopes(tumble::Float3 &out, const tumble::KCC *character, const tumble::Float3 &velocity);
 
 void update_ground_velocity(tumble::World *world, tumble::KCC *character, const tumble::KCC::Policy *policy);
-void refresh_contacts(tumble::World *world, tumble::KCC *character, tumble::Filter *filter, uint32_t collision_groups,
-                      uint32_t collision_mask, const tumble::KCC::Policy *policy);
+void refresh_contacts(tumble::World *world, tumble::KCC *character, tumble::Filter *filter, const FilterGroups &groups, const tumble::KCC::Policy *policy);
 bool set_shape(tumble::World *world, tumble::KCC *character, tumble::Shape *shape, tumble::Filter *filter,
-               uint32_t collision_groups, uint32_t collision_mask, const tumble::KCC::Policy *policy, float max_penetration_depth);
+               const FilterGroups &groups, const tumble::KCC::Policy *policy, float max_penetration_depth);
 void move(tumble::World *world, tumble::KCC *character, float delta_time, const tumble::Float3 &gravity,
-          const tumble::KCC::Policy *policy, tumble::Filter *filter, uint32_t collision_groups, uint32_t collision_mask);
+          const tumble::KCC::Policy *policy, tumble::Filter *filter, const FilterGroups &groups);
 bool stick_to_floor(tumble::World *world, tumble::KCC *character, const tumble::Float3 &step_down, tumble::Filter *filter,
-                    uint32_t collision_groups, uint32_t collision_mask, const tumble::KCC::Policy *policy);
+                    const FilterGroups &groups, const tumble::KCC::Policy *policy);
 bool walk_stairs(tumble::World *world, tumble::KCC *character, float delta_time, const tumble::Float3 &step_up,
                  const tumble::Float3 &step_forward, const tumble::Float3 &step_forward_test, const tumble::Float3 &step_down_extra,
-                 tumble::Filter *filter, uint32_t collision_groups, uint32_t collision_mask, const tumble::KCC::Policy *policy);
+                 tumble::Filter *filter, const FilterGroups &groups, const tumble::KCC::Policy *policy);
 void update(tumble::World *world, tumble::KCC *character, float delta_time, const tumble::Float3 &gravity,
             const tumble::KCCUpdateSettings &settings, const tumble::KCC::Policy *policy, tumble::Filter *filter,
-            uint32_t collision_groups, uint32_t collision_mask);
+            const FilterGroups &groups);
 
 // the toolkit
 void collide(tumble::World *world, tumble::KCC *character, const tumble::Float3 &position, const tumble::Float3 &movement_direction,
-             tumble::Filter *filter, uint32_t collision_groups, uint32_t collision_mask, const tumble::KCC::Policy *policy);
+             tumble::Filter *filter, const FilterGroups &groups, const tumble::KCC::Policy *policy);
 void solve(KCCSolve &out, tumble::World *world, tumble::KCC *character, const tumble::Float3 &velocity, float delta_time,
            float time_remaining, const tumble::KCC::Policy *policy);
 bool cast(KCCContact &out, tumble::World *world, tumble::KCC *character, const tumble::Float3 &position,
-          const tumble::Float3 &displacement, tumble::Filter *filter, uint32_t collision_groups, uint32_t collision_mask,
+          const tumble::Float3 &displacement, tumble::Filter *filter, const FilterGroups &groups,
           const tumble::KCC::Policy *policy);
 void update_ground(tumble::World *world, tumble::KCC *character, float delta_time, bool skip_contact_velocity_check,
                    const tumble::KCC::Policy *policy);

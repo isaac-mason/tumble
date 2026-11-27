@@ -260,8 +260,9 @@ instead of keeping them.
 
 After warm-up, a step, a character update and a query allocate no wasm memory. The objects they hand back are reused
 from call to call: event objects, collector hits, character contacts and the outs you pass in. The garbage collector
-has almost nothing to do. One thing does still allocate: when V8 cannot optimise a call into the wasm, it boxes each
-number argument that is not a whole number, at 16 bytes each. `pnpm run bench:allocations` in `js/` measures this.
+has nothing to do. Your own code can still allocate: V8 gives a number that is not a small integer a 16-byte box when it
+passes it to a function it did not inline, such as a `deltaTime` that varies. `pnpm run bench:allocations` in `js/`
+checks tumble's side.
 
 ## The world
 
