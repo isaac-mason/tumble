@@ -29,6 +29,7 @@ static void zero_impulses(DistanceConstraint &constraint) {
 static DistanceConstraint make_distance_constraint() {
     DistanceConstraint constraint;
     constraint.base = constraints::make_constraint_base();
+    constraint.last_axis = vec3f::axis_y();
     constraint.local_space_position1 = vec3f::zero();
     constraint.local_space_position2 = vec3f::zero();
     constraint.min_distance = 0.0f;
@@ -127,9 +128,17 @@ static bool is_rigid(const DistanceConstraint &constraint) {
     return constraint.min_distance == constraint.max_distance && !joint_solver::has_spring(constraint.limits_spring_settings);
 }
 
-static Vec3f unit_or_zero(Vec3f v) {
+static Vec3f unit_or(Vec3f v, Vec3f fallback) {
     const float length_squared = vec3f::squared_length(v);
-    return length_squared > 1000.0f * scalar::FLOAT_MIN_NORMAL ? vec3f::scale(v, 1.0f / scalar::sqrt(length_squared)) : vec3f::zero();
+    return length_squared > 1000.0f * scalar::FLOAT_MIN_NORMAL ? vec3f::scale(v, 1.0f / scalar::sqrt(length_squared)) : fallback;
+}
+
+static float axial_mass_along(const ConstraintBase &base, Vec3f r_a, Vec3f r_b, Vec3f axis) {
+    const Vec3f cr_a = vec3f::cross(r_a, axis);
+    const Vec3f cr_b = vec3f::cross(r_b, axis);
+    const float k = base.inv_mass_a + base.inv_mass_b + vec3f::dot(cr_a, mat4f::multiply3x3_vec(base.inv_inertia_a, cr_a)) +
+                    vec3f::dot(cr_b, mat4f::multiply3x3_vec(base.inv_inertia_b, cr_b));
+    return k > 0.0f ? 1.0f / k : 0.0f;
 }
 
 void prepare(DistanceConstraint &constraint, Bodies &bodies, const JointContext &context) {
@@ -143,12 +152,9 @@ void prepare(DistanceConstraint &constraint, Bodies &bodies, const JointContext 
 
     const Vec3f r_a = constraint.anchor_a;
     const Vec3f r_b = constraint.anchor_b;
-    const Vec3f axis = unit_or_zero(vec3f::add(vec3f::subtract(r_b, r_a), constraint.delta_center));
-    const Vec3f cr_a = vec3f::cross(r_a, axis);
-    const Vec3f cr_b = vec3f::cross(r_b, axis);
-    const float k = base.inv_mass_a + base.inv_mass_b + vec3f::dot(cr_a, mat4f::multiply3x3_vec(base.inv_inertia_a, cr_a)) +
-                    vec3f::dot(cr_b, mat4f::multiply3x3_vec(base.inv_inertia_b, cr_b));
-    constraint.axial_mass = k > 0.0f ? 1.0f / k : 0.0f;
+    const Vec3f axis = unit_or(vec3f::add(vec3f::subtract(r_b, r_a), constraint.delta_center), constraint.last_axis);
+    constraint.last_axis = axis;
+    constraint.axial_mass = axial_mass_along(base, r_a, r_b, axis);
 
     constraint.limit_softness = joint_solver::has_spring(constraint.limits_spring_settings)
                                     ? joint_solver::spring_softness(constraint.limits_spring_settings, constraint.axial_mass, context.substep_time)
@@ -184,7 +190,7 @@ void warm_start(DistanceConstraint &constraint, const JointContext &context) {
 
     const Vec3f r_a = joint_solver::rotate(delta_a.rotation, constraint.anchor_a);
     const Vec3f r_b = joint_solver::rotate(delta_b.rotation, constraint.anchor_b);
-    const Vec3f axis = unit_or_zero(current_separation(constraint, delta_a, delta_b, r_a, r_b));
+    const Vec3f axis = unit_or(current_separation(constraint, delta_a, delta_b, r_a, r_b), constraint.last_axis);
 
     const float axial_impulse = constraint.impulse + constraint.lower_impulse - constraint.upper_impulse;
     apply_axial_impulse(v, base, r_a, r_b, vec3f::scale(axis, axial_impulse));
@@ -206,7 +212,8 @@ void solve(DistanceConstraint &constraint, const JointContext &context, bool use
     const Vec3f r_b = joint_solver::rotate(delta_b.rotation, constraint.anchor_b);
     const Vec3f separation = current_separation(constraint, delta_a, delta_b, r_a, r_b);
     const float length = vec3f::length(separation);
-    const Vec3f axis = unit_or_zero(separation);
+    const Vec3f axis = unit_or(separation, constraint.last_axis);
+    constraint.axial_mass = axial_mass_along(base, r_a, r_b, axis);
 
     if (!is_rigid(constraint)) {
         const bool soft_limit = use_bias || joint_solver::has_spring(constraint.limits_spring_settings);

@@ -28,6 +28,7 @@ struct DistanceConstraint {
     Vec3f anchor_a;
     Vec3f anchor_b;
     Vec3f delta_center;
+    Vec3f last_axis;
     float axial_mass;
     Softness limit_softness;
     float impulse;
