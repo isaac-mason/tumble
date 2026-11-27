@@ -247,8 +247,89 @@ static bool is_solvable(const ConstraintBase *constraint) {
     return !constraint->pooled && constraint->enabled && !constraint->sleeping;
 }
 
+bool is_prepared_once_per_step(ConstraintType type) { return type == ConstraintType::HINGE; }
+
+static float determinant3x3(const Mat4f &m) {
+    const float a = mat4f::element(m, 0, 0), b = mat4f::element(m, 0, 1), c = mat4f::element(m, 0, 2);
+    const float d = mat4f::element(m, 1, 0), e = mat4f::element(m, 1, 1), f = mat4f::element(m, 1, 2);
+    const float g = mat4f::element(m, 2, 0), h = mat4f::element(m, 2, 1), i = mat4f::element(m, 2, 2);
+    return a * (e * i - f * h) - b * (d * i - f * g) + c * (d * h - e * g);
+}
+
+static void prepare_base(ConstraintBase &base, Bodies &bodies, const JointContext &context) {
+    RigidBody &body_a = *bodies.pool[base.body_index_a];
+    RigidBody &body_b = *bodies.pool[base.body_index_b];
+    const float hertz = scalar::min(base.constraint_hertz, 0.25f * context.inv_substep_time);
+    base.softness = softness::make(hertz, base.constraint_damping_ratio, context.substep_time);
+    base.body_a = joint_solver::prepare_body(body_a, context.static_slot);
+    base.body_b = joint_solver::prepare_body(body_b, context.static_slot);
+    base.inv_mass_a = joint_solver::inv_mass(body_a);
+    base.inv_mass_b = joint_solver::inv_mass(body_b);
+    base.inv_inertia_a = joint_solver::inv_inertia(body_a, context.step_stamp);
+    base.inv_inertia_b = joint_solver::inv_inertia(body_b, context.step_stamp);
+    base.fixed_rotation = determinant3x3(mat4f::add(base.inv_inertia_a, base.inv_inertia_b)) < 1000.0f * scalar::FLOAT_MIN_NORMAL;
+}
+
+template <typename Each>
+static void each_joint(Constraints &constraints, collections::Span<const ConstraintId> ids, Each &&each) {
+    for (uint32_t i = 0; i < ids.length; i++) {
+        const ConstraintType type = constraint_id::type(ids[i]);
+        if ((uint32_t)type >= constraint_id::CONSTRAINT_TYPE_COUNT) continue;
+        Constraints::Pool &pool = constraints.pools[(uint32_t)type];
+        if (pool.stride == 0) continue;
+        each(type, pool, constraint_id::index(ids[i]));
+    }
+}
+
+void prepare_joints(Constraints &constraints, Bodies &bodies, collections::Span<const ConstraintId> ids, const JointContext &context) {
+    each_joint(constraints, ids, [&](ConstraintType type, Constraints::Pool &pool, uint32_t index) {
+        if (!is_prepared_once_per_step(type)) return;
+        prepare_base(*base_at(pool, index), bodies, context);
+        switch (type) {
+            case ConstraintType::HINGE:
+                hinge_constraint::prepare(record_at<HingeConstraint>(pool, index), bodies, context);
+                break;
+            default:
+                break;
+        }
+    });
+}
+
+void warm_start_joints(Constraints &constraints, Bodies &bodies, collections::Span<const ConstraintId> ids, const JointContext &context,
+                       float legacy_warm_start_ratio) {
+    each_joint(constraints, ids, [&](ConstraintType type, Constraints::Pool &pool, uint32_t index) {
+        switch (type) {
+            case ConstraintType::HINGE:
+                hinge_constraint::warm_start(record_at<HingeConstraint>(pool, index), context);
+                break;
+            default: {
+                const ConstraintId id = base_at(pool, index)->id;
+                warm_start_velocity_constraints(constraints, bodies, {&id, 1}, legacy_warm_start_ratio);
+                break;
+            }
+        }
+    });
+}
+
+void solve_joints(Constraints &constraints, Bodies &bodies, collections::Span<const ConstraintId> ids, const JointContext &context, bool use_bias,
+                  const Softness *legacy_softness) {
+    each_joint(constraints, ids, [&](ConstraintType type, Constraints::Pool &pool, uint32_t index) {
+        switch (type) {
+            case ConstraintType::HINGE:
+                hinge_constraint::solve(record_at<HingeConstraint>(pool, index), context, use_bias);
+                break;
+            default: {
+                const ConstraintId id = base_at(pool, index)->id;
+                solve_velocity_constraints_for_island(constraints, bodies, {&id, 1}, context.substep_time, use_bias ? legacy_softness : nullptr);
+                break;
+            }
+        }
+    });
+}
+
 void setup_velocity_constraints(Constraints &constraints, Bodies &bodies, float delta_time) {
     for (uint32_t type = 0; type < constraint_id::CONSTRAINT_TYPE_COUNT; type++) {
+        if (is_prepared_once_per_step((ConstraintType)type)) continue;
         Constraints::Pool &pool = constraints.pools[(uint32_t)type];
         for (uint32_t i = 0; i < pool.count; i++) {
             if (!is_solvable(base_at(pool, i))) continue;
@@ -265,9 +346,6 @@ void setup_velocity_constraints(Constraints &constraints, Bodies &bodies, float 
                     break;
                 case ConstraintType::CONE:
                     cone_constraint::setup_velocity(record_at<ConeConstraint>(pool, i), bodies, delta_time);
-                    break;
-                case ConstraintType::HINGE:
-                    hinge_constraint::setup_velocity(record_at<HingeConstraint>(pool, i), bodies, delta_time);
                     break;
                 case ConstraintType::SLIDER:
                     slider_constraint::setup_velocity(record_at<SliderConstraint>(pool, i), bodies, delta_time);
@@ -308,9 +386,6 @@ void warm_start_velocity_constraints(Constraints &constraints, Bodies &bodies, c
                 break;
             case ConstraintType::CONE:
                 cone_constraint::warm_start_velocity(record_at<ConeConstraint>(pool, index), bodies, warm_start_impulse_ratio);
-                break;
-            case ConstraintType::HINGE:
-                hinge_constraint::warm_start_velocity(record_at<HingeConstraint>(pool, index), bodies, warm_start_impulse_ratio);
                 break;
             case ConstraintType::SLIDER:
                 slider_constraint::warm_start_velocity(record_at<SliderConstraint>(pool, index), bodies, warm_start_impulse_ratio);
@@ -357,10 +432,6 @@ bool solve_velocity_constraints_for_island(Constraints &constraints, Bodies &bod
             case ConstraintType::CONE:
                 applied = cone_constraint::solve_velocity(record_at<ConeConstraint>(pool, index), bodies,
                                                           delta_time, soft);
-                break;
-            case ConstraintType::HINGE:
-                applied = hinge_constraint::solve_velocity(record_at<HingeConstraint>(pool, index), bodies,
-                                                           delta_time, soft);
                 break;
             case ConstraintType::SLIDER:
                 applied = slider_constraint::solve_velocity(record_at<SliderConstraint>(pool, index), bodies,

@@ -12,13 +12,14 @@
 #include "tumble/physics/body/sleep.h"
 #include "tumble/physics/constraints/constraint_part/softness.h"
 #include "tumble/physics/constraints/constraint_part/spring_settings.h"
-#include "tumble/physics/constraints/contact_solver.h"
+#include "tumble/physics/constraints/solver_delta.h"
 
 TUMBLE_NAMESPACE_BEGIN
 
 struct JointContext {
     const SolverDelta *deltas;
     uint32_t static_slot;
+    uint32_t step_stamp;
     float substep_time;
     float inv_substep_time;
     bool warm_starting;

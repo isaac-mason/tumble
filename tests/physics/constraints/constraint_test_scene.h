@@ -56,7 +56,7 @@ inline Vec3f world_point(const RigidBody *body, Vec3f local) {
     return vec3f::add(vec3f::transform_quat(local, body->quaternion), body->center_of_mass_position);
 }
 
-/** one soft step over scene.ids: the world's substeps, each integrating gravity, solving softly, moving and relaxing */
+/** one soft step over scene.ids: prepared once, then the world's substeps, each integrating gravity, solving softly, moving and relaxing */
 inline void step_constraint_scene(ConstraintScene &scene, float delta_time, Vec3f gravity) {
     Bodies &bodies = scene.world->bodies;
     Constraints &constraints = scene.world->constraints;
@@ -66,6 +66,12 @@ inline void step_constraint_scene(ConstraintScene &scene, float delta_time, Vec3
     const Softness soft = softness::make(solver.joint_hertz, solver.joint_damping_ratio, substep_time);
 
     constraints::update_sleeping(constraints, bodies);
+    bodies.step_stamp++;
+    collections::Array<SolverDelta> deltas = {};
+    for (uint32_t i = 0; i <= bodies.active_body_count; i++) deltas.push({vec3f::zero(), quatf::identity()});
+    const JointContext context = {deltas.data, bodies.active_body_count, bodies.step_stamp, substep_time, 1.0f / substep_time, solver.warm_starting};
+    constraints::prepare_joints(constraints, bodies, scene.ids, context);
+
     for (uint32_t substep = 0; substep < substeps; substep++) {
         bodies.step_stamp++;
         for (uint32_t i = 0; i < bodies.pool.length; i++) {
@@ -76,23 +82,55 @@ inline void step_constraint_scene(ConstraintScene &scene, float delta_time, Vec3
         }
 
         constraints::setup_velocity_constraints(constraints, bodies, substep_time);
-        constraints::warm_start_velocity_constraints(constraints, bodies, scene.ids, 1.0f);
-        constraints::solve_velocity_constraints_for_island(constraints, bodies, scene.ids, substep_time, &soft);
+        constraints::warm_start_joints(constraints, bodies, scene.ids, context, 1.0f);
+        constraints::solve_joints(constraints, bodies, scene.ids, context, true, &soft);
 
         for (uint32_t i = 0; i < bodies.pool.length; i++) {
             RigidBody *body = bodies.pool[i];
             if (body == nullptr || body->motion_type == MotionType::STATIC) continue;
-            rigid_body_step::add_position_step(body, vec3f::scale(body->motion_properties.linear_velocity, substep_time));
-            rigid_body_step::add_rotation_step(body, vec3f::scale(body->motion_properties.angular_velocity, substep_time));
+            const Vec3f displacement = vec3f::scale(body->motion_properties.linear_velocity, substep_time);
+            const Vec3f rotation_vector = vec3f::scale(body->motion_properties.angular_velocity, substep_time);
+            const float angle = vec3f::length(rotation_vector);
+            const bool active = body->active_index != sleep::INACTIVE_BODY_INDEX;
+            if (angle > 1e-6f) {
+                const Quatf rotation = quatf::set_axis_angle(vec3f::scale(rotation_vector, 1.0f / angle), angle);
+                body->quaternion = quatf::normalize(quatf::multiply(rotation, body->quaternion));
+                if (active) deltas[body->active_index].rotation = quatf::normalize(quatf::multiply(rotation, deltas[body->active_index].rotation));
+            }
+            rigid_body_step::add_position_step(body, displacement);
+            if (active) deltas[body->active_index].position = vec3f::add(deltas[body->active_index].position, displacement);
         }
 
-        constraints::solve_velocity_constraints_for_island(constraints, bodies, scene.ids, substep_time, nullptr);
+        constraints::solve_joints(constraints, bodies, scene.ids, context, false, nullptr);
     }
 
     for (uint32_t i = 0; i < bodies.pool.length; i++) {
         RigidBody *body = bodies.pool[i];
         if (body != nullptr && body->motion_type != MotionType::STATIC) rigid_body_step::derive_transform(body);
     }
+    deltas.release();
+}
+
+/** the joint prepared at the bodies' current poses, as a step's start prepares it */
+inline void prepare_joint(ConstraintScene &scene, ConstraintId id) {
+    Bodies &bodies = scene.world->bodies;
+    static SolverDelta deltas[64];
+    for (uint32_t i = 0; i <= bodies.active_body_count && i < 64; i++) deltas[i] = {vec3f::zero(), quatf::identity()};
+    bodies.step_stamp++;
+    const JointContext context = {deltas, bodies.active_body_count, bodies.step_stamp, 1.0f / 60.0f, 60.0f, true};
+    constraints::prepare_joints(scene.world->constraints, bodies, {&id, 1}, context);
+}
+
+/** prepared, warm started and relaxed `iterations` times with no motion between, as velocity solves alone */
+inline void solve_joint_velocities(ConstraintScene &scene, ConstraintId id, uint32_t iterations) {
+    Bodies &bodies = scene.world->bodies;
+    static SolverDelta deltas[64];
+    for (uint32_t i = 0; i <= bodies.active_body_count && i < 64; i++) deltas[i] = {vec3f::zero(), quatf::identity()};
+    bodies.step_stamp++;
+    const JointContext context = {deltas, bodies.active_body_count, bodies.step_stamp, 1.0f / 60.0f, 60.0f, true};
+    constraints::prepare_joints(scene.world->constraints, bodies, {&id, 1}, context);
+    constraints::warm_start_joints(scene.world->constraints, bodies, {&id, 1}, context, 1.0f);
+    for (uint32_t i = 0; i < iterations; i++) constraints::solve_joints(scene.world->constraints, bodies, {&id, 1}, context, false, nullptr);
 }
 
 /**

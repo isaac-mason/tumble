@@ -7,6 +7,7 @@
 #include "tumble/physics/body/bodies.h"
 #include "tumble/physics/constraints/constraint_id.h"
 #include "tumble/physics/constraints/constraint_part/softness.h"
+#include "tumble/physics/constraints/joint_solver.h"
 #include "tumble/util/collections.h"
 
 TUMBLE_NAMESPACE_BEGIN
@@ -40,6 +41,18 @@ struct ConstraintBase {
     uint64_t user_data;
     uint32_t body_index_a;
     uint32_t body_index_b;
+    float constraint_hertz;
+    float constraint_damping_ratio;
+    float force_threshold;
+    float torque_threshold;
+    Softness softness;
+    JointBody body_a;
+    JointBody body_b;
+    float inv_mass_a;
+    float inv_mass_b;
+    Mat4f inv_inertia_a;
+    Mat4f inv_inertia_b;
+    bool fixed_rotation;
 };
 
 namespace constraints {
@@ -54,6 +67,10 @@ inline ConstraintBase make_constraint_base() {
     base.list_index = ~0u;
     base.body_index_a = ~0u;
     base.body_index_b = ~0u;
+    base.constraint_hertz = 60.0f;
+    base.constraint_damping_ratio = 2.0f;
+    base.force_threshold = scalar::FLOAT_MAX;
+    base.torque_threshold = scalar::FLOAT_MAX;
     return base;
 }
 
@@ -127,6 +144,12 @@ void sort_constraint_ids(const Constraints &constraints, collections::Span<Const
 /** marks each constraint sleeping when both its bodies are */
 void update_sleeping(Constraints &constraints, const Bodies &bodies);
 void setup_velocity_constraints(Constraints &constraints, Bodies &bodies, float delta_time);
+bool is_prepared_once_per_step(ConstraintType type);
+void prepare_joints(Constraints &constraints, Bodies &bodies, collections::Span<const ConstraintId> ids, const JointContext &context);
+void warm_start_joints(Constraints &constraints, Bodies &bodies, collections::Span<const ConstraintId> ids, const JointContext &context,
+                       float legacy_warm_start_ratio);
+void solve_joints(Constraints &constraints, Bodies &bodies, collections::Span<const ConstraintId> ids, const JointContext &context, bool use_bias,
+                  const Softness *legacy_softness);
 /** an island's user constraints, in their solve order */
 void warm_start_velocity_constraints(Constraints &constraints, Bodies &bodies, collections::Span<const ConstraintId> ids, float warm_start_impulse_ratio);
 /** true when any impulse was applied */

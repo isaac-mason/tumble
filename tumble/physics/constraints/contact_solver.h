@@ -7,15 +7,11 @@
 #include "tumble/physics/body/bodies.h"
 #include "tumble/physics/constraints/constraint_part/softness.h"
 #include "tumble/physics/constraints/contact_constraints.h"
+#include "tumble/physics/constraints/solver_delta.h"
 #include "tumble/util/collections.h"
 #include "tumble/util/temp_allocator.h"
 
 TUMBLE_NAMESPACE_BEGIN
-
-struct SolverDelta {
-    Vec3f position;
-    Quatf rotation;
-};
 
 struct ContactBatch {
     float *velocity_a[4];

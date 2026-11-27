@@ -3,15 +3,11 @@
 #include <stdint.h>
 
 #include "tumble/config.h"
-#include "tumble/physics/constraints/constraint_part/softness.h"
 #include "tumble/math/scalar.h"
 #include "tumble/math/types.h"
 #include "tumble/physics/body/bodies.h"
 #include "tumble/physics/body/body_id.h"
-#include "tumble/physics/constraints/constraint_part/angle_constraint_part.h"
-#include "tumble/physics/constraints/constraint_part/hinge_rotation_constraint_part.h"
 #include "tumble/physics/constraints/constraint_part/motor_settings.h"
-#include "tumble/physics/constraints/constraint_part/point_constraint_part.h"
 #include "tumble/physics/constraints/constraint_part/spring_settings.h"
 #include "tumble/physics/constraints/constraints.h"
 
@@ -19,56 +15,45 @@ TUMBLE_NAMESPACE_BEGIN
 
 struct RigidBody;
 
-// rotation only about the hinge axis (3 translational and 2 rotational degrees of freedom removed), with optional angle
-// limits, friction and a velocity or position motor
 
 struct HingeConstraint {
     ConstraintBase base;
-    /** attachment point on body 1 relative to its center of mass, in body space */
     Vec3f local_space_position1;
-    /** attachment point on body 2 relative to its center of mass, in body space */
     Vec3f local_space_position2;
-    /** hinge axis on body 1 in body space (normalized) */
     Vec3f local_space_hinge_axis1;
-    /** hinge axis on body 2 in body space (normalized) */
     Vec3f local_space_hinge_axis2;
-    /** normal axis perpendicular to the hinge on body 1 (angle reference) */
     Vec3f local_space_normal_axis1;
-    /** normal axis perpendicular to the hinge on body 2 (angle reference) */
     Vec3f local_space_normal_axis2;
-
-    /** inverse of the initial relative orientation, for the current angle */
-    Quatf inv_initial_orientation;
-    /** current hinge angle (radians), cached during setup */
-    float theta;
-    /** world space hinge axis, cached during setup */
-    Vec3f world_space_hinge_axis1;
-
+    Quatf local_space_frame1;
+    Quatf local_space_frame2;
     bool has_limits;
-    /** minimum angle limit (radians) */
     float limits_min;
-    /** maximum angle limit (radians) */
     float limits_max;
-    /** soft limits when the spring has a frequency or stiffness */
     SpringSettings limits_spring_settings;
-
     MotorState motor_state;
-    /** target angular velocity (rad/s) of the velocity motor */
     float target_angular_velocity;
-    /** target angle (radians) of the position motor */
     float target_angle;
-    /** maximum friction torque while the motor is off */
     float max_friction_torque;
     MotorSettings motor_settings;
-
-    /** point constraint for translation (3 DOF) */
-    PointConstraintPart point_constraint_part;
-    /** keeps the hinge axes aligned (2 DOF) */
-    HingeRotationConstraintPart rotation_constraint_part;
-    /** angle limits (1 DOF) */
-    AngleConstraintPart rotation_limits_constraint_part;
-    /** motor (1 DOF) */
-    AngleConstraintPart motor_constraint_part;
+    float theta;
+    Quatf frame_a;
+    Quatf frame_b;
+    Vec3f anchor_a;
+    Vec3f anchor_b;
+    Vec3f delta_center;
+    Vec3f rotation_axis;
+    Vec3f perpendicular_axis_x;
+    Vec3f perpendicular_axis_y;
+    float axial_mass;
+    Softness drive_softness;
+    Softness limit_softness;
+    Vec3f linear_impulse;
+    float perpendicular_impulse_x;
+    float perpendicular_impulse_y;
+    float drive_impulse;
+    float motor_impulse;
+    float lower_impulse;
+    float upper_impulse;
 };
 
 struct HingeConstraintSettings {
@@ -116,10 +101,9 @@ void set_target_angle(HingeConstraint &constraint, float angle);
 /** the hinge angle in radians as of the last setup */
 float get_current_angle(const HingeConstraint &constraint);
 
-void setup_velocity(HingeConstraint &constraint, Bodies &bodies, float delta_time);
-void warm_start_velocity(HingeConstraint &constraint, Bodies &bodies, float warm_start_impulse_ratio);
-/** soft null is the relax pass: rigid, no position error */
-bool solve_velocity(HingeConstraint &constraint, Bodies &bodies, float delta_time, const Softness *soft);
+void prepare(HingeConstraint &constraint, Bodies &bodies, const JointContext &context);
+void warm_start(HingeConstraint &constraint, const JointContext &context);
+void solve(HingeConstraint &constraint, const JointContext &context, bool use_bias);
 /** the body's centre of mass moved by delta_com in its local space: the point on it follows, so the joint holds where it was */
 void notify_shape_changed(HingeConstraint &constraint, BodyId body_id, Vec3f delta_com);
 void reset_warm_start(HingeConstraint &constraint);

@@ -55,12 +55,12 @@ void test_hinge_constraint_create(TestCtx &ctx) {
     CHECK(ctx, constraint->limits_min == -scalar::PI && constraint->limits_max == 1.0f);
 
     // the rest pose is angle 0, and turning b about the world hinge axis turns the angle by as much
-    hinge_constraint::setup_velocity(*constraint, scene.world->bodies, DT);
+    prepare_joint(scene, constraint->base.id);
     CHECK_NEAR(ctx, hinge_constraint::get_current_angle(*constraint), 0.0f, 1e-5f);
     rotate_body(b, axis_angle(vec3f::make(0.0f, 0.0f, 1.0f), 0.3f));
-    hinge_constraint::setup_velocity(*constraint, scene.world->bodies, DT);
+    prepare_joint(scene, constraint->base.id);
     CHECK_NEAR(ctx, hinge_constraint::get_current_angle(*constraint), 0.3f, 1e-5f);
-    CHECK(ctx, vec3f::distance(constraint->world_space_hinge_axis1, vec3f::make(0.0f, 0.0f, 1.0f)) < 1e-5f);
+    CHECK(ctx, vec3f::distance(constraint->rotation_axis, vec3f::make(0.0f, 0.0f, 1.0f)) < 1e-5f);
 
     // the full circle is no limits
     const ConstraintId free_id = hinge_constraint::create(*scene.world, a, b, {});
@@ -85,11 +85,11 @@ void test_hinge_constraint_create(TestCtx &ctx) {
     HingeConstraint *local = hinge_constraint::get(*scene.world, local_id);
     CHECK(ctx, vec3f::exact_equals(local->local_space_position1, vec3f::make(0.0f, 0.5f, 0.0f)));
     CHECK(ctx, vec3f::exact_equals(local->local_space_hinge_axis2, vec3f::make(1.0f, 0.0f, 0.0f)));
-    CHECK(ctx, same_bits(local->inv_initial_orientation, quatf::make(0.0f, 0.0f, 0.0f, 1.0f)));
-    hinge_constraint::setup_velocity(*local, scene.world->bodies, DT);
+    CHECK(ctx, same_bits(local->local_space_frame1, local->local_space_frame2));
+    prepare_joint(scene, local->base.id);
     CHECK(ctx, scalar::abs(hinge_constraint::get_current_angle(*local)) < 1e-6f);
     d->quaternion = axis_angle(vec3f::axis_x(), -0.4f);
-    hinge_constraint::setup_velocity(*local, scene.world->bodies, DT);
+    prepare_joint(scene, local->base.id);
     CHECK_NEAR(ctx, hinge_constraint::get_current_angle(*local), -0.4f, 1e-5f);
 
     // another type's id is not a hinge
@@ -172,12 +172,11 @@ void test_hinge_constraint_limits(TestCtx &ctx) {
         step_constraint_scene(scene, DT, vec3f::zero());
         widest = scalar::max(widest, hinge_constraint::get_current_angle(*constraint));
     }
-    // it stops at the upper limit, overshooting by at most one step's turn since the limit engages once crossed
+    // it stops at the upper limit, overshooting by at most one step's turn
     CHECK(ctx, widest < 0.5f + 3.0f * DT);
     CHECK_NEAR(ctx, hinge_constraint::get_current_angle(*constraint), 0.5f, 1e-2f);
     CHECK(ctx, scalar::abs(vec3f::z(ball->motion_properties.angular_velocity)) < 1e-2f);
-    // at the max limit the impulse only pushes back
-    CHECK(ctx, constraint->rotation_limits_constraint_part.total_lambda <= 0.0f);
+    CHECK(ctx, constraint->upper_impulse >= 0.0f && constraint->lower_impulse == 0.0f);
 
     // and the other way to the lower limit
     ball->motion_properties.angular_velocity = vec3f::make(0.0f, 0.0f, -3.0f);
@@ -188,7 +187,7 @@ void test_hinge_constraint_limits(TestCtx &ctx) {
     }
     CHECK(ctx, lowest > -0.5f - 3.0f * DT);
     CHECK_NEAR(ctx, hinge_constraint::get_current_angle(*constraint), -0.5f, 1e-2f);
-    CHECK(ctx, constraint->rotation_limits_constraint_part.total_lambda >= 0.0f);
+    CHECK(ctx, constraint->lower_impulse >= 0.0f && constraint->upper_impulse == 0.0f);
     release_constraint_scene(scene);
 }
 
@@ -238,7 +237,7 @@ void test_hinge_constraint_position_motor(TestCtx &ctx) {
     constraint->motor_settings.spring.frequency_or_stiffness = 0.0f;
     hinge_constraint::set_target_angle(*constraint, 0.0f);
     for (int i = 0; i < 30; i++) step_constraint_scene(scene, DT, vec3f::zero());
-    CHECK(ctx, !angle_constraint_part::is_active(constraint->motor_constraint_part));
+    CHECK(ctx, constraint->drive_impulse == 0.0f);
     release_constraint_scene(scene);
 }
 
@@ -256,12 +255,7 @@ void test_hinge_constraint_friction(TestCtx &ctx) {
     release_constraint_scene(scene);
 }
 
-/** setup, warm start and ten velocity iterations, as one solver step runs them */
-static void solve_hinge_velocities(ConstraintScene &scene, HingeConstraint &constraint) {
-    hinge_constraint::setup_velocity(constraint, scene.world->bodies, DT);
-    hinge_constraint::warm_start_velocity(constraint, scene.world->bodies, 1.0f);
-    for (uint32_t i = 0; i < 10; i++) hinge_constraint::solve_velocity(constraint, scene.world->bodies, DT, nullptr);
-}
+static void solve_hinge_velocities(ConstraintScene &scene, HingeConstraint &constraint) { solve_joint_velocities(scene, constraint.base.id, 10); }
 
 void test_hinge_constraint_local_space_rest_with_rotated_bodies(TestCtx &ctx) {
     // the hinge frame in world space is normal +x, hinge +z; each body sees it through its own rotation
@@ -290,12 +284,12 @@ void test_hinge_constraint_local_space_rest_with_rotated_bodies(TestCtx &ctx) {
         const ConstraintId id = hinge_constraint::create(*scene.world, a, b, settings);
         HingeConstraint *constraint = hinge_constraint::get(*scene.world, id);
 
-        hinge_constraint::setup_velocity(*constraint, scene.world->bodies, DT);
+        prepare_joint(scene, constraint->base.id);
         CHECK_NEAR(ctx, hinge_constraint::get_current_angle(*constraint), 0.0f, 1e-5f);
 
         // turning body b about the world hinge axis turns the angle by as much
         rotate_body(b, axis_angle(world_hinge, 0.3f));
-        hinge_constraint::setup_velocity(*constraint, scene.world->bodies, DT);
+        prepare_joint(scene, constraint->base.id);
         CHECK_NEAR(ctx, hinge_constraint::get_current_angle(*constraint), 0.3f, 1e-5f);
         release_constraint_scene(scene);
     }
@@ -315,9 +309,9 @@ void test_hinge_constraint_axes_a_hair_apart(TestCtx &ctx) {
     settings.normal_axis_b = vec3f::make(scalar::cos(angle), scalar::sin(angle), 0.0f);
     const ConstraintId id = hinge_constraint::create(*scene.world, base, ball, settings);
     const HingeConstraint *hair = hinge_constraint::get(*scene.world, id);
-    // r0^-1 = c2 c1^-1 turns by the hair about the hinge axis
-    CHECK(ctx, quatf::z(hair->inv_initial_orientation) != 0.0f);
-    CHECK_NEAR(ctx, quatf::z(hair->inv_initial_orientation), angle / 2.0f, 1e-8f);
+    const Quatf relative = quatf::multiply(quatf::conjugate(hair->local_space_frame1), hair->local_space_frame2);
+    CHECK(ctx, quatf::z(relative) != 0.0f);
+    CHECK_NEAR(ctx, quatf::z(relative), angle / 2.0f, 1e-8f);
     release_constraint_scene(scene);
 }
 
