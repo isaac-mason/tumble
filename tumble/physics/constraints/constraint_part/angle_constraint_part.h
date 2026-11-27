@@ -2,6 +2,7 @@
 
 #include "tumble/config.h"
 #include "tumble/math/types.h"
+#include "tumble/physics/constraints/constraint_part/softness.h"
 #include "tumble/math/vec3f.h"
 #include "tumble/physics/constraints/constraint_part/spring_part.h"
 #include "tumble/physics/constraints/constraint_part/spring_settings.h"
@@ -85,9 +86,12 @@ void warm_start(AngleConstraintPart &part, RigidBody &body_a, RigidBody &body_b,
 bool solve_velocity_constraint(AngleConstraintPart &part, RigidBody &body_a, RigidBody &body_b,
                                Vec3f world_space_axis, float min_lambda, float max_lambda);
 
-/** baumgarte stabilization of C (angle error in radians), hard constraints only. true if a correction was applied */
-bool solve_position_constraint(AngleConstraintPart &part, RigidBody &body_a, RigidBody &body_b, float c,
-                               float baumgarte);
+/**
+ * solve_velocity_constraint driving the angle error c to zero softly; a part with a spring of its own takes its spring
+ * instead of the softness
+ */
+bool solve_velocity_constraint_soft(AngleConstraintPart &part, RigidBody &body_a, RigidBody &body_b, Vec3f world_space_axis, float c,
+                                    float min_lambda, float max_lambda, const Softness &soft);
 
 /** total accumulated lambda (impulse) */
 float get_total_lambda(const AngleConstraintPart &part);

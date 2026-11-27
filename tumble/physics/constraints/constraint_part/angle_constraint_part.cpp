@@ -147,21 +147,24 @@ bool solve_velocity_constraint(AngleConstraintPart &part, RigidBody &body_a, Rig
     return apply_velocity_step(part, body_a, body_b, delta_lambda);
 }
 
-bool solve_position_constraint(AngleConstraintPart &part, RigidBody &body_a, RigidBody &body_b, float c,
-                               float baumgarte) {
-    // only hard constraints get a position correction; soft constraints (springs) use the velocity bias instead
-    if (c == 0.0f || !is_active(part) || spring_part::is_spring_active(part.spring)) return false;
+bool solve_velocity_constraint_soft(AngleConstraintPart &part, RigidBody &body_a, RigidBody &body_b, Vec3f world_space_axis, float c,
+                                    float min_lambda, float max_lambda, const Softness &soft) {
+    if (!is_active(part)) return false;
+    if (spring_part::is_spring_active(part.spring)) {
+        return solve_velocity_constraint(part, body_a, body_b, world_space_axis, min_lambda, max_lambda);
+    }
 
-    // lambda = -K^-1 * beta * C. no division by dt: the position integration multiplies by it again
-    const float lambda = -part.effective_mass * baumgarte * c;
+    float jv = 0.0f;
+    if (body_a.motion_type != MotionType::STATIC) jv += vec3f::dot(world_space_axis, body_a.motion_properties.angular_velocity);
+    if (body_b.motion_type != MotionType::STATIC) jv -= vec3f::dot(world_space_axis, body_b.motion_properties.angular_velocity);
 
-    // body a: dq -= lambda * I1^-1 * axis
-    if (body_a.motion_type == MotionType::DYNAMIC) rigid_body_step::sub_rotation_step(&body_a, vec3f::scale(part.inv_i1_axis, lambda));
+    const float lambda = soft.mass_scale * part.effective_mass * (jv - part.spring.bias - soft.bias_rate * c) - soft.impulse_scale * part.total_lambda;
 
-    // body b: dq += lambda * I2^-1 * axis
-    if (body_b.motion_type == MotionType::DYNAMIC) rigid_body_step::add_rotation_step(&body_b, vec3f::scale(part.inv_i2_axis, lambda));
+    const float new_lambda = scalar::max(min_lambda, scalar::min(max_lambda, part.total_lambda + lambda));
+    const float delta_lambda = new_lambda - part.total_lambda;
+    part.total_lambda = new_lambda;
 
-    return true;
+    return apply_velocity_step(part, body_a, body_b, delta_lambda);
 }
 
 float get_total_lambda(const AngleConstraintPart &part) { return part.total_lambda; }

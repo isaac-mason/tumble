@@ -290,7 +290,7 @@ void test_swing_twist_constraint_position_and_velocity_motors(TestCtx &ctx) {
 
     swing_twist_constraint::setup_velocity(*constraint, scene.world->bodies, DT);
     swing_twist_constraint::warm_start_velocity(*constraint, scene.world->bodies, 1.0f);
-    for (uint32_t i = 0; i < 10; i++) swing_twist_constraint::solve_velocity(*constraint, scene.world->bodies, DT);
+    for (uint32_t i = 0; i < 10; i++) swing_twist_constraint::solve_velocity(*constraint, scene.world->bodies, DT, nullptr);
     CHECK_NEAR(ctx, vec3f::x(ball->motion_properties.angular_velocity), 1.0f, 1e-4f);
     CHECK(ctx, vec3f::z(ball->motion_properties.angular_velocity) > 0.0f);
     release_constraint_scene(scene);

@@ -172,7 +172,8 @@ void warm_start_velocity(ConeConstraint &constraint, Bodies &bodies, float warm_
     }
 }
 
-bool solve_velocity(ConeConstraint &constraint, Bodies &bodies, float delta_time) {
+bool solve_velocity(ConeConstraint &constraint, Bodies &bodies, float delta_time, const Softness *soft) {
+    (void)soft;
     (void)delta_time;
     if (!is_body_live(bodies, constraint.base.body_index_a) || !is_body_live(bodies, constraint.base.body_index_b)) return false;
     RigidBody &body_a = *bodies.pool[constraint.base.body_index_a];
@@ -185,30 +186,6 @@ bool solve_velocity(ConeConstraint &constraint, Bodies &bodies, float delta_time
     if (angle_constraint_part::is_active(constraint.angle_constraint_part)) {
         rot = angle_constraint_part::solve_velocity_constraint(constraint.angle_constraint_part, body_a, body_b,
                                                                constraint.world_space_rotation_axis, 0.0f, scalar::FLOAT_MAX);
-    }
-
-    return pos || rot;
-}
-
-bool solve_position(ConeConstraint &constraint, Bodies &bodies, float delta_time, float baumgarte) {
-    (void)delta_time;
-    if (!is_body_live(bodies, constraint.base.body_index_a) || !is_body_live(bodies, constraint.base.body_index_b)) return false;
-    RigidBody &body_a = *bodies.pool[constraint.base.body_index_a];
-    RigidBody &body_b = *bodies.pool[constraint.base.body_index_b];
-
-    const Mat4f rotation_a = mat4f::from_quat(body_a.quaternion);
-    const Mat4f rotation_b = mat4f::from_quat(body_b.quaternion);
-    point_constraint_part::calculate_constraint_properties(constraint.point_constraint_part, body_a, rotation_a,
-                                                           constraint.local_space_position1, body_b, rotation_b,
-                                                           constraint.local_space_position2, motion_properties::STEP_STAMP_NONE);
-    const bool pos = point_constraint_part::solve_position_constraint(constraint.point_constraint_part, body_a, body_b, baumgarte);
-
-    calculate_rotation_constraint_properties(constraint, body_a, body_b);
-    bool rot = false;
-    if (angle_constraint_part::is_active(constraint.angle_constraint_part)) {
-        // cos theta - cos half cone angle, negative while violated
-        rot = angle_constraint_part::solve_position_constraint(constraint.angle_constraint_part, body_a, body_b,
-                                                               constraint.cos_theta - constraint.cos_half_cone_angle, baumgarte);
     }
 
     return pos || rot;

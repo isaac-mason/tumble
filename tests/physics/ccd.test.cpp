@@ -157,7 +157,10 @@ void test_ccd_body_index_only_for_ccd_bodies(TestCtx &ctx) {
     CHECK(ctx, bystander->ccd_body_index == -1);
     CHECK(ctx, wall->ccd_body_index == -1);
     // no hit: the whole displacement
-    CHECK_NEAR(ctx, vec3f::x(bullet->position), 200.0f * WORLD_TEST_DELTA_TIME * (1.0f - 0.05f * WORLD_TEST_DELTA_TIME), 1e-3f);
+    float velocity = 200.0f;
+    float x = 0.0f;
+    substep_motion(velocity, x, 0.0f, 0.05f, WORLD_TEST_DELTA_TIME, scene.world->settings.solver.substeps);
+    CHECK_NEAR(ctx, vec3f::x(bullet->position), x, 1e-3f);
 
     rigid_body::set_linear_velocity(*scene.world, bullet, vec3f::make(0.0f, 0.0f, 0.0f));
     step_world(*scene.world);

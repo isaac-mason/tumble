@@ -309,7 +309,8 @@ void warm_start_velocity(HingeConstraint &constraint, Bodies &bodies, float warm
     angle_constraint_part::warm_start(constraint.rotation_limits_constraint_part, body_a, body_b, warm_start_impulse_ratio);
 }
 
-bool solve_velocity(HingeConstraint &constraint, Bodies &bodies, float delta_time) {
+bool solve_velocity(HingeConstraint &constraint, Bodies &bodies, float delta_time, const Softness *soft) {
+    (void)soft;
     if (!is_body_live(bodies, constraint.base.body_index_a) || !is_body_live(bodies, constraint.base.body_index_b)) return false;
     RigidBody &body_a = *bodies.pool[constraint.base.body_index_a];
     RigidBody &body_b = *bodies.pool[constraint.base.body_index_b];
@@ -356,43 +357,6 @@ bool solve_velocity(HingeConstraint &constraint, Bodies &bodies, float delta_tim
     }
 
     return motor || pos || rot || limit;
-}
-
-bool solve_position(HingeConstraint &constraint, Bodies &bodies, float delta_time, float baumgarte) {
-    if (!is_body_live(bodies, constraint.base.body_index_a) || !is_body_live(bodies, constraint.base.body_index_b)) return false;
-    RigidBody &body_a = *bodies.pool[constraint.base.body_index_a];
-    RigidBody &body_b = *bodies.pool[constraint.base.body_index_b];
-
-    // the motor works on velocities only
-
-    const Mat4f rotation_a = mat4f::from_quat(body_a.quaternion);
-    const Mat4f rotation_b = mat4f::from_quat(body_b.quaternion);
-    point_constraint_part::calculate_constraint_properties(constraint.point_constraint_part, body_a, rotation_a,
-                                                           constraint.local_space_position1, body_b, rotation_b,
-                                                           constraint.local_space_position2, motion_properties::STEP_STAMP_NONE);
-    const bool pos = point_constraint_part::solve_position_constraint(constraint.point_constraint_part, body_a, body_b, baumgarte);
-
-    // the bodies have moved: recalculate the axes
-    const Vec3f world_hinge_axis1 = vec3f::transform_quat(constraint.local_space_hinge_axis1, body_a.quaternion);
-    const Vec3f world_hinge_axis2 = vec3f::transform_quat(constraint.local_space_hinge_axis2, body_b.quaternion);
-    hinge_rotation_constraint_part::calculate_constraint_properties(constraint.rotation_constraint_part, body_a, body_b,
-                                                                    world_hinge_axis1, world_hinge_axis2,
-                                                                    motion_properties::STEP_STAMP_NONE);
-    const bool rot =
-        hinge_rotation_constraint_part::solve_position_constraint(constraint.rotation_constraint_part, body_a, body_b, baumgarte);
-
-    // soft limits have no position solve
-    bool limit = false;
-    if (constraint.has_limits && constraint.limits_spring_settings.frequency_or_stiffness <= 0.0f) {
-        calculate_a1_and_theta(constraint, body_a, body_b);
-        calculate_rotation_limits_constraint_properties(constraint, body_a, body_b, delta_time);
-        if (angle_constraint_part::is_active(constraint.rotation_limits_constraint_part)) {
-            limit = angle_constraint_part::solve_position_constraint(constraint.rotation_limits_constraint_part, body_a, body_b,
-                                                                     get_smallest_angle_to_limit(constraint), baumgarte);
-        }
-    }
-
-    return pos || rot || limit;
 }
 
 void notify_shape_changed(HingeConstraint &constraint, BodyId body_id, Vec3f delta_com) {

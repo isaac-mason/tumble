@@ -260,7 +260,7 @@ void test_hinge_constraint_friction(TestCtx &ctx) {
 static void solve_hinge_velocities(ConstraintScene &scene, HingeConstraint &constraint) {
     hinge_constraint::setup_velocity(constraint, scene.world->bodies, DT);
     hinge_constraint::warm_start_velocity(constraint, scene.world->bodies, 1.0f);
-    for (uint32_t i = 0; i < 10; i++) hinge_constraint::solve_velocity(constraint, scene.world->bodies, DT);
+    for (uint32_t i = 0; i < 10; i++) hinge_constraint::solve_velocity(constraint, scene.world->bodies, DT, nullptr);
 }
 
 void test_hinge_constraint_local_space_rest_with_rotated_bodies(TestCtx &ctx) {

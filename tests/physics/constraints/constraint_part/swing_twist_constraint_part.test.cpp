@@ -6,6 +6,7 @@
 #include "tumble/physics/constraints/constraint_part/angle_constraint_part.h"
 #include "tumble/physics/constraints/constraint_part/swing_twist_constraint_part.h"
 #include "physics/constraints/constraint_part/part_body.h"
+#include "physics/constraints/constraint_part/soft_position_step.h"
 #include "test.h"
 #include "test_math.h"
 
@@ -224,7 +225,7 @@ void test_swing_twist_constraint_part_position_returns_to_cone(TestCtx &ctx) {
     RigidBody b = make_body(MotionType::DYNAMIC, 1.0f, {1.0f, 2.0f, 3.0f});
     b.quaternion = axis_angle(vec3f::make(0.0f, 0.0f, 1.0f), 0.6f);
     SwingTwistConstraintPart part = make_cone(0.4f);
-    CHECK(ctx, swing_twist_constraint_part::solve_position_constraint(part, a, b, b.quaternion, quatf::identity(), quatf::identity(), 1.0f));
+    CHECK(ctx, soft_position_step(part, a, b, 1.0f, [&](auto &p, Softness s) { return swing_twist_constraint_part::solve_velocity_constraint_soft(p, a, b, b.quaternion, quatf::identity(), quatf::identity(), s); }));
     // the error is linearised (2 sin(0.1) for a 0.2 overshoot), so the step lands within a few 1e-4 of the edge
     CHECK_NEAR(ctx, 2.0f * scalar::atan2(quatf::z(b.quaternion), quatf::w(b.quaternion)), 0.4f, 1e-3f);
     CHECK_NEAR(ctx, quatf::x(b.quaternion), 0.0f, 1e-6f);
@@ -234,7 +235,7 @@ void test_swing_twist_constraint_part_position_returns_to_cone(TestCtx &ctx) {
     // within the cone nothing is corrected
     b.quaternion = axis_angle(vec3f::make(0.0f, 1.0f, 0.0f), 0.3f);
     const Quatf inside = b.quaternion;
-    CHECK(ctx, !swing_twist_constraint_part::solve_position_constraint(part, a, b, inside, quatf::identity(), quatf::identity(), 1.0f));
+    CHECK(ctx, !soft_position_step(part, a, b, 1.0f, [&](auto &p, Softness s) { return swing_twist_constraint_part::solve_velocity_constraint_soft(p, a, b, inside, quatf::identity(), quatf::identity(), s); }));
     CHECK(ctx, same_bits(b.quaternion, inside));
 }
 

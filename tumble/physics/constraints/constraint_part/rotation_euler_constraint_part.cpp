@@ -99,30 +99,25 @@ bool solve_velocity_constraint(RotationEulerConstraintPart &part, RigidBody &bod
     return apply_velocity_step(part, body_a, body_b, lambda);
 }
 
-bool solve_position_constraint(RotationEulerConstraintPart &part, RigidBody &body_a, RigidBody &body_b,
-                               Quatf inv_initial_orientation, float baumgarte) {
-    // the rotation should be q2 = q1 * r0, but with drift q2 = diff * q1 * r0 => diff = q2 * r0^-1 * q1^-1
-    Quatf diff = quatf::multiply(quatf::multiply(body_b.quaternion, inv_initial_orientation),
-                                 quatf::conjugate(body_a.quaternion));
-
-    // positive w for consistent angle extraction
+Vec3f rotation_error(const RigidBody &body_a, const RigidBody &body_b, Quatf inv_initial_orientation) {
+    Quatf diff = quatf::multiply(quatf::multiply(body_b.quaternion, inv_initial_orientation), quatf::conjugate(body_a.quaternion));
     if (quatf::w(diff) < 0.0f) diff = quatf::scale(diff, -1.0f);
-
-    // for small angles: error ~ 2 * [x, y, z]
     const Vec3f error = vec3f::scale(quatf::xyz(diff), 2.0f);
+    return vec3f::squared_length(error) < 1e-12f ? vec3f::zero() : error;
+}
 
-    if (vec3f::squared_length(error) < 1e-12f) return false;
+bool solve_velocity_constraint_soft(RotationEulerConstraintPart &part, RigidBody &body_a, RigidBody &body_b,
+                                    Quatf inv_initial_orientation, const Softness &soft) {
+    const Vec3f w1 = body_a.motion_type != MotionType::STATIC ? body_a.motion_properties.angular_velocity : vec3f::zero();
+    const Vec3f w2 = body_b.motion_type != MotionType::STATIC ? body_b.motion_properties.angular_velocity : vec3f::zero();
 
-    // lambda = -K * beta * error (3x3 only)
-    const Vec3f lambda = vec3f::scale(mat4f::multiply3x3_vec(part.effective_mass, error), -baumgarte);
+    const Vec3f target = vec3f::scale_and_add(vec3f::subtract(w1, w2), rotation_error(body_a, body_b, inv_initial_orientation), -soft.bias_rate);
+    const Vec3f lambda = vec3f::subtract(vec3f::scale(mat4f::multiply3x3_vec(part.effective_mass, target), soft.mass_scale),
+                                         vec3f::scale(part.total_lambda, soft.impulse_scale));
 
-    // body a: subtract rotation
-    if (body_a.motion_type == MotionType::DYNAMIC) rigid_body_step::sub_rotation_step(&body_a, mat4f::multiply3x3_vec(part.inv_i1, lambda));
+    part.total_lambda = vec3f::add(part.total_lambda, lambda);
 
-    // body b: add rotation
-    if (body_b.motion_type == MotionType::DYNAMIC) rigid_body_step::add_rotation_step(&body_b, mat4f::multiply3x3_vec(part.inv_i2, lambda));
-
-    return true;
+    return apply_velocity_step(part, body_a, body_b, lambda);
 }
 
 }  // namespace rotation_euler_constraint_part

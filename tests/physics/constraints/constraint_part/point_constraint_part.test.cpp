@@ -68,7 +68,7 @@ void test_point_constraint_part_effective_mass(TestCtx &ctx) {
     CHECK(ctx, !point_constraint_part::is_active(part));
     CHECK(ctx, vec3f::exact_equals(part.total_lambda, vec3f::zero()));
     CHECK(ctx, !point_constraint_part::solve_velocity_constraint(part, s1, s2));
-    CHECK(ctx, !point_constraint_part::solve_position_constraint(part, s1, s2, 1.0f));
+    CHECK(ctx, !point_constraint_part::solve_velocity_constraint_soft(part, s1, s2, {1.0f, 1.0f, 0.0f}));
 }
 
 void test_point_constraint_part_velocity_solve_joins_the_pin(TestCtx &ctx) {
@@ -140,49 +140,32 @@ void test_point_constraint_part_respects_locked_translation(TestCtx &ctx) {
     CHECK(ctx, vec3f::distance(free_body.motion_properties.linear_velocity, vec3f::make(1.0f, 1.0f, 0.0f)) < 1e-6f);
 }
 
-void test_point_constraint_part_position_solve_closes_the_gap(TestCtx &ctx) {
-    // no rotation (zero inverse inertia): one full baumgarte step closes the gap exactly, split by mass
+void test_point_constraint_part_soft_solve_closes_the_gap(TestCtx &ctx) {
+    // no rotation, a bias rate of 1 / dt and no softening: the pin's relative velocity closes the gap in dt, split by mass
     {
         RigidBody a = make_body(MotionType::DYNAMIC, 1.0f, {0.0f, 0.0f, 0.0f}, {0.0f, 0.0f, 0.0f});
         RigidBody b = make_body(MotionType::DYNAMIC, 3.0f, {0.0f, 0.0f, 0.0f}, {2.4f, 0.4f, 0.0f});
         PointConstraintPart part = point_constraint_part::create();
         setup(part, a, {1.0f, 0.0f, 0.0f}, b, {-1.0f, 0.0f, 0.0f});
-        CHECK(ctx, point_constraint_part::solve_position_constraint(part, a, b, 1.0f));
-        CHECK(ctx, vec3f::length(separation(part, a, b)) < 1e-6f);
-        // b, three times lighter, moves three times as far
-        CHECK(ctx, vec3f::distance(a.center_of_mass_position, vec3f::make(0.1f, 0.1f, 0.0f)) < 1e-6f);
-        CHECK(ctx, vec3f::distance(b.center_of_mass_position, vec3f::make(2.1f, 0.1f, 0.0f)) < 1e-6f);
-        // joined: nothing more to do
-        CHECK(ctx, !point_constraint_part::solve_position_constraint(part, a, b, 1.0f));
+        const Vec3f gap = separation(part, a, b);
+        CHECK(ctx, point_constraint_part::solve_velocity_constraint_soft(part, a, b, {2.0f, 1.0f, 0.0f}));
+        const Vec3f closing = vec3f::subtract(point_velocity(b, part.r2), point_velocity(a, part.r1));
+        CHECK(ctx, vec3f::distance(closing, vec3f::scale(gap, -2.0f)) < 1e-5f);
+        CHECK(ctx, vec3f::distance(a.motion_properties.linear_velocity, vec3f::make(0.2f, 0.2f, 0.0f)) < 1e-5f);
+        CHECK(ctx, vec3f::distance(b.motion_properties.linear_velocity, vec3f::make(-0.6f, -0.6f, 0.0f)) < 1e-5f);
     }
 
-    // a hinge-like pin pulled apart: bodies that can turn come back together over a few linearised
-    // position iterations, each re-reading the arms from the new rotations
+    // a softened solve closes less than the rigid one, and holds back by the impulse it has already applied
     {
-        RigidBody a = make_body(MotionType::DYNAMIC, 1.0f, {3.0f, 3.0f, 3.0f}, {0.0f, 0.0f, 0.0f});
-        RigidBody b = make_body(MotionType::DYNAMIC, 1.0f, {3.0f, 3.0f, 3.0f}, {2.3f, 0.5f, -0.2f});
-        b.quaternion = axis_angle(vec3f::axis_z(), 0.4f);
+        RigidBody a = make_body(MotionType::DYNAMIC, 1.0f, {0.0f, 0.0f, 0.0f}, {0.0f, 0.0f, 0.0f});
+        RigidBody b = make_body(MotionType::DYNAMIC, 1.0f, {0.0f, 0.0f, 0.0f}, {2.5f, 0.0f, 0.0f});
         PointConstraintPart part = point_constraint_part::create();
         setup(part, a, {1.0f, 0.0f, 0.0f}, b, {-1.0f, 0.0f, 0.0f});
-        const float before = vec3f::length(separation(part, a, b));
-        CHECK(ctx, before > 0.4f);
-
-        CHECK(ctx, point_constraint_part::solve_position_constraint(part, a, b, 1.0f));
-        setup(part, a, {1.0f, 0.0f, 0.0f}, b, {-1.0f, 0.0f, 0.0f});
-        const float after_one = vec3f::length(separation(part, a, b));
-        CHECK(ctx, after_one < 0.2f * before);
-
-        for (int i = 0; i < 10; i++) {
-            point_constraint_part::solve_position_constraint(part, a, b, 1.0f);
-            setup(part, a, {1.0f, 0.0f, 0.0f}, b, {-1.0f, 0.0f, 0.0f});
-        }
-        CHECK(ctx, vec3f::length(separation(part, a, b)) < 1e-4f);
-        // both turned to meet, and stayed unit rotations
-        CHECK(ctx, scalar::abs(quatf::w(a.quaternion)) < 1.0f);
-        CHECK_NEAR(ctx, quat_length(b.quaternion), 1.0f, 1e-5f);
-        // equal masses, no momentum added: the centre of mass between them has not moved
-        const Vec3f centre = vec3f::add(a.center_of_mass_position, b.center_of_mass_position);
-        CHECK(ctx, vec3f::distance(centre, vec3f::make(2.3f, 0.5f, -0.2f)) < 1e-5f);
+        const Softness soft = softness::make(30.0f, 1.0f, 1.0f / 240.0f);
+        CHECK(ctx, soft.mass_scale > 0.0f && soft.mass_scale < 1.0f && soft.impulse_scale > 0.0f);
+        point_constraint_part::solve_velocity_constraint_soft(part, a, b, soft);
+        const Vec3f closing = vec3f::subtract(point_velocity(b, part.r2), point_velocity(a, part.r1));
+        CHECK(ctx, vec3f::x(closing) < 0.0f && vec3f::x(closing) > -soft.bias_rate * 0.5f);
     }
 
     // against a static body only the dynamic one moves
@@ -191,8 +174,8 @@ void test_point_constraint_part_position_solve_closes_the_gap(TestCtx &ctx) {
         RigidBody b = make_body(MotionType::DYNAMIC, 1.0f, {0.0f, 0.0f, 0.0f}, {0.0f, -1.5f, 0.0f});
         PointConstraintPart part = point_constraint_part::create();
         setup(part, anchor, {0.0f, 0.0f, 0.0f}, b, {0.0f, 1.0f, 0.0f});
-        CHECK(ctx, point_constraint_part::solve_position_constraint(part, anchor, b, 0.5f));
-        CHECK(ctx, vec3f::exact_equals(anchor.center_of_mass_position, vec3f::zero()));
-        CHECK(ctx, vec3f::distance(b.center_of_mass_position, vec3f::make(0.0f, -1.25f, 0.0f)) < 1e-6f);
+        CHECK(ctx, point_constraint_part::solve_velocity_constraint_soft(part, anchor, b, {1.0f, 1.0f, 0.0f}));
+        CHECK(ctx, vec3f::exact_equals(anchor.motion_properties.linear_velocity, vec3f::zero()));
+        CHECK(ctx, vec3f::distance(b.motion_properties.linear_velocity, vec3f::make(0.0f, 0.5f, 0.0f)) < 1e-6f);
     }
 }

@@ -6,6 +6,7 @@
 #include "tumble/math/types.h"
 #include "tumble/physics/body/bodies.h"
 #include "tumble/physics/constraints/constraint_id.h"
+#include "tumble/physics/constraints/constraint_part/softness.h"
 #include "tumble/util/collections.h"
 
 TUMBLE_NAMESPACE_BEGIN
@@ -137,9 +138,7 @@ void setup_velocity_constraints(Constraints &constraints, Bodies &bodies, float 
 void warm_start_velocity_constraints(Constraints &constraints, Bodies &bodies, collections::Span<const ConstraintId> ids, float warm_start_impulse_ratio);
 /** true when any impulse was applied */
 bool solve_velocity_constraints_for_island(Constraints &constraints, Bodies &bodies, collections::Span<const ConstraintId> ids,
-                                           float delta_time);
-bool solve_position_constraints_for_island(Constraints &constraints, Bodies &bodies, collections::Span<const ConstraintId> ids,
-                                           float baumgarte_factor, float delta_time);
+                                           float delta_time, const Softness *soft);
 
 /** the body's shape centre of mass moved by delta_com in its local space: each of its constraints moves its point on the body to match */
 void notify_shape_changed(Constraints &constraints, const RigidBody &body, Vec3f delta_com);

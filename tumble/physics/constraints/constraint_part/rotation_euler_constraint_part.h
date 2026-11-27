@@ -5,6 +5,7 @@
 #include "tumble/config.h"
 #include "tumble/math/mat4f.h"
 #include "tumble/math/types.h"
+#include "tumble/physics/constraints/constraint_part/softness.h"
 #include "tumble/math/vec3f.h"
 
 TUMBLE_NAMESPACE_BEGIN
@@ -82,12 +83,12 @@ void warm_start(RotationEulerConstraintPart &part, RigidBody &body_a, RigidBody 
  */
 bool solve_velocity_constraint(RotationEulerConstraintPart &part, RigidBody &body_a, RigidBody &body_b);
 
-/**
- * baumgarte stabilization of the rotation error diff = q2 * inv_initial_orientation * q1^-1, which for
- * small angles is 2 * diff.xyz. true if a correction was applied
- */
-bool solve_position_constraint(RotationEulerConstraintPart &part, RigidBody &body_a, RigidBody &body_b,
-                               Quatf inv_initial_orientation, float baumgarte);
+/** 2 * (q2 * inv_initial_orientation * q1^-1).xyz, the small angle rotation error */
+Vec3f rotation_error(const RigidBody &body_a, const RigidBody &body_b, Quatf inv_initial_orientation);
+
+/** solve_velocity_constraint driving the rotation error 2 * (q2 * inv_initial_orientation * q1^-1).xyz to zero softly */
+bool solve_velocity_constraint_soft(RotationEulerConstraintPart &part, RigidBody &body_a, RigidBody &body_b,
+                                    Quatf inv_initial_orientation, const Softness &soft);
 
 }  // namespace rotation_euler_constraint_part
 

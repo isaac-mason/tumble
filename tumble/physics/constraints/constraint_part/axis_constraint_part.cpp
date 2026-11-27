@@ -166,8 +166,7 @@ void warm_start(AxisConstraintPart &part, RigidBody &body_a, RigidBody &body_b, 
     apply_velocity_step(part, body_a, body_b, inv_mass_a, inv_mass_b, axis, part.total_lambda);
 }
 
-bool solve_velocity_constraint(AxisConstraintPart &part, RigidBody &body_a, RigidBody &body_b,
-                               Vec3f axis, float min_lambda, float max_lambda) {
+static float jacobian_velocity(const AxisConstraintPart &part, const RigidBody &body_a, const RigidBody &body_b, Vec3f axis) {
     const bool moving_a = body_a.motion_type != MotionType::STATIC;
     const bool moving_b = body_b.motion_type != MotionType::STATIC;
     const MotionProperties &mp_a = body_a.motion_properties;
@@ -189,7 +188,14 @@ bool solve_velocity_constraint(AxisConstraintPart &part, RigidBody &body_a, Rigi
     } else {
         acc = vec3f::zero();
     }
-    const float jv = vec3f::reduce_sum(acc);
+    return vec3f::reduce_sum(acc);
+}
+
+bool solve_velocity_constraint(AxisConstraintPart &part, RigidBody &body_a, RigidBody &body_b,
+                               Vec3f axis, float min_lambda, float max_lambda) {
+    const float jv = jacobian_velocity(part, body_a, body_b, axis);
+    const MotionProperties &mp_a = body_a.motion_properties;
+    const MotionProperties &mp_b = body_b.motion_properties;
 
     // lambda = -K^-1 (J v + b), the accumulated impulse clamped (with inverted bounds the max wins)
     const float lambda = part.effective_mass * (jv - spring_part::get_spring_bias(part.spring, part.total_lambda));
@@ -204,24 +210,21 @@ bool solve_velocity_constraint(AxisConstraintPart &part, RigidBody &body_a, Rigi
     return true;
 }
 
-bool solve_position_constraint(AxisConstraintPart &part, RigidBody &body_a, RigidBody &body_b,
-                               Vec3f axis, float c, float baumgarte) {
-    // only apply position constraint when the constraint is hard, otherwise the velocity bias will fix the constraint
-    if (c == 0.0f || !is_active(part) || spring_part::is_spring_active(part.spring)) return false;
+bool solve_velocity_constraint_soft(AxisConstraintPart &part, RigidBody &body_a, RigidBody &body_b, Vec3f axis, float c, float min_lambda,
+                                    float max_lambda, const Softness &soft) {
+    if (!is_active(part)) return false;
+    if (spring_part::is_spring_active(part.spring)) return solve_velocity_constraint(part, body_a, body_b, axis, min_lambda, max_lambda);
 
-    // lambda = -K^-1 * beta * C, the euler velocity and position steps folded together
-    const float lambda = -part.effective_mass * baumgarte * c;
+    const float jv = jacobian_velocity(part, body_a, body_b, axis);
+    const float lambda = soft.mass_scale * part.effective_mass * (jv - part.spring.bias - soft.bias_rate * c) - soft.impulse_scale * part.total_lambda;
+    const float total_lambda = scalar::min(scalar::max(part.total_lambda + lambda, min_lambda), max_lambda);
+    const float delta_lambda = total_lambda - part.total_lambda;
+    part.total_lambda = total_lambda;
+    if (delta_lambda == 0.0f) return false;
 
-    // the impulse lambda * axis, through each dynamic body's own inverse mass
-    const Vec3f impulse = vec3f::scale(axis, lambda);
-    if (body_a.motion_type == MotionType::DYNAMIC) {
-        rigid_body_step::sub_position_step(&body_a, vec3f::scale(impulse, body_a.motion_properties.inv_mass));
-        rigid_body_step::sub_rotation_step(&body_a, vec3f::scale(vec3f::load(part.inv_i1_r1_plus_u_x_axis), lambda));
-    }
-    if (body_b.motion_type == MotionType::DYNAMIC) {
-        rigid_body_step::add_position_step(&body_b, vec3f::scale(impulse, body_b.motion_properties.inv_mass));
-        rigid_body_step::add_rotation_step(&body_b, vec3f::scale(vec3f::load(part.inv_i2_r2_x_axis), lambda));
-    }
+    const float inv_mass_a = body_a.motion_type == MotionType::DYNAMIC ? body_a.motion_properties.inv_mass : 0.0f;
+    const float inv_mass_b = body_b.motion_type == MotionType::DYNAMIC ? body_b.motion_properties.inv_mass : 0.0f;
+    apply_velocity_step(part, body_a, body_b, inv_mass_a, inv_mass_b, axis, delta_lambda);
     return true;
 }
 

@@ -453,29 +453,18 @@ bool solve_velocity_constraint(SwingTwistConstraintPart &part, RigidBody &body_a
     return impulse;
 }
 
-bool solve_position_constraint(SwingTwistConstraintPart &part, RigidBody &body_a, RigidBody &body_b,
-                               Quatf constraint_rotation, Quatf constraint_to_body1, Quatf constraint_to_body2,
-                               float baumgarte) {
+bool solve_velocity_constraint_soft(SwingTwistConstraintPart &part, RigidBody &body_a, RigidBody &body_b, Quatf constraint_rotation,
+                                    Quatf constraint_to_body1, Quatf constraint_to_body2, const Softness &soft) {
+    (void)part;
     Quatf q_swing, q_twist;
     get_swing_twist(q_swing, q_twist, constraint_rotation);
+    if (clamp_swing_twist(part, q_swing, q_twist) == 0) return false;
 
-    const uint32_t clamped_axis = clamp_swing_twist(part, q_swing, q_twist);
-
-    // solve rotation violations
-    if (clamped_axis != 0) {
-        // inv_initial_orientation = constraint_to_body2 * (constraint_to_body1 * q_swing * q_twist)^-1
-        const Quatf inv_initial_orientation = quatf::multiply(
-            constraint_to_body2, quatf::conjugate(quatf::multiply(quatf::multiply(constraint_to_body1, q_swing), q_twist)));
-
-        // a fresh rotation euler part
-        RotationEulerConstraintPart rotation_part = rotation_euler_constraint_part::create();
-        rotation_euler_constraint_part::calculate_constraint_properties(rotation_part, body_a, body_b, motion_properties::STEP_STAMP_NONE);
-
-        return rotation_euler_constraint_part::solve_position_constraint(rotation_part, body_a, body_b, inv_initial_orientation,
-                                                                         baumgarte);
-    }
-
-    return false;
+    const Quatf inv_initial_orientation =
+        quatf::multiply(constraint_to_body2, quatf::conjugate(quatf::multiply(quatf::multiply(constraint_to_body1, q_swing), q_twist)));
+    RotationEulerConstraintPart rotation_part = rotation_euler_constraint_part::create();
+    rotation_euler_constraint_part::calculate_constraint_properties(rotation_part, body_a, body_b, motion_properties::STEP_STAMP_NONE);
+    return rotation_euler_constraint_part::solve_velocity_constraint_soft(rotation_part, body_a, body_b, inv_initial_orientation, soft);
 }
 
 float get_total_swing_y_lambda(const SwingTwistConstraintPart &part) { return part.swing_limit_y_constraint_part.total_lambda; }

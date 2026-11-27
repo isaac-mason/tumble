@@ -358,7 +358,7 @@ void test_six_dof_constraint_motors(TestCtx &ctx) {
 static void solve_six_dof_velocities(ConstraintScene &scene, SixDOFConstraint &constraint) {
     six_dof_constraint::setup_velocity(constraint, scene.world->bodies, DT);
     six_dof_constraint::warm_start_velocity(constraint, scene.world->bodies, 1.0f);
-    for (uint32_t i = 0; i < 10; i++) six_dof_constraint::solve_velocity(constraint, scene.world->bodies, DT);
+    for (uint32_t i = 0; i < 10; i++) six_dof_constraint::solve_velocity(constraint, scene.world->bodies, DT, nullptr);
 }
 
 static SixDOFConstraintSettings all_fixed_settings() {
@@ -376,15 +376,15 @@ void test_six_dof_constraint_solve_velocity_reports_impulses(TestCtx &ctx) {
     SixDOFConstraint *fixed = make_joint(scene, ball, all_fixed_settings());
     ball->motion_properties.linear_velocity = vec3f::make(1.0f, 0.0f, 0.0f);
     six_dof_constraint::setup_velocity(*fixed, scene.world->bodies, DT);
-    CHECK(ctx, six_dof_constraint::solve_velocity(*fixed, scene.world->bodies, DT));
+    CHECK(ctx, six_dof_constraint::solve_velocity(*fixed, scene.world->bodies, DT, nullptr));
     // the velocity is now consistent, nothing more to apply
-    CHECK(ctx, !six_dof_constraint::solve_velocity(*fixed, scene.world->bodies, DT));
+    CHECK(ctx, !six_dof_constraint::solve_velocity(*fixed, scene.world->bodies, DT, nullptr));
 
     RigidBody *free_ball = nullptr;
     SixDOFConstraint *free_joint = make_joint(scene, free_ball, {});
     free_ball->motion_properties.linear_velocity = vec3f::make(1.0f, 0.0f, 0.0f);
     six_dof_constraint::setup_velocity(*free_joint, scene.world->bodies, DT);
-    CHECK(ctx, !six_dof_constraint::solve_velocity(*free_joint, scene.world->bodies, DT));
+    CHECK(ctx, !six_dof_constraint::solve_velocity(*free_joint, scene.world->bodies, DT, nullptr));
     release_constraint_scene(scene);
 }
 
@@ -416,7 +416,7 @@ void test_six_dof_constraint_runtime_fixed_and_free_axes(TestCtx &ctx) {
         ball->center_of_mass_position = vec3f::make(2.0f, vec3f::y(ball->center_of_mass_position), vec3f::z(ball->center_of_mass_position));
         six_dof_constraint::make_fixed_axis(*constraint, SixDOFConstraint::Axis::TRANSLATION_X);
         CHECK(ctx, constraint->limit_min[0] == 0.0f && constraint->limit_max[0] == 0.0f);
-        for (uint32_t i = 0; i < 4; i++) six_dof_constraint::solve_position(*constraint, scene.world->bodies, DT, 1.0f);
+        for (uint32_t i = 0; i < 4; i++) joint_position_step(*constraint, scene.world->bodies, 1.0f, [&](auto &joint, const Softness &soft) { six_dof_constraint::setup_velocity(joint, scene.world->bodies, DT); return six_dof_constraint::solve_velocity(joint, scene.world->bodies, DT, &soft); });
         CHECK_NEAR(ctx, vec3f::x(ball->center_of_mass_position), 0.0f, 1e-5f);
         release_constraint_scene(scene);
     }
@@ -458,7 +458,7 @@ void test_six_dof_constraint_position_solve_uses_fresh_rotations(TestCtx &ctx) {
     ball->center_of_mass_position = vec3f::transform_quat(vec3f::axis_x(), ball->quaternion);
     CHECK(ctx, vec3f::length(world_point(ball, constraint->local_space_position2)) < 1e-6f);
 
-    six_dof_constraint::solve_position(*constraint, scene.world->bodies, DT, 1.0f);
+    joint_position_step(*constraint, scene.world->bodies, 1.0f, [&](auto &joint, const Softness &soft) { six_dof_constraint::setup_velocity(joint, scene.world->bodies, DT); return six_dof_constraint::solve_velocity(joint, scene.world->bodies, DT, &soft); });
 
     // turning the ball back swings the joint point 0.2955 away. the point solve, with its moment arm taken from the
     // turned back ball, splits the correction by 1/m : r^2/I = 1 : 10, so it turns the ball by about
@@ -480,7 +480,7 @@ void test_six_dof_constraint_fixed_rotation_offsets_euler_zyx(TestCtx &ctx) {
     // the rest orientation composes the offsets z * y * x
     const Quatf rest = quatf::multiply(axis_angle(vec3f::make(0.0f, 1.0f, 0.0f), 0.3f), axis_angle(vec3f::make(1.0f, 0.0f, 0.0f), 0.4f));
     ball->quaternion = rest;
-    six_dof_constraint::solve_position(*constraint, scene.world->bodies, DT, 1.0f);
+    joint_position_step(*constraint, scene.world->bodies, 1.0f, [&](auto &joint, const Softness &soft) { six_dof_constraint::setup_velocity(joint, scene.world->bodies, DT); return six_dof_constraint::solve_velocity(joint, scene.world->bodies, DT, &soft); });
     CHECK(ctx, rotation_angle(quatf::multiply(ball->quaternion, quatf::conjugate(rest))) < 1e-4f);
     release_constraint_scene(scene);
 }

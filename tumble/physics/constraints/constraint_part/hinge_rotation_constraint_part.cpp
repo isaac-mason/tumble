@@ -136,25 +136,36 @@ bool solve_velocity_constraint(HingeRotationConstraintPart &part, RigidBody &bod
     return apply_velocity_step(part, body_a, body_b, lambda0, lambda1);
 }
 
-bool solve_position_constraint(HingeRotationConstraintPart &part, RigidBody &body_a, RigidBody &body_b,
-                               float baumgarte) {
+bool solve_velocity_constraint_soft(HingeRotationConstraintPart &part, RigidBody &body_a, RigidBody &body_b, const Softness &soft) {
     if (!is_active(part)) return false;
 
-    // C[0] = a1 . b2, C[1] = a1 . c2
-    const float c0 = vec3f::dot(part.a1, part.b2);
-    const float c1 = vec3f::dot(part.a1, part.c2);
+    float jv0 = 0.0f;
+    float jv1 = 0.0f;
+    if (body_a.motion_type != MotionType::STATIC) {
+        const Vec3f w1 = body_a.motion_properties.angular_velocity;
+        jv0 += vec3f::dot(part.b2_x_a1, w1);
+        jv1 += vec3f::dot(part.c2_x_a1, w1);
+    }
+    if (body_b.motion_type != MotionType::STATIC) {
+        const Vec3f w2 = body_b.motion_properties.angular_velocity;
+        jv0 -= vec3f::dot(part.b2_x_a1, w2);
+        jv1 -= vec3f::dot(part.c2_x_a1, w2);
+    }
 
-    if (scalar::abs(c0) < 1e-10f && scalar::abs(c1) < 1e-10f) return false;
+    float c0 = vec3f::dot(part.a1, part.b2);
+    float c1 = vec3f::dot(part.a1, part.c2);
+    if (scalar::abs(c0) < 1e-10f && scalar::abs(c1) < 1e-10f) c0 = c1 = 0.0f;
+    const float target0 = jv0 - soft.bias_rate * c0;
+    const float target1 = jv1 - soft.bias_rate * c1;
+    const float lambda0 =
+        soft.mass_scale * (part.effective_mass[0] * target0 + part.effective_mass[1] * target1) - soft.impulse_scale * part.total_lambda[0];
+    const float lambda1 =
+        soft.mass_scale * (part.effective_mass[2] * target0 + part.effective_mass[3] * target1) - soft.impulse_scale * part.total_lambda[1];
 
-    // lambda = -K^-1 * beta * C. no division by dt: the position integration multiplies by it again
-    const float lambda0 = -baumgarte * (part.effective_mass[0] * c0 + part.effective_mass[1] * c1);
-    const float lambda1 = -baumgarte * (part.effective_mass[2] * c0 + part.effective_mass[3] * c1);
+    part.total_lambda[0] += lambda0;
+    part.total_lambda[1] += lambda1;
 
-    const Vec3f impulse = impulse_of(part, lambda0, lambda1);
-    if (body_a.motion_type == MotionType::DYNAMIC) rigid_body_step::sub_rotation_step(&body_a, mat4f::multiply3x3_vec(part.inv_i1, impulse));
-    if (body_b.motion_type == MotionType::DYNAMIC) rigid_body_step::add_rotation_step(&body_b, mat4f::multiply3x3_vec(part.inv_i2, impulse));
-
-    return true;
+    return apply_velocity_step(part, body_a, body_b, lambda0, lambda1);
 }
 
 }  // namespace hinge_rotation_constraint_part

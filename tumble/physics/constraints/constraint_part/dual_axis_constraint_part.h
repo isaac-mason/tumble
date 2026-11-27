@@ -5,6 +5,7 @@
 #include "tumble/config.h"
 #include "tumble/math/mat2f.h"
 #include "tumble/math/types.h"
+#include "tumble/physics/constraints/constraint_part/softness.h"
 #include "tumble/math/vec2f.h"
 #include "tumble/math/vec3f.h"
 
@@ -96,9 +97,9 @@ void warm_start(DualAxisConstraintPart &part, RigidBody &body_a, RigidBody &body
 bool solve_velocity_constraint(DualAxisConstraintPart &part, RigidBody &body_a, RigidBody &body_b,
                                Vec3f n1, Vec3f n2);
 
-/** iteratively make C = 0. u is the separation p2 - p1 in world space. true if any correction was applied */
-bool solve_position_constraint(DualAxisConstraintPart &part, RigidBody &body_a, RigidBody &body_b,
-                               Vec3f u, Vec3f n1, Vec3f n2, float baumgarte);
+/** solve_velocity_constraint driving C = [u . n1, u . n2] to zero softly, u the separation p2 - p1 in world space */
+bool solve_velocity_constraint_soft(DualAxisConstraintPart &part, RigidBody &body_a, RigidBody &body_b, Vec3f u, Vec3f n1, Vec3f n2,
+                                    const Softness &soft);
 
 }  // namespace dual_axis_constraint_part
 

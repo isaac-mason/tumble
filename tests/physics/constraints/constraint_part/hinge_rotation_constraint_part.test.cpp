@@ -5,6 +5,7 @@
 #include "tumble/physics/body/rigid_body.h"
 #include "tumble/physics/constraints/constraint_part/hinge_rotation_constraint_part.h"
 #include "physics/constraints/constraint_part/part_body.h"
+#include "physics/constraints/constraint_part/soft_position_step.h"
 #include "test.h"
 #include "test_math.h"
 
@@ -45,7 +46,7 @@ void test_hinge_rotation_constraint_part_aligned_axes(TestCtx &ctx) {
     CHECK_NEAR(ctx, part.effective_mass[2], 0.0f, 1e-7f);
 
     // nothing to correct when aligned
-    CHECK(ctx, !hinge_rotation_constraint_part::solve_position_constraint(part, a, b, 1.0f));
+    CHECK(ctx, !soft_position_step(part, a, b, 1.0f, [&](auto &p, Softness s) { return hinge_rotation_constraint_part::solve_velocity_constraint_soft(p, a, b, s); }));
 }
 
 void test_hinge_rotation_constraint_part_velocity_keeps_hinge_spin(TestCtx &ctx) {
@@ -101,7 +102,7 @@ void test_hinge_rotation_constraint_part_position_realigns_axes(TestCtx &ctx) {
         const Vec3f a1 = vec3f::transform_quat(vec3f::load(AXIS_Z), a.quaternion);
         const Vec3f a2 = vec3f::transform_quat(vec3f::load(AXIS_Z), b.quaternion);
         hinge_rotation_constraint_part::calculate_constraint_properties(part, a, b, a1, a2, STAMP);
-        hinge_rotation_constraint_part::solve_position_constraint(part, a, b, 1.0f);
+        soft_position_step(part, a, b, 1.0f, [&](auto &p, Softness s) { return hinge_rotation_constraint_part::solve_velocity_constraint_soft(p, a, b, s); });
         misalignment[i] = axis_misalignment(a, b, AXIS_Z);
     }
 

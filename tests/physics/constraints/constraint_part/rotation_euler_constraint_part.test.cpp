@@ -6,6 +6,7 @@
 #include "tumble/physics/body/rigid_body.h"
 #include "tumble/physics/constraints/constraint_part/rotation_euler_constraint_part.h"
 #include "physics/constraints/constraint_part/part_body.h"
+#include "physics/constraints/constraint_part/soft_position_step.h"
 #include "test.h"
 #include "test_math.h"
 
@@ -145,7 +146,7 @@ void test_rotation_euler_constraint_part_position_removes_drift(TestCtx &ctx) {
     float remaining[6];
     for (int i = 0; i < 6; i++) {
         calculate(part, a, b);
-        rotation_euler_constraint_part::solve_position_constraint(part, a, b, inv_initial, 1.0f);
+        soft_position_step(part, a, b, 1.0f, [&](auto &p, Softness s) { return rotation_euler_constraint_part::solve_velocity_constraint_soft(p, a, b, inv_initial, s); });
         remaining[i] = drift(a, b, inv_initial);
     }
     CHECK(ctx, remaining[0] < 0.2f * 0.05f);
@@ -154,5 +155,5 @@ void test_rotation_euler_constraint_part_position_removes_drift(TestCtx &ctx) {
     // no drift: nothing applied
     calculate(part, a, b);
     const Quatf at_rest = rotation_euler_constraint_part::get_inv_initial_orientation(a.quaternion, b.quaternion);
-    CHECK(ctx, !rotation_euler_constraint_part::solve_position_constraint(part, a, b, at_rest, 1.0f));
+    CHECK(ctx, !soft_position_step(part, a, b, 1.0f, [&](auto &p, Softness s) { return rotation_euler_constraint_part::solve_velocity_constraint_soft(p, a, b, at_rest, s); }));
 }

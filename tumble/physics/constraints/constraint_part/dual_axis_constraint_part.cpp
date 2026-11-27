@@ -173,23 +173,60 @@ bool solve_velocity_constraint(DualAxisConstraintPart &part, RigidBody &body_a, 
     return true;
 }
 
-bool solve_position_constraint(DualAxisConstraintPart &part, RigidBody &body_a, RigidBody &body_b, Vec3f u,
-                               Vec3f n1, Vec3f n2, float baumgarte) {
+bool solve_velocity_constraint_soft(DualAxisConstraintPart &part, RigidBody &body_a, RigidBody &body_b, Vec3f u, Vec3f n1, Vec3f n2,
+                                    const Softness &soft) {
     if (!is_active(part)) return false;
 
-    // C = [u . n1, u . n2]
-    const Vec2f c = {vec3f::dot(u, n1), vec3f::dot(u, n2)};
+    // velocity: dynamic and kinematic bodies
+    const bool moving_a = body_a.motion_type != MotionType::STATIC;
+    const bool moving_b = body_b.motion_type != MotionType::STATIC;
+    const MotionProperties &mp_a = body_a.motion_properties;
+    const MotionProperties &mp_b = body_b.motion_properties;
 
-    if (c.x == 0.0f && c.y == 0.0f) return false;
+    // linear contribution
+    Vec2f jv = {0.0f, 0.0f};
 
-    // lambda = -baumgarte * K^-1 * C
+    if (moving_a && moving_b) {
+        const Vec3f va = mp_a.linear_velocity;
+        const Vec3f vb = mp_b.linear_velocity;
+        jv.x = vec3f::dot(n1, va) - vec3f::dot(n1, vb);
+        jv.y = vec3f::dot(n2, va) - vec3f::dot(n2, vb);
+    } else if (moving_a) {
+        const Vec3f va = mp_a.linear_velocity;
+        jv.x = vec3f::dot(n1, va);
+        jv.y = vec3f::dot(n2, va);
+    } else if (moving_b) {
+        const Vec3f vb = mp_b.linear_velocity;
+        jv.x = -vec3f::dot(n1, vb);
+        jv.y = -vec3f::dot(n2, vb);
+    }
+
+    // angular contribution
+    if (moving_a) {
+        const Vec3f wa = mp_a.angular_velocity;
+        jv.x += vec3f::dot(part.r1_plus_u_x_n1, wa);
+        jv.y += vec3f::dot(part.r1_plus_u_x_n2, wa);
+    }
+    if (moving_b) {
+        const Vec3f wb = mp_b.angular_velocity;
+        jv.x -= vec3f::dot(part.r2_x_n1, wb);
+        jv.y -= vec3f::dot(part.r2_x_n2, wb);
+    }
+
+    jv.x -= soft.bias_rate * vec3f::dot(u, n1);
+    jv.y -= soft.bias_rate * vec3f::dot(u, n2);
+
     Vec2f lambda;
-    vec2f::transform_mat2(lambda, c, part.effective_mass);
-    vec2f::scale(lambda, lambda, -baumgarte);
+    vec2f::transform_mat2(lambda, jv, part.effective_mass);
+    lambda.x = soft.mass_scale * lambda.x - soft.impulse_scale * part.total_lambda.x;
+    lambda.y = soft.mass_scale * lambda.y - soft.impulse_scale * part.total_lambda.y;
+
+    part.total_lambda.x += lambda.x;
+    part.total_lambda.y += lambda.y;
 
     if (lambda.x == 0.0f && lambda.y == 0.0f) return false;
 
-    apply<true>(part, body_a, body_b, n1, n2, lambda);
+    apply<false>(part, body_a, body_b, n1, n2, lambda);
     return true;
 }
 

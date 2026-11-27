@@ -5,6 +5,7 @@
 #include "tumble/config.h"
 #include "tumble/math/mat4f.h"
 #include "tumble/math/types.h"
+#include "tumble/physics/constraints/constraint_part/softness.h"
 #include "tumble/math/vec3f.h"
 
 TUMBLE_NAMESPACE_BEGIN
@@ -70,12 +71,8 @@ void warm_start(PointConstraintPart &part, RigidBody &body_a, RigidBody &body_b,
  */
 bool solve_velocity_constraint(PointConstraintPart &part, RigidBody &body_a, RigidBody &body_b);
 
-/**
- * baumgarte stabilization of the separation C = (x2 + r2) - (x1 + r1), x the centers of mass:
- * lambda = -K beta C, applied to the positions and rotations directly. true if a correction was applied.
- */
-bool solve_position_constraint(PointConstraintPart &part, RigidBody &body_a, RigidBody &body_b,
-                               float baumgarte);
+/** solve_velocity_constraint driving the separation C = (x2 + r2) - (x1 + r1) to zero softly */
+bool solve_velocity_constraint_soft(PointConstraintPart &part, RigidBody &body_a, RigidBody &body_b, const Softness &soft);
 
 }  // namespace point_constraint_part
 

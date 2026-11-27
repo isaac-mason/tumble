@@ -372,7 +372,7 @@ void warm_start_velocity_constraints(Constraints &constraints, Bodies &bodies, c
 }
 
 bool solve_velocity_constraints_for_island(Constraints &constraints, Bodies &bodies, collections::Span<const ConstraintId> ids,
-                                           float delta_time) {
+                                           float delta_time, const Softness *soft) {
     bool any_impulse_applied = false;
 
     for (uint32_t i = 0; i < ids.length; i++) {
@@ -388,35 +388,35 @@ bool solve_velocity_constraints_for_island(Constraints &constraints, Bodies &bod
         switch (type) {
             case ConstraintType::POINT:
                 applied = point_constraint::solve_velocity(record_at<PointConstraint>(pool, index), bodies,
-                                                           delta_time);
+                                                           delta_time, soft);
                 break;
             case ConstraintType::DISTANCE:
                 applied = distance_constraint::solve_velocity(record_at<DistanceConstraint>(pool, index),
-                                                              bodies, delta_time);
+                                                              bodies, delta_time, soft);
                 break;
             case ConstraintType::FIXED:
                 applied = fixed_constraint::solve_velocity(record_at<FixedConstraint>(pool, index), bodies,
-                                                           delta_time);
+                                                           delta_time, soft);
                 break;
             case ConstraintType::CONE:
                 applied = cone_constraint::solve_velocity(record_at<ConeConstraint>(pool, index), bodies,
-                                                          delta_time);
+                                                          delta_time, soft);
                 break;
             case ConstraintType::HINGE:
                 applied = hinge_constraint::solve_velocity(record_at<HingeConstraint>(pool, index), bodies,
-                                                           delta_time);
+                                                           delta_time, soft);
                 break;
             case ConstraintType::SLIDER:
                 applied = slider_constraint::solve_velocity(record_at<SliderConstraint>(pool, index), bodies,
-                                                            delta_time);
+                                                            delta_time, soft);
                 break;
             case ConstraintType::SWING_TWIST:
                 applied = swing_twist_constraint::solve_velocity(
-                    record_at<SwingTwistConstraint>(pool, index), bodies, delta_time);
+                    record_at<SwingTwistConstraint>(pool, index), bodies, delta_time, soft);
                 break;
             case ConstraintType::SIX_DOF:
                 applied = six_dof_constraint::solve_velocity(record_at<SixDOFConstraint>(pool, index), bodies,
-                                                             delta_time);
+                                                             delta_time, soft);
                 break;
             default:
                 break;
@@ -425,62 +425,6 @@ bool solve_velocity_constraints_for_island(Constraints &constraints, Bodies &bod
     }
 
     return any_impulse_applied;
-}
-
-bool solve_position_constraints_for_island(Constraints &constraints, Bodies &bodies, collections::Span<const ConstraintId> ids,
-                                           float baumgarte_factor, float delta_time) {
-    bool applied_impulse = false;
-
-    for (uint32_t i = 0; i < ids.length; i++) {
-        const ConstraintId id = ids[i];
-        const ConstraintType type = constraint_id::type(id);
-        if ((uint32_t)type >= constraint_id::CONSTRAINT_TYPE_COUNT) continue;
-        Constraints::Pool &pool = constraints.pools[(uint32_t)type];
-        if (pool.stride == 0) continue;
-        const uint32_t index = constraint_id::index(id);
-        TUMBLE_ASSERT(index < pool.count);
-
-        bool applied = false;
-        switch (type) {
-            case ConstraintType::POINT:
-                applied = point_constraint::solve_position(record_at<PointConstraint>(pool, index), bodies,
-                                                           delta_time, baumgarte_factor);
-                break;
-            case ConstraintType::DISTANCE:
-                applied = distance_constraint::solve_position(record_at<DistanceConstraint>(pool, index),
-                                                              bodies, delta_time, baumgarte_factor);
-                break;
-            case ConstraintType::FIXED:
-                applied = fixed_constraint::solve_position(record_at<FixedConstraint>(pool, index), bodies,
-                                                           delta_time, baumgarte_factor);
-                break;
-            case ConstraintType::CONE:
-                applied = cone_constraint::solve_position(record_at<ConeConstraint>(pool, index), bodies,
-                                                          delta_time, baumgarte_factor);
-                break;
-            case ConstraintType::HINGE:
-                applied = hinge_constraint::solve_position(record_at<HingeConstraint>(pool, index), bodies,
-                                                           delta_time, baumgarte_factor);
-                break;
-            case ConstraintType::SLIDER:
-                applied = slider_constraint::solve_position(record_at<SliderConstraint>(pool, index), bodies,
-                                                            delta_time, baumgarte_factor);
-                break;
-            case ConstraintType::SWING_TWIST:
-                applied = swing_twist_constraint::solve_position(
-                    record_at<SwingTwistConstraint>(pool, index), bodies, delta_time, baumgarte_factor);
-                break;
-            case ConstraintType::SIX_DOF:
-                applied = six_dof_constraint::solve_position(record_at<SixDOFConstraint>(pool, index), bodies,
-                                                             delta_time, baumgarte_factor);
-                break;
-            default:
-                break;
-        }
-        applied_impulse = applied_impulse || applied;
-    }
-
-    return applied_impulse;
 }
 
 void remove_constraint_id_from_body(RigidBody &body, ConstraintId id) {

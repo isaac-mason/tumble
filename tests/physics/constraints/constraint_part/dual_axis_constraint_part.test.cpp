@@ -5,6 +5,7 @@
 #include "tumble/physics/body/rigid_body.h"
 #include "tumble/physics/constraints/constraint_part/dual_axis_constraint_part.h"
 #include "physics/constraints/constraint_part/part_body.h"
+#include "physics/constraints/constraint_part/soft_position_step.h"
 #include "test.h"
 #include "test_math.h"
 
@@ -58,7 +59,7 @@ void test_dual_axis_constraint_part_effective_mass(TestCtx &ctx) {
     dual_axis_constraint_part::calculate_constraint_properties(part, a, vec3f::load(ZERO), b, vec3f::load(ZERO), vec3f::load(N1), vec3f::load(N2), STAMP);
     CHECK(ctx, !dual_axis_constraint_part::is_active(part) && part.total_lambda.x == 0.0f);
     CHECK(ctx, !dual_axis_constraint_part::solve_velocity_constraint(part, a, b, vec3f::load(N1), vec3f::load(N2)));
-    CHECK(ctx, !dual_axis_constraint_part::solve_position_constraint(part, a, b, vec3f::make(0.0f, 1.0f, 0.0f), vec3f::load(N1), vec3f::load(N2), 1.0f));
+    CHECK(ctx, !soft_position_step(part, a, b, 1.0f, [&](auto &p, Softness s) { return dual_axis_constraint_part::solve_velocity_constraint_soft(p, a, b, vec3f::make(0.0f, 1.0f, 0.0f), vec3f::load(N1), vec3f::load(N2), s); }));
 }
 
 void test_dual_axis_constraint_part_velocity_solve(TestCtx &ctx) {
@@ -133,13 +134,13 @@ void test_dual_axis_constraint_part_position_closes_separation(TestCtx &ctx) {
     dual_axis_constraint_part::calculate_constraint_properties(part, a, vec3f::load(ZERO), b, vec3f::load(ZERO), vec3f::load(N1), vec3f::load(N2), STAMP);
 
     const Vec3f u = vec3f::subtract(b.center_of_mass_position, a.center_of_mass_position);
-    CHECK(ctx, dual_axis_constraint_part::solve_position_constraint(part, a, b, u, vec3f::load(N1), vec3f::load(N2), 1.0f));
+    CHECK(ctx, soft_position_step(part, a, b, 1.0f, [&](auto &p, Softness s) { return dual_axis_constraint_part::solve_velocity_constraint_soft(p, a, b, u, vec3f::load(N1), vec3f::load(N2), s); }));
     CHECK(ctx, vec3f::distance(a.center_of_mass_position, vec3f::make(0.0f, 0.1f, -0.05f)) < 1e-6f);
     CHECK(ctx, vec3f::distance(b.center_of_mass_position, vec3f::make(5.0f, 0.1f, -0.05f)) < 1e-6f);
     CHECK(ctx, same_bits(a.quaternion, quatf::identity()));
 
     // separated only along the slide axis: nothing to correct
-    CHECK(ctx, !dual_axis_constraint_part::solve_position_constraint(part, a, b, vec3f::make(5.0f, 0.0f, 0.0f), vec3f::load(N1), vec3f::load(N2), 1.0f));
+    CHECK(ctx, !soft_position_step(part, a, b, 1.0f, [&](auto &p, Softness s) { return dual_axis_constraint_part::solve_velocity_constraint_soft(p, a, b, vec3f::make(5.0f, 0.0f, 0.0f), vec3f::load(N1), vec3f::load(N2), s); }));
 }
 
 void test_dual_axis_constraint_part_spinning_kinematic_drags_slider(TestCtx &ctx) {

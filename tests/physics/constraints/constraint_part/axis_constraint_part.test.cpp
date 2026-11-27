@@ -6,6 +6,7 @@
 #include "tumble/physics/body/rigid_body.h"
 #include "tumble/physics/constraints/constraint_part/axis_constraint_part.h"
 #include "physics/constraints/constraint_part/part_body.h"
+#include "physics/constraints/constraint_part/soft_position_step.h"
 #include "test.h"
 #include "test_math.h"
 
@@ -200,8 +201,8 @@ void test_axis_constraint_part_position_solve(TestCtx &ctx) {
     AxisConstraintPart part = axis_constraint_part::create();
     setup(part, a, b, {0.45f, 0.0f, 0.0f}, {-0.45f, 0.0f, 0.0f}, X_AXIS, 0.0f);
 
-    CHECK(ctx, !axis_constraint_part::solve_position_constraint(part, a, b, vec3f::load(X_AXIS), 0.0f, 1.0f));
-    CHECK(ctx, axis_constraint_part::solve_position_constraint(part, a, b, vec3f::load(X_AXIS), -0.1f, 1.0f));
+    CHECK(ctx, !soft_position_step(part, a, b, 1.0f, [&](auto &p, Softness s) { return axis_constraint_part::solve_velocity_constraint_soft(p, a, b, vec3f::load(X_AXIS), 0.0f, -__builtin_inff(), __builtin_inff(), s); }));
+    CHECK(ctx, soft_position_step(part, a, b, 1.0f, [&](auto &p, Softness s) { return axis_constraint_part::solve_velocity_constraint_soft(p, a, b, vec3f::load(X_AXIS), -0.1f, -__builtin_inff(), __builtin_inff(), s); }));
     CHECK_NEAR(ctx, vec3f::x(a.center_of_mass_position), -0.05f, 1e-6f);
     CHECK_NEAR(ctx, vec3f::x(b.center_of_mass_position), 0.95f, 1e-6f);
     CHECK(ctx, same_bits(a.quaternion, quatf::identity()));
@@ -215,7 +216,15 @@ void test_axis_constraint_part_position_solve(TestCtx &ctx) {
         1.0f);
     CHECK(ctx, axis_constraint_part::is_active(part) && spring_part::is_spring_active(part.spring));
     CHECK(ctx, part.effective_mass < 0.5f);
-    CHECK(ctx, !axis_constraint_part::solve_position_constraint(part, a, b, vec3f::load(X_AXIS), -0.1f, 1.0f));
+    {
+        auto with_softness = part;
+        auto with_spring = part;
+        RigidBody spring_a = a;
+        RigidBody spring_b = b;
+        axis_constraint_part::solve_velocity_constraint_soft(with_softness, a, b, vec3f::load(X_AXIS), -0.1f, -__builtin_inff(), __builtin_inff(), Softness{1.0f, 1.0f, 0.0f});
+        axis_constraint_part::solve_velocity_constraint(with_spring, spring_a, spring_b, vec3f::load(X_AXIS), -__builtin_inff(), __builtin_inff());
+        CHECK(ctx, with_softness.total_lambda == with_spring.total_lambda);
+    }
 
     // the settings variant agrees with the direct one
     AxisConstraintPart from_settings = axis_constraint_part::create();

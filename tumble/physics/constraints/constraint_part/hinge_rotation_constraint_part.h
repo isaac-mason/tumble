@@ -5,6 +5,7 @@
 #include "tumble/config.h"
 #include "tumble/math/mat4f.h"
 #include "tumble/math/types.h"
+#include "tumble/physics/constraints/constraint_part/softness.h"
 
 TUMBLE_NAMESPACE_BEGIN
 
@@ -82,9 +83,8 @@ void warm_start(HingeRotationConstraintPart &part, RigidBody &body_a, RigidBody 
 /** enforces d/dt C = 0. true if an impulse was applied */
 bool solve_velocity_constraint(HingeRotationConstraintPart &part, RigidBody &body_a, RigidBody &body_b);
 
-/** baumgarte stabilization, enforces C = 0. true if a correction was applied */
-bool solve_position_constraint(HingeRotationConstraintPart &part, RigidBody &body_a, RigidBody &body_b,
-                               float baumgarte);
+/** solve_velocity_constraint driving C = [a1 . b2, a1 . c2] to zero softly */
+bool solve_velocity_constraint_soft(HingeRotationConstraintPart &part, RigidBody &body_a, RigidBody &body_b, const Softness &soft);
 
 }  // namespace hinge_rotation_constraint_part
 

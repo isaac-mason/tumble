@@ -142,41 +142,27 @@ bool solve_velocity_constraint(PointConstraintPart &part, RigidBody &body_a, Rig
     return apply_velocity_step(part, body_a, body_b, lambda);
 }
 
-bool solve_position_constraint(PointConstraintPart &part, RigidBody &body_a, RigidBody &body_b,
-                               float baumgarte) {
+bool solve_velocity_constraint_soft(PointConstraintPart &part, RigidBody &body_a, RigidBody &body_b, const Softness &soft) {
     if (!is_active(part)) return false;
 
-    // separation vector: C = (x2 + r2) - (x1 + r1), x the center of mass position
+    const MotionProperties &mp1 = body_a.motion_properties;
+    const MotionProperties &mp2 = body_b.motion_properties;
+    Vec3f jv = vec3f::subtract(mp1.linear_velocity, vec3f::cross(part.r1, mp1.angular_velocity));
+    jv = vec3f::subtract(jv, mp2.linear_velocity);
+    jv = vec3f::add(jv, vec3f::cross(part.r2, mp2.angular_velocity));
+
     Vec3f separation = vec3f::add(body_b.center_of_mass_position, part.r2);
     separation = vec3f::subtract(separation, body_a.center_of_mass_position);
     separation = vec3f::subtract(separation, part.r1);
+    if (vec3f::squared_length(separation) < 1e-12f) separation = vec3f::zero();
 
-    // check for zero separation (small epsilon for floating point)
-    if (vec3f::squared_length(separation) < 1e-12f) return false;
+    const Vec3f target = vec3f::scale_and_add(jv, separation, -soft.bias_rate);
+    const Vec3f lambda = vec3f::subtract(vec3f::scale(mat4f::multiply3x3_vec(part.effective_mass, target), soft.mass_scale),
+                                         vec3f::scale(part.total_lambda, soft.impulse_scale));
 
-    // lambda = -K beta C
-    const Vec3f lambda = vec3f::scale(mat4f::multiply3x3_vec(part.effective_mass, separation), -baumgarte);
+    part.total_lambda = vec3f::add(part.total_lambda, lambda);
 
-    // the body step functions handle the dof mask and the quaternion integration
-    // body a: subtract correction
-    if (body_a.motion_type == MotionType::DYNAMIC) {
-        // linear: position -= lambda * inv_mass
-        rigid_body_step::sub_position_step(&body_a, vec3f::scale(lambda, body_a.motion_properties.inv_mass));
-
-        // angular: rotation -= I^-1 [r1]x lambda
-        rigid_body_step::sub_rotation_step(&body_a, mat4f::multiply3x3_vec(part.inv_i1_r1x, lambda));
-    }
-
-    // body b: add correction
-    if (body_b.motion_type == MotionType::DYNAMIC) {
-        // linear: position += lambda * inv_mass
-        rigid_body_step::add_position_step(&body_b, vec3f::scale(lambda, body_b.motion_properties.inv_mass));
-
-        // angular: rotation += I^-1 [r2]x lambda
-        rigid_body_step::add_rotation_step(&body_b, mat4f::multiply3x3_vec(part.inv_i2_r2x, lambda));
-    }
-
-    return true;
+    return apply_velocity_step(part, body_a, body_b, lambda);
 }
 
 }  // namespace point_constraint_part

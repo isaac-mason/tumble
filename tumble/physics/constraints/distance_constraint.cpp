@@ -200,7 +200,8 @@ void warm_start_velocity(DistanceConstraint &constraint, Bodies &bodies, float w
                                      constraint.world_space_normal, warm_start_impulse_ratio);
 }
 
-bool solve_velocity(DistanceConstraint &constraint, Bodies &bodies, float delta_time) {
+bool solve_velocity(DistanceConstraint &constraint, Bodies &bodies, float delta_time, const Softness *soft) {
+    (void)soft;
     (void)delta_time;
     if (!axis_constraint_part::is_active(constraint.axis_constraint)) return false;
     if (!is_body_live(bodies, constraint.base.body_index_a) || !is_body_live(bodies, constraint.base.body_index_b)) return false;
@@ -209,33 +210,6 @@ bool solve_velocity(DistanceConstraint &constraint, Bodies &bodies, float delta_
 
     return axis_constraint_part::solve_velocity_constraint(constraint.axis_constraint, body_a, body_b, constraint.world_space_normal,
                                                            constraint.min_lambda, constraint.max_lambda);
-}
-
-bool solve_position(DistanceConstraint &constraint, Bodies &bodies, float delta_time, float baumgarte) {
-    // a soft limit is the velocity bias's to correct
-    if (constraint.limits_spring_settings.frequency_or_stiffness > 0.0f) return false;
-    if (!is_body_live(bodies, constraint.base.body_index_a) || !is_body_live(bodies, constraint.base.body_index_b)) return false;
-    RigidBody &body_a = *bodies.pool[constraint.base.body_index_a];
-    RigidBody &body_b = *bodies.pool[constraint.base.body_index_b];
-
-    // current distance along the constraint normal
-    const float distance =
-        vec3f::dot(vec3f::subtract(constraint.world_space_position2, constraint.world_space_position1), constraint.world_space_normal);
-
-    float position_error = 0.0f;
-    if (distance < constraint.min_distance) {
-        position_error = distance - constraint.min_distance;
-    } else if (distance > constraint.max_distance) {
-        position_error = distance - constraint.max_distance;
-    }
-
-    if (position_error == 0.0f) return false;
-
-    // recalculate constraint properties (the bodies may have moved during the position solve)
-    calculate_distance_constraint_properties(constraint, body_a, body_b, delta_time, motion_properties::STEP_STAMP_NONE);
-
-    return axis_constraint_part::solve_position_constraint(constraint.axis_constraint, body_a, body_b, constraint.world_space_normal,
-                                                           position_error, baumgarte);
 }
 
 void notify_shape_changed(DistanceConstraint &constraint, BodyId body_id, Vec3f delta_com) {

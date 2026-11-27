@@ -12,6 +12,7 @@
 #include "tumble/physics/collision/cast_utils.h"
 #include "tumble/physics/collision/narrowphase.h"
 #include "tumble/physics/constraints/constraint_part/contact_constraint_part.h"
+#include "tumble/physics/constraints/contact_solver.h"
 #include "tumble/physics/manifold/manifold.h"
 #include "tumble/physics/shapes/shapes.h"
 #include "tumble/util/sort.h"
@@ -101,8 +102,6 @@ void step_begin(World &world, float delta_time) {
     // keys the per-step world inverse inertia memo, and never equals STEP_STAMP_NONE
     world.bodies.step_stamp++;
     if (world.bodies.step_stamp == motion_properties::STEP_STAMP_NONE) world.bodies.step_stamp = 0;
-
-    acceleration_integration_update(world, delta_time);
 
     // dirty-gated balanced rebuild, one tree per step (round-robin)
     broadphase::optimize(world.broadphase, world.bodies);
@@ -452,9 +451,7 @@ static void wake_bodies_in_user_constraints(World &world) {
  * integrates velocities into positions and rotations. a dynamic linear cast body moving further than its threshold only
  * rotates here and becomes a ccd body; the ccd resolution moves it
  */
-static void velocity_integration_update(World &world, float delta_time) {
-    world.ccd.ccd_body_capacity = world.bodies.active_body_count;
-    world.ccd.ccd_bodies = {temp_allocator::allocate<CCD::Body>(world.temp_allocator, world.ccd.ccd_body_capacity), 0};
+static void integrate_positions(World &world, SolverDelta *deltas, float substep_time) {
     for (uint32_t i = 0; i < world.bodies.active_body_count; i++) {
         RigidBody *body = world.bodies.pool[world.bodies.active_body_indices[i]];
         MotionProperties &mp = body->motion_properties;
@@ -464,18 +461,26 @@ static void velocity_integration_update(World &world, float delta_time) {
             motion_properties::clamp_angular_velocity(mp);
         }
 
-        // rotate first, which helps long thin bodies: q' = rotation(w dt) * q
-        const Vec3f rotation_vector = vec3f::scale(mp.angular_velocity, delta_time);
+        const Vec3f rotation_vector = vec3f::scale(mp.angular_velocity, substep_time);
         const float angle = vec3f::length(rotation_vector);
         if (angle > 1e-6f) {
             const Quatf rotation = quatf::set_axis_angle(vec3f::scale(rotation_vector, 1.0f / angle), angle);
             body->quaternion = quatf::normalize(quatf::multiply(rotation, body->quaternion));
+            deltas[i].rotation = quatf::normalize(quatf::multiply(rotation, deltas[i].rotation));
         }
 
-        const Vec3f displacement = vec3f::scale(mp.linear_velocity, delta_time);
+        const Vec3f displacement = vec3f::scale(mp.linear_velocity, substep_time);
+        rigid_body_step::add_position_step(body, displacement);
+        deltas[i].position = vec3f::add(deltas[i].position, displacement);
+    }
+}
 
-        // ccd only for dynamic linear cast bodies that are not sensors: a kinematic body cannot be stopped by a collision
-        bool update_position = true;
+static void finish_positions(World &world, const SolverDelta *deltas) {
+    for (uint32_t i = 0; i < world.bodies.active_body_count; i++) {
+        RigidBody *body = world.bodies.pool[world.bodies.active_body_indices[i]];
+        MotionProperties &mp = body->motion_properties;
+        const Vec3f displacement = deltas[i].position;
+
         if (mp.motion_quality == MotionQuality::LINEAR_CAST && body->motion_type == MotionType::DYNAMIC && !body->sensor) {
             const float inner_radius = shapes::get_shape_inner_radius(body->shape);
             const float threshold = world.settings.ccd.linear_cast_threshold * inner_radius;
@@ -493,19 +498,13 @@ static void velocity_integration_update(World &world, float delta_time) {
                 world.ccd.ccd_bodies.data[world.ccd.ccd_bodies.length++] = ccd_body;
                 body->ccd_body_index = (int32_t)(world.ccd.ccd_bodies.length - 1);
 
+                body->center_of_mass_position = vec3f::subtract(body->center_of_mass_position, displacement);
                 rigid_body::set_quaternion(world, body, body->quaternion, false);
-
-                // the position waits for the ccd resolution
-                update_position = false;
+                continue;
             }
         }
 
-        if (update_position) {
-            // ccd below reads the target's position and aabb, so derive now; the broadphase leaf waits for
-            // finish_island_step, the tree only has to be current for the next step
-            rigid_body_step::add_position_step(body, displacement);
-            rigid_body_step::derive_transform(body);
-        }
+        rigid_body_step::derive_transform(body);
     }
 }
 
@@ -920,11 +919,23 @@ static void resolve_ccd_contacts(World &world) {
     }
 }
 
+static void solve_island_constraints(World &world, float substep_time, const Softness *soft, float warm_start_ratio, bool warm_start) {
+    for (uint32_t i = 0; i < world.islands.islands.length; i++) {
+        const Islands::Island &island = islands::sorted_island(world.islands, i);
+        if (island.num_constraints == 0) continue;
+        const collections::Span<ConstraintId> island_constraints = islands::constraints_of(world.islands, island);
+        if (warm_start) {
+            constraints::warm_start_velocity_constraints(world.constraints, world.bodies, island_constraints, warm_start_ratio);
+        } else {
+            constraints::solve_velocity_constraints_for_island(world.constraints, world.bodies, island_constraints, substep_time, soft);
+        }
+    }
+}
+
 void solve(World &world) {
     const float delta_time = world.delta_time;
     if (delta_time <= 0.0f) return;
 
-    // the caller's say over this step's contacts: a rejected one drops its constraint, a changed one rebuilds it from its settings
     contact_constraints::apply_contact_event_changes(world.contact_constraints, world.contacts, world.bodies, world.events,
                                                      world.settings, delta_time);
 
@@ -935,92 +946,87 @@ void solve(World &world) {
     islands::link_user_constraints(world.islands, world.constraints, world.bodies);
     islands::finalize(world.islands, world.temp_allocator, world.bodies, world.constraints, world.settings);
 
-    // a constraint whose bodies all sleep sleeps
     constraints::update_sleeping(world.constraints, world.bodies);
 
-    constraints::setup_velocity_constraints(world.constraints, world.bodies, delta_time);
-
-    // the cached impulses scaled by the ratio of this step's delta time to the last, against overshoot when the step length
-    // varies; no warm start after a step of 0. the ratio is clamped: a body that just landed carries the large impulse that
-    // stopped it, far more than resting needs, and scaled up by a much longer step it would gain a velocity the solver can
-    // no longer take back (a stack in equilibrium is a little less stable across a big jump in step length)
-    const float warm_start_impulse_ratio =
-        world.previous_time_step > 0.0f ? scalar::min(delta_time / world.previous_time_step, 4.0f) : 0.0f;
-
+    const WorldSettings::Solver &solver_settings = world.settings.solver;
+    const float warm_start_ratio = !solver_settings.warm_starting      ? 0.0f
+                                   : world.previous_time_step > 0.0f ? scalar::min(delta_time / world.previous_time_step, 4.0f)
+                                                                       : 0.0f;
     world.previous_time_step = delta_time;
 
+    const uint32_t substeps = solver_settings.substeps > 0 ? solver_settings.substeps : 1;
+    const float substep_time = delta_time / (float)substeps;
+    const float inv_substep_time = 1.0f / substep_time;
+
+    uint32_t total_contacts = 0;
     uint32_t most_island_contacts = 0;
     for (uint32_t i = 0; i < world.islands.islands.length; i++) {
-        if (world.islands.islands[i].num_contacts > most_island_contacts) most_island_contacts = world.islands.islands[i].num_contacts;
+        const uint32_t num_contacts = world.islands.islands[i].num_contacts;
+        total_contacts += num_contacts;
+        if (num_contacts > most_island_contacts) most_island_contacts = num_contacts;
     }
-    uint32_t *sort_scratch = temp_allocator::allocate<uint32_t>(world.temp_allocator, most_island_contacts);
+    world.ccd.ccd_body_capacity = world.bodies.active_body_count;
+    world.ccd.ccd_bodies = {temp_allocator::allocate<CCD::Body>(world.temp_allocator, world.ccd.ccd_body_capacity), 0};
 
+    collections::Span<uint32_t> contact_order = temp_allocator::allocate_span<uint32_t>(world.temp_allocator, total_contacts);
+    uint32_t *sort_scratch = temp_allocator::allocate<uint32_t>(world.temp_allocator, most_island_contacts);
+    uint32_t next_contact = 0;
     for (uint32_t i = 0; i < world.islands.islands.length; i++) {
         const Islands::Island &island = islands::sorted_island(world.islands, i);
-        if (island.num_contacts == 0 && island.num_constraints == 0) continue;
         const collections::Span<uint32_t> island_contacts = islands::contacts_of(world.islands, island);
-        const collections::Span<ConstraintId> island_constraints = islands::constraints_of(world.islands, island);
-
-        // sorted for a deterministic simulation; the order holds for the position solve
-        constraints::sort_constraint_ids(world.constraints, island_constraints);
+        constraints::sort_constraint_ids(world.constraints, islands::constraints_of(world.islands, island));
         contact_constraints::sort_contact_indices(world.contact_constraints, world.bodies, island_contacts, sort_scratch);
-
-        // warm started in the sorted order, so the result does not depend on the order the contacts were found
-        if (world.settings.solver.warm_starting) {
-            constraints::warm_start_velocity_constraints(world.constraints, world.bodies, island_constraints, warm_start_impulse_ratio);
-            contact_constraints::warm_start_velocity_constraints(world.contact_constraints, world.bodies, island_contacts,
-                                                                 warm_start_impulse_ratio);
-        }
-
-        for (uint32_t step = 0; step < island.num_velocity_steps; step++) {
-            bool applied_impulse = false;
-            if (island_contacts.length > 0) {
-                applied_impulse =
-                    contact_constraints::solve_velocity_constraints_for_island(world.contact_constraints, world.bodies, island_contacts);
-            }
-            if (island_constraints.length > 0) {
-                applied_impulse = constraints::solve_velocity_constraints_for_island(world.constraints, world.bodies, island_constraints,
-                                                                                     delta_time) ||
-                                  applied_impulse;
-            }
-            // converged
-            if (!applied_impulse) break;
-        }
+        for (uint32_t j = 0; j < island_contacts.length; j++) contact_order[next_contact++] = island_contacts[j];
     }
-
     temp_allocator::free(world.temp_allocator, sort_scratch, most_island_contacts);
 
-    // the impulses warm start the next step
+    const uint32_t active_body_count = world.bodies.active_body_count;
+    SolverDelta *deltas = temp_allocator::allocate<SolverDelta>(world.temp_allocator, active_body_count + 1);
+    for (uint32_t i = 0; i <= active_body_count; i++) {
+        deltas[i].position = vec3f::zero();
+        deltas[i].rotation = quatf::identity();
+    }
+
+    const float contact_hertz = scalar::min(solver_settings.contact_hertz, 0.25f * inv_substep_time);
+    const Softness contact_softness = softness::make(contact_hertz, solver_settings.contact_damping_ratio, substep_time);
+    const Softness static_softness = softness::make(2.0f * contact_hertz, solver_settings.contact_damping_ratio, substep_time);
+    const Softness joint_softness = softness::make(solver_settings.joint_hertz, solver_settings.joint_damping_ratio, substep_time);
+
+    ContactSolver contact_solver = {};
+    contact_solver::prepare(contact_solver, world.temp_allocator, world.contact_constraints, world.bodies, contact_order, warm_start_ratio,
+                            contact_softness, static_softness);
+
+    for (uint32_t substep = 0; substep < substeps; substep++) {
+        world.bodies.step_stamp++;
+        if (world.bodies.step_stamp == motion_properties::STEP_STAMP_NONE) world.bodies.step_stamp = 0;
+
+        acceleration_integration_update(world, substep_time);
+        constraints::setup_velocity_constraints(world.constraints, world.bodies, substep_time);
+
+        solve_island_constraints(world, substep_time, nullptr, substep == 0 ? warm_start_ratio : 1.0f, true);
+        if (substep > 0 || warm_start_ratio > 0.0f) contact_solver::warm_start(contact_solver, deltas);
+
+        solve_island_constraints(world, substep_time, &joint_softness, 0.0f, false);
+        contact_solver::solve(contact_solver, deltas, true, inv_substep_time, solver_settings.contact_push_max_velocity);
+
+        integrate_positions(world, deltas, substep_time);
+
+        solve_island_constraints(world, substep_time, nullptr, 0.0f, false);
+        contact_solver::solve(contact_solver, deltas, false, inv_substep_time, solver_settings.contact_push_max_velocity);
+    }
+
+    contact_solver::apply_restitution(contact_solver, solver_settings.min_velocity_for_restitution);
+    contact_solver::store_impulses(contact_solver, world.contact_constraints);
     contact_constraints::store_applied_impulses(world.contact_constraints, world.contacts);
 
-    velocity_integration_update(world, delta_time);
+    contact_solver::release(contact_solver, world.temp_allocator);
+    finish_positions(world, deltas);
+    temp_allocator::free(world.temp_allocator, deltas, active_body_count + 1);
+    temp_allocator::free_span(world.temp_allocator, contact_order);
 
     find_ccd_contacts(world, delta_time);
     sort_ccd_bodies(world.ccd, world.temp_allocator);
     resolve_ccd_contacts(world);
-
-    const WorldSettings::Solver &solver = world.settings.solver;
-    for (uint32_t i = 0; i < world.islands.islands.length; i++) {
-        const Islands::Island &island = islands::sorted_island(world.islands, i);
-        if (island.num_contacts == 0 && island.num_constraints == 0) continue;
-        const collections::Span<uint32_t> island_contacts = islands::contacts_of(world.islands, island);
-        const collections::Span<ConstraintId> island_constraints = islands::constraints_of(world.islands, island);
-
-        for (uint32_t step = 0; step < island.num_position_steps; step++) {
-            bool applied_impulse = false;
-            if (island_contacts.length > 0) {
-                applied_impulse = contact_constraints::solve_position_constraints_for_island(
-                    world.contact_constraints, world.bodies, island_contacts, solver.penetration_slop, solver.baumgarte_factor,
-                    solver.max_penetration_distance);
-            }
-            if (island_constraints.length > 0) {
-                applied_impulse = constraints::solve_position_constraints_for_island(world.constraints, world.bodies, island_constraints,
-                                                                                     solver.baumgarte_factor, delta_time) ||
-                                  applied_impulse;
-            }
-            if (!applied_impulse) break;
-        }
-    }
 
     for (uint32_t i = 0; i < world.islands.islands.length; i++) {
         islands::finish_island_step(world.islands, islands::sorted_island(world.islands, i), world.bodies, world.broadphase, world.pairs,

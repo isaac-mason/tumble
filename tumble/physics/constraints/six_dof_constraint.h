@@ -3,6 +3,7 @@
 #include <stdint.h>
 
 #include "tumble/config.h"
+#include "tumble/physics/constraints/constraint_part/softness.h"
 #include "tumble/math/scalar.h"
 #include "tumble/math/types.h"
 #include "tumble/physics/body/bodies.h"
@@ -140,8 +141,8 @@ void set_limited_axis(SixDOFConstraint &constraint, uint32_t axis, float min, fl
 
 void setup_velocity(SixDOFConstraint &constraint, Bodies &bodies, float delta_time);
 void warm_start_velocity(SixDOFConstraint &constraint, Bodies &bodies, float warm_start_impulse_ratio);
-bool solve_velocity(SixDOFConstraint &constraint, Bodies &bodies, float delta_time);
-bool solve_position(SixDOFConstraint &constraint, Bodies &bodies, float delta_time, float baumgarte);
+/** soft null is the relax pass: rigid, no position error */
+bool solve_velocity(SixDOFConstraint &constraint, Bodies &bodies, float delta_time, const Softness *soft);
 /** the body's centre of mass moved by delta_com in its local space: the point on it follows, so the joint holds where it was */
 void notify_shape_changed(SixDOFConstraint &constraint, BodyId body_id, Vec3f delta_com);
 void reset_warm_start(SixDOFConstraint &constraint);

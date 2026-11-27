@@ -56,39 +56,77 @@ inline Vec3f world_point(const RigidBody *body, Vec3f local) {
     return vec3f::add(vec3f::transform_quat(local, body->quaternion), body->center_of_mass_position);
 }
 
-/** one step: ten velocity iterations and two position iterations over scene.ids, gravity on dynamic bodies */
+/** one soft step over scene.ids: the world's substeps, each integrating gravity, solving softly, moving and relaxing */
 inline void step_constraint_scene(ConstraintScene &scene, float delta_time, Vec3f gravity) {
     Bodies &bodies = scene.world->bodies;
     Constraints &constraints = scene.world->constraints;
-    bodies.step_stamp++;
-
-    for (uint32_t i = 0; i < bodies.pool.length; i++) {
-        RigidBody *body = bodies.pool[i];
-        if (body == nullptr || body->motion_type != MotionType::DYNAMIC) continue;
-        Vec3f &velocity = body->motion_properties.linear_velocity;
-        velocity = vec3f::scale_and_add(velocity, gravity, delta_time);
-    }
+    const WorldSettings::Solver &solver = scene.world->settings.solver;
+    const uint32_t substeps = solver.substeps > 0 ? solver.substeps : 1;
+    const float substep_time = delta_time / (float)substeps;
+    const Softness soft = softness::make(solver.joint_hertz, solver.joint_damping_ratio, substep_time);
 
     constraints::update_sleeping(constraints, bodies);
-    constraints::setup_velocity_constraints(constraints, bodies, delta_time);
-    constraints::warm_start_velocity_constraints(constraints, bodies, scene.ids, 1.0f);
-    for (uint32_t i = 0; i < 10; i++) {
-        constraints::solve_velocity_constraints_for_island(constraints, bodies, scene.ids, delta_time);
-    }
+    for (uint32_t substep = 0; substep < substeps; substep++) {
+        bodies.step_stamp++;
+        for (uint32_t i = 0; i < bodies.pool.length; i++) {
+            RigidBody *body = bodies.pool[i];
+            if (body == nullptr || body->motion_type != MotionType::DYNAMIC) continue;
+            Vec3f &velocity = body->motion_properties.linear_velocity;
+            velocity = vec3f::scale_and_add(velocity, gravity, substep_time);
+        }
 
-    for (uint32_t i = 0; i < bodies.pool.length; i++) {
-        RigidBody *body = bodies.pool[i];
-        if (body == nullptr || body->motion_type == MotionType::STATIC) continue;
-        rigid_body_step::add_position_step(body, vec3f::scale(body->motion_properties.linear_velocity, delta_time));
-        rigid_body_step::add_rotation_step(body, vec3f::scale(body->motion_properties.angular_velocity, delta_time));
-    }
+        constraints::setup_velocity_constraints(constraints, bodies, substep_time);
+        constraints::warm_start_velocity_constraints(constraints, bodies, scene.ids, 1.0f);
+        constraints::solve_velocity_constraints_for_island(constraints, bodies, scene.ids, substep_time, &soft);
 
-    for (uint32_t i = 0; i < 2; i++) {
-        constraints::solve_position_constraints_for_island(constraints, bodies, scene.ids, 0.2f, delta_time);
+        for (uint32_t i = 0; i < bodies.pool.length; i++) {
+            RigidBody *body = bodies.pool[i];
+            if (body == nullptr || body->motion_type == MotionType::STATIC) continue;
+            rigid_body_step::add_position_step(body, vec3f::scale(body->motion_properties.linear_velocity, substep_time));
+            rigid_body_step::add_rotation_step(body, vec3f::scale(body->motion_properties.angular_velocity, substep_time));
+        }
+
+        constraints::solve_velocity_constraints_for_island(constraints, bodies, scene.ids, substep_time, nullptr);
     }
 
     for (uint32_t i = 0; i < bodies.pool.length; i++) {
         RigidBody *body = bodies.pool[i];
         if (body != nullptr && body->motion_type != MotionType::STATIC) rigid_body_step::derive_transform(body);
     }
+}
+
+/**
+ * the joint's soft solve from rest with Softness{baumgarte, 1, 0}, integrated over unit time: the old baumgarte position
+ * step. solve sets the joint up and solves it; the velocities and the joint's impulses are left as they were
+ */
+template <typename Joint, typename Solve>
+bool joint_position_step(Joint &joint, Bodies &bodies, float baumgarte, Solve &&solve) {
+    RigidBody *pair[2] = {bodies.pool[joint.base.body_index_a], bodies.pool[joint.base.body_index_b]};
+    Vec3f linear[2];
+    Vec3f angular[2];
+    for (uint32_t i = 0; i < 2; i++) {
+        linear[i] = pair[i]->motion_properties.linear_velocity;
+        angular[i] = pair[i]->motion_properties.angular_velocity;
+        pair[i]->motion_properties.linear_velocity = vec3f::zero();
+        pair[i]->motion_properties.angular_velocity = vec3f::zero();
+    }
+
+    Joint scratch = joint;
+    const Softness soft = {baumgarte, 1.0f, 0.0f};
+    const bool applied = solve(scratch, soft);
+
+    for (uint32_t i = 0; i < 2; i++) {
+        if (pair[i]->motion_type == MotionType::DYNAMIC && (i == 0 || pair[1] != pair[0])) {
+            rigid_body_step::add_position_step(pair[i], pair[i]->motion_properties.linear_velocity);
+            rigid_body_step::add_rotation_step(pair[i], pair[i]->motion_properties.angular_velocity);
+        }
+    }
+    for (uint32_t i = 0; i < 2; i++) {
+        pair[i]->motion_properties.linear_velocity = linear[i];
+        pair[i]->motion_properties.angular_velocity = angular[i];
+    }
+    for (uint32_t i = 0; i < 2; i++) {
+        if (pair[i]->motion_type != MotionType::STATIC) rigid_body_step::derive_transform(pair[i]);
+    }
+    return applied;
 }

@@ -110,28 +110,13 @@ void warm_start_velocity(PointConstraint &constraint, Bodies &bodies, float warm
     point_constraint_part::warm_start(constraint.point_constraint_part, body_a, body_b, warm_start_impulse_ratio);
 }
 
-bool solve_velocity(PointConstraint &constraint, Bodies &bodies, float delta_time) {
+bool solve_velocity(PointConstraint &constraint, Bodies &bodies, float delta_time, const Softness *soft) {
     (void)delta_time;
     RigidBody &body_a = *bodies.pool[constraint.base.body_index_a];
     RigidBody &body_b = *bodies.pool[constraint.base.body_index_b];
 
+    if (soft != nullptr) return point_constraint_part::solve_velocity_constraint_soft(constraint.point_constraint_part, body_a, body_b, *soft);
     return point_constraint_part::solve_velocity_constraint(constraint.point_constraint_part, body_a, body_b);
-}
-
-bool solve_position(PointConstraint &constraint, Bodies &bodies, float delta_time, float baumgarte) {
-    (void)delta_time;
-    RigidBody &body_a = *bodies.pool[constraint.base.body_index_a];
-    RigidBody &body_b = *bodies.pool[constraint.base.body_index_b];
-
-    // recalculate constraint properties (bodies may have moved during position solve)
-    const Mat4f rotation_a = mat4f::from_quat(body_a.quaternion);
-    const Mat4f rotation_b = mat4f::from_quat(body_b.quaternion);
-
-    point_constraint_part::calculate_constraint_properties(constraint.point_constraint_part, body_a, rotation_a,
-                                                           constraint.local_space_position1, body_b, rotation_b,
-                                                           constraint.local_space_position2, motion_properties::STEP_STAMP_NONE);
-
-    return point_constraint_part::solve_position_constraint(constraint.point_constraint_part, body_a, body_b, baumgarte);
 }
 
 void notify_shape_changed(PointConstraint &constraint, BodyId body_id, Vec3f delta_com) {

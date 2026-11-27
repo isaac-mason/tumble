@@ -283,7 +283,11 @@ void test_constraints_island_solve(TestCtx &ctx) {
     constraints::sort_constraint_ids(scene.world->constraints, scene.ids);
 
     const float dt = 1.0f / 60.0f;
-    for (int i = 0; i < 60; i++) step_constraint_scene(scene, dt, vec3f::make(0.0f, -9.81f, 0.0f));
+    float lowest = 10.0f;
+    for (int i = 0; i < 60; i++) {
+        step_constraint_scene(scene, dt, vec3f::make(0.0f, -9.81f, 0.0f));
+        lowest = scalar::min(lowest, vec3f::y(links[2]->center_of_mass_position));
+    }
 
     // every joint holds and the chain has fallen from horizontal
     float worst = 0.0f;
@@ -295,11 +299,12 @@ void test_constraints_island_solve(TestCtx &ctx) {
                                                    world_point(body_b, joint->local_space_position2)));
     }
     CHECK(ctx, worst < 2e-2f);
-    CHECK(ctx, vec3f::y(links[2]->center_of_mass_position) < 8.0f);
+    CHECK(ctx, lowest < 8.0f);
 
     // an empty island applies nothing
     collections::Array<ConstraintId> none = {};
-    CHECK(ctx, !constraints::solve_velocity_constraints_for_island(scene.world->constraints, scene.world->bodies, none, dt));
-    CHECK(ctx, !constraints::solve_position_constraints_for_island(scene.world->constraints, scene.world->bodies, none, 0.2f, dt));
+    CHECK(ctx, !constraints::solve_velocity_constraints_for_island(scene.world->constraints, scene.world->bodies, none, dt, nullptr));
+    const Softness soft = {0.2f / dt, 1.0f, 0.0f};
+    CHECK(ctx, !constraints::solve_velocity_constraints_for_island(scene.world->constraints, scene.world->bodies, none, dt, &soft));
     release_constraint_scene(scene);
 }

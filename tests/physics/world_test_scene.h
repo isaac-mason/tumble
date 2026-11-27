@@ -16,6 +16,15 @@
 
 constexpr float WORLD_TEST_DELTA_TIME = 1.0f / 60.0f;
 
+/** a soft step's integration of one axis from velocity and position over the world's substeps: accelerate, damp, move */
+inline void substep_motion(float &velocity, float &position, float acceleration, float damping, float delta_time, uint32_t substeps) {
+    const float substep_time = delta_time / (float)substeps;
+    for (uint32_t i = 0; i < substeps; i++) {
+        velocity = (velocity + acceleration * substep_time) * (1.0f - damping * substep_time);
+        position += velocity * substep_time;
+    }
+}
+
 /** a moving and a not moving layer */
 struct WorldScene {
     World *world;

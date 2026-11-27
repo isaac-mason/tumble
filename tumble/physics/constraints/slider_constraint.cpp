@@ -383,7 +383,8 @@ void warm_start_velocity(SliderConstraint &constraint, Bodies &bodies, float war
     }
 }
 
-bool solve_velocity(SliderConstraint &constraint, Bodies &bodies, float delta_time) {
+bool solve_velocity(SliderConstraint &constraint, Bodies &bodies, float delta_time, const Softness *soft) {
+    (void)soft;
     if (!is_body_live(bodies, constraint.base.body_index_a) || !is_body_live(bodies, constraint.base.body_index_b)) return false;
     RigidBody &body_a = *bodies.pool[constraint.base.body_index_a];
     RigidBody &body_b = *bodies.pool[constraint.base.body_index_b];
@@ -431,44 +432,6 @@ bool solve_velocity(SliderConstraint &constraint, Bodies &bodies, float delta_ti
     }
 
     return motor || pos || rot || limit;
-}
-
-bool solve_position(SliderConstraint &constraint, Bodies &bodies, float delta_time, float baumgarte) {
-    if (!is_body_live(bodies, constraint.base.body_index_a) || !is_body_live(bodies, constraint.base.body_index_b)) return false;
-    RigidBody &body_a = *bodies.pool[constraint.base.body_index_a];
-    RigidBody &body_b = *bodies.pool[constraint.base.body_index_b];
-
-    // the motor works on velocities only
-
-    Mat4f rotation_a = mat4f::from_quat(body_a.quaternion);
-    Mat4f rotation_b = mat4f::from_quat(body_b.quaternion);
-    calculate_r1_r2_u(constraint, body_a, body_b, rotation_a, rotation_b);
-    calculate_position_constraint_properties(constraint, body_a, body_b, rotation_a, motion_properties::STEP_STAMP_NONE);
-    const bool pos = dual_axis_constraint_part::solve_position_constraint(constraint.position_constraint_part, body_a, body_b,
-                                                                          constraint.u, constraint.n1, constraint.n2, baumgarte);
-
-    rotation_euler_constraint_part::calculate_constraint_properties(constraint.rotation_constraint_part, body_a, body_b,
-                                                                    motion_properties::STEP_STAMP_NONE);
-    const bool rot = rotation_euler_constraint_part::solve_position_constraint(constraint.rotation_constraint_part, body_a, body_b,
-                                                                               constraint.inv_initial_orientation, baumgarte);
-
-    // soft limits have no position solve
-    bool limit = false;
-    if (constraint.has_limits && constraint.limits_spring_settings.frequency_or_stiffness <= 0.0f) {
-        rotation_a = mat4f::from_quat(body_a.quaternion);
-        rotation_b = mat4f::from_quat(body_b.quaternion);
-        calculate_r1_r2_u(constraint, body_a, body_b, rotation_a, rotation_b);
-        calculate_sliding_axis_and_position(constraint, rotation_a);
-        calculate_position_limits_constraint_properties(constraint, body_a, body_b, delta_time, motion_properties::STEP_STAMP_NONE);
-        if (axis_constraint_part::is_active(constraint.position_limits_constraint_part)) {
-            const float position_error = constraint.d <= constraint.limits_min ? constraint.d - constraint.limits_min
-                                                                               : constraint.d - constraint.limits_max;
-            limit = axis_constraint_part::solve_position_constraint(constraint.position_limits_constraint_part, body_a, body_b,
-                                                                    constraint.world_space_slider_axis, position_error, baumgarte);
-        }
-    }
-
-    return pos || rot || limit;
 }
 
 void notify_shape_changed(SliderConstraint &constraint, BodyId body_id, Vec3f delta_com) {

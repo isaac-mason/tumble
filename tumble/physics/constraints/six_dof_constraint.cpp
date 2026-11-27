@@ -580,7 +580,8 @@ void reset_warm_start(SixDOFConstraint &constraint) {
     for (uint32_t i = 0; i < 3; i++) axis_constraint_part::deactivate(constraint.translation_constraint_part[i]);
 }
 
-bool solve_velocity(SixDOFConstraint &constraint, Bodies &bodies, float delta_time) {
+bool solve_velocity(SixDOFConstraint &constraint, Bodies &bodies, float delta_time, const Softness *soft) {
+    (void)soft;
     if (!is_body_live(bodies, constraint.base.body_index_a) || !is_body_live(bodies, constraint.base.body_index_b)) return false;
     RigidBody &body_a = *bodies.pool[constraint.base.body_index_a];
     RigidBody &body_b = *bodies.pool[constraint.base.body_index_b];
@@ -659,104 +660,6 @@ bool solve_velocity(SixDOFConstraint &constraint, Bodies &bodies, float delta_ti
             }
             impulse |= axis_constraint_part::solve_velocity_constraint(constraint.translation_constraint_part[i], body_a, body_b,
                                                                        constraint.translation_axis[i], limit_min, limit_max);
-        }
-    }
-
-    return impulse;
-}
-
-bool solve_position(SixDOFConstraint &constraint, Bodies &bodies, float delta_time, float baumgarte) {
-    (void)delta_time;
-    if (!is_body_live(bodies, constraint.base.body_index_a) || !is_body_live(bodies, constraint.base.body_index_b)) return false;
-    RigidBody &body_a = *bodies.pool[constraint.base.body_index_a];
-    RigidBody &body_b = *bodies.pool[constraint.base.body_index_b];
-
-    bool impulse = false;
-
-    if (is_rotation_fully_constrained(constraint)) {
-        // inverse of the initial rotation from body 1 to body 2 in body 1 space, with the fixed angles applied:
-        // r0^-1 = c2 * c1^-1
-        Eulerf rotation_limits_min_euler;
-        eulerf::set(rotation_limits_min_euler, constraint.limit_min[SixDOFConstraint::Axis::ROTATION_X], constraint.limit_min[SixDOFConstraint::Axis::ROTATION_Y],
-                    constraint.limit_min[SixDOFConstraint::Axis::ROTATION_Z], EulerOrder::ZYX);
-        const Quatf constraint_to_body1 = quatf::multiply(constraint.constraint_to_body1, quatf::from_euler(rotation_limits_min_euler));
-        const Quatf inv_initial_orientation = quatf::multiply(constraint.constraint_to_body2, quatf::conjugate(constraint_to_body1));
-
-        rotation_euler_constraint_part::calculate_constraint_properties(constraint.rotation_constraint_part, body_a, body_b,
-                                                                        motion_properties::STEP_STAMP_NONE);
-        impulse = rotation_euler_constraint_part::solve_position_constraint(constraint.rotation_constraint_part, body_a, body_b,
-                                                                            inv_initial_orientation, baumgarte) ||
-                  impulse;
-    } else if (is_rotation_constrained(constraint)) {
-        const Quatf constraint_body1_to_world = quatf::multiply(body_a.quaternion, constraint.constraint_to_body1);
-        const Quatf constraint_body2_to_world = quatf::multiply(body_b.quaternion, constraint.constraint_to_body2);
-        const Quatf q = quatf::multiply(quatf::conjugate(constraint_body1_to_world), constraint_body2_to_world);
-
-        impulse = swing_twist_constraint_part::solve_position_constraint(constraint.swing_twist_constraint_part, body_a, body_b, q,
-                                                                         constraint.constraint_to_body1,
-                                                                         constraint.constraint_to_body2, baumgarte) ||
-                  impulse;
-    }
-
-    // the translation solve takes the rotations as the rotation solve left them
-    const Mat4f rotation_a = mat4f::from_quat(body_a.quaternion);
-    const Mat4f rotation_b = mat4f::from_quat(body_b.quaternion);
-
-    if (is_translation_fully_constrained(constraint)) {
-        // the point part, at the fixed offsets
-        const Vec3f translation_limits_min =
-            vec3f::make(constraint.limit_min[SixDOFConstraint::Axis::TRANSLATION_X], constraint.limit_min[SixDOFConstraint::Axis::TRANSLATION_Y], constraint.limit_min[SixDOFConstraint::Axis::TRANSLATION_Z]);
-        const Vec3f local_space_position1 =
-            vec3f::add(constraint.local_space_position1, vec3f::transform_quat(translation_limits_min, constraint.constraint_to_body1));
-
-        point_constraint_part::calculate_constraint_properties(constraint.point_constraint_part, body_a, rotation_a,
-                                                               local_space_position1, body_b, rotation_b,
-                                                               constraint.local_space_position2, motion_properties::STEP_STAMP_NONE);
-        impulse = point_constraint_part::solve_position_constraint(constraint.point_constraint_part, body_a, body_b, baumgarte) ||
-                  impulse;
-    } else if (is_translation_constrained(constraint)) {
-        // per axis, hard limits only
-        for (uint32_t i = 0; i < 3; i++) {
-            if (constraint.limits_spring_settings[i].frequency_or_stiffness > 0.0f) continue;
-
-            // the bodies may have moved
-            Vec3f r1_plus_u;
-            Vec3f r2;
-            Vec3f u;
-            get_position_constraint_properties(r1_plus_u, r2, u, constraint, body_a, body_b);
-            const Quatf constraint_body1_to_world = quatf::multiply(body_a.quaternion, constraint.constraint_to_body1);
-
-            const Vec3f unit_axis = vec3f::make(i == 0 ? 1.0f : 0.0f, i == 1 ? 1.0f : 0.0f, i == 2 ? 1.0f : 0.0f);
-            const Vec3f translation_axis = vec3f::transform_quat(unit_axis, constraint_body1_to_world);
-
-            float error = 0.0f;
-            const uint32_t axis = SixDOFConstraint::Axis::TRANSLATION_X + i;
-            if (is_fixed_axis(constraint, axis)) {
-                error = vec3f::dot(u, translation_axis) - constraint.limit_min[axis];
-            } else if (!is_free_axis(constraint, axis)) {
-                const float displacement = vec3f::dot(u, translation_axis);
-                if (displacement <= constraint.limit_min[axis]) {
-                    error = displacement - constraint.limit_min[axis];
-                } else if (displacement >= constraint.limit_max[axis]) {
-                    error = displacement - constraint.limit_max[axis];
-                }
-            }
-
-            if (error != 0.0f) {
-                float inv_mass_a;
-                float inv_mass_b;
-                Mat4f inv_inertia_a;
-                Mat4f inv_inertia_b;
-                get_inverse_mass_and_inertia(inv_mass_a, inv_inertia_a, body_a, motion_properties::STEP_STAMP_NONE);
-                get_inverse_mass_and_inertia(inv_mass_b, inv_inertia_b, body_b, motion_properties::STEP_STAMP_NONE);
-
-                axis_constraint_part::calculate_constraint_properties(constraint.translation_constraint_part[i], body_a, body_b,
-                                                                      inv_mass_a, inv_mass_b, inv_inertia_a, inv_inertia_b,
-                                                                      r1_plus_u, r2, translation_axis, 0.0f);
-                impulse = axis_constraint_part::solve_position_constraint(constraint.translation_constraint_part[i], body_a,
-                                                                          body_b, translation_axis, error, baumgarte) ||
-                          impulse;
-            }
         }
     }
 

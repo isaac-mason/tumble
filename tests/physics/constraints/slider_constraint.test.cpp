@@ -262,7 +262,7 @@ void test_slider_constraint_axes_a_hair_apart(TestCtx &ctx) {
 static void solve_slider_velocities(ConstraintScene &scene, SliderConstraint &constraint) {
     slider_constraint::setup_velocity(constraint, scene.world->bodies, DT);
     slider_constraint::warm_start_velocity(constraint, scene.world->bodies, 1.0f);
-    for (uint32_t i = 0; i < 10; i++) slider_constraint::solve_velocity(constraint, scene.world->bodies, DT);
+    for (uint32_t i = 0; i < 10; i++) slider_constraint::solve_velocity(constraint, scene.world->bodies, DT, nullptr);
 }
 
 void test_slider_constraint_position_and_velocity_motor(TestCtx &ctx) {

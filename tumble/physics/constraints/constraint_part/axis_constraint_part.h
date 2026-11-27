@@ -3,6 +3,7 @@
 #include "tumble/config.h"
 #include "tumble/math/types.h"
 #include "tumble/math/vec3f.h"
+#include "tumble/physics/constraints/constraint_part/softness.h"
 #include "tumble/physics/constraints/constraint_part/spring_part.h"
 #include "tumble/physics/constraints/constraint_part/spring_settings.h"
 
@@ -110,11 +111,11 @@ bool solve_velocity_constraint(AxisConstraintPart &part, RigidBody &body_a, Rigi
                                Vec3f axis, float min_lambda, float max_lambda);
 
 /**
- * baumgarte stabilization with the bodies' own inverse masses. c is the constraint error (penetration
- * depth, or 0 if separated). hard constraints only. true if a correction was applied.
+ * solve_velocity_constraint driving the error c along the axis to zero softly; a part with a spring of its own takes its
+ * spring instead of the softness
  */
-bool solve_position_constraint(AxisConstraintPart &part, RigidBody &body_a, RigidBody &body_b,
-                               Vec3f axis, float c, float baumgarte);
+bool solve_velocity_constraint_soft(AxisConstraintPart &part, RigidBody &body_a, RigidBody &body_b, Vec3f axis, float c, float min_lambda,
+                                    float max_lambda, const Softness &soft);
 
 }  // namespace axis_constraint_part
 

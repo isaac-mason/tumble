@@ -3,6 +3,7 @@
 #include <stdint.h>
 
 #include "tumble/config.h"
+#include "tumble/physics/constraints/constraint_part/softness.h"
 #include "tumble/math/scalar.h"
 #include "tumble/math/types.h"
 #include "tumble/physics/body/bodies.h"
@@ -131,8 +132,8 @@ float get_max_friction_force(const SliderConstraint &constraint);
 
 void setup_velocity(SliderConstraint &constraint, Bodies &bodies, float delta_time);
 void warm_start_velocity(SliderConstraint &constraint, Bodies &bodies, float warm_start_impulse_ratio);
-bool solve_velocity(SliderConstraint &constraint, Bodies &bodies, float delta_time);
-bool solve_position(SliderConstraint &constraint, Bodies &bodies, float delta_time, float baumgarte);
+/** soft null is the relax pass: rigid, no position error */
+bool solve_velocity(SliderConstraint &constraint, Bodies &bodies, float delta_time, const Softness *soft);
 /** the body's centre of mass moved by delta_com in its local space: the point on it follows, so the joint holds where it was */
 void notify_shape_changed(SliderConstraint &constraint, BodyId body_id, Vec3f delta_com);
 void reset_warm_start(SliderConstraint &constraint);

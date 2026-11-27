@@ -183,7 +183,7 @@ void test_distance_constraint_soft_limit(TestCtx &ctx) {
         {.point_a = vec3f::make(0.0f, 10.0f, 0.0f), .point_b = vec3f::make(0.0f, 8.0f, 0.0f), .spring_settings = {.frequency_or_stiffness = 2.0f, .damping = 0.5f}});
     scene.ids.push(id);
     DistanceConstraint *constraint = distance_constraint::get(*scene.world, id);
-    CHECK(ctx, !distance_constraint::solve_position(*constraint, scene.world->bodies, 1.0f / 60.0f, 0.2f));
+    CHECK(ctx, !joint_position_step(*constraint, scene.world->bodies, 0.2f, [&](auto &joint, const Softness &soft) { distance_constraint::setup_velocity(joint, scene.world->bodies, 1.0f / 60.0f); return distance_constraint::solve_velocity(joint, scene.world->bodies, 1.0f / 60.0f, &soft); }));
 
     float longest = 0.0f;
     for (int i = 0; i < 240; i++) {

@@ -157,7 +157,8 @@ void warm_start_velocity(FixedConstraint &constraint, Bodies &bodies, float warm
     point_constraint_part::warm_start(constraint.point_constraint_part, body_a, body_b, warm_start_impulse_ratio);
 }
 
-bool solve_velocity(FixedConstraint &constraint, Bodies &bodies, float delta_time) {
+bool solve_velocity(FixedConstraint &constraint, Bodies &bodies, float delta_time, const Softness *soft) {
+    (void)soft;
     (void)delta_time;
     if (!is_body_live(bodies, constraint.base.body_index_a) || !is_body_live(bodies, constraint.base.body_index_b)) return false;
     RigidBody &body_a = *bodies.pool[constraint.base.body_index_a];
@@ -166,29 +167,6 @@ bool solve_velocity(FixedConstraint &constraint, Bodies &bodies, float delta_tim
     // rotation first, so translation is not disturbed by rotation errors
     const bool rot = rotation_euler_constraint_part::solve_velocity_constraint(constraint.rotation_constraint_part, body_a, body_b);
     const bool pos = point_constraint_part::solve_velocity_constraint(constraint.point_constraint_part, body_a, body_b);
-
-    return rot || pos;
-}
-
-bool solve_position(FixedConstraint &constraint, Bodies &bodies, float delta_time, float baumgarte) {
-    (void)delta_time;
-    if (!is_body_live(bodies, constraint.base.body_index_a) || !is_body_live(bodies, constraint.base.body_index_b)) return false;
-    RigidBody &body_a = *bodies.pool[constraint.base.body_index_a];
-    RigidBody &body_b = *bodies.pool[constraint.base.body_index_b];
-
-    rotation_euler_constraint_part::calculate_constraint_properties(constraint.rotation_constraint_part, body_a, body_b,
-                                                                    motion_properties::STEP_STAMP_NONE);
-    const bool rot = rotation_euler_constraint_part::solve_position_constraint(
-        constraint.rotation_constraint_part, body_a, body_b, constraint.inv_initial_orientation, baumgarte);
-
-    // the rotation solve moved the bodies
-    const Mat4f rotation_a = mat4f::from_quat(body_a.quaternion);
-    const Mat4f rotation_b = mat4f::from_quat(body_b.quaternion);
-
-    point_constraint_part::calculate_constraint_properties(constraint.point_constraint_part, body_a, rotation_a,
-                                                           constraint.local_space_position1, body_b, rotation_b,
-                                                           constraint.local_space_position2, motion_properties::STEP_STAMP_NONE);
-    const bool pos = point_constraint_part::solve_position_constraint(constraint.point_constraint_part, body_a, body_b, baumgarte);
 
     return rot || pos;
 }

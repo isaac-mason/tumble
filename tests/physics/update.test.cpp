@@ -82,9 +82,11 @@ void test_update_position_and_aabb_follow_center_of_mass(TestCtx &ctx) {
     CHECK_NEAR(ctx, vec3f::y(body->position), vec3f::y(body->center_of_mass_position), 1e-6f);
     CHECK_NEAR(ctx, vec3f::y(body->aabb.min), vec3f::y(body->position) - 0.5f, 1e-5f);
     CHECK_NEAR(ctx, vec3f::y(body->aabb.max), vec3f::y(body->position) + 0.5f, 1e-5f);
-    // one step of gravity from rest: v = g dt (damped), x = v dt
-    CHECK_NEAR(ctx, vec3f::y(body->motion_properties.linear_velocity), -9.81f * WORLD_TEST_DELTA_TIME * (1.0f - 0.05f * WORLD_TEST_DELTA_TIME), 1e-5f);
-    CHECK_NEAR(ctx, vec3f::y(body->position), 10.0f + vec3f::y(body->motion_properties.linear_velocity) * WORLD_TEST_DELTA_TIME, 1e-5f);
+    float velocity = 0.0f;
+    float height = 10.0f;
+    substep_motion(velocity, height, -9.81f, 0.05f, WORLD_TEST_DELTA_TIME, scene.world->settings.solver.substeps);
+    CHECK_NEAR(ctx, vec3f::y(body->motion_properties.linear_velocity), velocity, 1e-5f);
+    CHECK_NEAR(ctx, vec3f::y(body->position), height, 1e-5f);
     release_world_scene(scene);
 }
 
@@ -95,8 +97,10 @@ void test_update_forces_consumed_by_step_and_zero_step(TestCtx &ctx) {
     step_world(*scene.world);
     CHECK(ctx, body->motion_properties.force.x == 0.0f && body->motion_properties.force.y == 0.0f && body->motion_properties.force.z == 0.0f);
     // a = F/m over one step (the unit box of density 1000 has m = 1000)
-    CHECK_NEAR(ctx, vec3f::x(body->motion_properties.linear_velocity), 3.0f / 1000.0f * WORLD_TEST_DELTA_TIME * (1.0f - 0.05f * WORLD_TEST_DELTA_TIME),
-               1e-9f);
+    float pushed = 0.0f;
+    float x = 0.0f;
+    substep_motion(pushed, x, 3.0f / 1000.0f, 0.05f, WORLD_TEST_DELTA_TIME, scene.world->settings.solver.substeps);
+    CHECK_NEAR(ctx, vec3f::x(body->motion_properties.linear_velocity), pushed, 1e-9f);
 
     // a step of no time moves nothing and leaves the force for the next step, as jolt's
     rigid_body::add_force(*scene.world, body, vec3f::make(3.0f, 0.0f, 0.0f), true);

@@ -57,6 +57,14 @@ struct WorldSettings {
         float warm_start_impulse_ratio = 1.0f;
         /** the most one position iteration corrects, m (20 cm) */
         float max_penetration_distance = 0.2f;
+        uint32_t substeps = 4;
+        /** contact stiffness, capped at a quarter of the substep rate; twice this against static and kinematic bodies */
+        float contact_hertz = 30.0f;
+        float contact_damping_ratio = 10.0f;
+        /** the fastest a soft contact pushes overlapping bodies apart, m/s */
+        float contact_push_max_velocity = 3.0f;
+        float joint_hertz = 60.0f;
+        float joint_damping_ratio = 2.0f;
     };
 
     struct Sleeping {

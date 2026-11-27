@@ -6,6 +6,7 @@
 #include "tumble/physics/constraints/constraint_part/angle_constraint_part.h"
 #include "tumble/physics/constraints/constraint_part/spring_part.h"
 #include "physics/constraints/constraint_part/part_body.h"
+#include "physics/constraints/constraint_part/soft_position_step.h"
 #include "test.h"
 #include "test_math.h"
 
@@ -182,7 +183,7 @@ void test_angle_constraint_part_position_corrects_angle(TestCtx &ctx) {
     angle_constraint_part::calculate_constraint_properties(part, a, b, vec3f::load(AXIS_Z));
 
     const float c = 0.1f;
-    CHECK(ctx, angle_constraint_part::solve_position_constraint(part, a, b, c, 1.0f));
+    CHECK(ctx, soft_position_step(part, a, b, 1.0f, [&](auto &p, Softness s) { return angle_constraint_part::solve_velocity_constraint_soft(p, a, b, vec3f::load(AXIS_Z), c, -__builtin_inff(), __builtin_inff(), s); }));
     CHECK_NEAR(ctx, angle_about_z(a.quaternion), c / 3.0f, 1e-6f);
     CHECK_NEAR(ctx, angle_about_z(b.quaternion), -2.0f * c / 3.0f, 1e-6f);
     CHECK_NEAR(ctx, angle_about_z(b.quaternion) - angle_about_z(a.quaternion), -c, 1e-6f);
@@ -190,9 +191,17 @@ void test_angle_constraint_part_position_corrects_angle(TestCtx &ctx) {
 
     // no error, or a soft constraint: no position step
     const Quatf before = b.quaternion;
-    CHECK(ctx, !angle_constraint_part::solve_position_constraint(part, a, b, 0.0f, 1.0f));
+    CHECK(ctx, !soft_position_step(part, a, b, 1.0f, [&](auto &p, Softness s) { return angle_constraint_part::solve_velocity_constraint_soft(p, a, b, vec3f::load(AXIS_Z), 0.0f, -__builtin_inff(), __builtin_inff(), s); }));
     angle_constraint_part::calculate_constraint_properties_with_frequency_and_damping(part, 1.0f / 60.0f, a, b, vec3f::load(AXIS_Z), 0.0f, c,
                                                                                        2.0f, 1.0f);
-    CHECK(ctx, !angle_constraint_part::solve_position_constraint(part, a, b, c, 1.0f));
+    {
+        auto with_softness = part;
+        auto with_spring = part;
+        RigidBody spring_a = a;
+        RigidBody spring_b = b;
+        angle_constraint_part::solve_velocity_constraint_soft(with_softness, a, b, vec3f::load(AXIS_Z), c, -__builtin_inff(), __builtin_inff(), Softness{1.0f, 1.0f, 0.0f});
+        angle_constraint_part::solve_velocity_constraint(with_spring, spring_a, spring_b, vec3f::load(AXIS_Z), -__builtin_inff(), __builtin_inff());
+        CHECK(ctx, with_softness.total_lambda == with_spring.total_lambda);
+    }
     CHECK(ctx, same_bits(b.quaternion, before));
 }
