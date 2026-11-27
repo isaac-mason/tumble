@@ -3,12 +3,9 @@
 #include <stdint.h>
 
 #include "tumble/config.h"
-#include "tumble/physics/constraints/constraint_part/softness.h"
 #include "tumble/math/types.h"
 #include "tumble/physics/body/bodies.h"
 #include "tumble/physics/body/body_id.h"
-#include "tumble/physics/constraints/constraint_part/point_constraint_part.h"
-#include "tumble/physics/constraints/constraint_part/rotation_euler_constraint_part.h"
 #include "tumble/physics/constraints/constraints.h"
 
 TUMBLE_NAMESPACE_BEGIN
@@ -24,12 +21,16 @@ struct FixedConstraint {
     Vec3f local_space_position1;
     /** attachment point on body 2 relative to its center of mass, in body space */
     Vec3f local_space_position2;
-    /** inverse of initial relative orientation from body 1 to body 2 */
-    Quatf inv_initial_orientation;
-    /** point constraint for translation (3 DOF) */
-    PointConstraintPart point_constraint_part;
-    /** rotation constraint (3 DOF), keeps orientations locked */
-    RotationEulerConstraintPart rotation_constraint_part;
+    Quatf local_space_frame1;
+    Quatf local_space_frame2;
+    Quatf frame_a;
+    Quatf frame_b;
+    Vec3f anchor_a;
+    Vec3f anchor_b;
+    Vec3f delta_center;
+    Mat4f angular_mass;
+    Vec3f linear_impulse;
+    Vec3f angular_impulse;
 };
 
 struct FixedConstraintSettings {
@@ -61,10 +62,9 @@ ConstraintId create(World &world, RigidBody *body_a,
 /** null when the id is stale or not a fixed constraint */
 FixedConstraint *get(World &world, ConstraintId id);
 
-void setup_velocity(FixedConstraint &constraint, Bodies &bodies, float delta_time);
-void warm_start_velocity(FixedConstraint &constraint, Bodies &bodies, float warm_start_impulse_ratio);
-/** soft null is the relax pass: rigid, no position error */
-bool solve_velocity(FixedConstraint &constraint, Bodies &bodies, float delta_time, const Softness *soft);
+void prepare(FixedConstraint &constraint, Bodies &bodies, const JointContext &context);
+void warm_start(FixedConstraint &constraint, const JointContext &context);
+void solve(FixedConstraint &constraint, const JointContext &context, bool use_bias);
 /** the body's centre of mass moved by delta_com in its local space: the point on it follows, so the joint holds where it was */
 void notify_shape_changed(FixedConstraint &constraint, BodyId body_id, Vec3f delta_com);
 void reset_warm_start(FixedConstraint &constraint);

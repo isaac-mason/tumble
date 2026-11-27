@@ -16,10 +16,11 @@ static Vec3f offset_in_a(const RigidBody *a, const RigidBody *b) {
     return vec3f::transform_quat(offset, quatf::conjugate(a->quaternion));
 }
 
-/** the angle of the rotation q2 * inv_initial_orientation * q1^-1, the fixed constraint's rotation error */
+/** the angle between the joint frames in world space, the fixed constraint's rotation error */
 static float rotation_error(const FixedConstraint &constraint, const RigidBody *a, const RigidBody *b) {
-    const Quatf inv_a = quatf::conjugate(a->quaternion);
-    const Quatf diff = quatf::multiply(quatf::multiply(b->quaternion, constraint.inv_initial_orientation), inv_a);
+    const Quatf frame_a = quatf::multiply(a->quaternion, constraint.local_space_frame1);
+    const Quatf frame_b = quatf::multiply(b->quaternion, constraint.local_space_frame2);
+    const Quatf diff = quatf::multiply(quatf::conjugate(frame_a), frame_b);
     const float w = scalar::min(1.0f, scalar::abs(quatf::w(diff)));
     return 2.0f * scalar::acos(w);
 }
@@ -52,7 +53,7 @@ void test_fixed_constraint_create_local_space(TestCtx &ctx) {
     RigidBody *a = add_body(scene, MotionType::DYNAMIC, {0.0f, 0.0f, 0.0f});
     RigidBody *b = add_body(scene, MotionType::DYNAMIC, {2.0f, 0.0f, 0.0f}, stored_axis_angle(vec3f::make(0.0f, 0.0f, 1.0f), 0.5f));
 
-    // local space: points as given, and the inverse initial orientation straight from the axes
+    // local space: points as given, and the frames straight from the axes
     const Vec3f x2 = vec3f::make(0.0f, 2.0f, 0.0f);
     const Vec3f y2 = vec3f::make(-3.0f, 0.0f, 0.0f);
     const ConstraintId id = fixed_constraint::create(*scene.world, a, b,
@@ -66,14 +67,14 @@ void test_fixed_constraint_create_local_space(TestCtx &ctx) {
     CHECK(ctx, vec3f::exact_equals(constraint->local_space_position2, vec3f::make(-1.0f, 0.0f, 0.0f)));
     const Quatf expected = rotation_euler_constraint_part::get_inv_initial_orientation_xy(
         vec3f::make(1.0f, 0.0f, 0.0f), vec3f::make(0.0f, 1.0f, 0.0f), vec3f::make(0.0f, 1.0f, 0.0f), vec3f::make(-1.0f, 0.0f, 0.0f));
-    CHECK(ctx, same_rotation(constraint->inv_initial_orientation, expected));
+    const Quatf frame2_from_frame1 = quatf::multiply(constraint->local_space_frame2, quatf::conjugate(constraint->local_space_frame1));
+    CHECK(ctx, same_rotation(frame2_from_frame1, expected));
     // body 2's x axis along body 1's y: a quarter turn about z
-    CHECK_NEAR(ctx, scalar::abs(quatf::dot(constraint->inv_initial_orientation, axis_angle(vec3f::make(0.0f, 0.0f, 1.0f), scalar::PI / 2.0f))), 1.0f,
-               1e-5f);
+    CHECK_NEAR(ctx, scalar::abs(quatf::dot(frame2_from_frame1, axis_angle(vec3f::make(0.0f, 0.0f, 1.0f), scalar::PI / 2.0f))), 1.0f, 1e-5f);
 
     // default axes in local space: no relative rotation
-    const ConstraintId plain = fixed_constraint::create(*scene.world, a, b, {.space = ConstraintSpace::LOCAL});
-    CHECK(ctx, same_rotation(fixed_constraint::get(*scene.world, plain)->inv_initial_orientation, quatf::identity()));
+    const FixedConstraint *plain = fixed_constraint::get(*scene.world, fixed_constraint::create(*scene.world, a, b, {.space = ConstraintSpace::LOCAL}));
+    CHECK(ctx, same_rotation(plain->local_space_frame1, plain->local_space_frame2));
     release_constraint_scene(scene);
 }
 
@@ -150,7 +151,7 @@ void test_fixed_constraint_holds_pose(TestCtx &ctx) {
     const float substep_time = dt / (float)scene.world->settings.solver.substeps;
     const float weight_impulse = 9.81f * substep_time / body->motion_properties.inv_mass;
     CHECK_NEAR(ctx, scalar::abs(vec3f::y(lambda_position)), weight_impulse, weight_impulse * 0.05f);
-    CHECK(ctx, vec3f::exact_equals(lambda_rotation, constraint->rotation_constraint_part.total_lambda));
+    CHECK(ctx, vec3f::exact_equals(lambda_rotation, constraint->angular_impulse));
     release_constraint_scene(scene);
 }
 

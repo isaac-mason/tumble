@@ -339,11 +339,6 @@ static float solve_limit(float &accumulated, float c, float cdot, float axial_ma
     return accumulated - old_impulse;
 }
 
-static Vec3f rotation_to_identity(Quatf relative) {
-    const Quatf corrected = quatf::w(relative) < 0.0f ? quatf::scale(relative, -1.0f) : relative;
-    return vec3f::scale(quatf::xyz(corrected), -2.0f);
-}
-
 void solve(SliderConstraint &constraint, const JointContext &context, bool use_bias) {
     const ConstraintBase &base = constraint.base;
     const SolverDelta &delta_a = joint_solver::delta(context, base.body_a);
@@ -414,7 +409,7 @@ void solve(SliderConstraint &constraint, const JointContext &context, bool use_b
         if (use_bias) {
             const Quatf quat_a = quatf::multiply(delta_a.rotation, constraint.frame_a);
             const Quatf quat_b = quatf::multiply(delta_b.rotation, constraint.frame_b);
-            const Vec3f c = vec3f::negate(joint_solver::rotate(quat_a, rotation_to_identity(joint_solver::inverse_multiply(quat_a, quat_b))));
+            const Vec3f c = vec3f::negate(joint_solver::rotate(quat_a, joint_solver::delta_rotation_to(joint_solver::inverse_multiply(quat_a, quat_b), quatf::identity())));
             bias = vec3f::scale(c, base.softness.bias_rate);
             mass_scale = base.softness.mass_scale;
             impulse_scale = base.softness.impulse_scale;

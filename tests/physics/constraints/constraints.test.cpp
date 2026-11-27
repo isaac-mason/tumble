@@ -239,25 +239,6 @@ void test_constraints_sleeping_and_disabled(TestCtx &ctx) {
     CHECK(ctx, constraints::get(scene.world->constraints, ab)->sleeping);
     CHECK(ctx, !constraints::get(scene.world->constraints, bc)->sleeping);
     CHECK(ctx, !constraints::get(scene.world->constraints, ac)->sleeping);
-
-    // setup skips sleeping and disabled constraints, so their parts stay inactive
-    constraints::get(scene.world->constraints, ac)->enabled = false;
-    constraints::setup_velocity_constraints(scene.world->constraints, scene.world->bodies, 1.0f / 60.0f);
-    CHECK(ctx, !point_constraint_part::is_active(point_constraint::get(*scene.world, ab)->point_constraint_part));
-    CHECK(ctx, point_constraint_part::is_active(point_constraint::get(*scene.world, bc)->point_constraint_part));
-    CHECK(ctx, !point_constraint_part::is_active(point_constraint::get(*scene.world, ac)->point_constraint_part));
-
-    // warm start likewise: only bc's impulse reaches the bodies
-    point_constraint::get(*scene.world, ab)->point_constraint_part.total_lambda = vec3f::make(1.0f, 0.0f, 0.0f);
-    point_constraint::get(*scene.world, bc)->point_constraint_part.total_lambda = vec3f::make(0.0f, 1.0f, 0.0f);
-    collections::Array<ConstraintId> all = {};
-    all.push(ab);
-    all.push(bc);
-    all.push(ac);
-    constraints::warm_start_velocity_constraints(scene.world->constraints, scene.world->bodies, all, 1.0f);
-    all.release();
-    CHECK(ctx, vec3f::x(a->motion_properties.linear_velocity) == 0.0f && vec3f::y(a->motion_properties.linear_velocity) == 0.0f);
-    CHECK(ctx, vec3f::y(b->motion_properties.linear_velocity) != 0.0f && vec3f::x(b->motion_properties.linear_velocity) == 0.0f);
     release_constraint_scene(scene);
 }
 

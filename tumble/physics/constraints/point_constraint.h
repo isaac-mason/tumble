@@ -3,12 +3,10 @@
 #include <stdint.h>
 
 #include "tumble/config.h"
-#include "tumble/physics/constraints/constraint_part/softness.h"
 #include "tumble/math/types.h"
 #include "tumble/math/vec3f.h"
 #include "tumble/physics/body/bodies.h"
 #include "tumble/physics/body/body_id.h"
-#include "tumble/physics/constraints/constraint_part/point_constraint_part.h"
 #include "tumble/physics/constraints/constraints.h"
 
 TUMBLE_NAMESPACE_BEGIN
@@ -22,7 +20,10 @@ struct PointConstraint {
     ConstraintBase base;
     Vec3f local_space_position1;
     Vec3f local_space_position2;
-    PointConstraintPart point_constraint_part;
+    Vec3f anchor_a;
+    Vec3f anchor_b;
+    Vec3f delta_center;
+    Vec3f linear_impulse;
 };
 
 struct PointConstraintSettings {
@@ -44,10 +45,9 @@ ConstraintId create(World &world, RigidBody *body_a,
 /** null when the id is stale or not a point constraint */
 PointConstraint *get(World &world, ConstraintId id);
 
-void setup_velocity(PointConstraint &constraint, Bodies &bodies, float delta_time);
-void warm_start_velocity(PointConstraint &constraint, Bodies &bodies, float warm_start_impulse_ratio);
-/** soft null is the relax pass: rigid, no position error */
-bool solve_velocity(PointConstraint &constraint, Bodies &bodies, float delta_time, const Softness *soft);
+void prepare(PointConstraint &constraint, Bodies &bodies, const JointContext &context);
+void warm_start(PointConstraint &constraint, const JointContext &context);
+void solve(PointConstraint &constraint, const JointContext &context, bool use_bias);
 /** the body's centre of mass moved by delta_com in its local space: the point on it follows, so the joint holds where it was */
 void notify_shape_changed(PointConstraint &constraint, BodyId body_id, Vec3f delta_com);
 void reset_warm_start(PointConstraint &constraint);

@@ -247,7 +247,10 @@ static bool is_solvable(const ConstraintBase *constraint) {
     return !constraint->pooled && constraint->enabled && !constraint->sleeping;
 }
 
-bool is_prepared_once_per_step(ConstraintType type) { return type == ConstraintType::HINGE || type == ConstraintType::SLIDER; }
+bool is_prepared_once_per_step(ConstraintType type) {
+    return type == ConstraintType::HINGE || type == ConstraintType::SLIDER || type == ConstraintType::POINT || type == ConstraintType::FIXED ||
+           type == ConstraintType::DISTANCE;
+}
 
 static float determinant3x3(const Mat4f &m) {
     const float a = mat4f::element(m, 0, 0), b = mat4f::element(m, 0, 1), c = mat4f::element(m, 0, 2);
@@ -292,6 +295,15 @@ void prepare_joints(Constraints &constraints, Bodies &bodies, collections::Span<
             case ConstraintType::SLIDER:
                 slider_constraint::prepare(record_at<SliderConstraint>(pool, index), bodies, context);
                 break;
+            case ConstraintType::POINT:
+                point_constraint::prepare(record_at<PointConstraint>(pool, index), bodies, context);
+                break;
+            case ConstraintType::FIXED:
+                fixed_constraint::prepare(record_at<FixedConstraint>(pool, index), bodies, context);
+                break;
+            case ConstraintType::DISTANCE:
+                distance_constraint::prepare(record_at<DistanceConstraint>(pool, index), bodies, context);
+                break;
             default:
                 break;
         }
@@ -307,6 +319,15 @@ void warm_start_joints(Constraints &constraints, Bodies &bodies, collections::Sp
                 break;
             case ConstraintType::SLIDER:
                 slider_constraint::warm_start(record_at<SliderConstraint>(pool, index), context);
+                break;
+            case ConstraintType::POINT:
+                point_constraint::warm_start(record_at<PointConstraint>(pool, index), context);
+                break;
+            case ConstraintType::FIXED:
+                fixed_constraint::warm_start(record_at<FixedConstraint>(pool, index), context);
+                break;
+            case ConstraintType::DISTANCE:
+                distance_constraint::warm_start(record_at<DistanceConstraint>(pool, index), context);
                 break;
             default: {
                 const ConstraintId id = base_at(pool, index)->id;
@@ -327,6 +348,15 @@ void solve_joints(Constraints &constraints, Bodies &bodies, collections::Span<co
             case ConstraintType::SLIDER:
                 slider_constraint::solve(record_at<SliderConstraint>(pool, index), context, use_bias);
                 break;
+            case ConstraintType::POINT:
+                point_constraint::solve(record_at<PointConstraint>(pool, index), context, use_bias);
+                break;
+            case ConstraintType::FIXED:
+                fixed_constraint::solve(record_at<FixedConstraint>(pool, index), context, use_bias);
+                break;
+            case ConstraintType::DISTANCE:
+                distance_constraint::solve(record_at<DistanceConstraint>(pool, index), context, use_bias);
+                break;
             default: {
                 const ConstraintId id = base_at(pool, index)->id;
                 solve_velocity_constraints_for_island(constraints, bodies, {&id, 1}, context.substep_time, use_bias ? legacy_softness : nullptr);
@@ -343,16 +373,6 @@ void setup_velocity_constraints(Constraints &constraints, Bodies &bodies, float 
         for (uint32_t i = 0; i < pool.count; i++) {
             if (!is_solvable(base_at(pool, i))) continue;
             switch (pool.type) {
-                case ConstraintType::POINT:
-                    point_constraint::setup_velocity(record_at<PointConstraint>(pool, i), bodies, delta_time);
-                    break;
-                case ConstraintType::DISTANCE:
-                    distance_constraint::setup_velocity(record_at<DistanceConstraint>(pool, i), bodies,
-                                                        delta_time);
-                    break;
-                case ConstraintType::FIXED:
-                    fixed_constraint::setup_velocity(record_at<FixedConstraint>(pool, i), bodies, delta_time);
-                    break;
                 case ConstraintType::CONE:
                     cone_constraint::setup_velocity(record_at<ConeConstraint>(pool, i), bodies, delta_time);
                     break;
@@ -381,15 +401,6 @@ void warm_start_velocity_constraints(Constraints &constraints, Bodies &bodies, c
         TUMBLE_ASSERT(index < pool.count);
 
         switch (type) {
-            case ConstraintType::POINT:
-                point_constraint::warm_start_velocity(record_at<PointConstraint>(pool, index), bodies, warm_start_impulse_ratio);
-                break;
-            case ConstraintType::DISTANCE:
-                distance_constraint::warm_start_velocity(record_at<DistanceConstraint>(pool, index), bodies, warm_start_impulse_ratio);
-                break;
-            case ConstraintType::FIXED:
-                fixed_constraint::warm_start_velocity(record_at<FixedConstraint>(pool, index), bodies, warm_start_impulse_ratio);
-                break;
             case ConstraintType::CONE:
                 cone_constraint::warm_start_velocity(record_at<ConeConstraint>(pool, index), bodies, warm_start_impulse_ratio);
                 break;
@@ -420,18 +431,6 @@ bool solve_velocity_constraints_for_island(Constraints &constraints, Bodies &bod
 
         bool applied = false;
         switch (type) {
-            case ConstraintType::POINT:
-                applied = point_constraint::solve_velocity(record_at<PointConstraint>(pool, index), bodies,
-                                                           delta_time, soft);
-                break;
-            case ConstraintType::DISTANCE:
-                applied = distance_constraint::solve_velocity(record_at<DistanceConstraint>(pool, index),
-                                                              bodies, delta_time, soft);
-                break;
-            case ConstraintType::FIXED:
-                applied = fixed_constraint::solve_velocity(record_at<FixedConstraint>(pool, index), bodies,
-                                                           delta_time, soft);
-                break;
             case ConstraintType::CONE:
                 applied = cone_constraint::solve_velocity(record_at<ConeConstraint>(pool, index), bodies,
                                                           delta_time, soft);

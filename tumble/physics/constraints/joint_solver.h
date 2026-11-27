@@ -80,6 +80,12 @@ inline Vec3f rotate(Quatf q, Vec3f v) { return vec3f::transform_quat(v, q); }
 
 inline Quatf inverse_multiply(Quatf a, Quatf b) { return quatf::multiply(quatf::conjugate(a), b); }
 
+inline Vec3f delta_rotation_to(Quatf q, Quatf target) {
+    const Quatf s = quatf::dot(q, target) < 0.0f ? quatf::scale(q, -1.0f) : q;
+    const Quatf difference = {v4f::sub(target.v, s.v)};
+    return vec3f::scale(quatf::xyz(quatf::multiply(difference, quatf::conjugate(s))), 2.0f);
+}
+
 inline float twist_angle(Quatf q) {
     const float twist = quatf::w(q) < 0.0f ? scalar::atan2(-quatf::z(q), -quatf::w(q)) : scalar::atan2(quatf::z(q), quatf::w(q));
     return 2.0f * twist;
