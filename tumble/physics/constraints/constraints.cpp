@@ -245,13 +245,6 @@ void update_sleeping(Constraints &constraints, const Bodies &bodies) {
     }
 }
 
-static float determinant3x3(const Mat4f &m) {
-    const float a = mat4f::element(m, 0, 0), b = mat4f::element(m, 0, 1), c = mat4f::element(m, 0, 2);
-    const float d = mat4f::element(m, 1, 0), e = mat4f::element(m, 1, 1), f = mat4f::element(m, 1, 2);
-    const float g = mat4f::element(m, 2, 0), h = mat4f::element(m, 2, 1), i = mat4f::element(m, 2, 2);
-    return a * (e * i - f * h) - b * (d * i - f * g) + c * (d * h - e * g);
-}
-
 static void prepare_base(ConstraintBase &base, Bodies &bodies, const JointContext &context) {
     RigidBody &body_a = *bodies.pool[base.body_index_a];
     RigidBody &body_b = *bodies.pool[base.body_index_b];
@@ -263,7 +256,7 @@ static void prepare_base(ConstraintBase &base, Bodies &bodies, const JointContex
     base.inv_mass_b = joint_solver::inv_mass(body_b);
     base.inv_inertia_a = joint_solver::inv_inertia(body_a, context.step_stamp);
     base.inv_inertia_b = joint_solver::inv_inertia(body_b, context.step_stamp);
-    base.fixed_rotation = determinant3x3(mat4f::add(base.inv_inertia_a, base.inv_inertia_b)) < 1000.0f * scalar::FLOAT_MIN_NORMAL;
+    base.fixed_rotation = !joint_solver::can_rotate(mat4f::add(base.inv_inertia_a, base.inv_inertia_b));
     base.threshold_reached = false;
 }
 

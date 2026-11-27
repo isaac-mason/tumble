@@ -60,7 +60,7 @@ static RigidBody *add_ball_turning_only_about_y(ConstraintScene &scene, const Fl
     return rigid_body::create(*scene.world, ball_settings);
 }
 
-void test_six_dof_constraint_on_a_body_with_locked_rotation_is_a_fixed_constraint(TestCtx &ctx) {
+void test_six_dof_constraint_holds_the_axis_a_partly_locked_body_turns_about(TestCtx &ctx) {
     ConstraintScene scene = make_constraint_scene();
     const Float3 offset = {5.0f, 0.0f, 0.0f};
     RigidBody *base = add_body(scene, MotionType::STATIC, ZERO);
@@ -80,6 +80,8 @@ void test_six_dof_constraint_on_a_body_with_locked_rotation_is_a_fixed_constrain
     ball->motion_properties.angular_velocity = vec3f::make(0.0f, 5.0f, 0.0f);
     ball2->motion_properties.angular_velocity = vec3f::make(0.0f, 5.0f, 0.0f);
     for (uint32_t i = 0; i < 30; i++) step_constraint_scene(scene, DT, vec3f::load(GRAVITY));
+    CHECK(ctx, scalar::abs(vec3f::y(ball->motion_properties.angular_velocity)) < 0.05f);
+    CHECK(ctx, rotation_angle(ball->quaternion) < 0.05f);
     CHECK_NEAR(ctx, vec3f::y(ball2->motion_properties.angular_velocity), vec3f::y(ball->motion_properties.angular_velocity), 1e-5f);
     CHECK(ctx, relative_angle(ball, ball2) < 1e-4f);
     CHECK(ctx, vec3f::distance(ball2->center_of_mass_position, vec3f::load(offset)) < 1e-3f);

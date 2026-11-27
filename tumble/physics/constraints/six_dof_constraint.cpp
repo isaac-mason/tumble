@@ -350,7 +350,7 @@ void prepare(SixDOFConstraint &constraint, Bodies &bodies, const JointContext &c
     const Mat4f inv_inertia_sum = mat4f::add(base.inv_inertia_a, base.inv_inertia_b);
     constraint.rotation_mass = mat4f::zero();
     if (rotation_locked) {
-        if (!base.fixed_rotation) mat4f::invert3x3(constraint.rotation_mass, inv_inertia_sum);
+        constraint.rotation_mass = joint_solver::invert_on_turning_axes(inv_inertia_sum);
         constraint.rotation_target = locked_rotation(constraint);
     } else {
         constraint.angular_impulse = vec3f::zero();

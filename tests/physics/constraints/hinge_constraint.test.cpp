@@ -343,3 +343,34 @@ void test_hinge_constraint_position_and_velocity_motor(TestCtx &ctx) {
         release_constraint_scene(scene);
     }
 }
+
+void test_hinge_constraint_drives_a_body_turning_only_about_its_axis(TestCtx &ctx) {
+    ConstraintScene scene = make_constraint_scene();
+    RigidBody *base = add_body(scene, MotionType::STATIC, ZERO);
+    RigidBodySettings wheel_settings;
+    wheel_settings.shape = sphere::create({.radius = 0.5f});
+    wheel_settings.object_layer = scene.layer;
+    wheel_settings.motion_type = MotionType::DYNAMIC;
+    wheel_settings.allowed_degrees_of_freedom = dof::dof(true, true, true, false, false, true);
+    wheel_settings.angular_damping = 0.0f;
+    RigidBody *wheel = rigid_body::create(*scene.world, wheel_settings);
+    HingeConstraintSettings settings;
+    settings.hinge_axis_a = vec3f::axis_z();
+    settings.hinge_axis_b = vec3f::axis_z();
+    settings.normal_axis_a = vec3f::axis_x();
+    settings.normal_axis_b = vec3f::axis_x();
+    settings.limits_min = -1.0f;
+    settings.limits_max = 1.0f;
+    const ConstraintId id = hinge_constraint::create(*scene.world, base, wheel, settings);
+    scene.ids.push(id);
+    HingeConstraint *constraint = hinge_constraint::get(*scene.world, id);
+    hinge_constraint::set_motor_state(*constraint, MotorState::VELOCITY);
+    hinge_constraint::set_target_angular_velocity(*constraint, 2.0f);
+
+    step_constraint_scene(scene, DT, vec3f::zero());
+    CHECK_NEAR(ctx, vec3f::z(wheel->motion_properties.angular_velocity), 2.0f, 1e-3f);
+    for (int i = 0; i < 90; i++) step_constraint_scene(scene, DT, vec3f::zero());
+    CHECK(ctx, hinge_constraint::get_current_angle(*constraint) < 1.0f + 1e-2f);
+    CHECK(ctx, scalar::abs(vec3f::z(wheel->motion_properties.angular_velocity)) < 1e-2f);
+    release_constraint_scene(scene);
+}

@@ -156,8 +156,7 @@ void prepare(FixedConstraint &constraint, Bodies &bodies, const JointContext &co
     constraint.anchor_b = joint_solver::rotate(body_b.quaternion, constraint.local_space_position2);
     constraint.delta_center = vec3f::subtract(body_b.center_of_mass_position, body_a.center_of_mass_position);
 
-    constraint.angular_mass = mat4f::zero();
-    if (!base.fixed_rotation) mat4f::invert3x3(constraint.angular_mass, mat4f::add(base.inv_inertia_a, base.inv_inertia_b));
+    constraint.angular_mass = joint_solver::invert_on_turning_axes(mat4f::add(base.inv_inertia_a, base.inv_inertia_b));
 
     if (!context.warm_starting) {
         zero_impulses(constraint);

@@ -231,9 +231,7 @@ void prepare(SliderConstraint &constraint, Bodies &bodies, const JointContext &c
     constraint.anchor_b = joint_solver::rotate(body_b.quaternion, constraint.local_space_position_b);
     constraint.delta_center = vec3f::subtract(body_b.center_of_mass_position, body_a.center_of_mass_position);
 
-    if (base.fixed_rotation || !mat4f::invert3x3(constraint.rotation_mass, mat4f::add(base.inv_inertia_a, base.inv_inertia_b))) {
-        constraint.rotation_mass = mat4f::zero();
-    }
+    constraint.rotation_mass = joint_solver::invert_on_turning_axes(mat4f::add(base.inv_inertia_a, base.inv_inertia_b));
 
     constraint.slider_axis = joint_solver::rotate(constraint.frame_a, vec3f::axis_x());
     constraint.perpendicular_axis_y = joint_solver::rotate(constraint.frame_a, vec3f::axis_y());

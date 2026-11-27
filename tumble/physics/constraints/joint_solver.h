@@ -115,6 +115,29 @@ inline Vec3f solve_point_constraint(float inv_mass_a, float inv_mass_b, const Ma
     return mat4f::multiply3x3_vec(inverse, rhs);
 }
 
+inline bool turns_about(const Mat4f &inv_inertia_sum, uint32_t axis) { return mat4f::element(inv_inertia_sum, axis, axis) > 0.0f; }
+
+inline bool can_rotate(const Mat4f &inv_inertia_sum) {
+    return turns_about(inv_inertia_sum, 0) || turns_about(inv_inertia_sum, 1) || turns_about(inv_inertia_sum, 2);
+}
+
+inline Mat4f invert_on_turning_axes(const Mat4f &inv_inertia_sum) {
+    Mat4f padded = inv_inertia_sum;
+    for (uint32_t axis = 0; axis < 3; axis++) {
+        if (!turns_about(inv_inertia_sum, axis)) mat4f::set_element(padded, axis, axis, 1.0f);
+    }
+    Mat4f inverse;
+    if (!mat4f::invert3x3(inverse, padded)) return mat4f::zero();
+    for (uint32_t axis = 0; axis < 3; axis++) {
+        if (turns_about(inv_inertia_sum, axis)) continue;
+        for (uint32_t other = 0; other < 3; other++) {
+            mat4f::set_element(inverse, axis, other, 0.0f);
+            mat4f::set_element(inverse, other, axis, 0.0f);
+        }
+    }
+    return inverse;
+}
+
 struct Vec2Solve {
     float x;
     float y;
@@ -122,7 +145,12 @@ struct Vec2Solve {
 
 inline Vec2Solve solve2(float k11, float k12, float k22, float b1, float b2) {
     const float determinant = k11 * k22 - k12 * k12;
-    if (determinant <= 1000.0f * scalar::FLOAT_MIN_NORMAL) return {0.0f, 0.0f};
+    if (determinant <= 1000.0f * scalar::FLOAT_MIN_NORMAL) {
+        const float trace = k11 + k22;
+        if (trace <= 1000.0f * scalar::FLOAT_MIN_NORMAL) return {0.0f, 0.0f};
+        const float inv_trace_squared = 1.0f / (trace * trace);
+        return {inv_trace_squared * (k11 * b1 + k12 * b2), inv_trace_squared * (k12 * b1 + k22 * b2)};
+    }
     const float inv_determinant = 1.0f / determinant;
     return {inv_determinant * (k22 * b1 - k12 * b2), inv_determinant * (k11 * b2 - k12 * b1)};
 }
