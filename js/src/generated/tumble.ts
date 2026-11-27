@@ -7,7 +7,7 @@
 import type { Instance } from '../module.js';
 
 /** fnv-1a of the description the manifest produced; the wasm carries the same and the loader refuses a mismatch. */
-export const SCHEMA_HASH = 0x8a4bcf32;
+export const SCHEMA_HASH = 0x38f7dfa6;
 /** bytes of scratch the loader allocates for value params: the most any one call needs. */
 export const SCRATCH_BYTES = 400;
 
@@ -6646,27 +6646,27 @@ export type World = Handle<'World'>;
 /** World's fields as a plain object, for World.writeTo / readFrom over another realm's buffer. */
 export type WorldValue = { events: WorldEventsValue };
 export const World = {
-    size: 71376,
+    size: 71408,
     align: 16,
     /** byte offset of each field, for hot paths that read the views directly. */
     offset: {
-        events: 71316,
+        events: 71348,
     },
     createValue(): WorldValue {
         return { events: WorldEvents.createValue() };
     },
     /** writes it at a byte offset of any buffer (little-endian), laid out as in the wasm's memory. */
     writeTo(view: DataView, offset: number, value: WorldValue): void {
-        view.setUint32(offset + 71364, value.events.woken, true);
+        view.setUint32(offset + 71396, value.events.woken, true);
     },
     /** reads it at a byte offset of any buffer (little-endian) into out, and returns out. */
     readFrom(out: WorldValue, view: DataView, offset: number): WorldValue {
-        out.events.woken = view.getUint32(offset + 71364, true);
+        out.events.woken = view.getUint32(offset + 71396, true);
         return out;
     },
 
     events(world: World): WorldEvents {
-        return (world + 71316) as WorldEvents;
+        return (world + 71348) as WorldEvents;
     },
 
     create(settings: WorldSettings): World {
@@ -6973,7 +6973,7 @@ export const RigidBody = {
         restitution: 484,
         aabb: 512,
         objectLayer: 544,
-        activeIndex: 568,
+        activeIndex: 572,
     },
     createValue(): RigidBodyValue {
         return {
@@ -7029,7 +7029,7 @@ export const RigidBody = {
         view.setFloat32(offset + 536, value.aabb.max[2], true);
         view.setFloat32(offset + 540, value.aabb.max[2], true);
         view.setUint32(offset + 544, value.objectLayer, true);
-        view.setUint32(offset + 568, value.activeIndex, true);
+        view.setUint32(offset + 572, value.activeIndex, true);
     },
     /** reads it at a byte offset of any buffer (little-endian) into out, and returns out. */
     readFrom(out: RigidBodyValue, view: DataView, offset: number): RigidBodyValue {
@@ -7062,7 +7062,7 @@ export const RigidBody = {
         out.aabb.max[1] = view.getFloat32(offset + 532, true);
         out.aabb.max[2] = view.getFloat32(offset + 536, true);
         out.objectLayer = view.getUint32(offset + 544, true);
-        out.activeIndex = view.getUint32(offset + 568, true);
+        out.activeIndex = view.getUint32(offset + 572, true);
         return out;
     },
 
@@ -7070,8 +7070,8 @@ export const RigidBody = {
     get(world: World, id: number): RigidBody | null {
         const mem = wasm.mem;
         const index = id & 0x7fffff;
-        if (index >= mem.u32[(world + 300) >> 2]!) return null;
-        const rigidBody = mem.u32[(mem.u32[(world + 296) >> 2]! >> 2) + index]!;
+        if (index >= mem.u32[(world + 316) >> 2]!) return null;
+        const rigidBody = mem.u32[(mem.u32[(world + 312) >> 2]! >> 2) + index]!;
         return mem.u32[rigidBody >> 2] === id ? (rigidBody as RigidBody) : null;
     },
 
@@ -7141,7 +7141,7 @@ export const RigidBody = {
 
     activeIndex(rigidBody: RigidBody): number {
         const mem = wasm.mem;
-        return mem.u32[(rigidBody + 568) >> 2]!;
+        return mem.u32[(rigidBody + 572) >> 2]!;
     },
 
     defaultSettings(out: BodySettings): BodySettings {

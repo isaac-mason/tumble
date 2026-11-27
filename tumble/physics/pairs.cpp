@@ -88,6 +88,7 @@ static void link_pair_edge(Pairs &pairs, int32_t record, int32_t side, RigidBody
     }
 
     body.head_pair_key = pair_edge_key(record, side);
+    body.pair_count++;
 }
 
 /** unlink a record's edge from its body's pair list, updating neighbours and the body's head */
@@ -97,9 +98,11 @@ static void unlink_pair_edge(Pairs &pairs, Bodies &bodies, int32_t record, int32
     const int32_t prev_key = edge.prev;
     const int32_t next_key = edge.next;
 
+    RigidBody &body = *bodies.pool[(uint32_t)pair_record.body_index[side]];
+    body.pair_count--;
     if (prev_key == INVALID_PAIR_KEY) {
         // this edge was the head: update the body's head pointer
-        bodies.pool[(uint32_t)pair_record.body_index[side]]->head_pair_key = next_key;
+        body.head_pair_key = next_key;
     } else {
         edge_of(pairs, prev_key).next = next_key;
     }
@@ -125,9 +128,11 @@ static void grow_record_slots(Pairs &pairs) {
     reserve_doubling(pairs.records, record_slots);
     reserve_doubling(pairs.pose_cache, record_slots);
     reserve_doubling(pairs.first_contact, record_slots);
+    reserve_doubling(pairs.sweep_stamps, record_slots);
     pairs.records.push({{INVALID_PAIR_KEY, INVALID_PAIR_KEY}, {{INVALID_PAIR_KEY, INVALID_PAIR_KEY}, {INVALID_PAIR_KEY, INVALID_PAIR_KEY}}});
     pairs.pose_cache.push({});
     pairs.first_contact.push(contacts::INVALID_CONTACT_KEY);
+    pairs.sweep_stamps.push(0);
 }
 
 int32_t add_pair_record(Pairs &pairs, RigidBody &body_a, RigidBody &body_b) {
@@ -150,6 +155,7 @@ int32_t add_pair_record(Pairs &pairs, RigidBody &body_a, RigidBody &body_b) {
     // a fresh record has no last-narrowphase pose and no contacts yet
     pairs.pose_cache[(uint32_t)record].valid = false;
     pairs.first_contact[(uint32_t)record] = contacts::INVALID_CONTACT_KEY;
+    pairs.sweep_stamps[(uint32_t)record] = 0;
     pairs.record_count++;
 
     return record;
@@ -181,12 +187,15 @@ void set_cache(Pairs &pairs, int32_t record, Vec3f delta_position, Quatf delta_r
 }
 
 int32_t find_pair_record(const Pairs &pairs, const RigidBody &body_a, const RigidBody &body_b) {
-    int32_t edge_key = body_a.head_pair_key;
+    const bool walk_a = body_a.pair_count <= body_b.pair_count;
+    const RigidBody &walked = walk_a ? body_a : body_b;
+    const int32_t other_index = (int32_t)(walk_a ? body_b : body_a).index;
+    int32_t edge_key = walked.head_pair_key;
     while (edge_key != INVALID_PAIR_KEY) {
         const int32_t record = get_pair_edge_record(edge_key);
         const int32_t side = get_pair_edge_side(edge_key);
         const Pairs::Record &pair_record = pairs.records[(uint32_t)record];
-        if (pair_record.body_index[1 - side] == (int32_t)body_b.index) return record;
+        if (pair_record.body_index[1 - side] == other_index) return record;
         edge_key = pair_record.edges[side].next;
     }
     return INVALID_PAIR_KEY;
@@ -289,6 +298,52 @@ static void emit_woken_body_pairs(Pairs &pairs, Broadphase &broadphase, const La
     }
 }
 
+[[gnu::always_inline]] static inline void sweep_record(Pairs &pairs, Contacts &contacts, const Broadphase &broadphase, const Layers &layers,
+                                                       Bodies &bodies, float speculative_contact_distance, WorldEvents &events, int32_t record) {
+    const uint32_t slot = (uint32_t)record;
+    const Pairs::Record &pair_record = pairs.records[slot];
+
+    RigidBody &body_a = *bodies.pool[(uint32_t)pair_record.body_index[0]];
+    RigidBody &body_b = *bodies.pool[(uint32_t)pair_record.body_index[1]];
+
+    if (body_a.active_index == sleep::INACTIVE_BODY_INDEX && body_b.active_index == sleep::INACTIVE_BODY_INDEX && !body_a.in_move_set &&
+        !body_b.in_move_set && pairs.first_contact[slot] == contacts::INVALID_CONTACT_KEY) {
+        return;
+    }
+
+    if (body_a.broadphase_layer == -1 || body_b.broadphase_layer == -1 ||
+        !fat_leaves_overlap(broadphase, body_a, body_b, speculative_contact_distance)) {
+        remove_pair_record_at(pairs, contacts, bodies, record, events, false);
+        return;
+    }
+
+    const RigidBody &more_active = body_a.active_index <= body_b.active_index ? body_a : body_b;
+    const RigidBody &less_active = &more_active == &body_a ? body_b : body_a;
+
+    bool emitted = false;
+    if (overlaps_for_narrowphase(more_active, less_active, speculative_contact_distance) && should_report_pair(layers, more_active, less_active)) {
+        emit_colliding_pair(pairs, more_active, less_active, record, events);
+        emitted = true;
+    }
+
+    if (!emitted && pairs.first_contact[slot] != contacts::INVALID_CONTACT_KEY) {
+        contacts::destroy_pair_chain(contacts, pairs, record, events, false);
+    }
+}
+
+static void sweep_body_records(Pairs &pairs, Contacts &contacts, const Broadphase &broadphase, const Layers &layers, Bodies &bodies,
+                               float speculative_contact_distance, WorldEvents &events, uint32_t body_index) {
+    if (bodies.sequences[body_index] == bodies::SLOT_FREE) return;
+    int32_t key = bodies.pool[body_index]->head_pair_key;
+    while (key != INVALID_PAIR_KEY) {
+        const int32_t record = get_pair_edge_record(key);
+        key = pairs.records[(uint32_t)record].edges[get_pair_edge_side(key)].next;
+        if (pairs.sweep_stamps[(uint32_t)record] == pairs.sweep_stamp) continue;
+        pairs.sweep_stamps[(uint32_t)record] = pairs.sweep_stamp;
+        sweep_record(pairs, contacts, broadphase, layers, bodies, speculative_contact_distance, events, record);
+    }
+}
+
 void find_colliding_pairs(Pairs &pairs, Contacts &contacts, Broadphase &broadphase, const Layers &layers,
                           Bodies &bodies, float speculative_contact_distance, WorldEvents &events) {
     pairs.swept = true;
@@ -327,58 +382,30 @@ void find_colliding_pairs(Pairs &pairs, Contacts &contacts, Broadphase &broadpha
     // (flags cleared, entries dequeued) after the sweep.
     const uint32_t discovered_count = moved.length;
 
-    // (b) sweep: walk the persistent pair set, destroying separated pairs and emitting the rest. record indices are
-    // stable (freelist storage), so the records written into colliding_pairs stay valid for the whole step. emission
-    // order follows record-slot order (insertion history + freelist reuse); downstream must not depend on it (contact
-    // constraints are sorted by deterministic keys).
-    const uint32_t num_slots = pairs.records.length;
-    for (uint32_t slot = 0; slot < num_slots; slot++) {
-        const int32_t record = (int32_t)slot;
-        const Pairs::Record &pair_record = pairs.records[slot];
-
-        if (pair_record.body_index[0] == INVALID_PAIR_KEY) continue;
-
-        RigidBody &body_a = *bodies.pool[(uint32_t)pair_record.body_index[0]];
-        RigidBody &body_b = *bodies.pool[(uint32_t)pair_record.body_index[1]];
-
-        // step-invariant skip: two inactive, unmoved bodies with an empty contact chain. their leaves are frozen (so
-        // the fat-overlap answer is last step's "keep"), emission is impossible (dedup rejects both-inactive), and there
-        // is no chain to reconcile. a steady-state sleeping pair costs a few field compares per step.
-        if (body_a.active_index == sleep::INACTIVE_BODY_INDEX && body_b.active_index == sleep::INACTIVE_BODY_INDEX && !body_a.in_move_set &&
-            !body_b.in_move_set && pairs.first_contact[slot] == contacts::INVALID_CONTACT_KEY) {
-            continue;
+    collections::Array<uint32_t> &deactivated = bodies.deactivated_body_indices;
+    uint32_t swept_edge_count = 0;
+    for (uint32_t i = 0; i < bodies.active_body_count; i++) swept_edge_count += bodies.pool[bodies.active_body_indices[i]]->pair_count;
+    for (uint32_t i = 0; i < discovered_count; i++) swept_edge_count += bodies.pool[moved[i]]->pair_count;
+    for (uint32_t i = 0; i < deactivated.length; i++) swept_edge_count += bodies.pool[deactivated[i]]->pair_count;
+    if (swept_edge_count < pairs.record_count) {
+        pairs.sweep_stamp++;
+        for (uint32_t i = 0; i < bodies.active_body_count; i++) {
+            sweep_body_records(pairs, contacts, broadphase, layers, bodies, speculative_contact_distance, events, bodies.active_body_indices[i]);
         }
-
-        // destroy if either leaf is gone, or the two fat leaf aabbs no longer overlap
-        if (body_a.broadphase_layer == -1 || body_b.broadphase_layer == -1) {
-            remove_pair_record_at(pairs, contacts, bodies, record, events, false);
-            continue;
+        for (uint32_t i = 0; i < discovered_count; i++) {
+            sweep_body_records(pairs, contacts, broadphase, layers, bodies, speculative_contact_distance, events, moved[i]);
         }
-        if (!fat_leaves_overlap(broadphase, body_a, body_b, speculative_contact_distance)) {
-            remove_pair_record_at(pairs, contacts, bodies, record, events, false);
-            continue;
+        for (uint32_t i = 0; i < deactivated.length; i++) {
+            sweep_body_records(pairs, contacts, broadphase, layers, bodies, speculative_contact_distance, events, deactivated[i]);
         }
-
-        // more_active = smaller active_index, as should_report_pair's first argument (both inactive => dedup rejects)
-        const RigidBody &more_active = body_a.active_index <= body_b.active_index ? body_a : body_b;
-        const RigidBody &less_active = &more_active == &body_a ? body_b : body_a;
-
-        // the tight-aabb re-test, then the report gates
-        bool emitted = false;
-        if (overlaps_for_narrowphase(more_active, less_active, speculative_contact_distance) && should_report_pair(layers, more_active, less_active)) {
-            emit_colliding_pair(pairs, more_active, less_active, record, events);
-            emitted = true;
-        }
-
-        // a kept-but-not-emitted pair with a live contact chain has its chain destroyed here, reported now: sleep
-        // transitions (both-inactive dedup), teleports that separate tight but not fat boxes, motion / layer / group /
-        // mask gates and tight-aabb misses all land here, each destroying a chain exactly once. the empty-chain check
-        // keeps steady-state sleeping pairs O(1) per visit. a pair the caller rejects after this phase has its chain destroyed
-        // by the narrowphase.
-        if (!emitted && pairs.first_contact[slot] != contacts::INVALID_CONTACT_KEY) {
-            contacts::destroy_pair_chain(contacts, pairs, record, events, false);
+    } else {
+        const uint32_t num_slots = pairs.records.length;
+        for (uint32_t slot = 0; slot < num_slots; slot++) {
+            if (pairs.records[slot].body_index[0] == INVALID_PAIR_KEY) continue;
+            sweep_record(pairs, contacts, broadphase, layers, bodies, speculative_contact_distance, events, (int32_t)slot);
         }
     }
+    deactivated.length = 0;
 
     // consume the move set: clear the discovery batch's flags and dequeue it
     for (uint32_t i = 0; i < discovered_count; i++) bodies.pool[moved[i]]->in_move_set = false;

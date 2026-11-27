@@ -63,6 +63,8 @@ struct Pairs {
     collections::Array<CollidingPair> colliding_pairs;
     /** per record, the head of its contact chain or contacts::INVALID_CONTACT_KEY */
     collections::Array<int32_t> first_contact;
+    collections::Array<uint32_t> sweep_stamps;
+    uint32_t sweep_stamp;
     /** the move set: bodies whose fat leaf changed, awaiting pair discovery; deduped by the body's in_move_set */
     collections::Array<uint32_t> moved;
     /** whether find_colliding_pairs ran this step (the step clears it): the step's later pair finding is find_woken_body_pairs */

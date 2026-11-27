@@ -125,6 +125,7 @@ static void remove_body_from_active_bodies(Bodies &bodies, RigidBody *body) {
     body->active_index = INACTIVE_BODY_INDEX;
     body->island_index = -1;
     bodies.active_body_count--;
+    bodies.deactivated_body_indices.push(body->index);
 }
 
 void wake(Bodies &bodies, RigidBody *body) {

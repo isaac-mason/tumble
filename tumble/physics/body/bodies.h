@@ -37,6 +37,7 @@ struct Bodies {
     collections::Array<uint32_t> active_body_indices;
     /** current count of active bodies */
     uint32_t active_body_count = 0;
+    collections::Array<uint32_t> deactivated_body_indices;
     /**
      * incremented once at the start of every world step. keys the per-step memos on bodies
      * (motion_properties.world_inverse_inertia_stamp); never equals STEP_STAMP_NONE.

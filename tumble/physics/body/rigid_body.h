@@ -195,6 +195,7 @@ struct RigidBody {
 
     /** the head of its list of persistent pairs, a pairs::pair_edge_key; -1 for none */
     int32_t head_pair_key;
+    uint32_t pair_count;
 
     /** set by island building, -1 when in none */
     int32_t island_index;
