@@ -1,5 +1,5 @@
-// js bytes and wasm allocations per warmed up step. the library's own paths must allocate nothing; the bench scenarios
-// are reported but not checked. known: v8 boxes a double passed into a wasm export it does not inline, 16 bytes a call.
+// js bytes and wasm allocations per warmed up step, the least of a few windows so v8 compiling and tiering up in one is
+// not counted. the library's own paths must allocate nothing; the bench scenarios are reported but not checked.
 // run: pnpm run bench:allocations
 
 import { PerformanceObserver } from 'node:perf_hooks';
@@ -33,6 +33,7 @@ import { runWindow, type Scenario, warm } from './scenarios/scenario';
 
 const WARM_UP_STEPS = 3000;
 const MEASURED_STEPS = 600;
+const WINDOWS = 4;
 
 let gcs = 0;
 new PerformanceObserver((list) => {
@@ -65,7 +66,11 @@ const empty = (() => {
 
 function measure(name: string, checked: boolean, step: (i: number) => void): Measured {
     for (let i = 0; i < WARM_UP_STEPS; i++) step(i);
-    const result = window(step);
+    let result = window(step);
+    for (let w = 1; w < WINDOWS; w++) {
+        const next = window(step);
+        if (next.bytes + next.wasm < result.bytes + result.wasm) result = next;
+    }
     return {
         name,
         jsBytesPerStep: Math.max(0, result.bytes - empty) / MEASURED_STEPS,
