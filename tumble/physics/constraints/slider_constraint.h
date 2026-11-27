@@ -3,15 +3,11 @@
 #include <stdint.h>
 
 #include "tumble/config.h"
-#include "tumble/physics/constraints/constraint_part/softness.h"
 #include "tumble/math/scalar.h"
 #include "tumble/math/types.h"
 #include "tumble/physics/body/bodies.h"
 #include "tumble/physics/body/body_id.h"
-#include "tumble/physics/constraints/constraint_part/axis_constraint_part.h"
-#include "tumble/physics/constraints/constraint_part/dual_axis_constraint_part.h"
 #include "tumble/physics/constraints/constraint_part/motor_settings.h"
-#include "tumble/physics/constraints/constraint_part/rotation_euler_constraint_part.h"
 #include "tumble/physics/constraints/constraint_part/spring_settings.h"
 #include "tumble/physics/constraints/constraints.h"
 
@@ -24,58 +20,41 @@ struct RigidBody;
 
 struct SliderConstraint {
     ConstraintBase base;
-    /** attachment point on body a relative to its center of mass, in body space */
     Vec3f local_space_position_a;
-    /** attachment point on body b relative to its center of mass, in body space */
     Vec3f local_space_position_b;
-    /** slider axis on body a in body space (normalized), the direction of allowed movement */
     Vec3f local_space_slider_axis_a;
-    /** normal axis perpendicular to the slider on body a */
     Vec3f local_space_normal_a;
-    /** second normal axis, slider x normal */
     Vec3f local_space_normal_b;
-
-    /** inverse of the initial relative orientation, for the rotation constraint */
-    Quatf inv_initial_orientation;
-
-    /** r1 = rotation1 x local_space_position_a, the world space offset from the center of mass to the attachment */
-    Vec3f r1;
-    /** r2 = rotation2 x local_space_position_b */
-    Vec3f r2;
-    /** u = x2 + r2 - x1 - r1 = p2 - p1, the separation in world space */
-    Vec3f u;
-    Vec3f world_space_slider_axis;
-    /** world space normals of the position constraint */
-    Vec3f n1;
-    Vec3f n2;
-    /** current distance along the slider axis, u . slider axis */
-    float d;
-
+    Quatf local_space_frame_a;
+    Quatf local_space_frame_b;
     bool has_limits;
-    /** minimum position limit (<= 0) */
     float limits_min;
-    /** maximum position limit (>= 0) */
     float limits_max;
-    /** soft limits when the spring has a frequency or stiffness */
     SpringSettings limits_spring_settings;
-
     MotorState motor_state;
-    /** target velocity (m/s) of the velocity motor */
     float target_velocity;
-    /** target position of the position motor */
     float target_position;
-    /** maximum friction force while the motor is off */
     float max_friction_force;
     MotorSettings motor_settings;
-
-    /** position constraint for the 2 DOF perpendicular to the slider */
-    DualAxisConstraintPart position_constraint_part;
-    /** locks all rotation (3 DOF) */
-    RotationEulerConstraintPart rotation_constraint_part;
-    /** position limits along the slider axis */
-    AxisConstraintPart position_limits_constraint_part;
-    /** motor along the slider axis */
-    AxisConstraintPart motor_constraint_part;
+    float translation;
+    Quatf frame_a;
+    Quatf frame_b;
+    Vec3f anchor_a;
+    Vec3f anchor_b;
+    Vec3f delta_center;
+    Vec3f slider_axis;
+    Vec3f perpendicular_axis_y;
+    Vec3f perpendicular_axis_z;
+    Mat4f rotation_mass;
+    Softness drive_softness;
+    Softness limit_softness;
+    Vec3f angular_impulse;
+    float perpendicular_impulse_y;
+    float perpendicular_impulse_z;
+    float drive_impulse;
+    float motor_impulse;
+    float lower_impulse;
+    float upper_impulse;
 };
 
 struct SliderConstraintSettings {
@@ -128,10 +107,9 @@ void set_target_position(SliderConstraint &constraint, float position);
 void set_max_friction_force(SliderConstraint &constraint, float force);
 float get_max_friction_force(const SliderConstraint &constraint);
 
-void setup_velocity(SliderConstraint &constraint, Bodies &bodies, float delta_time);
-void warm_start_velocity(SliderConstraint &constraint, Bodies &bodies, float warm_start_impulse_ratio);
-/** soft null is the relax pass: rigid, no position error */
-bool solve_velocity(SliderConstraint &constraint, Bodies &bodies, float delta_time, const Softness *soft);
+void prepare(SliderConstraint &constraint, Bodies &bodies, const JointContext &context);
+void warm_start(SliderConstraint &constraint, const JointContext &context);
+void solve(SliderConstraint &constraint, const JointContext &context, bool use_bias);
 /** the body's centre of mass moved by delta_com in its local space: the point on it follows, so the joint holds where it was */
 void notify_shape_changed(SliderConstraint &constraint, BodyId body_id, Vec3f delta_com);
 void reset_warm_start(SliderConstraint &constraint);

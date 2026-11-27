@@ -3,8 +3,8 @@
 #include "tumble/math/mat4f.h"
 #include "tumble/math/quatf.h"
 #include "tumble/math/scalar.h"
-#include "tumble/math/vec2f.h"
 #include "tumble/math/vec3f.h"
+#include "tumble/math/vec4f.h"
 #include "tumble/physics/body/motion_properties.h"
 #include "tumble/physics/body/rigid_body.h"
 #include "tumble/physics/world.h"
@@ -19,48 +19,43 @@ static bool is_body_live(const Bodies &bodies, uint32_t index) {
     return index < bodies.pool.length && bodies.pool[index] != nullptr && bodies.sequences[index] != bodies::SLOT_FREE;
 }
 
-/** creates default slider constraint */
+static void zero_impulses(SliderConstraint &constraint) {
+    constraint.angular_impulse = vec3f::zero();
+    constraint.perpendicular_impulse_y = 0.0f;
+    constraint.perpendicular_impulse_z = 0.0f;
+    constraint.drive_impulse = 0.0f;
+    constraint.motor_impulse = 0.0f;
+    constraint.lower_impulse = 0.0f;
+    constraint.upper_impulse = 0.0f;
+}
+
 static SliderConstraint make_slider_constraint() {
-    SliderConstraint constraint;
+    SliderConstraint constraint = {};
     constraint.base = constraints::make_constraint_base();
-    constraint.local_space_position_a = vec3f::zero();
-    constraint.local_space_position_b = vec3f::zero();
     constraint.local_space_slider_axis_a = vec3f::axis_x();
     constraint.local_space_normal_a = vec3f::axis_y();
     constraint.local_space_normal_b = vec3f::axis_z();
-    constraint.inv_initial_orientation = quatf::identity();
-    constraint.r1 = vec3f::zero();
-    constraint.r2 = vec3f::zero();
-    constraint.u = vec3f::zero();
-    constraint.world_space_slider_axis = vec3f::zero();
-    constraint.n1 = vec3f::zero();
-    constraint.n2 = vec3f::zero();
-    constraint.d = 0.0f;
-    constraint.has_limits = false;
+    constraint.local_space_frame_a = quatf::identity();
+    constraint.local_space_frame_b = quatf::identity();
     constraint.limits_min = -scalar::FLOAT_MAX;
     constraint.limits_max = scalar::FLOAT_MAX;
     constraint.limits_spring_settings = spring_settings::create();
     constraint.motor_state = MotorState::OFF;
-    constraint.target_velocity = 0.0f;
-    constraint.target_position = 0.0f;
-    constraint.max_friction_force = 0.0f;
     constraint.motor_settings = motor_settings::create();
-    constraint.position_constraint_part = dual_axis_constraint_part::create();
-    constraint.rotation_constraint_part = rotation_euler_constraint_part::create();
-    constraint.position_limits_constraint_part = axis_constraint_part::create();
-    constraint.motor_constraint_part = axis_constraint_part::create();
+    zero_impulses(constraint);
     return constraint;
 }
 
-/** reset constraint state for pooling reuse */
+static Quatf rotation_of_axes_xy(Vec3f slider_axis, Vec3f normal_axis) {
+    const Vec3f z = vec3f::cross(slider_axis, normal_axis);
+    return quatf::normalize(quatf::from_mat4(mat4f::make_columns({slider_axis.v}, {normal_axis.v}, {z.v}, vec4f::make(0.0f, 0.0f, 0.0f, 1.0f))));
+}
+
 static void reset_constraint(SliderConstraint &constraint) {
     constraint.base.enabled = true;
     constraint.base.sleeping = false;
     constraint.base.pooled = false;
-    dual_axis_constraint_part::deactivate(constraint.position_constraint_part);
-    rotation_euler_constraint_part::deactivate(constraint.rotation_constraint_part);
-    axis_constraint_part::deactivate(constraint.position_limits_constraint_part);
-    axis_constraint_part::deactivate(constraint.motor_constraint_part);
+    zero_impulses(constraint);
 }
 
 ConstraintId create(World &world, RigidBody *body_a, RigidBody *body_b,
@@ -92,10 +87,6 @@ ConstraintId create(World &world, RigidBody *body_a, RigidBody *body_b,
     const Vec3f slider_axis2 = vec3f::normalize(settings.slider_axis_b);
     const Vec3f normal_axis1 = vec3f::normalize(settings.normal_axis_a);
     const Vec3f normal_axis2 = vec3f::normalize(settings.normal_axis_b);
-
-    // initial orientation from the slider (x) and normal (y) axes
-    constraint.inv_initial_orientation =
-        rotation_euler_constraint_part::get_inv_initial_orientation_xy(slider_axis1, normal_axis1, slider_axis2, normal_axis2);
 
     if (settings.space == ConstraintSpace::WORLD) {
         const Quatf inv_quat_a = quatf::conjugate(body_a->quaternion);
@@ -136,17 +127,17 @@ ConstraintId create(World &world, RigidBody *body_a, RigidBody *body_b,
         constraint.local_space_normal_a = vec3f::normalize(vec3f::transform_quat(normal_axis1, inv_quat_a));
 
         constraint.local_space_normal_b = vec3f::cross(constraint.local_space_slider_axis_a, constraint.local_space_normal_a);
-
-        // the axes were given in world space: r0^-1 = q20^-1 (c2 c1^-1) q10
-        constraint.inv_initial_orientation =
-            quatf::multiply(quatf::multiply(inv_quat_b, constraint.inv_initial_orientation), body_a->quaternion);
+        constraint.local_space_frame_b =
+            rotation_of_axes_xy(vec3f::transform_quat(slider_axis2, inv_quat_b), vec3f::transform_quat(normal_axis2, inv_quat_b));
     } else {
         constraint.local_space_position_a = settings.point_a;
         constraint.local_space_position_b = settings.point_b;
         constraint.local_space_slider_axis_a = slider_axis1;
         constraint.local_space_normal_a = normal_axis1;
         constraint.local_space_normal_b = vec3f::cross(constraint.local_space_slider_axis_a, constraint.local_space_normal_a);
+        constraint.local_space_frame_b = rotation_of_axes_xy(slider_axis2, normal_axis2);
     }
+    constraint.local_space_frame_a = rotation_of_axes_xy(constraint.local_space_slider_axis_a, constraint.local_space_normal_a);
 
     // equal limits without a spring should be a fixed constraint
     TUMBLE_ASSERT(settings.limits_min != settings.limits_max || settings.limits_spring_settings.frequency_or_stiffness > 0.0f);
@@ -177,7 +168,7 @@ float get_current_position(const World &world, const SliderConstraint &constrain
     const Bodies &bodies = world.bodies;
     // the cached value when a body is gone
     if (!is_body_live(bodies, constraint.base.body_index_a) || !is_body_live(bodies, constraint.base.body_index_b)) {
-        return constraint.d;
+        return constraint.translation;
     }
     const RigidBody &body_a = *bodies.pool[constraint.base.body_index_a];
     const RigidBody &body_b = *bodies.pool[constraint.base.body_index_b];
@@ -220,233 +211,272 @@ void set_max_friction_force(SliderConstraint &constraint, float force) { constra
 
 float get_max_friction_force(const SliderConstraint &constraint) { return constraint.max_friction_force; }
 
-/** the body's inverse mass and world space inverse inertia as the axis part takes them: zero unless dynamic */
-static void get_inverse_mass_and_inertia(float &out_inv_mass, Mat4f &out_inv_inertia, RigidBody &body, uint32_t step_stamp) {
-    if (body.motion_type == MotionType::DYNAMIC) {
-        out_inv_mass = body.motion_properties.inv_mass;
-        out_inv_inertia = motion_properties::get_world_inverse_inertia(body.motion_properties, body.quaternion, step_stamp);
-    } else {
-        out_inv_mass = 0.0f;
-        out_inv_inertia = mat4f::zero();
+static bool drives_position(const SliderConstraint &constraint) {
+    if (constraint.motor_state == MotorState::POSITION) return spring_settings::has_stiffness(constraint.motor_settings.spring);
+    return constraint.motor_state == MotorState::POSITION_AND_VELOCITY && joint_solver::has_spring(constraint.motor_settings.spring);
+}
+
+static bool has_motor_row(const SliderConstraint &constraint) {
+    return constraint.motor_state == MotorState::VELOCITY || (constraint.motor_state == MotorState::OFF && constraint.max_friction_force > 0.0f);
+}
+
+static float axial_mass(const ConstraintBase &base, Vec3f s_a, Vec3f s_b) {
+    const float k = base.inv_mass_a + base.inv_mass_b + vec3f::dot(s_a, mat4f::multiply3x3_vec(base.inv_inertia_a, s_a)) +
+                    vec3f::dot(s_b, mat4f::multiply3x3_vec(base.inv_inertia_b, s_b));
+    return k > 0.0f ? 1.0f / k : 0.0f;
+}
+
+void prepare(SliderConstraint &constraint, Bodies &bodies, const JointContext &context) {
+    const ConstraintBase &base = constraint.base;
+    const RigidBody &body_a = *bodies.pool[base.body_index_a];
+    const RigidBody &body_b = *bodies.pool[base.body_index_b];
+
+    constraint.frame_a = quatf::multiply(body_a.quaternion, constraint.local_space_frame_a);
+    constraint.frame_b = quatf::multiply(body_b.quaternion, constraint.local_space_frame_b);
+    constraint.anchor_a = joint_solver::rotate(body_a.quaternion, constraint.local_space_position_a);
+    constraint.anchor_b = joint_solver::rotate(body_b.quaternion, constraint.local_space_position_b);
+    constraint.delta_center = vec3f::subtract(body_b.center_of_mass_position, body_a.center_of_mass_position);
+
+    if (base.fixed_rotation || !mat4f::invert3x3(constraint.rotation_mass, mat4f::add(base.inv_inertia_a, base.inv_inertia_b))) {
+        constraint.rotation_mass = mat4f::zero();
+    }
+
+    constraint.slider_axis = joint_solver::rotate(constraint.frame_a, vec3f::axis_x());
+    constraint.perpendicular_axis_y = joint_solver::rotate(constraint.frame_a, vec3f::axis_y());
+    constraint.perpendicular_axis_z = joint_solver::rotate(constraint.frame_a, vec3f::axis_z());
+
+    const Vec3f d = vec3f::add(constraint.delta_center, vec3f::subtract(constraint.anchor_b, constraint.anchor_a));
+    constraint.translation = vec3f::dot(d, constraint.slider_axis);
+    const float mass = axial_mass(base, vec3f::cross(vec3f::add(constraint.anchor_a, d), constraint.slider_axis),
+                                  vec3f::cross(constraint.anchor_b, constraint.slider_axis));
+
+    constraint.drive_softness = drives_position(constraint)
+                                    ? joint_solver::spring_softness(constraint.motor_settings.spring, mass, context.substep_time)
+                                    : Softness{0.0f, 0.0f, 0.0f};
+    constraint.limit_softness = joint_solver::has_spring(constraint.limits_spring_settings)
+                                    ? joint_solver::spring_softness(constraint.limits_spring_settings, mass, context.substep_time)
+                                    : base.softness;
+
+    if (!drives_position(constraint)) constraint.drive_impulse = 0.0f;
+    if (!has_motor_row(constraint)) constraint.motor_impulse = 0.0f;
+    if (!constraint.has_limits) {
+        constraint.lower_impulse = 0.0f;
+        constraint.upper_impulse = 0.0f;
+    }
+
+    if (!context.warm_starting) {
+        zero_impulses(constraint);
+    } else if (base.fixed_rotation) {
+        constraint.angular_impulse = vec3f::zero();
     }
 }
 
-/** r1 = rotation1 x local position 1, r2 = rotation2 x local position 2, u = x2 + r2 - x1 - r1 */
-static void calculate_r1_r2_u(SliderConstraint &constraint, const RigidBody &body_a, const RigidBody &body_b,
-                              const Mat4f &rotation_a, const Mat4f &rotation_b) {
-    constraint.r1 = mat4f::multiply3x3_vec(rotation_a, constraint.local_space_position_a);
-    constraint.r2 = mat4f::multiply3x3_vec(rotation_b, constraint.local_space_position_b);
+void warm_start(SliderConstraint &constraint, const JointContext &context) {
+    const ConstraintBase &base = constraint.base;
+    const SolverDelta &delta_a = joint_solver::delta(context, base.body_a);
+    const SolverDelta &delta_b = joint_solver::delta(context, base.body_b);
+    JointVelocities v = joint_solver::load_velocities(base.body_a, base.body_b);
 
-    const Vec3f delta_com = vec3f::subtract(body_b.center_of_mass_position, body_a.center_of_mass_position);
-    constraint.u = vec3f::subtract(vec3f::add(delta_com, constraint.r2), constraint.r1);
+    const Vec3f r_a = joint_solver::rotate(delta_a.rotation, constraint.anchor_a);
+    const Vec3f r_b = joint_solver::rotate(delta_b.rotation, constraint.anchor_b);
+    const Vec3f d = vec3f::add(vec3f::add(vec3f::subtract(delta_b.position, delta_a.position), constraint.delta_center), vec3f::subtract(r_b, r_a));
+    const Vec3f r_a_plus_d = vec3f::add(r_a, d);
+
+    const Vec3f axis = joint_solver::rotate(delta_a.rotation, constraint.slider_axis);
+    const Vec3f perpendicular_y = joint_solver::rotate(delta_a.rotation, constraint.perpendicular_axis_y);
+    const Vec3f perpendicular_z = joint_solver::rotate(delta_a.rotation, constraint.perpendicular_axis_z);
+
+    const float axial_impulse = constraint.drive_impulse + constraint.motor_impulse + constraint.lower_impulse - constraint.upper_impulse;
+    const float impulse_y = constraint.perpendicular_impulse_y;
+    const float impulse_z = constraint.perpendicular_impulse_z;
+
+    const Vec3f impulse =
+        vec3f::add(vec3f::add(vec3f::scale(axis, axial_impulse), vec3f::scale(perpendicular_y, impulse_y)), vec3f::scale(perpendicular_z, impulse_z));
+    const Vec3f angular_impulse_a = vec3f::add(vec3f::cross(r_a_plus_d, impulse), constraint.angular_impulse);
+    const Vec3f angular_impulse_b = vec3f::add(vec3f::cross(r_b, impulse), constraint.angular_impulse);
+
+    v.linear_a = vec3f::scale_and_add(v.linear_a, impulse, -base.inv_mass_a);
+    v.angular_a = vec3f::subtract(v.angular_a, mat4f::multiply3x3_vec(base.inv_inertia_a, angular_impulse_a));
+    v.linear_b = vec3f::scale_and_add(v.linear_b, impulse, base.inv_mass_b);
+    v.angular_b = vec3f::add(v.angular_b, mat4f::multiply3x3_vec(base.inv_inertia_b, angular_impulse_b));
+    joint_solver::store_velocities(base.body_a, base.body_b, v);
 }
 
-/** the world space slider axis and the distance along it, when limits, a motor or friction need them */
-static void calculate_sliding_axis_and_position(SliderConstraint &constraint, const Mat4f &rotation_a) {
-    if (constraint.has_limits || constraint.motor_state != MotorState::OFF || constraint.max_friction_force > 0.0f) {
-        constraint.world_space_slider_axis = mat4f::multiply3x3_vec(rotation_a, constraint.local_space_slider_axis_a);
-        constraint.d = vec3f::dot(constraint.u, constraint.world_space_slider_axis);
+struct AxialRow {
+    Vec3f axis;
+    Vec3f s_a;
+    Vec3f s_b;
+    Vec3f r_a_plus_d;
+    Vec3f r_b;
+};
+
+static float axial_speed(const JointVelocities &v, const AxialRow &row) {
+    const Vec3f relative_velocity = vec3f::subtract(vec3f::subtract(vec3f::add(v.linear_b, vec3f::cross(v.angular_b, row.r_b)), v.linear_a),
+                                                    vec3f::cross(v.angular_a, row.r_a_plus_d));
+    return vec3f::dot(relative_velocity, row.axis);
+}
+
+static void apply_axial_impulse(JointVelocities &v, const ConstraintBase &base, const AxialRow &row, float impulse) {
+    v.linear_a = vec3f::scale_and_add(v.linear_a, row.axis, -base.inv_mass_a * impulse);
+    v.angular_a = vec3f::subtract(v.angular_a, mat4f::multiply3x3_vec(base.inv_inertia_a, vec3f::scale(row.s_a, impulse)));
+    v.linear_b = vec3f::scale_and_add(v.linear_b, row.axis, base.inv_mass_b * impulse);
+    v.angular_b = vec3f::add(v.angular_b, mat4f::multiply3x3_vec(base.inv_inertia_b, vec3f::scale(row.s_b, impulse)));
+}
+
+static float solve_limit(float &accumulated, float c, float cdot, float axial_mass, const Softness &softness, bool soft, float inv_substep_time) {
+    float bias = 0.0f;
+    float mass_scale = 1.0f;
+    float impulse_scale = 0.0f;
+    if (c > 0.0f) {
+        bias = c * inv_substep_time;
+    } else if (soft) {
+        bias = softness.bias_rate * c;
+        mass_scale = softness.mass_scale;
+        impulse_scale = softness.impulse_scale;
     }
+    const float old_impulse = accumulated;
+    accumulated = scalar::max(old_impulse - mass_scale * axial_mass * (cdot + bias) - impulse_scale * old_impulse, 0.0f);
+    return accumulated - old_impulse;
 }
 
-/** the dual axis part perpendicular to the slider */
-static void calculate_position_constraint_properties(SliderConstraint &constraint, RigidBody &body_a, RigidBody &body_b,
-                                                     const Mat4f &rotation_a, uint32_t step_stamp) {
-    constraint.n1 = mat4f::multiply3x3_vec(rotation_a, constraint.local_space_normal_a);
-    constraint.n2 = mat4f::multiply3x3_vec(rotation_a, constraint.local_space_normal_b);
-
-    // r1 + u: from body a's center of mass to body b's attachment point
-    const Vec3f r1_plus_u = vec3f::add(constraint.r1, constraint.u);
-
-    dual_axis_constraint_part::calculate_constraint_properties(constraint.position_constraint_part, body_a, r1_plus_u, body_b,
-                                                               constraint.r2, constraint.n1, constraint.n2, step_stamp);
+static Vec3f rotation_to_identity(Quatf relative) {
+    const Quatf corrected = quatf::w(relative) < 0.0f ? quatf::scale(relative, -1.0f) : relative;
+    return vec3f::scale(quatf::xyz(corrected), -2.0f);
 }
 
-static void calculate_position_limits_constraint_properties(SliderConstraint &constraint, RigidBody &body_a, RigidBody &body_b,
-                                                            float delta_time, uint32_t step_stamp) {
-    const bool below_min = constraint.d <= constraint.limits_min;
-    if (constraint.has_limits && (below_min || constraint.d >= constraint.limits_max)) {
-        const float error = below_min ? constraint.d - constraint.limits_min : constraint.d - constraint.limits_max;
+void solve(SliderConstraint &constraint, const JointContext &context, bool use_bias) {
+    const ConstraintBase &base = constraint.base;
+    const SolverDelta &delta_a = joint_solver::delta(context, base.body_a);
+    const SolverDelta &delta_b = joint_solver::delta(context, base.body_b);
+    JointVelocities v = joint_solver::load_velocities(base.body_a, base.body_b);
 
-        const Vec3f r1_plus_u = vec3f::add(constraint.r1, constraint.u);
+    const Vec3f r_a = joint_solver::rotate(delta_a.rotation, constraint.anchor_a);
+    const Vec3f r_b = joint_solver::rotate(delta_b.rotation, constraint.anchor_b);
+    const Vec3f d = vec3f::add(vec3f::add(vec3f::subtract(delta_b.position, delta_a.position), constraint.delta_center), vec3f::subtract(r_b, r_a));
+    const Vec3f r_a_plus_d = vec3f::add(r_a, d);
 
-        float inv_mass_a;
-        float inv_mass_b;
-        Mat4f inv_inertia_a;
-        Mat4f inv_inertia_b;
-        get_inverse_mass_and_inertia(inv_mass_a, inv_inertia_a, body_a, step_stamp);
-        get_inverse_mass_and_inertia(inv_mass_b, inv_inertia_b, body_b, step_stamp);
+    const Vec3f axis = joint_solver::rotate(delta_a.rotation, constraint.slider_axis);
+    const AxialRow row = {axis, vec3f::cross(r_a_plus_d, axis), vec3f::cross(r_b, axis), r_a_plus_d, r_b};
+    const float translation = vec3f::dot(d, axis);
+    const float mass = axial_mass(base, row.s_a, row.s_b);
+    const float min_impulse = constraint.motor_settings.min_force_limit * context.substep_time;
+    const float max_impulse = constraint.motor_settings.max_force_limit * context.substep_time;
 
-        if (constraint.limits_spring_settings.frequency_or_stiffness > 0.0f) {
-            axis_constraint_part::calculate_constraint_properties_with_settings(
-                constraint.position_limits_constraint_part, delta_time, body_a, body_b, inv_mass_a, inv_mass_b, inv_inertia_a,
-                inv_inertia_b, r1_plus_u, constraint.r2, constraint.world_space_slider_axis, 0.0f, error,
-                constraint.limits_spring_settings);
+    if (drives_position(constraint)) {
+        const float c = translation - constraint.target_position;
+        const float target_velocity = constraint.motor_state == MotorState::POSITION_AND_VELOCITY ? constraint.target_velocity : 0.0f;
+        const Softness &softness = constraint.drive_softness;
+        const float cdot = axial_speed(v, row) - target_velocity;
+        const float old_impulse = constraint.drive_impulse;
+        const float unclamped = old_impulse - softness.mass_scale * mass * (cdot + softness.bias_rate * c) - softness.impulse_scale * old_impulse;
+        constraint.drive_impulse = scalar::min(scalar::max(unclamped, min_impulse), max_impulse);
+        apply_axial_impulse(v, base, row, constraint.drive_impulse - old_impulse);
+    }
+
+    if (has_motor_row(constraint)) {
+        const bool friction = constraint.motor_state == MotorState::OFF;
+        const float speed = friction ? 0.0f : constraint.target_velocity;
+        const float lower = friction ? -constraint.max_friction_force * context.substep_time : min_impulse;
+        const float upper = friction ? constraint.max_friction_force * context.substep_time : max_impulse;
+        const float cdot = axial_speed(v, row) - speed;
+        const float old_impulse = constraint.motor_impulse;
+        constraint.motor_impulse = scalar::min(scalar::max(old_impulse - mass * cdot, lower), upper);
+        apply_axial_impulse(v, base, row, constraint.motor_impulse - old_impulse);
+    }
+
+    if (constraint.has_limits) {
+        const float speculative_distance = 0.25f * (constraint.limits_max - constraint.limits_min);
+        const bool soft_limit = use_bias || joint_solver::has_spring(constraint.limits_spring_settings);
+
+        const float lower_c = translation - constraint.limits_min;
+        if (lower_c < speculative_distance) {
+            const float lower = solve_limit(constraint.lower_impulse, lower_c, axial_speed(v, row), mass, constraint.limit_softness, soft_limit,
+                                            context.inv_substep_time);
+            apply_axial_impulse(v, base, row, lower);
         } else {
-            axis_constraint_part::calculate_constraint_properties(constraint.position_limits_constraint_part, body_a, body_b,
-                                                                  inv_mass_a, inv_mass_b, inv_inertia_a, inv_inertia_b, r1_plus_u,
-                                                                  constraint.r2, constraint.world_space_slider_axis, 0.0f);
+            constraint.lower_impulse = 0.0f;
         }
-    } else {
-        axis_constraint_part::deactivate(constraint.position_limits_constraint_part);
-    }
-}
 
-static void calculate_motor_constraint_properties(SliderConstraint &constraint, RigidBody &body_a, RigidBody &body_b,
-                                                  float delta_time, uint32_t step_stamp) {
-    float inv_mass_a;
-    float inv_mass_b;
-    Mat4f inv_inertia_a;
-    Mat4f inv_inertia_b;
-    get_inverse_mass_and_inertia(inv_mass_a, inv_inertia_a, body_a, step_stamp);
-    get_inverse_mass_and_inertia(inv_mass_b, inv_inertia_b, body_b, step_stamp);
-
-    const Vec3f r1_plus_u = vec3f::add(constraint.r1, constraint.u);
-
-    switch (constraint.motor_state) {
-        case MotorState::OFF:
-            if (constraint.max_friction_force > 0.0f) {
-                axis_constraint_part::calculate_constraint_properties(constraint.motor_constraint_part, body_a, body_b, inv_mass_a,
-                                                                      inv_mass_b, inv_inertia_a, inv_inertia_b, r1_plus_u,
-                                                                      constraint.r2, constraint.world_space_slider_axis, 0.0f);
-            } else {
-                axis_constraint_part::deactivate(constraint.motor_constraint_part);
-            }
-            break;
-
-        case MotorState::VELOCITY:
-            axis_constraint_part::calculate_constraint_properties(constraint.motor_constraint_part, body_a, body_b, inv_mass_a,
-                                                                  inv_mass_b, inv_inertia_a, inv_inertia_b, r1_plus_u,
-                                                                  constraint.r2, constraint.world_space_slider_axis,
-                                                                  -constraint.target_velocity);
-            break;
-
-        case MotorState::POSITION:
-            if (spring_settings::has_stiffness(constraint.motor_settings.spring)) {
-                axis_constraint_part::calculate_constraint_properties_with_settings_for_motor(
-                    constraint.motor_constraint_part, delta_time, body_a, body_b, inv_mass_a, inv_mass_b, inv_inertia_a,
-                    inv_inertia_b, r1_plus_u, constraint.r2, constraint.world_space_slider_axis, 0.0f,
-                    constraint.d - constraint.target_position, constraint.motor_settings.spring);
-            } else {
-                axis_constraint_part::deactivate(constraint.motor_constraint_part);
-            }
-            break;
-
-        case MotorState::POSITION_AND_VELOCITY:
-            if (spring_settings::has_stiffness_or_damping(constraint.motor_settings.spring)) {
-                axis_constraint_part::calculate_constraint_properties_with_settings_for_motor(
-                    constraint.motor_constraint_part, delta_time, body_a, body_b, inv_mass_a, inv_mass_b, inv_inertia_a,
-                    inv_inertia_b, r1_plus_u, constraint.r2, constraint.world_space_slider_axis, -constraint.target_velocity,
-                    constraint.d - constraint.target_position, constraint.motor_settings.spring);
-            } else {
-                axis_constraint_part::deactivate(constraint.motor_constraint_part);
-            }
-            break;
-    }
-}
-
-void setup_velocity(SliderConstraint &constraint, Bodies &bodies, float delta_time) {
-    if (!is_body_live(bodies, constraint.base.body_index_a) || !is_body_live(bodies, constraint.base.body_index_b)) return;
-    RigidBody &body_a = *bodies.pool[constraint.base.body_index_a];
-    RigidBody &body_b = *bodies.pool[constraint.base.body_index_b];
-
-    const Mat4f rotation_a = mat4f::from_quat(body_a.quaternion);
-    const Mat4f rotation_b = mat4f::from_quat(body_b.quaternion);
-
-    calculate_r1_r2_u(constraint, body_a, body_b, rotation_a, rotation_b);
-    calculate_position_constraint_properties(constraint, body_a, body_b, rotation_a, bodies.step_stamp);
-    rotation_euler_constraint_part::calculate_constraint_properties(constraint.rotation_constraint_part, body_a, body_b, bodies.step_stamp);
-    calculate_sliding_axis_and_position(constraint, rotation_a);
-    calculate_position_limits_constraint_properties(constraint, body_a, body_b, delta_time, bodies.step_stamp);
-    calculate_motor_constraint_properties(constraint, body_a, body_b, delta_time, bodies.step_stamp);
-}
-
-void warm_start_velocity(SliderConstraint &constraint, Bodies &bodies, float warm_start_impulse_ratio) {
-    if (!is_body_live(bodies, constraint.base.body_index_a) || !is_body_live(bodies, constraint.base.body_index_b)) return;
-    RigidBody &body_a = *bodies.pool[constraint.base.body_index_a];
-    RigidBody &body_b = *bodies.pool[constraint.base.body_index_b];
-
-    const float inv_mass_a = body_a.motion_type == MotionType::DYNAMIC ? body_a.motion_properties.inv_mass : 0.0f;
-    const float inv_mass_b = body_b.motion_type == MotionType::DYNAMIC ? body_b.motion_properties.inv_mass : 0.0f;
-
-    if (axis_constraint_part::is_active(constraint.motor_constraint_part)) {
-        axis_constraint_part::warm_start(constraint.motor_constraint_part, body_a, body_b, inv_mass_a, inv_mass_b,
-                                         constraint.world_space_slider_axis, warm_start_impulse_ratio);
-    }
-    dual_axis_constraint_part::warm_start(constraint.position_constraint_part, body_a, body_b, constraint.n1, constraint.n2,
-                                          warm_start_impulse_ratio);
-    rotation_euler_constraint_part::warm_start(constraint.rotation_constraint_part, body_a, body_b, warm_start_impulse_ratio);
-    if (axis_constraint_part::is_active(constraint.position_limits_constraint_part)) {
-        axis_constraint_part::warm_start(constraint.position_limits_constraint_part, body_a, body_b, inv_mass_a, inv_mass_b,
-                                         constraint.world_space_slider_axis, warm_start_impulse_ratio);
-    }
-}
-
-bool solve_velocity(SliderConstraint &constraint, Bodies &bodies, float delta_time, const Softness *soft) {
-    if (!is_body_live(bodies, constraint.base.body_index_a) || !is_body_live(bodies, constraint.base.body_index_b)) return false;
-    RigidBody &body_a = *bodies.pool[constraint.base.body_index_a];
-    RigidBody &body_b = *bodies.pool[constraint.base.body_index_b];
-
-    bool motor = false;
-    if (axis_constraint_part::is_active(constraint.motor_constraint_part)) {
-        switch (constraint.motor_state) {
-            case MotorState::OFF: {
-                const float max_lambda = constraint.max_friction_force * delta_time;
-                motor = axis_constraint_part::solve_velocity_constraint(constraint.motor_constraint_part, body_a, body_b,
-                                                                        constraint.world_space_slider_axis, -max_lambda,
-                                                                        max_lambda);
-                break;
-            }
-            case MotorState::VELOCITY:
-            case MotorState::POSITION:
-            case MotorState::POSITION_AND_VELOCITY:
-                motor = axis_constraint_part::solve_velocity_constraint(
-                    constraint.motor_constraint_part, body_a, body_b, constraint.world_space_slider_axis,
-                    delta_time * constraint.motor_settings.min_force_limit, delta_time * constraint.motor_settings.max_force_limit);
-                break;
-        }
-    }
-
-    bool pos;
-    bool rot;
-    if (soft != nullptr) {
-        pos = dual_axis_constraint_part::solve_velocity_constraint_soft(constraint.position_constraint_part, body_a, body_b,
-                                                                        constraint.u, constraint.n1, constraint.n2, *soft);
-        rot = rotation_euler_constraint_part::solve_velocity_constraint_soft(constraint.rotation_constraint_part, body_a, body_b,
-                                                                             constraint.inv_initial_orientation, *soft);
-    } else {
-        pos = dual_axis_constraint_part::solve_velocity_constraint(constraint.position_constraint_part, body_a, body_b,
-                                                                   constraint.n1, constraint.n2);
-        rot = rotation_euler_constraint_part::solve_velocity_constraint(constraint.rotation_constraint_part, body_a, body_b);
-    }
-
-    bool limit = false;
-    if (axis_constraint_part::is_active(constraint.position_limits_constraint_part)) {
-        float min_lambda;
-        float max_lambda;
-        if (constraint.limits_min == constraint.limits_max) {
-            min_lambda = -scalar::FLOAT_MAX;
-            max_lambda = scalar::FLOAT_MAX;
-        } else if (constraint.d <= constraint.limits_min) {
-            min_lambda = 0.0f;
-            max_lambda = scalar::FLOAT_MAX;
+        const float upper_c = constraint.limits_max - translation;
+        if (upper_c < speculative_distance) {
+            const float upper = solve_limit(constraint.upper_impulse, upper_c, -axial_speed(v, row), mass, constraint.limit_softness, soft_limit,
+                                            context.inv_substep_time);
+            apply_axial_impulse(v, base, row, -upper);
         } else {
-            min_lambda = -scalar::FLOAT_MAX;
-            max_lambda = 0.0f;
-        }
-        if (soft != nullptr) {
-            const float position_error = constraint.d <= constraint.limits_min ? constraint.d - constraint.limits_min
-                                                                               : constraint.d - constraint.limits_max;
-            limit = axis_constraint_part::solve_velocity_constraint_soft(constraint.position_limits_constraint_part, body_a, body_b,
-                                                                         constraint.world_space_slider_axis, position_error,
-                                                                         min_lambda, max_lambda, *soft);
-        } else {
-            limit = axis_constraint_part::solve_velocity_constraint(constraint.position_limits_constraint_part, body_a, body_b,
-                                                                    constraint.world_space_slider_axis, min_lambda, max_lambda);
+            constraint.upper_impulse = 0.0f;
         }
     }
 
-    return motor || pos || rot || limit;
+    if (!base.fixed_rotation) {
+        Vec3f bias = vec3f::zero();
+        float mass_scale = 1.0f;
+        float impulse_scale = 0.0f;
+        if (use_bias) {
+            const Quatf quat_a = quatf::multiply(delta_a.rotation, constraint.frame_a);
+            const Quatf quat_b = quatf::multiply(delta_b.rotation, constraint.frame_b);
+            const Vec3f c = vec3f::negate(joint_solver::rotate(quat_a, rotation_to_identity(joint_solver::inverse_multiply(quat_a, quat_b))));
+            bias = vec3f::scale(c, base.softness.bias_rate);
+            mass_scale = base.softness.mass_scale;
+            impulse_scale = base.softness.impulse_scale;
+        }
+
+        const Vec3f cdot = vec3f::subtract(v.angular_b, v.angular_a);
+        const Vec3f impulse = vec3f::subtract(vec3f::scale(mat4f::multiply3x3_vec(constraint.rotation_mass, vec3f::add(cdot, bias)), -mass_scale),
+                                              vec3f::scale(constraint.angular_impulse, impulse_scale));
+        constraint.angular_impulse = vec3f::add(constraint.angular_impulse, impulse);
+
+        v.angular_a = vec3f::subtract(v.angular_a, mat4f::multiply3x3_vec(base.inv_inertia_a, impulse));
+        v.angular_b = vec3f::add(v.angular_b, mat4f::multiply3x3_vec(base.inv_inertia_b, impulse));
+    }
+
+    {
+        const Vec3f perpendicular_y = joint_solver::rotate(delta_a.rotation, constraint.perpendicular_axis_y);
+        const Vec3f perpendicular_z = joint_solver::rotate(delta_a.rotation, constraint.perpendicular_axis_z);
+
+        float bias_y = 0.0f;
+        float bias_z = 0.0f;
+        float mass_scale = 1.0f;
+        float impulse_scale = 0.0f;
+        if (use_bias) {
+            bias_y = base.softness.bias_rate * vec3f::dot(perpendicular_y, d);
+            bias_z = base.softness.bias_rate * vec3f::dot(perpendicular_z, d);
+            mass_scale = base.softness.mass_scale;
+            impulse_scale = base.softness.impulse_scale;
+        }
+
+        const Vec3f relative_velocity = vec3f::subtract(vec3f::subtract(vec3f::add(v.linear_b, vec3f::cross(v.angular_b, r_b)), v.linear_a),
+                                                        vec3f::cross(v.angular_a, r_a_plus_d));
+
+        const Vec3f s_a_y = vec3f::cross(r_a_plus_d, perpendicular_y);
+        const Vec3f s_b_y = vec3f::cross(r_b, perpendicular_y);
+        const Vec3f s_a_z = vec3f::cross(r_a_plus_d, perpendicular_z);
+        const Vec3f s_b_z = vec3f::cross(r_b, perpendicular_z);
+
+        const float mass_sum = base.inv_mass_a + base.inv_mass_b;
+        const float kyy = mass_sum + vec3f::dot(s_a_y, mat4f::multiply3x3_vec(base.inv_inertia_a, s_a_y)) +
+                          vec3f::dot(s_b_y, mat4f::multiply3x3_vec(base.inv_inertia_b, s_b_y));
+        const float kyz = vec3f::dot(s_a_y, mat4f::multiply3x3_vec(base.inv_inertia_a, s_a_z)) +
+                          vec3f::dot(s_b_y, mat4f::multiply3x3_vec(base.inv_inertia_b, s_b_z));
+        const float kzz = mass_sum + vec3f::dot(s_a_z, mat4f::multiply3x3_vec(base.inv_inertia_a, s_a_z)) +
+                          vec3f::dot(s_b_z, mat4f::multiply3x3_vec(base.inv_inertia_b, s_b_z));
+
+        const joint_solver::Vec2Solve solution = joint_solver::solve2(kyy, kyz, kzz, vec3f::dot(perpendicular_y, relative_velocity) + bias_y,
+                                                                      vec3f::dot(perpendicular_z, relative_velocity) + bias_z);
+        const float delta_y = -mass_scale * solution.x - impulse_scale * constraint.perpendicular_impulse_y;
+        const float delta_z = -mass_scale * solution.y - impulse_scale * constraint.perpendicular_impulse_z;
+        constraint.perpendicular_impulse_y += delta_y;
+        constraint.perpendicular_impulse_z += delta_z;
+
+        const Vec3f impulse = vec3f::add(vec3f::scale(perpendicular_y, delta_y), vec3f::scale(perpendicular_z, delta_z));
+        v.linear_a = vec3f::scale_and_add(v.linear_a, impulse, -base.inv_mass_a);
+        v.angular_a = vec3f::subtract(v.angular_a,
+                                      mat4f::multiply3x3_vec(base.inv_inertia_a, vec3f::add(vec3f::scale(s_a_y, delta_y), vec3f::scale(s_a_z, delta_z))));
+        v.linear_b = vec3f::scale_and_add(v.linear_b, impulse, base.inv_mass_b);
+        v.angular_b =
+            vec3f::add(v.angular_b, mat4f::multiply3x3_vec(base.inv_inertia_b, vec3f::add(vec3f::scale(s_b_y, delta_y), vec3f::scale(s_b_z, delta_z))));
+    }
+
+    joint_solver::store_velocities(base.body_a, base.body_b, v);
 }
 
 void notify_shape_changed(SliderConstraint &constraint, BodyId body_id, Vec3f delta_com) {
@@ -458,12 +488,7 @@ void notify_shape_changed(SliderConstraint &constraint, BodyId body_id, Vec3f de
         constraint.local_space_position_b = vec3f::subtract(constraint.local_space_position_b, delta_com);
 }
 
-void reset_warm_start(SliderConstraint &constraint) {
-    dual_axis_constraint_part::deactivate(constraint.position_constraint_part);
-    rotation_euler_constraint_part::deactivate(constraint.rotation_constraint_part);
-    axis_constraint_part::deactivate(constraint.position_limits_constraint_part);
-    axis_constraint_part::deactivate(constraint.motor_constraint_part);
-}
+void reset_warm_start(SliderConstraint &constraint) { zero_impulses(constraint); }
 
 void get_iteration_overrides(Constraints::IterationOverrides &out, const SliderConstraint &constraint) {
     out.velocity = constraint.base.num_velocity_steps_override;
@@ -471,18 +496,16 @@ void get_iteration_overrides(Constraints::IterationOverrides &out, const SliderC
 }
 
 Vec2f &get_total_lambda_position(Vec2f &out, const SliderConstraint &constraint) {
-    return vec2f::copy(out, constraint.position_constraint_part.total_lambda);
+    out.x = constraint.perpendicular_impulse_y;
+    out.y = constraint.perpendicular_impulse_z;
+    return out;
 }
 
-float get_total_lambda_position_limits(const SliderConstraint &constraint) {
-    return axis_constraint_part::get_total_lambda_value(constraint.position_limits_constraint_part);
-}
+float get_total_lambda_position_limits(const SliderConstraint &constraint) { return constraint.lower_impulse - constraint.upper_impulse; }
 
-Vec3f get_total_lambda_rotation(const SliderConstraint &constraint) { return constraint.rotation_constraint_part.total_lambda; }
+Vec3f get_total_lambda_rotation(const SliderConstraint &constraint) { return constraint.angular_impulse; }
 
-float get_total_lambda_motor(const SliderConstraint &constraint) {
-    return axis_constraint_part::get_total_lambda_value(constraint.motor_constraint_part);
-}
+float get_total_lambda_motor(const SliderConstraint &constraint) { return constraint.drive_impulse + constraint.motor_impulse; }
 
 }  // namespace slider_constraint
 
