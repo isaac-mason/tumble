@@ -445,12 +445,13 @@ void test_six_dof_constraint_runtime_fixed_and_free_axes(TestCtx &ctx) {
     }
 }
 
-void test_six_dof_constraint_position_solve_uses_fresh_rotations(TestCtx &ctx) {
+void test_six_dof_constraint_soft_solve_point_takes_the_rotation_velocity(TestCtx &ctx) {
     ConstraintScene scene = make_constraint_scene();
     RigidBody *base = add_body(scene, MotionType::STATIC, ZERO);
     RigidBody *ball = add_body(scene, MotionType::DYNAMIC, {1.0f, 0.0f, 0.0f});
     SixDOFConstraintSettings settings = all_fixed_settings();
     const ConstraintId id = six_dof_constraint::create(*scene.world, base, ball, settings);
+    scene.ids.push(id);
     SixDOFConstraint *constraint = six_dof_constraint::get(*scene.world, id);
 
     // the ball's center is a unit from the joint; turn it 0.3 about z around the joint: no point error, a rotation error
@@ -458,13 +459,23 @@ void test_six_dof_constraint_position_solve_uses_fresh_rotations(TestCtx &ctx) {
     ball->center_of_mass_position = vec3f::transform_quat(vec3f::axis_x(), ball->quaternion);
     CHECK(ctx, vec3f::length(world_point(ball, constraint->local_space_position2)) < 1e-6f);
 
-    joint_position_step(*constraint, scene.world->bodies, 1.0f, [&](auto &joint, const Softness &soft) { six_dof_constraint::setup_velocity(joint, scene.world->bodies, DT); return six_dof_constraint::solve_velocity(joint, scene.world->bodies, DT, &soft); });
+    // the rotation part turns the ball back at its linearised error 2 sin(0.15) rad/s, then the point part, splitting by
+    // 1/m : r^2/I = 1 : 10, takes 10/11 of that turn back out so the joint point stays still
+    six_dof_constraint::setup_velocity(*constraint, scene.world->bodies, DT);
+    const Softness soft = {1.0f, 1.0f, 0.0f};
+    CHECK(ctx, six_dof_constraint::solve_velocity(*constraint, scene.world->bodies, DT, &soft));
+    const Vec3f r2 = vec3f::subtract(world_point(ball, constraint->local_space_position2), ball->center_of_mass_position);
+    const Vec3f point_velocity =
+        vec3f::add(ball->motion_properties.linear_velocity, vec3f::cross(ball->motion_properties.angular_velocity, r2));
+    CHECK(ctx, vec3f::length(point_velocity) < 1e-5f);
+    CHECK_NEAR(ctx, vec3f::z(ball->motion_properties.angular_velocity), -2.0f * scalar::sin(0.15f) / 11.0f, 1e-5f);
 
-    // turning the ball back swings the joint point 0.2955 away. the point solve, with its moment arm taken from the
-    // turned back ball, splits the correction by 1/m : r^2/I = 1 : 10, so it turns the ball by about
-    // 10/11 * 0.2955 = 0.269 and leaves the second order residual of that turn, 0.269^2 / 2 = 0.036
-    const float error = vec3f::length(world_point(ball, constraint->local_space_position2));
-    CHECK(ctx, error > 0.03f && error < 0.04f);
+    // over real steps the two parts settle the turn and the point together
+    ball->motion_properties.linear_velocity = vec3f::zero();
+    ball->motion_properties.angular_velocity = vec3f::zero();
+    for (int i = 0; i < 60; i++) step_constraint_scene(scene, DT, vec3f::zero());
+    CHECK(ctx, rotation_angle(ball->quaternion) < 1e-3f);
+    CHECK(ctx, vec3f::length(world_point(ball, constraint->local_space_position2)) < 1e-3f);
     release_constraint_scene(scene);
 }
 

@@ -5,9 +5,7 @@
 #include "tumble/math/scalar.h"
 #include "tumble/math/vec2f.h"
 #include "tumble/math/vec3f.h"
-#include "tumble/physics/body/motion_properties.h"
 #include "tumble/physics/body/rigid_body.h"
-#include "tumble/physics/constraints/constraint_part/rotation_euler_constraint_part.h"
 
 TUMBLE_NAMESPACE_BEGIN
 
@@ -297,6 +295,15 @@ uint32_t clamp_swing_twist(const SwingTwistConstraintPart &part, Quatf &io_swing
     return clamped_axis;
 }
 
+static Vec3f get_world_space_swing_past_limit(Quatf swing, Quatf clamped_swing, Quatf constraint_to_world) {
+    return vec3f::transform_quat(quatf::get_angular_velocity(quatf::multiply(swing, quatf::conjugate(clamped_swing)), 1.0f),
+                                 constraint_to_world);
+}
+
+static float get_twist_angle(Quatf twist) {
+    return 2.0f * scalar::atan2(quatf::w(twist) < 0.0f ? -quatf::x(twist) : quatf::x(twist), scalar::abs(quatf::w(twist)));
+}
+
 void calculate_constraint_properties(SwingTwistConstraintPart &part, RigidBody &body_a, RigidBody &body_b,
                                      Quatf constraint_rotation, Quatf constraint_to_world) {
     const Vec3f axis_x = vec3f::axis_x();
@@ -312,6 +319,10 @@ void calculate_constraint_properties(SwingTwistConstraintPart &part, RigidBody &
     Quatf q_clamped_twist = q_twist;
     const uint32_t clamped_axis = clamp_swing_twist(part, q_clamped_swing, q_clamped_twist);
 
+    part.swing_y_angle_past_limit = 0.0f;
+    part.swing_z_angle_past_limit = 0.0f;
+    part.twist_angle_past_limit = 0.0f;
+
     Quatf twist_to_world;
 
     // swing
@@ -319,9 +330,11 @@ void calculate_constraint_properties(SwingTwistConstraintPart &part, RigidBody &
         twist_to_world = quatf::multiply(constraint_to_world, q_swing);
         part.world_space_swing_limit_y_rotation_axis = vec3f::transform_quat(axis_y, twist_to_world);
         part.world_space_swing_limit_z_rotation_axis = vec3f::transform_quat(axis_z, twist_to_world);
+        const Vec3f world_space_swing_past_limit = get_world_space_swing_past_limit(q_swing, q_clamped_swing, constraint_to_world);
+        part.swing_y_angle_past_limit = vec3f::dot(world_space_swing_past_limit, part.world_space_swing_limit_y_rotation_axis);
 
         if (part.rotation_flags & SwingTwistConstraintPart::RotationFlags::SWING_Z_LOCKED) {
-            // both swing axes locked
+            part.swing_z_angle_past_limit = vec3f::dot(world_space_swing_past_limit, part.world_space_swing_limit_z_rotation_axis);
             angle_constraint_part::calculate_constraint_properties(part.swing_limit_y_constraint_part, body_a, body_b,
                                                                    part.world_space_swing_limit_y_rotation_axis);
             angle_constraint_part::calculate_constraint_properties(part.swing_limit_z_constraint_part, body_a, body_b,
@@ -335,6 +348,7 @@ void calculate_constraint_properties(SwingTwistConstraintPart &part, RigidBody &
                 if (clamped_axis & SwingTwistConstraintPart::ClampedAxis::SWING_Z_MIN) {
                     part.world_space_swing_limit_z_rotation_axis = vec3f::negate(part.world_space_swing_limit_z_rotation_axis);
                 }
+                part.swing_z_angle_past_limit = vec3f::dot(world_space_swing_past_limit, part.world_space_swing_limit_z_rotation_axis);
                 angle_constraint_part::calculate_constraint_properties(part.swing_limit_z_constraint_part, body_a, body_b,
                                                                        part.world_space_swing_limit_z_rotation_axis);
             } else {
@@ -346,16 +360,19 @@ void calculate_constraint_properties(SwingTwistConstraintPart &part, RigidBody &
         twist_to_world = quatf::multiply(constraint_to_world, q_swing);
         part.world_space_swing_limit_y_rotation_axis = vec3f::transform_quat(axis_y, twist_to_world);
         part.world_space_swing_limit_z_rotation_axis = vec3f::transform_quat(axis_z, twist_to_world);
+        const Vec3f world_space_swing_past_limit = get_world_space_swing_past_limit(q_swing, q_clamped_swing, constraint_to_world);
 
         if (clamped_axis & (SwingTwistConstraintPart::ClampedAxis::SWING_Y_MIN | SwingTwistConstraintPart::ClampedAxis::SWING_Y_MAX)) {
             if (clamped_axis & SwingTwistConstraintPart::ClampedAxis::SWING_Y_MIN) {
                 part.world_space_swing_limit_y_rotation_axis = vec3f::negate(part.world_space_swing_limit_y_rotation_axis);
             }
+            part.swing_y_angle_past_limit = vec3f::dot(world_space_swing_past_limit, part.world_space_swing_limit_y_rotation_axis);
             angle_constraint_part::calculate_constraint_properties(part.swing_limit_y_constraint_part, body_a, body_b,
                                                                    part.world_space_swing_limit_y_rotation_axis);
         } else {
             angle_constraint_part::deactivate(part.swing_limit_y_constraint_part);
         }
+        part.swing_z_angle_past_limit = vec3f::dot(world_space_swing_past_limit, part.world_space_swing_limit_z_rotation_axis);
         angle_constraint_part::calculate_constraint_properties(part.swing_limit_z_constraint_part, body_a, body_b,
                                                                part.world_space_swing_limit_z_rotation_axis);
     } else if ((part.rotation_flags & SwingTwistConstraintPart::RotationFlags::SWING_YZ_FREE) != SwingTwistConstraintPart::RotationFlags::SWING_YZ_FREE) {
@@ -372,6 +389,7 @@ void calculate_constraint_properties(SwingTwistConstraintPart &part, RigidBody &
             const float len = vec3f::length(cross);
             if (len != 0.0f) {
                 part.world_space_swing_limit_y_rotation_axis = vec3f::scale(cross, 1.0f / len);
+                part.swing_y_angle_past_limit = scalar::atan2(len, vec3f::dot(desired, current));
                 angle_constraint_part::calculate_constraint_properties(part.swing_limit_y_constraint_part, body_a, body_b,
                                                                        part.world_space_swing_limit_y_rotation_axis);
             } else {
@@ -392,6 +410,7 @@ void calculate_constraint_properties(SwingTwistConstraintPart &part, RigidBody &
         // twist locked, always active
         twist_to_world = quatf::multiply(constraint_to_world, q_swing);
         part.world_space_twist_limit_rotation_axis = vec3f::transform_quat(axis_x, twist_to_world);
+        part.twist_angle_past_limit = get_twist_angle(q_twist);
         angle_constraint_part::calculate_constraint_properties(part.twist_limit_constraint_part, body_a, body_b,
                                                                part.world_space_twist_limit_rotation_axis);
     } else if ((part.rotation_flags & SwingTwistConstraintPart::RotationFlags::TWIST_X_FREE) == 0) {
@@ -399,8 +418,11 @@ void calculate_constraint_properties(SwingTwistConstraintPart &part, RigidBody &
         if (clamped_axis & (SwingTwistConstraintPart::ClampedAxis::TWIST_MIN | SwingTwistConstraintPart::ClampedAxis::TWIST_MAX)) {
             twist_to_world = quatf::multiply(constraint_to_world, q_swing);
             part.world_space_twist_limit_rotation_axis = vec3f::transform_quat(axis_x, twist_to_world);
+            const float twist_past_clamp = get_twist_angle(quatf::multiply(q_twist, quatf::conjugate(q_clamped_twist)));
+            part.twist_angle_past_limit = twist_past_clamp;
             if (clamped_axis & SwingTwistConstraintPart::ClampedAxis::TWIST_MIN) {
                 part.world_space_twist_limit_rotation_axis = vec3f::negate(part.world_space_twist_limit_rotation_axis);
+                part.twist_angle_past_limit = -twist_past_clamp;
             }
             angle_constraint_part::calculate_constraint_properties(part.twist_limit_constraint_part, body_a, body_b,
                                                                    part.world_space_twist_limit_rotation_axis);
@@ -420,51 +442,41 @@ void warm_start(SwingTwistConstraintPart &part, RigidBody &body_a, RigidBody &bo
     angle_constraint_part::warm_start(part.twist_limit_constraint_part, body_a, body_b, warm_start_impulse_ratio);
 }
 
-bool solve_velocity_constraint(SwingTwistConstraintPart &part, RigidBody &body_a, RigidBody &body_b) {
-    const float float_max = scalar::FLOAT_MAX;
+static bool solve_limit_velocity_constraint(AngleConstraintPart &limit_part, RigidBody &body_a, RigidBody &body_b, Vec3f world_space_axis,
+                                            float angle_past_limit, float sin_half_min_angle, float sin_half_max_angle,
+                                            const Softness *soft) {
+    if (!angle_constraint_part::is_active(limit_part)) return false;
+    const float max_lambda = sin_half_min_angle == sin_half_max_angle ? scalar::FLOAT_MAX : 0.0f;
+    if (soft != nullptr) {
+        return angle_constraint_part::solve_velocity_constraint_soft(limit_part, body_a, body_b, world_space_axis, angle_past_limit,
+                                                                     -scalar::FLOAT_MAX, max_lambda, *soft);
+    }
+    return angle_constraint_part::solve_velocity_constraint(limit_part, body_a, body_b, world_space_axis, -scalar::FLOAT_MAX, max_lambda);
+}
+
+static bool solve_limits_velocity_constraint(SwingTwistConstraintPart &part, RigidBody &body_a, RigidBody &body_b, const Softness *soft) {
     bool impulse = false;
-
-    // swing
-    if (angle_constraint_part::is_active(part.swing_limit_y_constraint_part)) {
-        const float max_lambda = part.sin_swing_y_half_min_angle == part.sin_swing_y_half_max_angle ? float_max : 0.0f;
-        impulse = angle_constraint_part::solve_velocity_constraint(part.swing_limit_y_constraint_part, body_a, body_b,
-                                                                   part.world_space_swing_limit_y_rotation_axis, -float_max,
-                                                                   max_lambda) ||
-                  impulse;
-    }
-
-    if (angle_constraint_part::is_active(part.swing_limit_z_constraint_part)) {
-        const float max_lambda = part.sin_swing_z_half_min_angle == part.sin_swing_z_half_max_angle ? float_max : 0.0f;
-        impulse = angle_constraint_part::solve_velocity_constraint(part.swing_limit_z_constraint_part, body_a, body_b,
-                                                                   part.world_space_swing_limit_z_rotation_axis, -float_max,
-                                                                   max_lambda) ||
-                  impulse;
-    }
-
-    // twist
-    if (angle_constraint_part::is_active(part.twist_limit_constraint_part)) {
-        const float max_lambda = part.sin_twist_half_min_angle == part.sin_twist_half_max_angle ? float_max : 0.0f;
-        impulse = angle_constraint_part::solve_velocity_constraint(part.twist_limit_constraint_part, body_a, body_b,
-                                                                   part.world_space_twist_limit_rotation_axis, -float_max,
-                                                                   max_lambda) ||
-                  impulse;
-    }
-
+    impulse = solve_limit_velocity_constraint(part.swing_limit_y_constraint_part, body_a, body_b, part.world_space_swing_limit_y_rotation_axis,
+                                              part.swing_y_angle_past_limit, part.sin_swing_y_half_min_angle,
+                                              part.sin_swing_y_half_max_angle, soft) ||
+              impulse;
+    impulse = solve_limit_velocity_constraint(part.swing_limit_z_constraint_part, body_a, body_b, part.world_space_swing_limit_z_rotation_axis,
+                                              part.swing_z_angle_past_limit, part.sin_swing_z_half_min_angle,
+                                              part.sin_swing_z_half_max_angle, soft) ||
+              impulse;
+    impulse = solve_limit_velocity_constraint(part.twist_limit_constraint_part, body_a, body_b, part.world_space_twist_limit_rotation_axis,
+                                              part.twist_angle_past_limit, part.sin_twist_half_min_angle, part.sin_twist_half_max_angle,
+                                              soft) ||
+              impulse;
     return impulse;
 }
 
-bool solve_velocity_constraint_soft(SwingTwistConstraintPart &part, RigidBody &body_a, RigidBody &body_b, Quatf constraint_rotation,
-                                    Quatf constraint_to_body1, Quatf constraint_to_body2, const Softness &soft) {
-    (void)part;
-    Quatf q_swing, q_twist;
-    get_swing_twist(q_swing, q_twist, constraint_rotation);
-    if (clamp_swing_twist(part, q_swing, q_twist) == 0) return false;
+bool solve_velocity_constraint(SwingTwistConstraintPart &part, RigidBody &body_a, RigidBody &body_b) {
+    return solve_limits_velocity_constraint(part, body_a, body_b, nullptr);
+}
 
-    const Quatf inv_initial_orientation =
-        quatf::multiply(constraint_to_body2, quatf::conjugate(quatf::multiply(quatf::multiply(constraint_to_body1, q_swing), q_twist)));
-    RotationEulerConstraintPart rotation_part = rotation_euler_constraint_part::create();
-    rotation_euler_constraint_part::calculate_constraint_properties(rotation_part, body_a, body_b, motion_properties::STEP_STAMP_NONE);
-    return rotation_euler_constraint_part::solve_velocity_constraint_soft(rotation_part, body_a, body_b, inv_initial_orientation, soft);
+bool solve_velocity_constraint_soft(SwingTwistConstraintPart &part, RigidBody &body_a, RigidBody &body_b, const Softness &soft) {
+    return solve_limits_velocity_constraint(part, body_a, body_b, &soft);
 }
 
 float get_total_swing_y_lambda(const SwingTwistConstraintPart &part) { return part.swing_limit_y_constraint_part.total_lambda; }
