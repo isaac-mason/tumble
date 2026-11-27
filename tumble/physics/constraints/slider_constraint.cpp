@@ -213,7 +213,7 @@ float get_max_friction_force(const SliderConstraint &constraint) { return constr
 
 static bool drives_position(const SliderConstraint &constraint) {
     if (constraint.motor_state == MotorState::POSITION) return spring_settings::has_stiffness(constraint.motor_settings.spring);
-    return constraint.motor_state == MotorState::POSITION_AND_VELOCITY && joint_solver::has_spring(constraint.motor_settings.spring);
+    return constraint.motor_state == MotorState::POSITION_AND_VELOCITY && spring_settings::has_stiffness_or_damping(constraint.motor_settings.spring);
 }
 
 static bool has_motor_row(const SliderConstraint &constraint) {

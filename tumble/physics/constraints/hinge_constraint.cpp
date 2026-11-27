@@ -159,8 +159,8 @@ void set_target_angle(HingeConstraint &constraint, float angle) {
 float get_current_angle(const HingeConstraint &constraint) { return constraint.theta; }
 
 static bool drives_position(const HingeConstraint &constraint) {
-    return (constraint.motor_state == MotorState::POSITION || constraint.motor_state == MotorState::POSITION_AND_VELOCITY) &&
-           joint_solver::has_spring(constraint.motor_settings.spring);
+    if (constraint.motor_state == MotorState::POSITION) return spring_settings::has_stiffness(constraint.motor_settings.spring);
+    return constraint.motor_state == MotorState::POSITION_AND_VELOCITY && spring_settings::has_stiffness_or_damping(constraint.motor_settings.spring);
 }
 
 static bool has_motor_row(const HingeConstraint &constraint) {
