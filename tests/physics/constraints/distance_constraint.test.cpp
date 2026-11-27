@@ -23,7 +23,6 @@ void test_distance_constraint_create_limits(TestCtx &ctx) {
         *scene.world, distance_constraint::create(*scene.world, a, b, {.point_a = point_a, .point_b = point_b}));
     CHECK(ctx, fixed_length->min_distance == 3.0f && fixed_length->max_distance == 3.0f);
     CHECK(ctx, vec3f::distance(world_point(b, fixed_length->local_space_position2), point_b) < 1e-5f);
-    CHECK(ctx, vec3f::exact_equals(fixed_length->world_space_normal, vec3f::make(0.0f, 1.0f, 0.0f)));
 
     // one limit given: the other is the initial distance, or the given one when that is tighter
     const DistanceConstraint *min_only =
@@ -44,7 +43,7 @@ void test_distance_constraint_create_limits(TestCtx &ctx) {
         *scene.world,
         distance_constraint::create(*scene.world, a, b,
                                     {.point_a = vec3f::make(0.0f, 1.0f, 0.0f), .point_b = vec3f::make(0.0f, 1.0f, 0.0f), .space = ConstraintSpace::LOCAL}));
-    CHECK(ctx, vec3f::distance(local->world_space_position2, vec3f::make(4.0f, 1.0f, 0.0f)) < 1e-5f);
+    CHECK(ctx, vec3f::distance(world_point(b, local->local_space_position2), vec3f::make(4.0f, 1.0f, 0.0f)) < 1e-5f);
     CHECK_NEAR(ctx, local->min_distance, 4.0f, 1e-5f);
     release_constraint_scene(scene);
 }
@@ -68,23 +67,24 @@ void test_distance_constraint_reused_slot_starts_fresh(TestCtx &ctx) {
     RigidBody *a = add_body(scene, MotionType::DYNAMIC, {0.0f, 0.0f, 0.0f});
     RigidBody *b = add_body(scene, MotionType::DYNAMIC, {5.0f, 0.0f, 0.0f});
 
-    // a soft spring, and a setup that points the normal along +x from a to b
+    // a soft spring, pulled on until it carries impulses
     const ConstraintId first_id = distance_constraint::create(
         *scene.world, a, b,
         {.point_b = vec3f::make(5.0f, 0.0f, 0.0f),
          .spring_settings = {.mode = SpringMode::STIFFNESS_AND_DAMPING, .frequency_or_stiffness = 500.0f, .damping = 3.0f}});
     DistanceConstraint *first = distance_constraint::get(*scene.world, first_id);
-    distance_constraint::setup_velocity(*first, scene.world->bodies, 1.0f / 60.0f);
-    CHECK(ctx, vec3f::exact_equals(first->world_space_normal, vec3f::make(1.0f, 0.0f, 0.0f)));
+    b->motion_properties.linear_velocity = vec3f::make(2.0f, 0.0f, 0.0f);
+    solve_joint_velocities(scene, first_id, 4);
+    CHECK(ctx, first->upper_impulse > 0.0f);
     const uint32_t first_index = first->base.index;
     CHECK(ctx, constraints::remove(*scene.world, first_id));
 
-    // coincident points have no direction of their own, so the normal is the fallback; no spring given is a hard limit
+    // the reused slot starts with no impulses; no spring given is a hard limit
     const DistanceConstraint *second = distance_constraint::get(
         *scene.world, distance_constraint::create(*scene.world, a, b,
                                                        {.point_a = vec3f::make(2.0f, 0.0f, 0.0f), .point_b = vec3f::make(2.0f, 0.0f, 0.0f)}));
     CHECK(ctx, second->base.index == first_index);
-    CHECK(ctx, vec3f::exact_equals(second->world_space_normal, vec3f::make(0.0f, 1.0f, 0.0f)));
+    CHECK(ctx, second->impulse == 0.0f && second->lower_impulse == 0.0f && second->upper_impulse == 0.0f);
     CHECK(ctx, second->limits_spring_settings.mode == SpringMode::FREQUENCY_AND_DAMPING);
     CHECK(ctx, second->limits_spring_settings.frequency_or_stiffness == 0.0f);
     CHECK(ctx, second->limits_spring_settings.damping == 0.0f);
@@ -147,7 +147,7 @@ void test_distance_constraint_respects_min_max(TestCtx &ctx) {
     a->motion_properties.linear_velocity = vec3f::make(-0.5f, 0.0f, 0.0f);
     b->motion_properties.linear_velocity = vec3f::make(0.5f, 0.0f, 0.0f);
     step_constraint_scene(scene, dt, vec3f::zero());
-    CHECK(ctx, !axis_constraint_part::is_active(constraint->axis_constraint));
+    CHECK(ctx, constraint->lower_impulse == 0.0f && constraint->upper_impulse == 0.0f);
     CHECK(ctx, vec3f::x(b->motion_properties.linear_velocity) == 0.5f);
 
     b->motion_properties.linear_velocity = vec3f::make(4.0f, 0.0f, 0.0f);
@@ -184,7 +184,9 @@ void test_distance_constraint_soft_limit(TestCtx &ctx) {
         {.point_a = vec3f::make(0.0f, 10.0f, 0.0f), .point_b = vec3f::make(0.0f, 8.0f, 0.0f), .spring_settings = {.frequency_or_stiffness = 2.0f, .damping = 0.5f}});
     scene.ids.push(id);
     DistanceConstraint *constraint = distance_constraint::get(*scene.world, id);
-    CHECK(ctx, !joint_position_step(*constraint, scene.world->bodies, 0.2f, [&](auto &joint, const Softness &soft) { distance_constraint::setup_velocity(joint, scene.world->bodies, 1.0f / 60.0f); return distance_constraint::solve_velocity(joint, scene.world->bodies, 1.0f / 60.0f, &soft); }));
+    solve_joint_velocities(scene, id, 10);
+    CHECK(ctx, distance_constraint::get_total_lambda(*constraint) == 0.0f);
+    CHECK(ctx, vec3f::exact_equals(bob->motion_properties.linear_velocity, vec3f::zero()));
 
     float longest = 0.0f;
     for (int i = 0; i < 240; i++) {
