@@ -46,6 +46,16 @@ export type Common = {
     /** 0 (the default) takes the world's iteration counts */
     numVelocityStepsOverride?: number;
     numPositionStepsOverride?: number;
+    /** hertz, 60 by default: how stiffly it holds, capped at a quarter of the substep rate */
+    constraintHertz?: number;
+    /** 2 by default; 1 is critically damped */
+    constraintDampingRatio?: number;
+    /** N: a joint event each step its force reaches this; none by default, and 0 reports each step it is awake */
+    forceThreshold?: number;
+    /** N m: a joint event each step its torque reaches this; none by default */
+    torqueThreshold?: number;
+    /** given back with its joint events */
+    userData?: number;
 };
 
 /** float pi, the bound the C++ holds angles to */
@@ -113,6 +123,27 @@ export function expectSliderLimits(min: number, max: number): void {
 
 export function expectAxis(axis: number, count: number): void {
     expect(Number.isInteger(axis) && axis >= 0 && axis < count, `an axis is an integer in [0, ${count})`);
+}
+
+export function expectTuning(hertz: number, dampingRatio: number): void {
+    expect(hertz >= 0 && Number.isFinite(hertz), 'a constraint hertz is finite and at least 0');
+    expect(dampingRatio >= 0 && Number.isFinite(dampingRatio), 'a constraint damping ratio is finite and at least 0');
+}
+
+export function expectThreshold(threshold: number): void {
+    expect(threshold >= 0, 'a force or torque threshold is at least 0');
+}
+
+/** what every type's settings are held to */
+export function expectCommon(settings: {
+    constraintHertz: number;
+    constraintDampingRatio: number;
+    forceThreshold: number;
+    torqueThreshold: number;
+}): void {
+    expectTuning(settings.constraintHertz, settings.constraintDampingRatio);
+    expectThreshold(settings.forceThreshold);
+    expectThreshold(settings.torqueThreshold);
 }
 
 export function created(id: ConstraintId): ConstraintId {

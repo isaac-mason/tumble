@@ -192,8 +192,8 @@ steps(60);
 check(Math.abs(positionOf(cart)[1] - 3) < 0.02 && at[0] < 51.05, 'held up, stopped at the end of its rail');
 
 /* SNIPPET_START: breaking */
-// a breakable joint. read the impulse it applied each step, and disable it above a strength. a disabled constraint
-// holds nothing and links nothing until you enable it again
+// a breakable joint. past its force threshold, onJointThreshold hears it after the step, here disabling it. a
+// disabled constraint holds nothing and links nothing until you enable it again
 const hook = anchor([60, 5, 0]);
 const weight = rigidBody.create(world, {
     shape: blockShape,
@@ -202,16 +202,23 @@ const weight = rigidBody.create(world, {
     position: [60, 4, 0],
     mass: 50,
 });
-const rope = pointConstraint.create(world, hook, weight, { pointA: [60, 5, 0], pointB: [60, 5, 0] });
-const lambda: Vec3 = [0, 0, 0];
-const STRENGTH = 4; // N s a substep: 50 kg hangs at about 2
+const rope = pointConstraint.create(world, hook, weight, {
+    pointA: [60, 5, 0],
+    pointB: [60, 5, 0],
+    forceThreshold: 2000, // N: 50 kg hangs at about 490
+});
+const breakOverloaded = { onJointThreshold: (joint: number) => constraints.setEnabled(world, joint, false) };
+const force: Vec3 = [0, 0, 0];
 for (let i = 0; i < 120; i++) {
     if (i >= 60) rigidBody.addForce(world, weight, [0, -20000, 0], true);
-    updateWorld(world, undefined, 1 / 60);
-    pointConstraint.getTotalLambda(lambda, world, rope);
-    if (Math.hypot(...lambda) > STRENGTH) constraints.setEnabled(world, rope, false);
+    updateWorld(world, breakOverloaded, 1 / 60);
+    // or read the force it holds with, N, and its torque, N m
+    constraints.getForce(force, world, rope);
     /* HIDE_START */
-    if (i === 59) check(constraints.isEnabled(world, rope), 'holding the weight until the pull');
+    if (i === 59) {
+        check(constraints.isEnabled(world, rope), 'holding the weight until the pull');
+        check(Math.abs(force[1] - 50 * 9.81) < 10, 'holding with the weight');
+    }
     /* HIDE_END */
 }
 /* SNIPPET_END: breaking */

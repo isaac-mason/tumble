@@ -113,6 +113,15 @@ WASM_EXPORT bool tumble_constraint_exists(World * world, uint32_t constraint) { 
 WASM_EXPORT bool tumble_constraint_set_enabled(World * world, uint32_t constraint, bool enabled) { return adapters::constraint::set_enabled(world, constraint, enabled); }
 WASM_EXPORT bool tumble_constraint_is_enabled(World * world, uint32_t constraint) { return adapters::constraint::is_enabled(world, constraint); }
 WASM_EXPORT bool tumble_constraint_remove(World * world, uint32_t constraint) { return adapters::constraint::remove(world, constraint); }
+WASM_EXPORT bool tumble_constraint_get_constraint_force(Float3 * out, World * world, uint32_t constraint) { return adapters::constraint::get_constraint_force(*out, world, constraint); }
+WASM_EXPORT bool tumble_constraint_get_constraint_torque(Float3 * out, World * world, uint32_t constraint) { return adapters::constraint::get_constraint_torque(*out, world, constraint); }
+WASM_EXPORT bool tumble_constraint_set_constraint_tuning(World * world, uint32_t constraint, float hertz, float dampingRatio) { return adapters::constraint::set_constraint_tuning(world, constraint, hertz, dampingRatio); }
+WASM_EXPORT float tumble_constraint_get_constraint_hertz(World * world, uint32_t constraint) { return adapters::constraint::get_constraint_hertz(world, constraint); }
+WASM_EXPORT float tumble_constraint_get_constraint_damping_ratio(World * world, uint32_t constraint) { return adapters::constraint::get_constraint_damping_ratio(world, constraint); }
+WASM_EXPORT bool tumble_constraint_set_force_threshold(World * world, uint32_t constraint, float threshold) { return adapters::constraint::set_force_threshold(world, constraint, threshold); }
+WASM_EXPORT float tumble_constraint_get_force_threshold(World * world, uint32_t constraint) { return adapters::constraint::get_force_threshold(world, constraint); }
+WASM_EXPORT bool tumble_constraint_set_torque_threshold(World * world, uint32_t constraint, float threshold) { return adapters::constraint::set_torque_threshold(world, constraint, threshold); }
+WASM_EXPORT float tumble_constraint_get_torque_threshold(World * world, uint32_t constraint) { return adapters::constraint::get_torque_threshold(world, constraint); }
 WASM_EXPORT void tumble_point_constraint_default_settings(PointConstraintSettings * out) { adapters::point_constraint::default_settings(*out); }
 WASM_EXPORT uint32_t tumble_point_constraint_create(World * world, uint32_t bodyA, uint32_t bodyB, const PointConstraintSettings * settings) { return adapters::point_constraint::create(world, bodyA, bodyB, *settings); }
 WASM_EXPORT bool tumble_point_constraint_get_total_lambda(Float3 * out, World * world, uint32_t constraint) { return adapters::point_constraint::get_total_lambda(*out, world, constraint); }

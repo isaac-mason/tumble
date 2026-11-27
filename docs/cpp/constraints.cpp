@@ -293,6 +293,50 @@ int main() {
         /* HIDE_END */
     }
 
+    {
+        /* SNIPPET_START: breaking */
+        // a breakable joint. a constraint whose force or torque reaches its threshold in a step
+        // makes a joint event for that step. here each one disables its constraint, so it holds
+        // nothing until you enable it again
+        RigidBody *hook = rigid_body::create(*world, {
+            .shape = nothing,
+            .object_layer = not_moving,
+            .motion_type = MotionType::STATIC,
+            .position = vec3f::make(60.0f, 5.0f, 0.0f),
+        });
+        RigidBody *weight = rigid_body::create(*world, {
+            .shape = block_shape,
+            .object_layer = moving,
+            .motion_type = MotionType::DYNAMIC,
+            .position = vec3f::make(60.0f, 4.0f, 0.0f),
+        });
+        const ConstraintId rope = point_constraint::create(*world, hook, weight, {
+            .point_a = vec3f::make(60.0f, 5.0f, 0.0f),
+            .point_b = vec3f::make(60.0f, 5.0f, 0.0f),
+            .force_threshold = 5000.0f,
+        });
+        for (int i = 0; i < 120; i++) {
+            if (i >= 60) rigid_body::add_force(*world, weight, vec3f::make(0.0f, -100000.0f, 0.0f), true);
+            world::step(*world, 1.0f / 60.0f);
+            for (uint32_t j = 0; j < world->events.joints.length; j++) {
+                const ConstraintId overloaded = world->events.joints[j].constraint_id;
+                constraints::get(world->constraints, overloaded)->enabled = false;
+            }
+            // or read the force it holds with, N, and its torque, N m
+            const Vec3f force = constraints::get_constraint_force(world->constraints, rope);
+            /* HIDE_START */
+            if (i == 59 && (!constraints::get(world->constraints, rope)->enabled ||
+                            !near(vec3f::y(force), 9.81f / weight->motion_properties.inv_mass, 10.0f))) {
+                return 1;
+            }
+            /* HIDE_END */
+        }
+        /* SNIPPET_END: breaking */
+        /* HIDE_START */
+        if (constraints::get(world->constraints, rope)->enabled || vec3f::y(weight->position) > 3.0f) return 1;
+        /* HIDE_END */
+    }
+
     world::destroy(world);
     block_shape = nullptr;
     ball_shape = nullptr;

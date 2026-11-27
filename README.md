@@ -416,6 +416,7 @@ This README is the guide. Every code block comes from a program in `docs/cpp/`, 
   - [Swing-twist and cone](#swing-twist-and-cone)
   - [Six degrees of freedom](#six-degrees-of-freedom)
   - [Motors and springs](#motors-and-springs)
+  - [Forces and breaking](#forces-and-breaking)
 - [Character controller](#character-controller)
   - [Changing shape](#changing-shape)
   - [Listeners and policies](#listeners-and-policies)
@@ -2065,6 +2066,53 @@ A spring with `frequency_or_stiffness` above 0 makes a limit or a distance soft.
     </td>
   </tr>
 </table>
+
+### Forces and breaking
+
+`constraints::get_constraint_force(world.constraints, id)` is the force a constraint held body `b` with in the last
+step, in N and world space. `get_constraint_torque` is its torque in N m, not counting the torque of that force about
+the anchor.
+
+A constraint with a `force_threshold` or `torque_threshold` adds a `JointEvent` to `world.events.joints` in each step
+its force or torque reaches the threshold. A threshold of 0 reports the constraint in every step it is awake. A
+sleeping constraint reports nothing. `constraints::set_force_threshold` and `set_torque_threshold` change them later.
+
+```cpp
+// a breakable joint. a constraint whose force or torque reaches its threshold in a step
+// makes a joint event for that step. here each one disables its constraint, so it holds
+// nothing until you enable it again
+RigidBody *hook = rigid_body::create(*world, {
+    .shape = nothing,
+    .object_layer = not_moving,
+    .motion_type = MotionType::STATIC,
+    .position = vec3f::make(60.0f, 5.0f, 0.0f),
+});
+RigidBody *weight = rigid_body::create(*world, {
+    .shape = block_shape,
+    .object_layer = moving,
+    .motion_type = MotionType::DYNAMIC,
+    .position = vec3f::make(60.0f, 4.0f, 0.0f),
+});
+const ConstraintId rope = point_constraint::create(*world, hook, weight, {
+    .point_a = vec3f::make(60.0f, 5.0f, 0.0f),
+    .point_b = vec3f::make(60.0f, 5.0f, 0.0f),
+    .force_threshold = 5000.0f,
+});
+for (int i = 0; i < 120; i++) {
+    if (i >= 60) rigid_body::add_force(*world, weight, vec3f::make(0.0f, -100000.0f, 0.0f), true);
+    world::step(*world, 1.0f / 60.0f);
+    for (uint32_t j = 0; j < world->events.joints.length; j++) {
+        const ConstraintId overloaded = world->events.joints[j].constraint_id;
+        constraints::get(world->constraints, overloaded)->enabled = false;
+    }
+    // or read the force it holds with, N, and its torque, N m
+    const Vec3f force = constraints::get_constraint_force(world->constraints, rope);
+}
+```
+
+`constraint_hertz` and `constraint_damping_ratio` set how stiffly a constraint holds, 60 and 2 by default.
+`constraints::set_constraint_tuning` changes them. A lower hertz lets the constraint stretch, which can calm a heavy
+chain.
 
 ## Character controller
 

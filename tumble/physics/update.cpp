@@ -74,6 +74,7 @@ void step_begin(World &world, float delta_time) {
     world.events.contacts_added.length = 0;
     world.events.contacts_persisted.length = 0;
     world.events.contacts_removed.length = 0;
+    world.events.joints.length = 0;
     world.events.woken = 0;
 
     // a step of no time only brings the broadphase up to date, as jolt's: no collision, no events, the contacts and the
@@ -981,6 +982,7 @@ void solve(World &world) {
     const uint32_t substeps = solver_settings.substeps > 0 ? solver_settings.substeps : 1;
     const float substep_time = delta_time / (float)substeps;
     const float inv_substep_time = 1.0f / substep_time;
+    world.constraints.inv_substep_time = inv_substep_time;
 
     const uint32_t num_islands = world.islands.islands.length;
     uint32_t total_contacts = 0;
@@ -1101,6 +1103,7 @@ void solve(World &world) {
         }
         contact_solver::store_impulses(sets[s].contacts, world.contact_constraints);
     }
+    constraints::append_joint_events(world.constraints, joints_in_set_order, world.events.joints);
     contact_constraints::store_applied_impulses(world.contact_constraints, world.contacts);
 
     for (uint32_t s = num_sets; s-- > 0;) contact_solver::release(sets[s].contacts, world.temp_allocator);

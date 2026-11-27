@@ -13,6 +13,7 @@ export {
 } from './constraints/common.js';
 export type { ConeConstraintSettings } from './constraints/cone-constraint.js';
 export * as coneConstraint from './constraints/cone-constraint.js';
+export type { ConstraintTuning } from './constraints/constraints.js';
 export * as constraints from './constraints/constraints.js';
 export type { DistanceConstraintSettings } from './constraints/distance-constraint.js';
 export * as distanceConstraint from './constraints/distance-constraint.js';

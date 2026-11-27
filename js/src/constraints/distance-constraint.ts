@@ -3,7 +3,7 @@ import * as Low from '../generated/tumble.js';
 import type { Vec3 } from '../math.js';
 import { defaultsOf, type Given, over } from '../settings.js';
 import type { World } from '../world.js';
-import { type Common, type ConstraintId, created, expect, type SpringSettings } from './common.js';
+import { type Common, type ConstraintId, created, expect, expectCommon, type SpringSettings } from './common.js';
 
 export type DistanceConstraintSettings = {
     /** the points kept within the distances; the same point on both is a cheap point constraint holding 1 degree of freedom, not 3 */
@@ -21,6 +21,7 @@ const distanceDefaults = defaultsOf(Low.DistanceConstraint.defaultSettings, Low.
 /** the distance between a point on each body kept within [min, max]: a rope, a rod, a bungee */
 export function create(world: World, bodyA: BodyId, bodyB: BodyId, settings: DistanceConstraintSettings = {}): ConstraintId {
     const native = over(distanceDefaults(), settings);
+    expectCommon(native);
     if (native.minDistance >= 0 && native.maxDistance >= 0) {
         expect(native.minDistance <= native.maxDistance, 'minDistance is at most maxDistance');
     }

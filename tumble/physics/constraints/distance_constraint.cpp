@@ -70,8 +70,7 @@ ConstraintId create(World &world, RigidBody *body_a, RigidBody *body_b,
     constraint.base.index = index;
     constraint.base.sequence = sequence;
 
-    constraint.base.num_velocity_steps_override = settings.num_velocity_steps_override;
-    constraint.base.num_position_steps_override = settings.num_position_steps_override;
+    constraints::apply_settings(constraint.base, settings);
 
     constraint.base.body_index_a = body_a->index;
     constraint.base.body_index_b = body_b->index;
@@ -192,8 +191,7 @@ void warm_start(DistanceConstraint &constraint, const JointContext &context) {
     const Vec3f r_b = joint_solver::rotate(delta_b.rotation, constraint.anchor_b);
     const Vec3f axis = unit_or(current_separation(constraint, delta_a, delta_b, r_a, r_b), constraint.last_axis);
 
-    const float axial_impulse = constraint.impulse + constraint.lower_impulse - constraint.upper_impulse;
-    apply_axial_impulse(v, base, r_a, r_b, vec3f::scale(axis, axial_impulse));
+    apply_axial_impulse(v, base, r_a, r_b, vec3f::scale(axis, get_total_lambda(constraint)));
     joint_solver::store_velocities(base.body_a, base.body_b, v);
 }
 
@@ -294,6 +292,10 @@ void get_iteration_overrides(Constraints::IterationOverrides &out, const Distanc
 }
 
 float get_total_lambda(const DistanceConstraint &constraint) { return constraint.impulse + constraint.lower_impulse - constraint.upper_impulse; }
+
+Vec3f get_linear_impulse(const DistanceConstraint &constraint) { return vec3f::scale(constraint.last_axis, get_total_lambda(constraint)); }
+
+Vec3f get_angular_impulse(const DistanceConstraint &) { return vec3f::zero(); }
 
 void set_distance(DistanceConstraint &constraint, float min_distance, float max_distance) {
     TUMBLE_ASSERT(min_distance <= max_distance);

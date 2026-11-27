@@ -640,6 +640,48 @@ bool is_enabled(tumble::World *world, ConstraintId id) {
 
 bool remove(tumble::World *world, ConstraintId id) { return found(constraints::get(world->constraints, id)) != nullptr && constraints::remove(*world, id); }
 
+bool get_constraint_force(Float3 &out, tumble::World *world, ConstraintId id) {
+    if (found(constraints::get(world->constraints, id)) == nullptr) return false;
+    vec3f::store(out, constraints::get_constraint_force(world->constraints, id));
+    return true;
+}
+
+bool get_constraint_torque(Float3 &out, tumble::World *world, ConstraintId id) {
+    if (found(constraints::get(world->constraints, id)) == nullptr) return false;
+    vec3f::store(out, constraints::get_constraint_torque(world->constraints, id));
+    return true;
+}
+
+bool set_constraint_tuning(tumble::World *world, ConstraintId id, float hertz, float damping_ratio) {
+    return found(constraints::get(world->constraints, id)) != nullptr && constraints::set_constraint_tuning(world->constraints, id, hertz, damping_ratio);
+}
+
+float get_constraint_hertz(tumble::World *world, ConstraintId id) {
+    const ConstraintBase *base = found(constraints::get(world->constraints, id));
+    return base == nullptr ? 0.0f : base->constraint_hertz;
+}
+
+float get_constraint_damping_ratio(tumble::World *world, ConstraintId id) {
+    const ConstraintBase *base = found(constraints::get(world->constraints, id));
+    return base == nullptr ? 0.0f : base->constraint_damping_ratio;
+}
+
+bool set_force_threshold(tumble::World *world, ConstraintId id, float threshold) {
+    return found(constraints::get(world->constraints, id)) != nullptr && constraints::set_force_threshold(world->constraints, id, threshold);
+}
+
+float get_force_threshold(tumble::World *world, ConstraintId id) {
+    return found(constraints::get(world->constraints, id)) == nullptr ? 0.0f : constraints::get_force_threshold(world->constraints, id);
+}
+
+bool set_torque_threshold(tumble::World *world, ConstraintId id, float threshold) {
+    return found(constraints::get(world->constraints, id)) != nullptr && constraints::set_torque_threshold(world->constraints, id, threshold);
+}
+
+float get_torque_threshold(tumble::World *world, ConstraintId id) {
+    return found(constraints::get(world->constraints, id)) == nullptr ? 0.0f : constraints::get_torque_threshold(world->constraints, id);
+}
+
 }  // namespace constraint
 
 namespace point_constraint {

@@ -545,6 +545,22 @@ A spring with `frequency_or_stiffness` above 0 makes a limit or a distance soft.
 
 <ExamplesTable ids="example_constraint_motors,example_hinge_motor" />
 
+### Forces and breaking
+
+`constraints::get_constraint_force(world.constraints, id)` is the force a constraint held body `b` with in the last
+step, in N and world space. `get_constraint_torque` is its torque in N m, not counting the torque of that force about
+the anchor.
+
+A constraint with a `force_threshold` or `torque_threshold` adds a `JointEvent` to `world.events.joints` in each step
+its force or torque reaches the threshold. A threshold of 0 reports the constraint in every step it is awake. A
+sleeping constraint reports nothing. `constraints::set_force_threshold` and `set_torque_threshold` change them later.
+
+<Snippet source="./cpp/constraints.cpp" select="breaking" />
+
+`constraint_hertz` and `constraint_damping_ratio` set how stiffly a constraint holds, 60 and 2 by default.
+`constraints::set_constraint_tuning` changes them. A lower hertz lets the constraint stretch, which can calm a heavy
+chain.
+
 ## Character controller
 
 `kcc` moves a character through the world with sweeps. It walks up slopes and stairs, slides along walls, sticks to the

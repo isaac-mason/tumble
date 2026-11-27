@@ -49,6 +49,15 @@ struct ConeConstraintSettings {
     /** 0 takes the world's iteration counts */
     uint32_t num_velocity_steps_override = 0;
     uint32_t num_position_steps_override = 0;
+    /** the stiffness the constraint holds with, capped at a quarter of the substep rate */
+    float constraint_hertz = 60.0f;
+    /** 1 is critically damped */
+    float constraint_damping_ratio = 2.0f;
+    /** N: a joint event each step the constraint force reaches it; 0 reports every step it is awake */
+    float force_threshold = scalar::FLOAT_MAX;
+    /** N m: a joint event each step the constraint torque reaches it */
+    float torque_threshold = scalar::FLOAT_MAX;
+    uint64_t user_data = 0;
 };
 
 namespace cone_constraint {
@@ -72,6 +81,9 @@ void solve(ConeConstraint &constraint, const JointContext &context, bool use_bia
 void notify_shape_changed(ConeConstraint &constraint, BodyId body_id, Vec3f delta_com);
 void reset_warm_start(ConeConstraint &constraint);
 void get_iteration_overrides(Constraints::IterationOverrides &out, const ConeConstraint &constraint);
+/** world space, along the axes prepared for the last step: the substep impulse the warm start applies, the r x p aside */
+Vec3f get_linear_impulse(const ConeConstraint &constraint);
+Vec3f get_angular_impulse(const ConeConstraint &constraint);
 
 /** total lambda of the position constraint */
 Vec3f get_total_lambda_position(const ConeConstraint &constraint);
