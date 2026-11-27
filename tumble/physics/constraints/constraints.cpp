@@ -248,8 +248,7 @@ static bool is_solvable(const ConstraintBase *constraint) {
 }
 
 bool is_prepared_once_per_step(ConstraintType type) {
-    return type == ConstraintType::HINGE || type == ConstraintType::SLIDER || type == ConstraintType::POINT || type == ConstraintType::FIXED ||
-           type == ConstraintType::DISTANCE;
+    return type != ConstraintType::SIX_DOF;
 }
 
 static float determinant3x3(const Mat4f &m) {
@@ -304,6 +303,12 @@ void prepare_joints(Constraints &constraints, Bodies &bodies, collections::Span<
             case ConstraintType::DISTANCE:
                 distance_constraint::prepare(record_at<DistanceConstraint>(pool, index), bodies, context);
                 break;
+            case ConstraintType::CONE:
+                cone_constraint::prepare(record_at<ConeConstraint>(pool, index), bodies, context);
+                break;
+            case ConstraintType::SWING_TWIST:
+                swing_twist_constraint::prepare(record_at<SwingTwistConstraint>(pool, index), bodies, context);
+                break;
             default:
                 break;
         }
@@ -328,6 +333,12 @@ void warm_start_joints(Constraints &constraints, Bodies &bodies, collections::Sp
                 break;
             case ConstraintType::DISTANCE:
                 distance_constraint::warm_start(record_at<DistanceConstraint>(pool, index), context);
+                break;
+            case ConstraintType::CONE:
+                cone_constraint::warm_start(record_at<ConeConstraint>(pool, index), context);
+                break;
+            case ConstraintType::SWING_TWIST:
+                swing_twist_constraint::warm_start(record_at<SwingTwistConstraint>(pool, index), context);
                 break;
             default: {
                 const ConstraintId id = base_at(pool, index)->id;
@@ -357,6 +368,12 @@ void solve_joints(Constraints &constraints, Bodies &bodies, collections::Span<co
             case ConstraintType::DISTANCE:
                 distance_constraint::solve(record_at<DistanceConstraint>(pool, index), context, use_bias);
                 break;
+            case ConstraintType::CONE:
+                cone_constraint::solve(record_at<ConeConstraint>(pool, index), context, use_bias);
+                break;
+            case ConstraintType::SWING_TWIST:
+                swing_twist_constraint::solve(record_at<SwingTwistConstraint>(pool, index), context, use_bias);
+                break;
             default: {
                 const ConstraintId id = base_at(pool, index)->id;
                 solve_velocity_constraints_for_island(constraints, bodies, {&id, 1}, context.substep_time, use_bias ? legacy_softness : nullptr);
@@ -373,13 +390,6 @@ void setup_velocity_constraints(Constraints &constraints, Bodies &bodies, float 
         for (uint32_t i = 0; i < pool.count; i++) {
             if (!is_solvable(base_at(pool, i))) continue;
             switch (pool.type) {
-                case ConstraintType::CONE:
-                    cone_constraint::setup_velocity(record_at<ConeConstraint>(pool, i), bodies, delta_time);
-                    break;
-                case ConstraintType::SWING_TWIST:
-                    swing_twist_constraint::setup_velocity(record_at<SwingTwistConstraint>(pool, i), bodies,
-                                                           delta_time);
-                    break;
                 case ConstraintType::SIX_DOF:
                     six_dof_constraint::setup_velocity(record_at<SixDOFConstraint>(pool, i), bodies, delta_time);
                     break;
@@ -401,12 +411,6 @@ void warm_start_velocity_constraints(Constraints &constraints, Bodies &bodies, c
         TUMBLE_ASSERT(index < pool.count);
 
         switch (type) {
-            case ConstraintType::CONE:
-                cone_constraint::warm_start_velocity(record_at<ConeConstraint>(pool, index), bodies, warm_start_impulse_ratio);
-                break;
-            case ConstraintType::SWING_TWIST:
-                swing_twist_constraint::warm_start_velocity(record_at<SwingTwistConstraint>(pool, index), bodies, warm_start_impulse_ratio);
-                break;
             case ConstraintType::SIX_DOF:
                 six_dof_constraint::warm_start_velocity(record_at<SixDOFConstraint>(pool, index), bodies, warm_start_impulse_ratio);
                 break;
@@ -431,14 +435,6 @@ bool solve_velocity_constraints_for_island(Constraints &constraints, Bodies &bod
 
         bool applied = false;
         switch (type) {
-            case ConstraintType::CONE:
-                applied = cone_constraint::solve_velocity(record_at<ConeConstraint>(pool, index), bodies,
-                                                          delta_time, soft);
-                break;
-            case ConstraintType::SWING_TWIST:
-                applied = swing_twist_constraint::solve_velocity(
-                    record_at<SwingTwistConstraint>(pool, index), bodies, delta_time, soft);
-                break;
             case ConstraintType::SIX_DOF:
                 applied = six_dof_constraint::solve_velocity(record_at<SixDOFConstraint>(pool, index), bodies,
                                                              delta_time, soft);

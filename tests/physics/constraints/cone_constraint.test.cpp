@@ -35,16 +35,14 @@ void test_cone_constraint_create(TestCtx &ctx) {
     CHECK(ctx, vec3f::distance(constraint->local_space_twist_axis2, vec3f::make(0.0f, 0.0f, 1.0f)) < 1e-6f);
     CHECK(ctx, vec3f::distance(world_point(a, constraint->local_space_position1), vec3f::make(1.0f, 0.0f, 0.0f)) < 1e-5f);
     CHECK(ctx, vec3f::distance(constraint->local_space_position2, vec3f::make(-1.0f, 0.0f, 0.0f)) < 1e-6f);
-    // the fallback rotation axis: a world unit vector perpendicular to the first twist axis
-    CHECK(ctx, vec3f::distance(constraint->world_space_rotation_axis, vec3f::make(0.0f, 0.0f, -1.0f)) < 1e-6f);
+    CHECK(ctx, vec3f::distance(vec3f::transform_quat(vec3f::axis_z(), constraint->local_space_frame1), vec3f::make(0.0f, -1.0f, 0.0f)) < 1e-5f);
+    CHECK(ctx, vec3f::distance(vec3f::transform_quat(vec3f::axis_z(), constraint->local_space_frame2), vec3f::make(0.0f, 0.0f, 1.0f)) < 1e-5f);
 
-    // local space: the fallback axis is taken to world space by body a's rotation
     const ConstraintId local_id = cone_constraint::create(
         *scene.world, a, b, {.twist_axis_a = vec3f::axis_z(), .space = ConstraintSpace::LOCAL});
     const ConeConstraint *local = cone_constraint::get(*scene.world, local_id);
     CHECK(ctx, vec3f::exact_equals(local->local_space_twist_axis1, vec3f::make(0.0f, 0.0f, 1.0f)));
-    // the perpendicular of +z is (0, 1, 0) in body a, which a's quarter turn takes to world -x
-    CHECK(ctx, vec3f::distance(local->world_space_rotation_axis, vec3f::make(-1.0f, 0.0f, 0.0f)) < 1e-5f);
+    CHECK(ctx, vec3f::distance(vec3f::transform_quat(vec3f::axis_z(), local->local_space_frame1), vec3f::make(0.0f, 0.0f, 1.0f)) < 1e-6f);
     // the default cone allows no swing
     CHECK(ctx, local->cos_half_cone_angle == 1.0f);
     release_constraint_scene(scene);
@@ -78,14 +76,16 @@ void test_cone_constraint_rotation_axis_from_a_tiny_cross(TestCtx &ctx) {
                                                     .point_b = vec3f::make(0.5f, 0.0f, 0.0f),
                                                     .twist_axis_b = vec3f::axis_x(),
                                                     .half_cone_angle = scalar::PI / 2.0f}));
-    // the fallback starts as the perpendicular of +x, which is -z
-    CHECK(ctx, vec3f::exact_equals(constraint->world_space_rotation_axis, vec3f::make(0.0f, 0.0f, -1.0f)));
-
-    // b swung almost half a turn about y: its twist axis is (-1, 0, 5e-7), and twist2 x twist1 is +y of length 5e-7
+    // b swung almost half a turn about y: its twist axis is (-1, 0, 5e-7), and twist1 x twist2 is -y of length 5e-7
     b->quaternion = quatf::make(0.0f, 1.0f, 0.0f, -2.5e-7f);
-    cone_constraint::setup_velocity(*constraint, scene.world->bodies, 1.0f / 60.0f);
-    CHECK(ctx, constraint->cos_theta < constraint->cos_half_cone_angle);
-    CHECK(ctx, vec3f::distance(constraint->world_space_rotation_axis, vec3f::make(0.0f, 1.0f, 0.0f)) < 1e-6f);
+    prepare_joint(scene, constraint->base.id);
+    CHECK(ctx, vec3f::distance(constraint->swing_axis, vec3f::make(0.0f, -1.0f, 0.0f)) < 1e-6f);
+    CHECK(ctx, constraint->swing_mass > 0.0f);
+
+    b->quaternion = quatf::make(0.0f, 1.0f, 0.0f, 0.0f);
+    prepare_joint(scene, constraint->base.id);
+    CHECK_NEAR(ctx, vec3f::length(constraint->swing_axis), 1.0f, 1e-6f);
+    CHECK(ctx, scalar::abs(vec3f::x(constraint->swing_axis)) < 1e-6f);
     release_constraint_scene(scene);
 }
 
@@ -108,8 +108,7 @@ void test_cone_constraint_clamps_swing(TestCtx &ctx) {
         step_constraint_scene(scene, dt, vec3f::zero());
         widest = scalar::max(widest, swing_angle(*constraint, base, ball));
     }
-    // unconstrained it would have turned 6 radians; it stops at the cone's edge, overshooting by at most one
-    // step's turn since the limit engages once crossed
+    // unconstrained it would have turned 6 radians; it stops at the cone's edge, overshooting by at most one step's turn
     CHECK(ctx, widest < half_cone + 3.0f * dt);
     CHECK_NEAR(ctx, swing_angle(*constraint, base, ball), half_cone, 2e-2f);
     CHECK(ctx, scalar::abs(vec3f::z(ball->motion_properties.angular_velocity)) < 1e-2f);
@@ -131,7 +130,7 @@ void test_cone_constraint_leaves_twist_free(TestCtx &ctx) {
     const ConeConstraint *constraint = cone_constraint::get(*scene.world, id);
     CHECK_NEAR(ctx, vec3f::x(ball->motion_properties.angular_velocity), 5.0f, 1e-4f);
     CHECK(ctx, swing_angle(*constraint, base, ball) < 1e-3f);
-    CHECK(ctx, !angle_constraint_part::is_active(constraint->angle_constraint_part));
+    CHECK(ctx, constraint->swing_impulse == 0.0f);
     release_constraint_scene(scene);
 }
 
@@ -167,6 +166,42 @@ void test_cone_constraint_pendulum(TestCtx &ctx) {
     CHECK(ctx, swing_angle(*constraint, pivot, ball) < half_cone + 2e-2f);
     // the ball hangs on its rod: one meter from the pivot
     CHECK_NEAR(ctx, vec3f::distance(ball->center_of_mass_position, pivot_point), 1.0f, 1e-2f);
-    CHECK(ctx, vec3f::exact_equals(cone_constraint::get_total_lambda_position(*constraint), constraint->point_constraint_part.total_lambda));
+    CHECK(ctx, vec3f::exact_equals(cone_constraint::get_total_lambda_position(*constraint), constraint->linear_impulse));
+    release_constraint_scene(scene);
+}
+
+void test_cone_constraint_clamps_a_cone_wider_than_a_hemisphere(TestCtx &ctx) {
+    ConstraintScene scene = make_constraint_scene();
+    RigidBody *base = add_body(scene, MotionType::STATIC, {0.0f, 0.0f, 0.0f});
+    RigidBody *ball = add_body(scene, MotionType::DYNAMIC, {0.0f, 0.0f, 0.0f});
+    const float half_cone = 0.75f * scalar::PI;
+    const ConstraintId id = cone_constraint::create(*scene.world, base, ball, {.half_cone_angle = half_cone});
+    scene.ids.push(id);
+    const ConeConstraint *constraint = cone_constraint::get(*scene.world, id);
+    ball->motion_properties.angular_velocity = vec3f::make(0.0f, 0.0f, 3.0f);
+
+    const float dt = 1.0f / 60.0f;
+    float widest = 0.0f;
+    for (int i = 0; i < 120; i++) {
+        step_constraint_scene(scene, dt, vec3f::zero());
+        widest = scalar::max(widest, swing_angle(*constraint, base, ball));
+    }
+    CHECK(ctx, widest < half_cone + 3.0f * dt);
+    CHECK_NEAR(ctx, swing_angle(*constraint, base, ball), half_cone, 2e-2f);
+    CHECK(ctx, scalar::abs(vec3f::z(ball->motion_properties.angular_velocity)) < 1e-2f);
+    release_constraint_scene(scene);
+}
+
+void test_cone_constraint_half_turn_cone_is_free(TestCtx &ctx) {
+    ConstraintScene scene = make_constraint_scene();
+    RigidBody *base = add_body(scene, MotionType::STATIC, {0.0f, 0.0f, 0.0f});
+    RigidBody *ball = add_body(scene, MotionType::DYNAMIC, {0.0f, 0.0f, 0.0f});
+    const ConstraintId id = cone_constraint::create(*scene.world, base, ball, {.half_cone_angle = scalar::PI});
+    scene.ids.push(id);
+    const ConeConstraint *constraint = cone_constraint::get(*scene.world, id);
+    ball->motion_properties.angular_velocity = vec3f::make(0.0f, 0.0f, 3.0f);
+    for (int i = 0; i < 120; i++) step_constraint_scene(scene, 1.0f / 60.0f, vec3f::zero());
+    CHECK_NEAR(ctx, vec3f::z(ball->motion_properties.angular_velocity), 3.0f, 1e-4f);
+    CHECK(ctx, constraint->swing_impulse == 0.0f);
     release_constraint_scene(scene);
 }
