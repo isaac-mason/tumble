@@ -372,9 +372,19 @@ A spring with `frequencyOrStiffness` above 0 makes a limit or a distance soft.
 
 Invalid settings throw a `RangeError`. One example is hinge limits outside [-pi, pi].
 
-### Breaking
+### Forces and breaking
+
+`constraints.getForce(out, world, id)` is the force a constraint held body b with in the last step, in N and world
+space. `constraints.getTorque` is its torque in N m, not counting the torque of that force about the anchor.
+
+A constraint with a `forceThreshold` or `torqueThreshold` calls the listener's `onJointThreshold` after each step its
+force or torque reaches the threshold. A threshold of 0 reports the constraint in every step it is awake. A sleeping
+constraint reports nothing. `constraints.setForceThreshold` and `setTorqueThreshold` change them later.
 
 <Snippet source="../js/docs/constraints.ts" select="breaking" />
+
+`constraintHertz` and `constraintDampingRatio` set how stiffly a constraint holds, 60 and 2 by default.
+`constraints.setTuning` changes them. A lower hertz lets the constraint stretch, which can calm a heavy chain.
 
 ## Character controller
 

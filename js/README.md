@@ -92,7 +92,7 @@ tumble is also a C++ library, with its own guide at
   - [Swing-twist and cone](#swing-twist-and-cone)
   - [Six degrees of freedom](#six-degrees-of-freedom)
   - [Motors and springs](#motors-and-springs)
-  - [Breaking](#breaking)
+  - [Forces and breaking](#forces-and-breaking)
 - [Character controller](#character-controller)
   - [Policy](#policy)
   - [Changing shape](#changing-shape)
@@ -1017,11 +1017,18 @@ A spring with `frequencyOrStiffness` above 0 makes a limit or a distance soft.
 
 Invalid settings throw a `RangeError`. One example is hinge limits outside [-pi, pi].
 
-### Breaking
+### Forces and breaking
+
+`constraints.getForce(out, world, id)` is the force a constraint held body b with in the last step, in N and world
+space. `constraints.getTorque` is its torque in N m, not counting the torque of that force about the anchor.
+
+A constraint with a `forceThreshold` or `torqueThreshold` calls the listener's `onJointThreshold` after each step its
+force or torque reaches the threshold. A threshold of 0 reports the constraint in every step it is awake. A sleeping
+constraint reports nothing. `constraints.setForceThreshold` and `setTorqueThreshold` change them later.
 
 ```ts
-// a breakable joint. read the impulse it applied each step, and disable it above a strength. a disabled constraint
-// holds nothing and links nothing until you enable it again
+// a breakable joint. past its force threshold, onJointThreshold hears it after the step, here disabling it. a
+// disabled constraint holds nothing and links nothing until you enable it again
 const hook = anchor([60, 5, 0]);
 const weight = rigidBody.create(world, {
     shape: blockShape,
@@ -1030,16 +1037,23 @@ const weight = rigidBody.create(world, {
     position: [60, 4, 0],
     mass: 50,
 });
-const rope = pointConstraint.create(world, hook, weight, { pointA: [60, 5, 0], pointB: [60, 5, 0] });
-const lambda: Vec3 = [0, 0, 0];
-const STRENGTH = 4; // N s a substep: 50 kg hangs at about 2
+const rope = pointConstraint.create(world, hook, weight, {
+    pointA: [60, 5, 0],
+    pointB: [60, 5, 0],
+    forceThreshold: 2000, // N: 50 kg hangs at about 490
+});
+const breakOverloaded = { onJointThreshold: (joint: number) => constraints.setEnabled(world, joint, false) };
+const force: Vec3 = [0, 0, 0];
 for (let i = 0; i < 120; i++) {
     if (i >= 60) rigidBody.addForce(world, weight, [0, -20000, 0], true);
-    updateWorld(world, undefined, 1 / 60);
-    pointConstraint.getTotalLambda(lambda, world, rope);
-    if (Math.hypot(...lambda) > STRENGTH) constraints.setEnabled(world, rope, false);
+    updateWorld(world, breakOverloaded, 1 / 60);
+    // or read the force it holds with, N, and its torque, N m
+    constraints.getForce(force, world, rope);
 }
 ```
+
+`constraintHertz` and `constraintDampingRatio` set how stiffly a constraint holds, 60 and 2 by default.
+`constraints.setTuning` changes them. A lower hertz lets the constraint stretch, which can calm a heavy chain.
 
 ## Character controller
 
