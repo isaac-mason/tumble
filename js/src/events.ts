@@ -1,4 +1,5 @@
 import type { BodyId } from './body.js';
+import type { ConstraintId } from './constraints/common.js';
 import * as Low from './generated/tumble.js';
 import type { Vec3 } from './math.js';
 import type { World } from './world.js';
@@ -32,6 +33,8 @@ export type Listener = {
     onContactPersisted?: (contact: ContactEvent, settings: ContactSettings) => void;
     /** after the solve: a contact gone since the last step, a removed body's included */
     onContactRemoved?: (removed: ContactRemovedEvent) => void;
+    /** after the solve: an awake constraint whose force or torque reached its threshold this step, once a step, with its userData */
+    onJointThreshold?: (constraint: ConstraintId, userData: number) => void;
     /**
      * after the step: a body joined the active list, woken by the step or by a call since the last step. heard in the
      * order it happened, with onBodyDeactivated; here the world can be changed, and what that wakes is heard too
@@ -46,6 +49,7 @@ const pair = Low.PairEvent.create();
 /** read from the world's buffers where they lie; its settings are what a hook is given to change */
 const contact = Low.ContactEvent.create();
 const removed = Low.ContactRemovedEvent.create();
+const joint = Low.JointEvent.create();
 /** a contact's settings as the step has them, to tell whether a hook changed them */
 const settingsBefore = Low.ContactSettings.create();
 
@@ -172,6 +176,19 @@ export function stepWith(world: World, listener: Listener | undefined, deltaTime
             Low.WorldEvents.readContactsRemoved(removed, events, i);
             try {
                 onContactRemoved(removed);
+            } catch (error) {
+                fail(error);
+            }
+        }
+    }
+    const { onJointThreshold } = hooks;
+    if (onJointThreshold !== undefined) {
+        const events = Low.World.events(world);
+        const count = Low.WorldEvents.jointsLength(events);
+        for (let i = 0; i < count && !failed; i++) {
+            Low.WorldEvents.readJoints(joint, events, i);
+            try {
+                onJointThreshold(joint.constraintId, joint.userData);
             } catch (error) {
                 fail(error);
             }

@@ -7,9 +7,9 @@
 import type { Instance } from '../module.js';
 
 /** fnv-1a of the description the manifest produced; the wasm carries the same and the loader refuses a mismatch. */
-export const SCHEMA_HASH = 0x3dfcd827;
+export const SCHEMA_HASH = 0x9d38bf71;
 /** bytes of scratch the loader allocates for value params: the most any one call needs. */
-export const SCRATCH_BYTES = 400;
+export const SCRATCH_BYTES = 416;
 
 /** the address of an object the wasm owns, typed by what it is; 0 never occurs, null stands for no object. */
 export type Handle<Name extends string> = number & { readonly [HANDLE_OF]: Name };
@@ -1819,6 +1819,40 @@ export const ContactRemovedEvent = {
     },
 };
 
+export type JointEvent = { constraintId: number; userData: number };
+export const JointEvent = {
+    size: 16,
+    create(): JointEvent {
+        return { constraintId: 0, userData: 0 };
+    },
+    /** reads the value at a byte address of the wasm's memory into out, and returns out. */
+    read(out: JointEvent, address: number): JointEvent {
+        const mem = wasm.mem;
+        out.constraintId = mem.u32[(address + 0) >> 2]!;
+        out.userData = mem.u32[(address + 8) >> 2]! + mem.u32[(address + 8 + 4) >> 2]! * 0x100000000;
+        return out;
+    },
+    /** writes the value at a byte address of the wasm's memory. */
+    write(address: number, value: JointEvent): void {
+        const mem = wasm.mem;
+        mem.u32[(address + 0) >> 2] = value.constraintId;
+        mem.u32[(address + 8) >> 2] = value.userData >>> 0;
+        mem.u32[(address + 8 + 4) >> 2] = Math.floor(value.userData / 0x100000000);
+    },
+    /** writes it at a byte offset of any buffer (little-endian), laid out as in the wasm's memory. */
+    writeTo(view: DataView, offset: number, value: JointEvent): void {
+        view.setUint32(offset + 0, value.constraintId, true);
+        view.setUint32(offset + 8, value.userData >>> 0, true);
+        view.setUint32(offset + 12, Math.floor(value.userData / 0x100000000), true);
+    },
+    /** reads it at a byte offset of any buffer (little-endian) into out, and returns out. */
+    readFrom(out: JointEvent, view: DataView, offset: number): JointEvent {
+        out.constraintId = view.getUint32(offset + 0, true);
+        out.userData = view.getUint32(offset + 8, true) + view.getUint32(offset + 12, true) * 0x100000000;
+        return out;
+    },
+};
+
 export type ActivationEvent = { body: number; userData: number; activated: number };
 export const ActivationEvent = {
     size: 24,
@@ -3076,9 +3110,14 @@ export type PointConstraintSettings = {
     space: number;
     numVelocityStepsOverride: number;
     numPositionStepsOverride: number;
+    constraintHertz: number;
+    constraintDampingRatio: number;
+    forceThreshold: number;
+    torqueThreshold: number;
+    userData: number;
 };
 export const PointConstraintSettings = {
-    size: 48,
+    size: 80,
     create(): PointConstraintSettings {
         return {
             pointA: Vec3f.create(),
@@ -3086,6 +3125,11 @@ export const PointConstraintSettings = {
             space: 0,
             numVelocityStepsOverride: 0,
             numPositionStepsOverride: 0,
+            constraintHertz: 0,
+            constraintDampingRatio: 0,
+            forceThreshold: 0,
+            torqueThreshold: 0,
+            userData: 0,
         };
     },
     /** reads the value at a byte address of the wasm's memory into out, and returns out. */
@@ -3100,6 +3144,11 @@ export const PointConstraintSettings = {
         out.space = mem.u32[(address + 32) >> 2]!;
         out.numVelocityStepsOverride = mem.u32[(address + 36) >> 2]!;
         out.numPositionStepsOverride = mem.u32[(address + 40) >> 2]!;
+        out.constraintHertz = mem.f32[(address + 44) >> 2]!;
+        out.constraintDampingRatio = mem.f32[(address + 48) >> 2]!;
+        out.forceThreshold = mem.f32[(address + 52) >> 2]!;
+        out.torqueThreshold = mem.f32[(address + 56) >> 2]!;
+        out.userData = mem.u32[(address + 64) >> 2]! + mem.u32[(address + 64 + 4) >> 2]! * 0x100000000;
         return out;
     },
     /** writes the value at a byte address of the wasm's memory. */
@@ -3116,6 +3165,12 @@ export const PointConstraintSettings = {
         mem.u32[(address + 32) >> 2] = value.space;
         mem.u32[(address + 36) >> 2] = value.numVelocityStepsOverride;
         mem.u32[(address + 40) >> 2] = value.numPositionStepsOverride;
+        mem.f32[(address + 44) >> 2] = value.constraintHertz;
+        mem.f32[(address + 48) >> 2] = value.constraintDampingRatio;
+        mem.f32[(address + 52) >> 2] = value.forceThreshold;
+        mem.f32[(address + 56) >> 2] = value.torqueThreshold;
+        mem.u32[(address + 64) >> 2] = value.userData >>> 0;
+        mem.u32[(address + 64 + 4) >> 2] = Math.floor(value.userData / 0x100000000);
     },
     /** writes it at a byte offset of any buffer (little-endian), laid out as in the wasm's memory. */
     writeTo(view: DataView, offset: number, value: PointConstraintSettings): void {
@@ -3130,6 +3185,12 @@ export const PointConstraintSettings = {
         view.setUint32(offset + 32, value.space, true);
         view.setUint32(offset + 36, value.numVelocityStepsOverride, true);
         view.setUint32(offset + 40, value.numPositionStepsOverride, true);
+        view.setFloat32(offset + 44, value.constraintHertz, true);
+        view.setFloat32(offset + 48, value.constraintDampingRatio, true);
+        view.setFloat32(offset + 52, value.forceThreshold, true);
+        view.setFloat32(offset + 56, value.torqueThreshold, true);
+        view.setUint32(offset + 64, value.userData >>> 0, true);
+        view.setUint32(offset + 68, Math.floor(value.userData / 0x100000000), true);
     },
     /** reads it at a byte offset of any buffer (little-endian) into out, and returns out. */
     readFrom(out: PointConstraintSettings, view: DataView, offset: number): PointConstraintSettings {
@@ -3142,6 +3203,11 @@ export const PointConstraintSettings = {
         out.space = view.getUint32(offset + 32, true);
         out.numVelocityStepsOverride = view.getUint32(offset + 36, true);
         out.numPositionStepsOverride = view.getUint32(offset + 40, true);
+        out.constraintHertz = view.getFloat32(offset + 44, true);
+        out.constraintDampingRatio = view.getFloat32(offset + 48, true);
+        out.forceThreshold = view.getFloat32(offset + 52, true);
+        out.torqueThreshold = view.getFloat32(offset + 56, true);
+        out.userData = view.getUint32(offset + 64, true) + view.getUint32(offset + 68, true) * 0x100000000;
         return out;
     },
 };
@@ -3155,9 +3221,14 @@ export type DistanceConstraintSettings = {
     space: number;
     numVelocityStepsOverride: number;
     numPositionStepsOverride: number;
+    constraintHertz: number;
+    constraintDampingRatio: number;
+    forceThreshold: number;
+    torqueThreshold: number;
+    userData: number;
 };
 export const DistanceConstraintSettings = {
-    size: 64,
+    size: 96,
     create(): DistanceConstraintSettings {
         return {
             pointA: Vec3f.create(),
@@ -3168,6 +3239,11 @@ export const DistanceConstraintSettings = {
             space: 0,
             numVelocityStepsOverride: 0,
             numPositionStepsOverride: 0,
+            constraintHertz: 0,
+            constraintDampingRatio: 0,
+            forceThreshold: 0,
+            torqueThreshold: 0,
+            userData: 0,
         };
     },
     /** reads the value at a byte address of the wasm's memory into out, and returns out. */
@@ -3187,6 +3263,11 @@ export const DistanceConstraintSettings = {
         out.space = mem.u32[(address + 52) >> 2]!;
         out.numVelocityStepsOverride = mem.u32[(address + 56) >> 2]!;
         out.numPositionStepsOverride = mem.u32[(address + 60) >> 2]!;
+        out.constraintHertz = mem.f32[(address + 64) >> 2]!;
+        out.constraintDampingRatio = mem.f32[(address + 68) >> 2]!;
+        out.forceThreshold = mem.f32[(address + 72) >> 2]!;
+        out.torqueThreshold = mem.f32[(address + 76) >> 2]!;
+        out.userData = mem.u32[(address + 80) >> 2]! + mem.u32[(address + 80 + 4) >> 2]! * 0x100000000;
         return out;
     },
     /** writes the value at a byte address of the wasm's memory. */
@@ -3208,6 +3289,12 @@ export const DistanceConstraintSettings = {
         mem.u32[(address + 52) >> 2] = value.space;
         mem.u32[(address + 56) >> 2] = value.numVelocityStepsOverride;
         mem.u32[(address + 60) >> 2] = value.numPositionStepsOverride;
+        mem.f32[(address + 64) >> 2] = value.constraintHertz;
+        mem.f32[(address + 68) >> 2] = value.constraintDampingRatio;
+        mem.f32[(address + 72) >> 2] = value.forceThreshold;
+        mem.f32[(address + 76) >> 2] = value.torqueThreshold;
+        mem.u32[(address + 80) >> 2] = value.userData >>> 0;
+        mem.u32[(address + 80 + 4) >> 2] = Math.floor(value.userData / 0x100000000);
     },
     /** writes it at a byte offset of any buffer (little-endian), laid out as in the wasm's memory. */
     writeTo(view: DataView, offset: number, value: DistanceConstraintSettings): void {
@@ -3227,6 +3314,12 @@ export const DistanceConstraintSettings = {
         view.setUint32(offset + 52, value.space, true);
         view.setUint32(offset + 56, value.numVelocityStepsOverride, true);
         view.setUint32(offset + 60, value.numPositionStepsOverride, true);
+        view.setFloat32(offset + 64, value.constraintHertz, true);
+        view.setFloat32(offset + 68, value.constraintDampingRatio, true);
+        view.setFloat32(offset + 72, value.forceThreshold, true);
+        view.setFloat32(offset + 76, value.torqueThreshold, true);
+        view.setUint32(offset + 80, value.userData >>> 0, true);
+        view.setUint32(offset + 84, Math.floor(value.userData / 0x100000000), true);
     },
     /** reads it at a byte offset of any buffer (little-endian) into out, and returns out. */
     readFrom(out: DistanceConstraintSettings, view: DataView, offset: number): DistanceConstraintSettings {
@@ -3244,6 +3337,11 @@ export const DistanceConstraintSettings = {
         out.space = view.getUint32(offset + 52, true);
         out.numVelocityStepsOverride = view.getUint32(offset + 56, true);
         out.numPositionStepsOverride = view.getUint32(offset + 60, true);
+        out.constraintHertz = view.getFloat32(offset + 64, true);
+        out.constraintDampingRatio = view.getFloat32(offset + 68, true);
+        out.forceThreshold = view.getFloat32(offset + 72, true);
+        out.torqueThreshold = view.getFloat32(offset + 76, true);
+        out.userData = view.getUint32(offset + 80, true) + view.getUint32(offset + 84, true) * 0x100000000;
         return out;
     },
 };
@@ -3263,9 +3361,14 @@ export type HingeConstraintSettings = {
     motorSettings: MotorSettings;
     numVelocityStepsOverride: number;
     numPositionStepsOverride: number;
+    constraintHertz: number;
+    constraintDampingRatio: number;
+    forceThreshold: number;
+    torqueThreshold: number;
+    userData: number;
 };
 export const HingeConstraintSettings = {
-    size: 160,
+    size: 192,
     create(): HingeConstraintSettings {
         return {
             pointA: Vec3f.create(),
@@ -3282,6 +3385,11 @@ export const HingeConstraintSettings = {
             motorSettings: MotorSettings.create(),
             numVelocityStepsOverride: 0,
             numPositionStepsOverride: 0,
+            constraintHertz: 0,
+            constraintDampingRatio: 0,
+            forceThreshold: 0,
+            torqueThreshold: 0,
+            userData: 0,
         };
     },
     /** reads the value at a byte address of the wasm's memory into out, and returns out. */
@@ -3321,6 +3429,11 @@ export const HingeConstraintSettings = {
         out.motorSettings.maxTorqueLimit = mem.f32[(address + 148) >> 2]!;
         out.numVelocityStepsOverride = mem.u32[(address + 152) >> 2]!;
         out.numPositionStepsOverride = mem.u32[(address + 156) >> 2]!;
+        out.constraintHertz = mem.f32[(address + 160) >> 2]!;
+        out.constraintDampingRatio = mem.f32[(address + 164) >> 2]!;
+        out.forceThreshold = mem.f32[(address + 168) >> 2]!;
+        out.torqueThreshold = mem.f32[(address + 172) >> 2]!;
+        out.userData = mem.u32[(address + 176) >> 2]! + mem.u32[(address + 176 + 4) >> 2]! * 0x100000000;
         return out;
     },
     /** writes the value at a byte address of the wasm's memory. */
@@ -3366,6 +3479,12 @@ export const HingeConstraintSettings = {
         mem.f32[(address + 148) >> 2] = value.motorSettings.maxTorqueLimit;
         mem.u32[(address + 152) >> 2] = value.numVelocityStepsOverride;
         mem.u32[(address + 156) >> 2] = value.numPositionStepsOverride;
+        mem.f32[(address + 160) >> 2] = value.constraintHertz;
+        mem.f32[(address + 164) >> 2] = value.constraintDampingRatio;
+        mem.f32[(address + 168) >> 2] = value.forceThreshold;
+        mem.f32[(address + 172) >> 2] = value.torqueThreshold;
+        mem.u32[(address + 176) >> 2] = value.userData >>> 0;
+        mem.u32[(address + 176 + 4) >> 2] = Math.floor(value.userData / 0x100000000);
     },
     /** writes it at a byte offset of any buffer (little-endian), laid out as in the wasm's memory. */
     writeTo(view: DataView, offset: number, value: HingeConstraintSettings): void {
@@ -3409,6 +3528,12 @@ export const HingeConstraintSettings = {
         view.setFloat32(offset + 148, value.motorSettings.maxTorqueLimit, true);
         view.setUint32(offset + 152, value.numVelocityStepsOverride, true);
         view.setUint32(offset + 156, value.numPositionStepsOverride, true);
+        view.setFloat32(offset + 160, value.constraintHertz, true);
+        view.setFloat32(offset + 164, value.constraintDampingRatio, true);
+        view.setFloat32(offset + 168, value.forceThreshold, true);
+        view.setFloat32(offset + 172, value.torqueThreshold, true);
+        view.setUint32(offset + 176, value.userData >>> 0, true);
+        view.setUint32(offset + 180, Math.floor(value.userData / 0x100000000), true);
     },
     /** reads it at a byte offset of any buffer (little-endian) into out, and returns out. */
     readFrom(out: HingeConstraintSettings, view: DataView, offset: number): HingeConstraintSettings {
@@ -3446,6 +3571,11 @@ export const HingeConstraintSettings = {
         out.motorSettings.maxTorqueLimit = view.getFloat32(offset + 148, true);
         out.numVelocityStepsOverride = view.getUint32(offset + 152, true);
         out.numPositionStepsOverride = view.getUint32(offset + 156, true);
+        out.constraintHertz = view.getFloat32(offset + 160, true);
+        out.constraintDampingRatio = view.getFloat32(offset + 164, true);
+        out.forceThreshold = view.getFloat32(offset + 168, true);
+        out.torqueThreshold = view.getFloat32(offset + 172, true);
+        out.userData = view.getUint32(offset + 176, true) + view.getUint32(offset + 180, true) * 0x100000000;
         return out;
     },
 };
@@ -3466,9 +3596,14 @@ export type SliderConstraintSettings = {
     motorSettings: MotorSettings;
     numVelocityStepsOverride: number;
     numPositionStepsOverride: number;
+    constraintHertz: number;
+    constraintDampingRatio: number;
+    forceThreshold: number;
+    torqueThreshold: number;
+    userData: number;
 };
 export const SliderConstraintSettings = {
-    size: 176,
+    size: 192,
     create(): SliderConstraintSettings {
         return {
             pointA: Vec3f.create(),
@@ -3486,6 +3621,11 @@ export const SliderConstraintSettings = {
             motorSettings: MotorSettings.create(),
             numVelocityStepsOverride: 0,
             numPositionStepsOverride: 0,
+            constraintHertz: 0,
+            constraintDampingRatio: 0,
+            forceThreshold: 0,
+            torqueThreshold: 0,
+            userData: 0,
         };
     },
     /** reads the value at a byte address of the wasm's memory into out, and returns out. */
@@ -3526,6 +3666,11 @@ export const SliderConstraintSettings = {
         out.motorSettings.maxTorqueLimit = mem.f32[(address + 152) >> 2]!;
         out.numVelocityStepsOverride = mem.u32[(address + 156) >> 2]!;
         out.numPositionStepsOverride = mem.u32[(address + 160) >> 2]!;
+        out.constraintHertz = mem.f32[(address + 164) >> 2]!;
+        out.constraintDampingRatio = mem.f32[(address + 168) >> 2]!;
+        out.forceThreshold = mem.f32[(address + 172) >> 2]!;
+        out.torqueThreshold = mem.f32[(address + 176) >> 2]!;
+        out.userData = mem.u32[(address + 184) >> 2]! + mem.u32[(address + 184 + 4) >> 2]! * 0x100000000;
         return out;
     },
     /** writes the value at a byte address of the wasm's memory. */
@@ -3572,6 +3717,12 @@ export const SliderConstraintSettings = {
         mem.f32[(address + 152) >> 2] = value.motorSettings.maxTorqueLimit;
         mem.u32[(address + 156) >> 2] = value.numVelocityStepsOverride;
         mem.u32[(address + 160) >> 2] = value.numPositionStepsOverride;
+        mem.f32[(address + 164) >> 2] = value.constraintHertz;
+        mem.f32[(address + 168) >> 2] = value.constraintDampingRatio;
+        mem.f32[(address + 172) >> 2] = value.forceThreshold;
+        mem.f32[(address + 176) >> 2] = value.torqueThreshold;
+        mem.u32[(address + 184) >> 2] = value.userData >>> 0;
+        mem.u32[(address + 184 + 4) >> 2] = Math.floor(value.userData / 0x100000000);
     },
     /** writes it at a byte offset of any buffer (little-endian), laid out as in the wasm's memory. */
     writeTo(view: DataView, offset: number, value: SliderConstraintSettings): void {
@@ -3616,6 +3767,12 @@ export const SliderConstraintSettings = {
         view.setFloat32(offset + 152, value.motorSettings.maxTorqueLimit, true);
         view.setUint32(offset + 156, value.numVelocityStepsOverride, true);
         view.setUint32(offset + 160, value.numPositionStepsOverride, true);
+        view.setFloat32(offset + 164, value.constraintHertz, true);
+        view.setFloat32(offset + 168, value.constraintDampingRatio, true);
+        view.setFloat32(offset + 172, value.forceThreshold, true);
+        view.setFloat32(offset + 176, value.torqueThreshold, true);
+        view.setUint32(offset + 184, value.userData >>> 0, true);
+        view.setUint32(offset + 188, Math.floor(value.userData / 0x100000000), true);
     },
     /** reads it at a byte offset of any buffer (little-endian) into out, and returns out. */
     readFrom(out: SliderConstraintSettings, view: DataView, offset: number): SliderConstraintSettings {
@@ -3654,6 +3811,11 @@ export const SliderConstraintSettings = {
         out.motorSettings.maxTorqueLimit = view.getFloat32(offset + 152, true);
         out.numVelocityStepsOverride = view.getUint32(offset + 156, true);
         out.numPositionStepsOverride = view.getUint32(offset + 160, true);
+        out.constraintHertz = view.getFloat32(offset + 164, true);
+        out.constraintDampingRatio = view.getFloat32(offset + 168, true);
+        out.forceThreshold = view.getFloat32(offset + 172, true);
+        out.torqueThreshold = view.getFloat32(offset + 176, true);
+        out.userData = view.getUint32(offset + 184, true) + view.getUint32(offset + 188, true) * 0x100000000;
         return out;
     },
 };
@@ -3669,9 +3831,14 @@ export type FixedConstraintSettings = {
     autoDetectPoint: boolean;
     numVelocityStepsOverride: number;
     numPositionStepsOverride: number;
+    constraintHertz: number;
+    constraintDampingRatio: number;
+    forceThreshold: number;
+    torqueThreshold: number;
+    userData: number;
 };
 export const FixedConstraintSettings = {
-    size: 112,
+    size: 144,
     create(): FixedConstraintSettings {
         return {
             pointA: Vec3f.create(),
@@ -3684,6 +3851,11 @@ export const FixedConstraintSettings = {
             autoDetectPoint: false,
             numVelocityStepsOverride: 0,
             numPositionStepsOverride: 0,
+            constraintHertz: 0,
+            constraintDampingRatio: 0,
+            forceThreshold: 0,
+            torqueThreshold: 0,
+            userData: 0,
         };
     },
     /** reads the value at a byte address of the wasm's memory into out, and returns out. */
@@ -3711,6 +3883,11 @@ export const FixedConstraintSettings = {
         out.autoDetectPoint = mem.u8[address + 100]! !== 0;
         out.numVelocityStepsOverride = mem.u32[(address + 104) >> 2]!;
         out.numPositionStepsOverride = mem.u32[(address + 108) >> 2]!;
+        out.constraintHertz = mem.f32[(address + 112) >> 2]!;
+        out.constraintDampingRatio = mem.f32[(address + 116) >> 2]!;
+        out.forceThreshold = mem.f32[(address + 120) >> 2]!;
+        out.torqueThreshold = mem.f32[(address + 124) >> 2]!;
+        out.userData = mem.u32[(address + 128) >> 2]! + mem.u32[(address + 128 + 4) >> 2]! * 0x100000000;
         return out;
     },
     /** writes the value at a byte address of the wasm's memory. */
@@ -3744,6 +3921,12 @@ export const FixedConstraintSettings = {
         mem.u8[address + 100] = value.autoDetectPoint ? 1 : 0;
         mem.u32[(address + 104) >> 2] = value.numVelocityStepsOverride;
         mem.u32[(address + 108) >> 2] = value.numPositionStepsOverride;
+        mem.f32[(address + 112) >> 2] = value.constraintHertz;
+        mem.f32[(address + 116) >> 2] = value.constraintDampingRatio;
+        mem.f32[(address + 120) >> 2] = value.forceThreshold;
+        mem.f32[(address + 124) >> 2] = value.torqueThreshold;
+        mem.u32[(address + 128) >> 2] = value.userData >>> 0;
+        mem.u32[(address + 128 + 4) >> 2] = Math.floor(value.userData / 0x100000000);
     },
     /** writes it at a byte offset of any buffer (little-endian), laid out as in the wasm's memory. */
     writeTo(view: DataView, offset: number, value: FixedConstraintSettings): void {
@@ -3775,6 +3958,12 @@ export const FixedConstraintSettings = {
         view.setUint8(offset + 100, value.autoDetectPoint ? 1 : 0);
         view.setUint32(offset + 104, value.numVelocityStepsOverride, true);
         view.setUint32(offset + 108, value.numPositionStepsOverride, true);
+        view.setFloat32(offset + 112, value.constraintHertz, true);
+        view.setFloat32(offset + 116, value.constraintDampingRatio, true);
+        view.setFloat32(offset + 120, value.forceThreshold, true);
+        view.setFloat32(offset + 124, value.torqueThreshold, true);
+        view.setUint32(offset + 128, value.userData >>> 0, true);
+        view.setUint32(offset + 132, Math.floor(value.userData / 0x100000000), true);
     },
     /** reads it at a byte offset of any buffer (little-endian) into out, and returns out. */
     readFrom(out: FixedConstraintSettings, view: DataView, offset: number): FixedConstraintSettings {
@@ -3800,6 +3989,11 @@ export const FixedConstraintSettings = {
         out.autoDetectPoint = view.getUint8(offset + 100) !== 0;
         out.numVelocityStepsOverride = view.getUint32(offset + 104, true);
         out.numPositionStepsOverride = view.getUint32(offset + 108, true);
+        out.constraintHertz = view.getFloat32(offset + 112, true);
+        out.constraintDampingRatio = view.getFloat32(offset + 116, true);
+        out.forceThreshold = view.getFloat32(offset + 120, true);
+        out.torqueThreshold = view.getFloat32(offset + 124, true);
+        out.userData = view.getUint32(offset + 128, true) + view.getUint32(offset + 132, true) * 0x100000000;
         return out;
     },
 };
@@ -3813,9 +4007,14 @@ export type ConeConstraintSettings = {
     space: number;
     numVelocityStepsOverride: number;
     numPositionStepsOverride: number;
+    constraintHertz: number;
+    constraintDampingRatio: number;
+    forceThreshold: number;
+    torqueThreshold: number;
+    userData: number;
 };
 export const ConeConstraintSettings = {
-    size: 80,
+    size: 112,
     create(): ConeConstraintSettings {
         return {
             pointA: Vec3f.create(),
@@ -3826,6 +4025,11 @@ export const ConeConstraintSettings = {
             space: 0,
             numVelocityStepsOverride: 0,
             numPositionStepsOverride: 0,
+            constraintHertz: 0,
+            constraintDampingRatio: 0,
+            forceThreshold: 0,
+            torqueThreshold: 0,
+            userData: 0,
         };
     },
     /** reads the value at a byte address of the wasm's memory into out, and returns out. */
@@ -3847,6 +4051,11 @@ export const ConeConstraintSettings = {
         out.space = mem.u32[(address + 68) >> 2]!;
         out.numVelocityStepsOverride = mem.u32[(address + 72) >> 2]!;
         out.numPositionStepsOverride = mem.u32[(address + 76) >> 2]!;
+        out.constraintHertz = mem.f32[(address + 80) >> 2]!;
+        out.constraintDampingRatio = mem.f32[(address + 84) >> 2]!;
+        out.forceThreshold = mem.f32[(address + 88) >> 2]!;
+        out.torqueThreshold = mem.f32[(address + 92) >> 2]!;
+        out.userData = mem.u32[(address + 96) >> 2]! + mem.u32[(address + 96 + 4) >> 2]! * 0x100000000;
         return out;
     },
     /** writes the value at a byte address of the wasm's memory. */
@@ -3872,6 +4081,12 @@ export const ConeConstraintSettings = {
         mem.u32[(address + 68) >> 2] = value.space;
         mem.u32[(address + 72) >> 2] = value.numVelocityStepsOverride;
         mem.u32[(address + 76) >> 2] = value.numPositionStepsOverride;
+        mem.f32[(address + 80) >> 2] = value.constraintHertz;
+        mem.f32[(address + 84) >> 2] = value.constraintDampingRatio;
+        mem.f32[(address + 88) >> 2] = value.forceThreshold;
+        mem.f32[(address + 92) >> 2] = value.torqueThreshold;
+        mem.u32[(address + 96) >> 2] = value.userData >>> 0;
+        mem.u32[(address + 96 + 4) >> 2] = Math.floor(value.userData / 0x100000000);
     },
     /** writes it at a byte offset of any buffer (little-endian), laid out as in the wasm's memory. */
     writeTo(view: DataView, offset: number, value: ConeConstraintSettings): void {
@@ -3895,6 +4110,12 @@ export const ConeConstraintSettings = {
         view.setUint32(offset + 68, value.space, true);
         view.setUint32(offset + 72, value.numVelocityStepsOverride, true);
         view.setUint32(offset + 76, value.numPositionStepsOverride, true);
+        view.setFloat32(offset + 80, value.constraintHertz, true);
+        view.setFloat32(offset + 84, value.constraintDampingRatio, true);
+        view.setFloat32(offset + 88, value.forceThreshold, true);
+        view.setFloat32(offset + 92, value.torqueThreshold, true);
+        view.setUint32(offset + 96, value.userData >>> 0, true);
+        view.setUint32(offset + 100, Math.floor(value.userData / 0x100000000), true);
     },
     /** reads it at a byte offset of any buffer (little-endian) into out, and returns out. */
     readFrom(out: ConeConstraintSettings, view: DataView, offset: number): ConeConstraintSettings {
@@ -3914,6 +4135,11 @@ export const ConeConstraintSettings = {
         out.space = view.getUint32(offset + 68, true);
         out.numVelocityStepsOverride = view.getUint32(offset + 72, true);
         out.numPositionStepsOverride = view.getUint32(offset + 76, true);
+        out.constraintHertz = view.getFloat32(offset + 80, true);
+        out.constraintDampingRatio = view.getFloat32(offset + 84, true);
+        out.forceThreshold = view.getFloat32(offset + 88, true);
+        out.torqueThreshold = view.getFloat32(offset + 92, true);
+        out.userData = view.getUint32(offset + 96, true) + view.getUint32(offset + 100, true) * 0x100000000;
         return out;
     },
 };
@@ -3936,9 +4162,14 @@ export type SwingTwistConstraintSettings = {
     twistMotorSettings: MotorSettings;
     numVelocityStepsOverride: number;
     numPositionStepsOverride: number;
+    constraintHertz: number;
+    constraintDampingRatio: number;
+    forceThreshold: number;
+    torqueThreshold: number;
+    userData: number;
 };
 export const SwingTwistConstraintSettings = {
-    size: 192,
+    size: 224,
     create(): SwingTwistConstraintSettings {
         return {
             pointA: Vec3f.create(),
@@ -3958,6 +4189,11 @@ export const SwingTwistConstraintSettings = {
             twistMotorSettings: MotorSettings.create(),
             numVelocityStepsOverride: 0,
             numPositionStepsOverride: 0,
+            constraintHertz: 0,
+            constraintDampingRatio: 0,
+            forceThreshold: 0,
+            torqueThreshold: 0,
+            userData: 0,
         };
     },
     /** reads the value at a byte address of the wasm's memory into out, and returns out. */
@@ -4004,6 +4240,11 @@ export const SwingTwistConstraintSettings = {
         out.twistMotorSettings.maxTorqueLimit = mem.f32[(address + 176) >> 2]!;
         out.numVelocityStepsOverride = mem.u32[(address + 180) >> 2]!;
         out.numPositionStepsOverride = mem.u32[(address + 184) >> 2]!;
+        out.constraintHertz = mem.f32[(address + 188) >> 2]!;
+        out.constraintDampingRatio = mem.f32[(address + 192) >> 2]!;
+        out.forceThreshold = mem.f32[(address + 196) >> 2]!;
+        out.torqueThreshold = mem.f32[(address + 200) >> 2]!;
+        out.userData = mem.u32[(address + 208) >> 2]! + mem.u32[(address + 208 + 4) >> 2]! * 0x100000000;
         return out;
     },
     /** writes the value at a byte address of the wasm's memory. */
@@ -4056,6 +4297,12 @@ export const SwingTwistConstraintSettings = {
         mem.f32[(address + 176) >> 2] = value.twistMotorSettings.maxTorqueLimit;
         mem.u32[(address + 180) >> 2] = value.numVelocityStepsOverride;
         mem.u32[(address + 184) >> 2] = value.numPositionStepsOverride;
+        mem.f32[(address + 188) >> 2] = value.constraintHertz;
+        mem.f32[(address + 192) >> 2] = value.constraintDampingRatio;
+        mem.f32[(address + 196) >> 2] = value.forceThreshold;
+        mem.f32[(address + 200) >> 2] = value.torqueThreshold;
+        mem.u32[(address + 208) >> 2] = value.userData >>> 0;
+        mem.u32[(address + 208 + 4) >> 2] = Math.floor(value.userData / 0x100000000);
     },
     /** writes it at a byte offset of any buffer (little-endian), laid out as in the wasm's memory. */
     writeTo(view: DataView, offset: number, value: SwingTwistConstraintSettings): void {
@@ -4106,6 +4353,12 @@ export const SwingTwistConstraintSettings = {
         view.setFloat32(offset + 176, value.twistMotorSettings.maxTorqueLimit, true);
         view.setUint32(offset + 180, value.numVelocityStepsOverride, true);
         view.setUint32(offset + 184, value.numPositionStepsOverride, true);
+        view.setFloat32(offset + 188, value.constraintHertz, true);
+        view.setFloat32(offset + 192, value.constraintDampingRatio, true);
+        view.setFloat32(offset + 196, value.forceThreshold, true);
+        view.setFloat32(offset + 200, value.torqueThreshold, true);
+        view.setUint32(offset + 208, value.userData >>> 0, true);
+        view.setUint32(offset + 212, Math.floor(value.userData / 0x100000000), true);
     },
     /** reads it at a byte offset of any buffer (little-endian) into out, and returns out. */
     readFrom(out: SwingTwistConstraintSettings, view: DataView, offset: number): SwingTwistConstraintSettings {
@@ -4150,6 +4403,11 @@ export const SwingTwistConstraintSettings = {
         out.twistMotorSettings.maxTorqueLimit = view.getFloat32(offset + 176, true);
         out.numVelocityStepsOverride = view.getUint32(offset + 180, true);
         out.numPositionStepsOverride = view.getUint32(offset + 184, true);
+        out.constraintHertz = view.getFloat32(offset + 188, true);
+        out.constraintDampingRatio = view.getFloat32(offset + 192, true);
+        out.forceThreshold = view.getFloat32(offset + 196, true);
+        out.torqueThreshold = view.getFloat32(offset + 200, true);
+        out.userData = view.getUint32(offset + 208, true) + view.getUint32(offset + 212, true) * 0x100000000;
         return out;
     },
 };
@@ -4170,9 +4428,14 @@ export type SixDOFConstraintSettings = {
     motorSettings: MotorSettings[];
     numVelocityStepsOverride: number;
     numPositionStepsOverride: number;
+    constraintHertz: number;
+    constraintDampingRatio: number;
+    forceThreshold: number;
+    torqueThreshold: number;
+    userData: number;
 };
 export const SixDOFConstraintSettings = {
-    size: 400,
+    size: 416,
     create(): SixDOFConstraintSettings {
         return {
             pointA: Vec3f.create(),
@@ -4190,6 +4453,11 @@ export const SixDOFConstraintSettings = {
             motorSettings: Array.from({ length: 6 }, () => MotorSettings.create()),
             numVelocityStepsOverride: 0,
             numPositionStepsOverride: 0,
+            constraintHertz: 0,
+            constraintDampingRatio: 0,
+            forceThreshold: 0,
+            torqueThreshold: 0,
+            userData: 0,
         };
     },
     /** reads the value at a byte address of the wasm's memory into out, and returns out. */
@@ -4286,6 +4554,11 @@ export const SixDOFConstraintSettings = {
         out.motorSettings[5]!.maxTorqueLimit = mem.f32[(address + 376) >> 2]!;
         out.numVelocityStepsOverride = mem.u32[(address + 380) >> 2]!;
         out.numPositionStepsOverride = mem.u32[(address + 384) >> 2]!;
+        out.constraintHertz = mem.f32[(address + 388) >> 2]!;
+        out.constraintDampingRatio = mem.f32[(address + 392) >> 2]!;
+        out.forceThreshold = mem.f32[(address + 396) >> 2]!;
+        out.torqueThreshold = mem.f32[(address + 400) >> 2]!;
+        out.userData = mem.u32[(address + 408) >> 2]! + mem.u32[(address + 408 + 4) >> 2]! * 0x100000000;
         return out;
     },
     /** writes the value at a byte address of the wasm's memory. */
@@ -4388,6 +4661,12 @@ export const SixDOFConstraintSettings = {
         mem.f32[(address + 376) >> 2] = value.motorSettings[5]!.maxTorqueLimit;
         mem.u32[(address + 380) >> 2] = value.numVelocityStepsOverride;
         mem.u32[(address + 384) >> 2] = value.numPositionStepsOverride;
+        mem.f32[(address + 388) >> 2] = value.constraintHertz;
+        mem.f32[(address + 392) >> 2] = value.constraintDampingRatio;
+        mem.f32[(address + 396) >> 2] = value.forceThreshold;
+        mem.f32[(address + 400) >> 2] = value.torqueThreshold;
+        mem.u32[(address + 408) >> 2] = value.userData >>> 0;
+        mem.u32[(address + 408 + 4) >> 2] = Math.floor(value.userData / 0x100000000);
     },
     /** writes it at a byte offset of any buffer (little-endian), laid out as in the wasm's memory. */
     writeTo(view: DataView, offset: number, value: SixDOFConstraintSettings): void {
@@ -4488,6 +4767,12 @@ export const SixDOFConstraintSettings = {
         view.setFloat32(offset + 376, value.motorSettings[5]!.maxTorqueLimit, true);
         view.setUint32(offset + 380, value.numVelocityStepsOverride, true);
         view.setUint32(offset + 384, value.numPositionStepsOverride, true);
+        view.setFloat32(offset + 388, value.constraintHertz, true);
+        view.setFloat32(offset + 392, value.constraintDampingRatio, true);
+        view.setFloat32(offset + 396, value.forceThreshold, true);
+        view.setFloat32(offset + 400, value.torqueThreshold, true);
+        view.setUint32(offset + 408, value.userData >>> 0, true);
+        view.setUint32(offset + 412, Math.floor(value.userData / 0x100000000), true);
     },
     /** reads it at a byte offset of any buffer (little-endian) into out, and returns out. */
     readFrom(out: SixDOFConstraintSettings, view: DataView, offset: number): SixDOFConstraintSettings {
@@ -4582,6 +4867,11 @@ export const SixDOFConstraintSettings = {
         out.motorSettings[5]!.maxTorqueLimit = view.getFloat32(offset + 376, true);
         out.numVelocityStepsOverride = view.getUint32(offset + 380, true);
         out.numPositionStepsOverride = view.getUint32(offset + 384, true);
+        out.constraintHertz = view.getFloat32(offset + 388, true);
+        out.constraintDampingRatio = view.getFloat32(offset + 392, true);
+        out.forceThreshold = view.getFloat32(offset + 396, true);
+        out.torqueThreshold = view.getFloat32(offset + 400, true);
+        out.userData = view.getUint32(offset + 408, true) + view.getUint32(offset + 412, true) * 0x100000000;
         return out;
     },
 };
@@ -6598,7 +6888,7 @@ export type World = Handle<'World'>;
 /** World's fields as a plain object, for World.writeTo / readFrom over another realm's buffer. */
 export type WorldValue = { events: WorldEventsValue };
 export const World = {
-    size: 71424,
+    size: 71440,
     align: 16,
     /** byte offset of each field, for hot paths that read the views directly. */
     offset: {
@@ -6609,11 +6899,11 @@ export const World = {
     },
     /** writes it at a byte offset of any buffer (little-endian), laid out as in the wasm's memory. */
     writeTo(view: DataView, offset: number, value: WorldValue): void {
-        view.setUint32(offset + 71412, value.events.woken, true);
+        view.setUint32(offset + 71424, value.events.woken, true);
     },
     /** reads it at a byte offset of any buffer (little-endian) into out, and returns out. */
     readFrom(out: WorldValue, view: DataView, offset: number): WorldValue {
-        out.events.woken = view.getUint32(offset + 71412, true);
+        out.events.woken = view.getUint32(offset + 71424, true);
         return out;
     },
 
@@ -6754,7 +7044,7 @@ export type WorldEvents = Handle<'WorldEvents'>;
 /** WorldEvents's fields as a plain object, for WorldEvents.writeTo / readFrom over another realm's buffer. */
 export type WorldEventsValue = { woken: number };
 export const WorldEvents = {
-    size: 52,
+    size: 64,
     align: 4,
     /** byte offset of each field, for hot paths that read the views directly. */
     offset: {
@@ -6762,18 +7052,19 @@ export const WorldEvents = {
         contactsAdded: 12,
         contactsPersisted: 24,
         contactsRemoved: 36,
-        woken: 48,
+        joints: 48,
+        woken: 60,
     },
     createValue(): WorldEventsValue {
         return { woken: 0 };
     },
     /** writes it at a byte offset of any buffer (little-endian), laid out as in the wasm's memory. */
     writeTo(view: DataView, offset: number, value: WorldEventsValue): void {
-        view.setUint32(offset + 48, value.woken, true);
+        view.setUint32(offset + 60, value.woken, true);
     },
     /** reads it at a byte offset of any buffer (little-endian) into out, and returns out. */
     readFrom(out: WorldEventsValue, view: DataView, offset: number): WorldEventsValue {
-        out.woken = view.getUint32(offset + 48, true);
+        out.woken = view.getUint32(offset + 60, true);
         return out;
     },
 
@@ -6833,10 +7124,24 @@ export const WorldEvents = {
         return ContactRemovedEvent.read(out, mem.u32[(worldEvents + 36) >> 2]! + index * 16);
     },
 
+    jointsLength(worldEvents: WorldEvents): number {
+        const mem = wasm.mem;
+        return mem.u32[(worldEvents + 52) >> 2]!;
+    },
+    /** the address of the element at index, to read or write its fields in place. */
+    jointsAddress(worldEvents: WorldEvents, index: number): number {
+        const mem = wasm.mem;
+        return mem.u32[(worldEvents + 48) >> 2]! + index * 16;
+    },
+    readJoints(out: JointEvent, worldEvents: WorldEvents, index: number): JointEvent {
+        const mem = wasm.mem;
+        return JointEvent.read(out, mem.u32[(worldEvents + 48) >> 2]! + index * 16);
+    },
+
     /** the bodies the last narrowphase woke, whose pairs are not found yet. */
     woken(worldEvents: WorldEvents): number {
         const mem = wasm.mem;
-        return mem.u32[(worldEvents + 48) >> 2]!;
+        return mem.u32[(worldEvents + 60) >> 2]!;
     },
 };
 
@@ -8423,6 +8728,57 @@ export const Constraint = {
         const r = wasm.exports.tumble_constraint_remove(world, constraint);
         return r !== 0;
     },
+
+    getConstraintForce(out: Vec3, world: World, constraint: number): boolean {
+        const scratch = wasm.scratch;
+        const r = wasm.exports.tumble_constraint_get_constraint_force(scratch + 0, world, constraint);
+        if (r === 0) return false;
+        Vec3.read(out, scratch + 0);
+        return true;
+    },
+
+    getConstraintTorque(out: Vec3, world: World, constraint: number): boolean {
+        const scratch = wasm.scratch;
+        const r = wasm.exports.tumble_constraint_get_constraint_torque(scratch + 0, world, constraint);
+        if (r === 0) return false;
+        Vec3.read(out, scratch + 0);
+        return true;
+    },
+
+    setConstraintTuning(world: World, constraint: number, hertz: number, dampingRatio: number): boolean {
+        const r = wasm.exports.tumble_constraint_set_constraint_tuning(world, constraint, hertz, dampingRatio);
+        return r !== 0;
+    },
+
+    getConstraintHertz(world: World, constraint: number): number {
+        const r = wasm.exports.tumble_constraint_get_constraint_hertz(world, constraint);
+        return r;
+    },
+
+    getConstraintDampingRatio(world: World, constraint: number): number {
+        const r = wasm.exports.tumble_constraint_get_constraint_damping_ratio(world, constraint);
+        return r;
+    },
+
+    setForceThreshold(world: World, constraint: number, threshold: number): boolean {
+        const r = wasm.exports.tumble_constraint_set_force_threshold(world, constraint, threshold);
+        return r !== 0;
+    },
+
+    getForceThreshold(world: World, constraint: number): number {
+        const r = wasm.exports.tumble_constraint_get_force_threshold(world, constraint);
+        return r;
+    },
+
+    setTorqueThreshold(world: World, constraint: number, threshold: number): boolean {
+        const r = wasm.exports.tumble_constraint_set_torque_threshold(world, constraint, threshold);
+        return r !== 0;
+    },
+
+    getTorqueThreshold(world: World, constraint: number): number {
+        const r = wasm.exports.tumble_constraint_get_torque_threshold(world, constraint);
+        return r;
+    },
 };
 
 export const PointConstraint = {
@@ -9810,6 +10166,15 @@ export type WasmExports = {
     tumble_constraint_set_enabled(world: number, constraint: number, enabled: number): number;
     tumble_constraint_is_enabled(world: number, constraint: number): number;
     tumble_constraint_remove(world: number, constraint: number): number;
+    tumble_constraint_get_constraint_force(out: number, world: number, constraint: number): number;
+    tumble_constraint_get_constraint_torque(out: number, world: number, constraint: number): number;
+    tumble_constraint_set_constraint_tuning(world: number, constraint: number, hertz: number, dampingRatio: number): number;
+    tumble_constraint_get_constraint_hertz(world: number, constraint: number): number;
+    tumble_constraint_get_constraint_damping_ratio(world: number, constraint: number): number;
+    tumble_constraint_set_force_threshold(world: number, constraint: number, threshold: number): number;
+    tumble_constraint_get_force_threshold(world: number, constraint: number): number;
+    tumble_constraint_set_torque_threshold(world: number, constraint: number, threshold: number): number;
+    tumble_constraint_get_torque_threshold(world: number, constraint: number): number;
     tumble_point_constraint_default_settings(out: number): void;
     tumble_point_constraint_create(world: number, bodyA: number, bodyB: number, settings: number): number;
     tumble_point_constraint_get_total_lambda(out: number, world: number, constraint: number): number;

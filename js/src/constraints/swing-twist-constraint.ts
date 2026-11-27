@@ -7,6 +7,7 @@ import {
     type Common,
     type ConstraintId,
     created,
+    expectCommon,
     expectMotor,
     type MotorSettings,
     type MotorState,
@@ -44,6 +45,7 @@ const swingTwistDefaults = defaultsOf(Low.SwingTwistConstraint.defaultSettings, 
 /** a point on each body held together, the turn limited apart in swing and twist, with optional friction and motors: a ragdoll's joint */
 export function create(world: World, bodyA: BodyId, bodyB: BodyId, settings: SwingTwistConstraintSettings = {}): ConstraintId {
     const native = over(swingTwistDefaults(), settings);
+    expectCommon(native);
     expectMotor(native.swingMotorSettings);
     expectMotor(native.twistMotorSettings);
     Low.errorClear();

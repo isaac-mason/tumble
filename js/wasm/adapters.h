@@ -390,6 +390,16 @@ bool set_enabled(tumble::World *world, tumble::ConstraintId id, bool enabled);
 bool is_enabled(tumble::World *world, tumble::ConstraintId id);
 /** any type's; false, with the error set, when the id names no constraint */
 bool remove(tumble::World *world, tumble::ConstraintId id);
+/** world space, on body b, as of the last step; false, with the error set, when the id names no constraint */
+bool get_constraint_force(tumble::Float3 &out, tumble::World *world, tumble::ConstraintId id);
+bool get_constraint_torque(tumble::Float3 &out, tumble::World *world, tumble::ConstraintId id);
+bool set_constraint_tuning(tumble::World *world, tumble::ConstraintId id, float hertz, float damping_ratio);
+float get_constraint_hertz(tumble::World *world, tumble::ConstraintId id);
+float get_constraint_damping_ratio(tumble::World *world, tumble::ConstraintId id);
+bool set_force_threshold(tumble::World *world, tumble::ConstraintId id, float threshold);
+float get_force_threshold(tumble::World *world, tumble::ConstraintId id);
+bool set_torque_threshold(tumble::World *world, tumble::ConstraintId id, float threshold);
+float get_torque_threshold(tumble::World *world, tumble::ConstraintId id);
 
 }  // namespace constraint
 
