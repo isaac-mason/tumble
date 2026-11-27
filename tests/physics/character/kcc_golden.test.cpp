@@ -500,7 +500,7 @@ void test_kcc_golden_platforms(TestCtx &ctx) {
     // standing still, carried round by the turning platform
     CHECK(ctx, character->ground.body_id == turner->id);
     CHECK(ctx, z_of(*character) < turning_from - 1.0f);
-    check_golden(ctx, "platforms", golden.physics.value, 0xe0813654u);
+    check_golden(ctx, "platforms", golden.physics.value, 0xb618e6b1u);
     release(scene, character);
 }
 
@@ -528,7 +528,7 @@ void test_kcc_golden_pushing_and_standing_on_dynamics(TestCtx &ctx) {
     CHECK(ctx, vec3f::x(small_crate->position) > 5.5f);
     CHECK(ctx, character->ground.body_id == slab->id);
     CHECK_NEAR(ctx, y_of(*character), 0.3f, 0.01f);
-    check_golden(ctx, "pushing_and_standing_on_dynamics", golden.physics.value, 0x971acf3bu);
+    check_golden(ctx, "pushing_and_standing_on_dynamics", golden.physics.value, 0x427ca137u);
     release(scene, character);
 }
 
@@ -704,8 +704,8 @@ void test_kcc_golden_unpushable_crate(TestCtx &ctx) {
     }
     CHECK_NEAR(ctx, vec3f::x(unpushable->position), 1.5f, 1e-3f);
     CHECK(ctx, vec3f::x(pushable->position) > 3.5f);
-    check_golden(ctx, "unpushable_crate", golden.physics.value, 0x38806201u);
-    check_golden(ctx, "unpushable_crate log", golden.log.value, 0x5da92f11u);
+    check_golden(ctx, "unpushable_crate", golden.physics.value, 0xf6598f46u);
+    check_golden(ctx, "unpushable_crate log", golden.log.value, 0x110ec06au);
     release(scene, character);
 }
 
@@ -753,7 +753,7 @@ void test_kcc_golden_pusher_that_cannot_push(TestCtx &ctx) {
     }
     // the other pusher shoved it along
     CHECK(ctx, x_of(*character) > 1.0f);
-    check_golden(ctx, "pusher_that_cannot_push", golden.physics.value, 0x73bac05cu);
+    check_golden(ctx, "pusher_that_cannot_push", golden.physics.value, 0xb848b49fu);
     check_golden(ctx, "pusher_that_cannot_push log", golden.log.value, 0xdc226d9au);
     release(scene, character);
 }

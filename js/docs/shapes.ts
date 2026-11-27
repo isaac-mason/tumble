@@ -122,8 +122,8 @@ const placed = rigidBody.create(world, {
 for (let i = 0; i < 90; i++) updateWorld(world, undefined, 1 / 60);
 const at: [number, number, number] = [0, 0, 0];
 rigidBody.getPosition(at, world, placed);
-// on its legs, 0.4 tall, sunk the solver's 2 cm of slop
-check(Math.abs(at[1] - 0.38) < 0.002, `the table at y ${at[1]}`);
+// on its legs, 0.4 tall
+check(Math.abs(at[1] - 0.4) < 0.002, `the table at y ${at[1]}`);
 
 /* SNIPPET_START: decorators */
 // a shape moved, scaled, or with its centre of mass offset, such as a weighted toy that rights itself

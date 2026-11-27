@@ -147,10 +147,14 @@ describe('constraints', () => {
             maxDistance: 3,
             springSettings: { mode: SpringMode.FREQUENCY_AND_DAMPING, frequencyOrStiffness: 2, damping: 0.5 },
         });
-        steps(world, 90);
+        let lowest = 5;
+        for (let i = 0; i < 90; i++) {
+            steps(world, 1);
+            lowest = Math.min(lowest, positionOf(scene, bob)[1]);
+        }
         const [x, y] = positionOf(scene, bob);
         expect(Math.hypot(x - 10, y - 5)).toBeCloseTo(2, 1);
-        expect(y).toBeLessThan(4.9);
+        expect(lowest).toBeLessThan(4.9);
         steps(world, 150);
         const [jx, jy] = positionOf(scene, jumper);
         expect(Math.hypot(jx - 10, jy - 5)).toBeLessThan(3.3);

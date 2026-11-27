@@ -204,18 +204,18 @@ const weight = rigidBody.create(world, {
 });
 const rope = pointConstraint.create(world, hook, weight, { pointA: [60, 5, 0], pointB: [60, 5, 0] });
 const lambda: Vec3 = [0, 0, 0];
-const STRENGTH = 15; // N s a step: 50 kg hangs at about 8
+const STRENGTH = 4; // N s a substep: 50 kg hangs at about 2
 for (let i = 0; i < 120; i++) {
-    if (i === 60) rigidBody.addImpulse(world, weight, [0, -2000, 0]);
+    if (i >= 60) rigidBody.addForce(world, weight, [0, -20000, 0], true);
     updateWorld(world, undefined, 1 / 60);
     pointConstraint.getTotalLambda(lambda, world, rope);
     if (Math.hypot(...lambda) > STRENGTH) constraints.setEnabled(world, rope, false);
     /* HIDE_START */
-    if (i === 59) check(constraints.isEnabled(world, rope), 'holding the weight until the yank');
+    if (i === 59) check(constraints.isEnabled(world, rope), 'holding the weight until the pull');
     /* HIDE_END */
 }
 /* SNIPPET_END: breaking */
-check(!constraints.isEnabled(world, rope) && positionOf(weight)[1] < 3, 'snapped by the yank, the weight fallen');
+check(!constraints.isEnabled(world, rope) && positionOf(weight)[1] < 3, 'snapped by the pull, the weight fallen');
 
 destroyWorld(world);
 releaseShape(nothing);
