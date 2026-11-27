@@ -158,11 +158,17 @@ void warm_start_velocity(FixedConstraint &constraint, Bodies &bodies, float warm
 }
 
 bool solve_velocity(FixedConstraint &constraint, Bodies &bodies, float delta_time, const Softness *soft) {
-    (void)soft;
     (void)delta_time;
     if (!is_body_live(bodies, constraint.base.body_index_a) || !is_body_live(bodies, constraint.base.body_index_b)) return false;
     RigidBody &body_a = *bodies.pool[constraint.base.body_index_a];
     RigidBody &body_b = *bodies.pool[constraint.base.body_index_b];
+
+    if (soft != nullptr) {
+        const bool rot = rotation_euler_constraint_part::solve_velocity_constraint_soft(
+            constraint.rotation_constraint_part, body_a, body_b, constraint.inv_initial_orientation, *soft);
+        const bool pos = point_constraint_part::solve_velocity_constraint_soft(constraint.point_constraint_part, body_a, body_b, *soft);
+        return rot || pos;
+    }
 
     // rotation first, so translation is not disturbed by rotation errors
     const bool rot = rotation_euler_constraint_part::solve_velocity_constraint(constraint.rotation_constraint_part, body_a, body_b);

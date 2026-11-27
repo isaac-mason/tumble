@@ -134,10 +134,11 @@ void test_slider_constraint_holds_axis(TestCtx &ctx) {
     // the slide is free: one meter in the second at 1 m/s
     CHECK_NEAR(ctx, vec3f::x(ball->motion_properties.linear_velocity), 1.0f, 1e-3f);
     CHECK_NEAR(ctx, slider_constraint::get_current_position(*scene.world, *constraint), 1.0f, 2e-2f);
-    // the static base carries the weight: the perpendicular impulse is mg dt
+    // the static base carries the weight: the perpendicular impulse is m g h per substep
+    const float substep_time = DT / (float)scene.world->settings.solver.substeps;
     Vec2f lambda;
     slider_constraint::get_total_lambda_position(lambda, *constraint);
-    CHECK_NEAR(ctx, scalar::sqrt(lambda.x * lambda.x + lambda.y * lambda.y), SPHERE_MASS * 9.81f * DT, 1e-1f);
+    CHECK_NEAR(ctx, scalar::sqrt(lambda.x * lambda.x + lambda.y * lambda.y), SPHERE_MASS * 9.81f * substep_time, 1e-1f);
     release_constraint_scene(scene);
 }
 
@@ -205,7 +206,8 @@ void test_slider_constraint_velocity_motor_and_friction(TestCtx &ctx) {
     slider_constraint::set_target_velocity(*constraint, -1.5f);
     for (int i = 0; i < 60; i++) step_constraint_scene(scene, DT, vec3f::load(GRAVITY));
     CHECK_NEAR(ctx, vec3f::x(ball->motion_properties.linear_velocity), 0.5f, 1e-3f);
-    CHECK_NEAR(ctx, slider_constraint::get_total_lambda_motor(*constraint), -SPHERE_MASS * DT, 1e-2f);
+    const float substep_time = DT / (float)scene.world->settings.solver.substeps;
+    CHECK_NEAR(ctx, slider_constraint::get_total_lambda_motor(*constraint), -SPHERE_MASS * substep_time, 1e-2f);
 
     // friction of m N with the motor off decelerates at 1 m/s^2 and stops it
     slider_constraint::set_motor_state(*constraint, MotorState::OFF);
