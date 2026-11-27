@@ -742,7 +742,7 @@ most games. `world::create` copies the settings, so you can free them right afte
 ObjectLayers layers;
 WorldSettings settings = make_settings(layers);
 settings.gravity = vec3f::make(0.0f, -20.0f, 0.0f);
-settings.solver.velocity_iterations = 8;
+settings.solver.substeps = 8;
 settings.sleeping.time_before_sleep = 1.0f;
 World *world = world::create(settings);
 
@@ -773,8 +773,11 @@ for (float frame_time : frame_times) {
 }
 ```
 
-A resting body can sink into the body below by up to `settings.solver.penetration_slop`, which is 2 cm. This keeps
-stacks from jittering.
+Each step runs `settings.solver.substeps` substeps, 4 by default. Contacts are soft springs: `contact_hertz` and
+`contact_damping_ratio` set how stiff they are, and overlapping bodies are pushed apart at no more than
+`contact_push_max_velocity`. More substeps make stacks and joint chains stiffer, at a cost. A body or a constraint
+can ask for more solver passes per substep for its island alone, through `num_velocity_steps_override` (relaxing
+passes) and `num_position_steps_override` (biased passes, which correct penetration and joint drift).
 
 ### Events
 

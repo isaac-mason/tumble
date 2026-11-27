@@ -46,21 +46,20 @@ struct WorldSettings {
     struct Solver {
         /** below this relative normal velocity restitution is 0, so things settle, m/s */
         float min_velocity_for_restitution = 1.0f;
-        /** at least 2 for friction, which uses the step before's normal impulse */
-        uint32_t velocity_iterations = 10;
-        uint32_t position_iterations = 2;
+        /** relaxing passes per substep, for an island whose bodies and constraints ask for no more */
+        uint32_t velocity_iterations = 1;
+        /** biased passes per substep, which push out penetration and joint drift, for an island whose bodies and constraints ask for no more */
+        uint32_t position_iterations = 1;
         bool warm_starting = true;
-        /** allowed sinking, m (2 cm), against jitter in stacks */
+        /** how far a continuously cast body may end inside what it hits, m (2 cm) */
         float penetration_slop = 0.02f;
-        /** the fraction of the position error corrected per update */
-        float baumgarte_factor = 0.2f;
-        float warm_start_impulse_ratio = 1.0f;
-        /** the most one position iteration corrects, m (20 cm) */
-        float max_penetration_distance = 0.2f;
         uint32_t substeps = 4;
+        /** passes over the contacts after the substeps that turn closing speed above min_velocity_for_restitution into bounce */
         uint32_t restitution_iterations = 2;
+        /** contact stiffness, capped at an eighth of the substep rate */
         float contact_hertz = 30.0f;
         float contact_damping_ratio = 10.0f;
+        /** the fastest a biased pass pushes penetrating bodies apart, m/s */
         float contact_push_max_velocity = 3.0f;
     };
 

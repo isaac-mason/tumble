@@ -23,7 +23,8 @@ describe('world settings', () => {
         await init();
         const settings = createWorldSettings();
         expect(settings.gravity).toEqual([0, expect.closeTo(-9.81, 5), 0]);
-        expect(settings.solver.velocityIterations).toBe(10);
+        expect(settings.solver.velocityIterations).toBe(1);
+        expect(settings.solver.substeps).toBe(4);
         expect(settings.solver.penetrationSlop).toBeCloseTo(0.02, 6);
         expect(settings.sleeping.allowSleeping).toBe(true);
         expect(settings.narrowphase.speculativeContactDistance).toBeCloseTo(0.02, 6);

@@ -28,7 +28,7 @@ struct Islands {
         uint32_t num_contacts;
         uint32_t first_constraint;
         uint32_t num_constraints;
-        /** the solver iterations this island runs, the world's unless a constraint overrides */
+        /** the relaxing and biased passes per substep, the world's unless a body or constraint asks for more */
         uint32_t num_velocity_steps;
         uint32_t num_position_steps;
     };

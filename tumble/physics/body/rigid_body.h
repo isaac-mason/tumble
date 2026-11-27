@@ -53,9 +53,9 @@ struct RigidBodySettings {
     float max_linear_velocity = 500.0f;
     float max_angular_velocity = 0.25f * scalar::PI * 60.0f;
 
-    /** for a dynamic body in contact; 0 takes the world's. an island runs the most of its contacts and constraints */
+    /** relaxing passes per substep for the body's island; 0 takes the world's. an island runs the most its bodies and constraints ask for */
     uint32_t num_velocity_steps_override = 0;
-    /** for a dynamic body in contact; 0 takes the world's. an island runs the most of its contacts and constraints */
+    /** biased passes per substep for the body's island; 0 takes the world's. an island runs the most its bodies and constraints ask for */
     uint32_t num_position_steps_override = 0;
 
     float friction = 0.2f;

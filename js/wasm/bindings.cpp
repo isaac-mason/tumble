@@ -81,9 +81,11 @@ TUMBLE_BINDINGS {
         .field(FIELD(WorldSettings::Solver, position_iterations))
         .field(FIELD(WorldSettings::Solver, warm_starting))
         .field(FIELD(WorldSettings::Solver, penetration_slop))
-        .field(FIELD(WorldSettings::Solver, baumgarte_factor))
-        .field(FIELD(WorldSettings::Solver, warm_start_impulse_ratio))
-        .field(FIELD(WorldSettings::Solver, max_penetration_distance));
+        .field(FIELD(WorldSettings::Solver, substeps))
+        .field(FIELD(WorldSettings::Solver, restitution_iterations))
+        .field(FIELD(WorldSettings::Solver, contact_hertz))
+        .field(FIELD(WorldSettings::Solver, contact_damping_ratio))
+        .field(FIELD(WorldSettings::Solver, contact_push_max_velocity));
     VALUE_AS(WorldSettings::Sleeping, "SleepingSettings")
         .field(FIELD(WorldSettings::Sleeping, allow_sleeping))
         .field(FIELD(WorldSettings::Sleeping, time_before_sleep))

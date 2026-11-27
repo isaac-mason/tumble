@@ -299,7 +299,7 @@ void test_world_tier_types(TestCtx &ctx) {
 
     // world settings carry the defaults; the layers are the only part that needs releasing
     WorldSettings settings = world_settings::create();
-    CHECK(ctx, vec3f::y(settings.gravity) == -9.81f && settings.gravity_enabled && settings.solver.velocity_iterations == 10);
+    CHECK(ctx, vec3f::y(settings.gravity) == -9.81f && settings.gravity_enabled && settings.solver.velocity_iterations == 1);
     CHECK(ctx, settings.narrowphase.speculative_contact_distance == 0.02f && !settings.narrowphase.collide_with_backfaces);
     CHECK_NEAR(ctx, settings.narrowphase.normal_cos_max_delta_rotation, scalar::cos(5.0f * scalar::DEGREES_TO_RADIANS), 1e-6f);
     CHECK(ctx, settings.sleeping.time_before_sleep == 0.5f && settings.ccd.linear_cast_threshold == 0.05f);

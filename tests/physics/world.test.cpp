@@ -21,7 +21,7 @@ void test_world_create_copies_settings_and_destroy_frees(TestCtx &ctx) {
 
     // the defaults, the tuned value, and the layers, copied: the settings were released before any of this
     CHECK(ctx, world->settings.solver.velocity_iterations == 7);
-    CHECK(ctx, world->settings.solver.position_iterations == 2);
+    CHECK(ctx, world->settings.solver.position_iterations == 1);
     CHECK(ctx, vec3f::y(world->settings.gravity) == -9.81f && world->settings.gravity_enabled);
     CHECK(ctx, world->settings.narrowphase.speculative_contact_distance == 0.02f);
     CHECK(ctx, world->settings.narrowphase.internal_edge_removal_vertex_tolerance_sq == 1e-8f);

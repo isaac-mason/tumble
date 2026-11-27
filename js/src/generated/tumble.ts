@@ -7,7 +7,7 @@
 import type { Instance } from '../module.js';
 
 /** fnv-1a of the description the manifest produced; the wasm carries the same and the loader refuses a mismatch. */
-export const SCHEMA_HASH = 0x3dfcd827;
+export const SCHEMA_HASH = 0x53e3f4c5;
 /** bytes of scratch the loader allocates for value params: the most any one call needs. */
 export const SCRATCH_BYTES = 400;
 
@@ -1177,12 +1177,14 @@ export type SolverSettings = {
     positionIterations: number;
     warmStarting: boolean;
     penetrationSlop: number;
-    baumgarteFactor: number;
-    warmStartImpulseRatio: number;
-    maxPenetrationDistance: number;
+    substeps: number;
+    restitutionIterations: number;
+    contactHertz: number;
+    contactDampingRatio: number;
+    contactPushMaxVelocity: number;
 };
 export const SolverSettings = {
-    size: 52,
+    size: 40,
     create(): SolverSettings {
         return {
             minVelocityForRestitution: 0,
@@ -1190,9 +1192,11 @@ export const SolverSettings = {
             positionIterations: 0,
             warmStarting: false,
             penetrationSlop: 0,
-            baumgarteFactor: 0,
-            warmStartImpulseRatio: 0,
-            maxPenetrationDistance: 0,
+            substeps: 0,
+            restitutionIterations: 0,
+            contactHertz: 0,
+            contactDampingRatio: 0,
+            contactPushMaxVelocity: 0,
         };
     },
     /** reads the value at a byte address of the wasm's memory into out, and returns out. */
@@ -1203,9 +1207,11 @@ export const SolverSettings = {
         out.positionIterations = mem.u32[(address + 8) >> 2]!;
         out.warmStarting = mem.u8[address + 12]! !== 0;
         out.penetrationSlop = mem.f32[(address + 16) >> 2]!;
-        out.baumgarteFactor = mem.f32[(address + 20) >> 2]!;
-        out.warmStartImpulseRatio = mem.f32[(address + 24) >> 2]!;
-        out.maxPenetrationDistance = mem.f32[(address + 28) >> 2]!;
+        out.substeps = mem.u32[(address + 20) >> 2]!;
+        out.restitutionIterations = mem.u32[(address + 24) >> 2]!;
+        out.contactHertz = mem.f32[(address + 28) >> 2]!;
+        out.contactDampingRatio = mem.f32[(address + 32) >> 2]!;
+        out.contactPushMaxVelocity = mem.f32[(address + 36) >> 2]!;
         return out;
     },
     /** writes the value at a byte address of the wasm's memory. */
@@ -1216,9 +1222,11 @@ export const SolverSettings = {
         mem.u32[(address + 8) >> 2] = value.positionIterations;
         mem.u8[address + 12] = value.warmStarting ? 1 : 0;
         mem.f32[(address + 16) >> 2] = value.penetrationSlop;
-        mem.f32[(address + 20) >> 2] = value.baumgarteFactor;
-        mem.f32[(address + 24) >> 2] = value.warmStartImpulseRatio;
-        mem.f32[(address + 28) >> 2] = value.maxPenetrationDistance;
+        mem.u32[(address + 20) >> 2] = value.substeps;
+        mem.u32[(address + 24) >> 2] = value.restitutionIterations;
+        mem.f32[(address + 28) >> 2] = value.contactHertz;
+        mem.f32[(address + 32) >> 2] = value.contactDampingRatio;
+        mem.f32[(address + 36) >> 2] = value.contactPushMaxVelocity;
     },
     /** writes it at a byte offset of any buffer (little-endian), laid out as in the wasm's memory. */
     writeTo(view: DataView, offset: number, value: SolverSettings): void {
@@ -1227,9 +1235,11 @@ export const SolverSettings = {
         view.setUint32(offset + 8, value.positionIterations, true);
         view.setUint8(offset + 12, value.warmStarting ? 1 : 0);
         view.setFloat32(offset + 16, value.penetrationSlop, true);
-        view.setFloat32(offset + 20, value.baumgarteFactor, true);
-        view.setFloat32(offset + 24, value.warmStartImpulseRatio, true);
-        view.setFloat32(offset + 28, value.maxPenetrationDistance, true);
+        view.setUint32(offset + 20, value.substeps, true);
+        view.setUint32(offset + 24, value.restitutionIterations, true);
+        view.setFloat32(offset + 28, value.contactHertz, true);
+        view.setFloat32(offset + 32, value.contactDampingRatio, true);
+        view.setFloat32(offset + 36, value.contactPushMaxVelocity, true);
     },
     /** reads it at a byte offset of any buffer (little-endian) into out, and returns out. */
     readFrom(out: SolverSettings, view: DataView, offset: number): SolverSettings {
@@ -1238,9 +1248,11 @@ export const SolverSettings = {
         out.positionIterations = view.getUint32(offset + 8, true);
         out.warmStarting = view.getUint8(offset + 12) !== 0;
         out.penetrationSlop = view.getFloat32(offset + 16, true);
-        out.baumgarteFactor = view.getFloat32(offset + 20, true);
-        out.warmStartImpulseRatio = view.getFloat32(offset + 24, true);
-        out.maxPenetrationDistance = view.getFloat32(offset + 28, true);
+        out.substeps = view.getUint32(offset + 20, true);
+        out.restitutionIterations = view.getUint32(offset + 24, true);
+        out.contactHertz = view.getFloat32(offset + 28, true);
+        out.contactDampingRatio = view.getFloat32(offset + 32, true);
+        out.contactPushMaxVelocity = view.getFloat32(offset + 36, true);
         return out;
     },
 };
@@ -6428,8 +6440,8 @@ export const WorldSettings = {
         contacts: 84,
         narrowphase: 88,
         solver: 132,
-        sleeping: 184,
-        ccd: 196,
+        sleeping: 172,
+        ccd: 184,
     },
     createValue(): WorldSettingsValue {
         return {
@@ -6468,15 +6480,17 @@ export const WorldSettings = {
         view.setUint32(offset + 140, value.solver.positionIterations, true);
         view.setUint8(offset + 144, value.solver.warmStarting ? 1 : 0);
         view.setFloat32(offset + 148, value.solver.penetrationSlop, true);
-        view.setFloat32(offset + 152, value.solver.baumgarteFactor, true);
-        view.setFloat32(offset + 156, value.solver.warmStartImpulseRatio, true);
-        view.setFloat32(offset + 160, value.solver.maxPenetrationDistance, true);
-        view.setUint8(offset + 184, value.sleeping.allowSleeping ? 1 : 0);
-        view.setFloat32(offset + 188, value.sleeping.timeBeforeSleep, true);
-        view.setFloat32(offset + 192, value.sleeping.pointVelocitySleepThreshold, true);
-        view.setFloat32(offset + 196, value.ccd.linearCastThreshold, true);
-        view.setFloat32(offset + 200, value.ccd.linearCastMaxPenetration, true);
-        view.setFloat32(offset + 204, value.ccd.minVelocityForRestitution, true);
+        view.setUint32(offset + 152, value.solver.substeps, true);
+        view.setUint32(offset + 156, value.solver.restitutionIterations, true);
+        view.setFloat32(offset + 160, value.solver.contactHertz, true);
+        view.setFloat32(offset + 164, value.solver.contactDampingRatio, true);
+        view.setFloat32(offset + 168, value.solver.contactPushMaxVelocity, true);
+        view.setUint8(offset + 172, value.sleeping.allowSleeping ? 1 : 0);
+        view.setFloat32(offset + 176, value.sleeping.timeBeforeSleep, true);
+        view.setFloat32(offset + 180, value.sleeping.pointVelocitySleepThreshold, true);
+        view.setFloat32(offset + 184, value.ccd.linearCastThreshold, true);
+        view.setFloat32(offset + 188, value.ccd.linearCastMaxPenetration, true);
+        view.setFloat32(offset + 192, value.ccd.minVelocityForRestitution, true);
     },
     /** reads it at a byte offset of any buffer (little-endian) into out, and returns out. */
     readFrom(out: WorldSettingsValue, view: DataView, offset: number): WorldSettingsValue {
@@ -6503,15 +6517,17 @@ export const WorldSettings = {
         out.solver.positionIterations = view.getUint32(offset + 140, true);
         out.solver.warmStarting = view.getUint8(offset + 144) !== 0;
         out.solver.penetrationSlop = view.getFloat32(offset + 148, true);
-        out.solver.baumgarteFactor = view.getFloat32(offset + 152, true);
-        out.solver.warmStartImpulseRatio = view.getFloat32(offset + 156, true);
-        out.solver.maxPenetrationDistance = view.getFloat32(offset + 160, true);
-        out.sleeping.allowSleeping = view.getUint8(offset + 184) !== 0;
-        out.sleeping.timeBeforeSleep = view.getFloat32(offset + 188, true);
-        out.sleeping.pointVelocitySleepThreshold = view.getFloat32(offset + 192, true);
-        out.ccd.linearCastThreshold = view.getFloat32(offset + 196, true);
-        out.ccd.linearCastMaxPenetration = view.getFloat32(offset + 200, true);
-        out.ccd.minVelocityForRestitution = view.getFloat32(offset + 204, true);
+        out.solver.substeps = view.getUint32(offset + 152, true);
+        out.solver.restitutionIterations = view.getUint32(offset + 156, true);
+        out.solver.contactHertz = view.getFloat32(offset + 160, true);
+        out.solver.contactDampingRatio = view.getFloat32(offset + 164, true);
+        out.solver.contactPushMaxVelocity = view.getFloat32(offset + 168, true);
+        out.sleeping.allowSleeping = view.getUint8(offset + 172) !== 0;
+        out.sleeping.timeBeforeSleep = view.getFloat32(offset + 176, true);
+        out.sleeping.pointVelocitySleepThreshold = view.getFloat32(offset + 180, true);
+        out.ccd.linearCastThreshold = view.getFloat32(offset + 184, true);
+        out.ccd.linearCastMaxPenetration = view.getFloat32(offset + 188, true);
+        out.ccd.minVelocityForRestitution = view.getFloat32(offset + 192, true);
         return out;
     },
 
@@ -6553,17 +6569,17 @@ export const WorldSettings = {
     },
 
     readSleeping(out: SleepingSettings, worldSettings: WorldSettings): SleepingSettings {
-        return SleepingSettings.read(out, worldSettings + 184);
+        return SleepingSettings.read(out, worldSettings + 172);
     },
     writeSleeping(worldSettings: WorldSettings, value: SleepingSettings): void {
-        SleepingSettings.write(worldSettings + 184, value);
+        SleepingSettings.write(worldSettings + 172, value);
     },
 
     readCcd(out: CcdSettings, worldSettings: WorldSettings): CcdSettings {
-        return CcdSettings.read(out, worldSettings + 196);
+        return CcdSettings.read(out, worldSettings + 184);
     },
     writeCcd(worldSettings: WorldSettings, value: CcdSettings): void {
-        CcdSettings.write(worldSettings + 196, value);
+        CcdSettings.write(worldSettings + 184, value);
     },
 
     create(): WorldSettings {

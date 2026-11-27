@@ -84,7 +84,7 @@ int main() {
     ObjectLayers layers;
     WorldSettings settings = make_settings(layers);
     settings.gravity = vec3f::make(0.0f, -20.0f, 0.0f);
-    settings.solver.velocity_iterations = 8;
+    settings.solver.substeps = 8;
     settings.sleeping.time_before_sleep = 1.0f;
     World *world = world::create(settings);
 
