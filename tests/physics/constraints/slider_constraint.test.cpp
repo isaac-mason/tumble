@@ -55,10 +55,10 @@ void test_slider_constraint_create(TestCtx &ctx) {
     CHECK(ctx, scalar::abs(slider_constraint::get_current_position(*scene.world, *constraint)) < 1e-5f);
     b->center_of_mass_position = vec3f::add(b->center_of_mass_position, vec3f::make(0.25f, 0.0f, 0.0f));
     CHECK_NEAR(ctx, slider_constraint::get_current_position(*scene.world, *constraint), 0.25f, 1e-5f);
-    // the rest orientation is the current one: q2 * inv_initial_orientation * q1^-1 is the identity
-    const Quatf inv_a = quatf::conjugate(a->quaternion);
-    const Quatf diff = quatf::multiply(quatf::multiply(b->quaternion, constraint->inv_initial_orientation), inv_a);
-    CHECK(ctx, scalar::abs(quatf::w(diff)) > 1.0f - 1e-6f);
+    // the rest orientation is the current one: both frames sit the same way in world space
+    const Quatf frame_a = quatf::multiply(a->quaternion, constraint->local_space_frame_a);
+    const Quatf frame_b = quatf::multiply(b->quaternion, constraint->local_space_frame_b);
+    CHECK(ctx, scalar::abs(quatf::dot(frame_a, frame_b)) > 1.0f - 1e-6f);
 
     // auto detect: the anchor sits on the lighter body, here the only movable one
     RigidBody *base = add_body(scene, MotionType::STATIC, {0.0f, 5.0f, 0.0f});
@@ -255,17 +255,13 @@ void test_slider_constraint_axes_a_hair_apart(TestCtx &ctx) {
     const ConstraintId id = slider_constraint::create(
         *scene.world, base, ball, {.normal_axis_b = vec3f::make(0.0f, scalar::cos(angle), scalar::sin(angle))});
     const SliderConstraint *constraint = slider_constraint::get(*scene.world, id);
-    // r0^-1 = c2 c1^-1 turns by the hair about the slider axis
-    CHECK(ctx, quatf::x(constraint->inv_initial_orientation) != 0.0f);
-    CHECK_NEAR(ctx, quatf::x(constraint->inv_initial_orientation), angle / 2.0f, 1e-8f);
+    const Quatf relative = quatf::multiply(quatf::conjugate(constraint->local_space_frame_a), constraint->local_space_frame_b);
+    CHECK(ctx, quatf::x(relative) != 0.0f);
+    CHECK_NEAR(ctx, quatf::x(relative), angle / 2.0f, 1e-8f);
     release_constraint_scene(scene);
 }
 
-static void solve_slider_velocities(ConstraintScene &scene, SliderConstraint &constraint) {
-    slider_constraint::setup_velocity(constraint, scene.world->bodies, DT);
-    slider_constraint::warm_start_velocity(constraint, scene.world->bodies, 1.0f);
-    for (uint32_t i = 0; i < 10; i++) slider_constraint::solve_velocity(constraint, scene.world->bodies, DT, nullptr);
-}
+static void solve_slider_velocities(ConstraintScene &scene, SliderConstraint &constraint) { solve_joint_velocities(scene, constraint.base.id, 10); }
 
 void test_slider_constraint_position_and_velocity_motor(TestCtx &ctx) {
     // with a frequency spring the motor drives the velocity at the target position
