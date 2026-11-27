@@ -139,9 +139,11 @@ void test_contact_constraints_box_resting_removes_approach_and_warm_starts(TestC
     CHECK(ctx, scene.world->events.contacts_added.length == 0 && scene.world->events.contacts_persisted.length == 1);
     CHECK_NEAR(ctx, sum_normal_lambdas(scene.world->contact_constraints.pool[0]), lambda_step_1, 1e-3f);
 
-    contact_constraints::warm_start_velocity_constraints(scene.world->contact_constraints, scene.world->bodies, all_contact_indices(scene), 1.0f);
+    begin_contact_solve(scene);
+    warm_start_contacts(scene);
     CHECK_NEAR(ctx, vec3f::y(box->motion_properties.linear_velocity), 0.0f, 1e-3f);
-    contact_constraints::solve_velocity_constraints_for_island(scene.world->contact_constraints, scene.world->bodies, all_contact_indices(scene));
+    solve_contacts(scene, 1);
+    end_contact_solve(scene);
     CHECK_NEAR(ctx, vec3f::y(box->motion_properties.linear_velocity), 0.0f, 1e-3f);
     CHECK_NEAR(ctx, vec3f::length(box->motion_properties.angular_velocity), 0.0f, 1e-3f);
     CHECK_NEAR(ctx, sum_normal_lambdas(scene.world->contact_constraints.pool[0]), lambda_step_1, 1.0f);
@@ -185,15 +187,15 @@ void test_contact_constraints_restitution_bounces_less_gravity(TestCtx &ctx) {
     RigidBody *ground = add_ground(scene);
     RigidBody *ball = add_ball(scene, {.restitution = 0.5f});
 
-    // restitution combines by max: 0.5. the bounce takes back the velocity gravity added this step
+    // restitution combines by max: 0.5, of the approach speed the contact was made with
     begin_contact_step(scene);
     ball->motion_properties.linear_velocity = vec3f::make(0.0f, -5.0f, 0.0f);
     CHECK(ctx, add_contact(scene, ground, ball, ball_manifold()));
     CHECK_NEAR(ctx, scene.world->contact_constraints.pool[0].restitution, 0.5f, 1e-7f);
     solve_contact_velocities(scene, 10);
-    CHECK_NEAR(ctx, vec3f::y(ball->motion_properties.linear_velocity), 0.5f * (5.0f - 9.81f * CONTACT_SCENE_DELTA_TIME), 1e-4f);
+    CHECK_NEAR(ctx, vec3f::y(ball->motion_properties.linear_velocity), 0.5f * 5.0f, 1e-4f);
     CHECK_NEAR(ctx, scene.world->contact_constraints.pool[0].contact_points[0].normal_constraint.total_lambda,
-               ball_mass(ball) * (5.0f + 0.5f * (5.0f - 9.81f * CONTACT_SCENE_DELTA_TIME)), 0.1f);
+               ball_mass(ball) * (5.0f + 0.5f * 5.0f), 0.1f);
 
     // below min_velocity_for_restitution (1 m/s) there is no bounce
     begin_contact_step(scene);
@@ -319,12 +321,14 @@ void test_contact_constraints_kinematic_pushes_dynamic(TestCtx &ctx) {
     release_contact_scene(scene);
 }
 
-void test_contact_constraints_position_solve_pushes_out_by_baumgarte(TestCtx &ctx) {
+void test_contact_constraints_soft_solve_pushes_out_no_faster_than_the_cap(TestCtx &ctx) {
     ContactScene scene = make_contact_scene();
     RigidBody *ground = add_ground(scene);
     RigidBody *ball = add_ball(scene);
+    const WorldSettings::Solver &solver = scene.world->settings.solver;
+    const float substep_time = CONTACT_SCENE_DELTA_TIME / (float)solver.substeps;
+    const Softness soft = softness::make(solver.contact_hertz, solver.contact_damping_ratio, substep_time);
 
-    // the ball 10 cm into the ground: one position iteration corrects baumgarte * (depth - slop)
     ContactManifold sunk = manifold::create();
     sunk.num_contact_points = 1;
     sunk.world_space_normal = vec3f::make(0.0f, 1.0f, 0.0f);
@@ -334,21 +338,22 @@ void test_contact_constraints_position_solve_pushes_out_by_baumgarte(TestCtx &ct
 
     begin_contact_step(scene);
     CHECK(ctx, add_contact(scene, ground, ball, sunk));
-    const float before = vec3f::y(ball->center_of_mass_position);
-    const WorldSettings::Solver &solver = scene.world->settings.solver;
-    CHECK(ctx, contact_constraints::solve_position_constraints_for_island(scene.world->contact_constraints, scene.world->bodies, all_contact_indices(scene),
-                                                                          solver.penetration_slop, solver.baumgarte_factor,
-                                                                          solver.max_penetration_distance));
-    CHECK_NEAR(ctx, vec3f::y(ball->center_of_mass_position) - before, solver.baumgarte_factor * (0.1f - solver.penetration_slop), 1e-5f);
+    begin_contact_solve(scene, soft);
+    solve_contacts(scene, 1);
+    end_contact_solve(scene);
+    const float push = vec3f::y(ball->motion_properties.linear_velocity);
+    CHECK(ctx, push > 0.0f && push <= solver.contact_push_max_velocity + 1e-4f);
 
-    // within the slop nothing moves
+    // a speculative gap with nothing approaching takes no impulse
     begin_contact_step(scene);
-    sunk.relative_contact_points_on_b[0] = vec3f::make(0.0f, -0.01f, 0.0f);
-    ball->center_of_mass_position = vec3f::make(vec3f::x(ball->center_of_mass_position), SPHERE_RADIUS, vec3f::z(ball->center_of_mass_position));
+    ball->motion_properties.linear_velocity = vec3f::zero();
+    sunk.penetration_depth = -0.01f;
+    sunk.relative_contact_points_on_b[0] = vec3f::make(0.0f, 0.01f, 0.0f);
     CHECK(ctx, add_contact(scene, ground, ball, sunk));
-    CHECK(ctx, !contact_constraints::solve_position_constraints_for_island(scene.world->contact_constraints, scene.world->bodies,
-                                                                           all_contact_indices(scene), solver.penetration_slop,
-                                                                           solver.baumgarte_factor, solver.max_penetration_distance));
+    begin_contact_solve(scene, soft);
+    solve_contacts(scene, 1);
+    end_contact_solve(scene);
+    CHECK(ctx, vec3f::exact_equals(ball->motion_properties.linear_velocity, vec3f::zero()));
 
     release_contact_scene(scene);
 }
@@ -385,8 +390,10 @@ void test_contact_constraints_from_cache_carries_the_manifold(TestCtx &ctx) {
     }
     CHECK_NEAR(ctx, sum_normal_lambdas(scene.world->contact_constraints.pool[0]), lambda_step_1, 1e-3f);
 
-    contact_constraints::warm_start_velocity_constraints(scene.world->contact_constraints, scene.world->bodies, all_contact_indices(scene), 1.0f);
+    begin_contact_solve(scene);
+    warm_start_contacts(scene);
     CHECK_NEAR(ctx, vec3f::y(box->motion_properties.linear_velocity), 0.0f, 1e-3f);
+    end_contact_solve(scene);
 
     release_contact_scene(scene);
 }
@@ -504,7 +511,7 @@ void test_contact_constraints_change_restitution_and_mass_scale(TestCtx &ctx) {
     change_first(scene, settings);
     apply_changes(scene);
     solve_contact_velocities(scene, 10);
-    CHECK_NEAR(ctx, vec3f::y(ball->motion_properties.linear_velocity), 0.5f * (5.0f - 9.81f * CONTACT_SCENE_DELTA_TIME), 1e-4f);
+    CHECK_NEAR(ctx, vec3f::y(ball->motion_properties.linear_velocity), 0.5f * 5.0f, 1e-4f);
 
     // half the inverse mass: the ball counts double, so stopping it takes twice the impulse
     begin_contact_step(scene);

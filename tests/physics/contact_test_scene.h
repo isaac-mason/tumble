@@ -5,6 +5,7 @@
 #include "tumble/physics/body/rigid_body.h"
 #include "tumble/physics/body/rigid_body_step.h"
 #include "tumble/physics/constraints/contact_constraints.h"
+#include "tumble/physics/constraints/contact_solver.h"
 #include "tumble/physics/contacts.h"
 #include "tumble/physics/events.h"
 #include "tumble/physics/pairs.h"
@@ -18,6 +19,8 @@ struct ContactScene {
     World *world;
     uint32_t layer;
     collections::Array<uint32_t> indices;
+    ContactSolver solver;
+    collections::Span<SolverDelta> deltas;
 };
 
 constexpr float CONTACT_SCENE_DELTA_TIME = 1.0f / 60.0f;
@@ -97,13 +100,38 @@ inline const collections::Array<uint32_t> &all_contact_indices(ContactScene &sce
     return scene.indices;
 }
 
-/** warm start, then `iterations` velocity iterations over every constraint */
-inline void solve_contact_velocities(ContactScene &scene, uint32_t iterations) {
-    const collections::Array<uint32_t> &indices = all_contact_indices(scene);
-    contact_constraints::warm_start_velocity_constraints(scene.world->contact_constraints, scene.world->bodies, indices, 1.0f);
+/** every live constraint batched for the contact solver, with no body moved since the step began */
+inline void begin_contact_solve(ContactScene &scene, Softness softness = softness::rigid()) {
+    World &world = *scene.world;
+    scene.deltas = temp_allocator::allocate_span<SolverDelta>(world.temp_allocator, world.bodies.active_body_count + 1);
+    for (uint32_t i = 0; i < scene.deltas.length; i++) scene.deltas[i] = {vec3f::zero(), quatf::identity()};
+    contact_solver::prepare(scene.solver, world.temp_allocator, world.contact_constraints, world.bodies, all_contact_indices(scene), 1.0f, softness,
+                            softness);
+}
+
+inline void warm_start_contacts(ContactScene &scene) { contact_solver::warm_start(scene.solver, scene.deltas.data); }
+
+inline void solve_contacts(ContactScene &scene, uint32_t iterations) {
     for (uint32_t i = 0; i < iterations; i++) {
-        contact_constraints::solve_velocity_constraints_for_island(scene.world->contact_constraints, scene.world->bodies, indices);
+        contact_solver::solve(scene.solver, scene.deltas.data, true, 1.0f / CONTACT_SCENE_DELTA_TIME,
+                              scene.world->settings.solver.contact_push_max_velocity);
     }
+}
+
+/** the solver's impulses back into the constraints */
+inline void end_contact_solve(ContactScene &scene) {
+    contact_solver::store_impulses(scene.solver, scene.world->contact_constraints);
+    contact_solver::release(scene.solver, scene.world->temp_allocator);
+    temp_allocator::free_span(scene.world->temp_allocator, scene.deltas);
+}
+
+/** warm start, then `iterations` velocity iterations over every constraint, then the restitution pass */
+inline void solve_contact_velocities(ContactScene &scene, uint32_t iterations) {
+    begin_contact_solve(scene);
+    warm_start_contacts(scene);
+    solve_contacts(scene, iterations);
+    contact_solver::apply_restitution(scene.solver, scene.world->settings.solver.min_velocity_for_restitution);
+    end_contact_solve(scene);
 }
 
 /** the impulses into the cache, which becomes the next step's read side */
