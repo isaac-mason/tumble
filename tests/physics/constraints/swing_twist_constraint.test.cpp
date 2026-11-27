@@ -134,6 +134,7 @@ void test_swing_twist_constraint_target_orientation(TestCtx &ctx) {
 
 void test_swing_twist_constraint_clamps_swing(TestCtx &ctx) {
     ConstraintScene scene = make_constraint_scene();
+    scene.world->settings.solver.substeps = 1;
     RigidBody *ball = nullptr;
     const SwingTwistConstraint *constraint = make_joint(scene, ball,
                                                         {.normal_half_cone_angle = 0.4f,
@@ -157,13 +158,14 @@ void test_swing_twist_constraint_clamps_swing(TestCtx &ctx) {
     CHECK_NEAR(ctx, end.swing, 0.4f, 1e-2f);
     CHECK(ctx, scalar::abs(end.twist) < 1e-3f);
     CHECK(ctx, vec3f::length(ball->motion_properties.angular_velocity) < 1e-2f);
-    // the limit took out the spin's angular momentum, I * 3, in about one step
+    // the limit took out the spin's angular momentum, I * 3, in the one substep it was hit
     CHECK(ctx, hardest > 2.0f * SPHERE_INERTIA && hardest < 4.0f * SPHERE_INERTIA);
     release_constraint_scene(scene);
 }
 
 void test_swing_twist_constraint_clamps_twist(TestCtx &ctx) {
     ConstraintScene scene = make_constraint_scene();
+    scene.world->settings.solver.substeps = 1;
     RigidBody *ball = nullptr;
     const SwingTwistConstraint *constraint = make_joint(scene, ball,
                                                         {.normal_half_cone_angle = 0.4f,

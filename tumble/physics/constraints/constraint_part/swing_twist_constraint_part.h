@@ -81,6 +81,11 @@ struct SwingTwistConstraintPart {
     Vec3f world_space_swing_limit_z_rotation_axis;
     Vec3f world_space_twist_limit_rotation_axis;
 
+    /** the rotation past each limit (radians) about its world space axis, from calculate_constraint_properties */
+    float swing_y_angle_past_limit;
+    float swing_z_angle_past_limit;
+    float twist_angle_past_limit;
+
     // a part for each dof
     AngleConstraintPart swing_limit_y_constraint_part;
     AngleConstraintPart swing_limit_z_constraint_part;
@@ -138,12 +143,8 @@ void warm_start(SwingTwistConstraintPart &part, RigidBody &body_a, RigidBody &bo
 bool solve_velocity_constraint(SwingTwistConstraintPart &part, RigidBody &body_a, RigidBody &body_b);
 
 
-/**
- * the rotation past the limits driven back softly, constraint_rotation the current rotation in constraint space and
- * constraint_to_body1 / constraint_to_body2 from constraint space to each body's. true if an impulse was applied
- */
-bool solve_velocity_constraint_soft(SwingTwistConstraintPart &part, RigidBody &body_a, RigidBody &body_b, Quatf constraint_rotation,
-                                    Quatf constraint_to_body1, Quatf constraint_to_body2, const Softness &soft);
+/** solve_velocity_constraint driving each active limit's angle past its limit to zero softly. true if any impulse was applied */
+bool solve_velocity_constraint_soft(SwingTwistConstraintPart &part, RigidBody &body_a, RigidBody &body_b, const Softness &soft);
 
 float get_total_swing_y_lambda(const SwingTwistConstraintPart &part);
 float get_total_swing_z_lambda(const SwingTwistConstraintPart &part);

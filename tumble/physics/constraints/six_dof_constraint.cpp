@@ -304,6 +304,29 @@ static void get_position_constraint_properties(Vec3f &out_r1_plus_u, Vec3f &out_
     out_u = vec3f::subtract(p2, p1);
 }
 
+static Vec3f get_fixed_local_space_position1(const SixDOFConstraint &constraint) {
+    const Vec3f translation_limits_min =
+        vec3f::make(constraint.limit_min[SixDOFConstraint::Axis::TRANSLATION_X], constraint.limit_min[SixDOFConstraint::Axis::TRANSLATION_Y],
+                    constraint.limit_min[SixDOFConstraint::Axis::TRANSLATION_Z]);
+    return vec3f::add(constraint.local_space_position1, vec3f::transform_quat(translation_limits_min, constraint.constraint_to_body1));
+}
+
+static Quatf get_fixed_inv_initial_orientation(const SixDOFConstraint &constraint) {
+    Eulerf rotation_limits_min_euler;
+    eulerf::set(rotation_limits_min_euler, constraint.limit_min[SixDOFConstraint::Axis::ROTATION_X],
+                constraint.limit_min[SixDOFConstraint::Axis::ROTATION_Y], constraint.limit_min[SixDOFConstraint::Axis::ROTATION_Z],
+                EulerOrder::ZYX);
+    const Quatf constraint_to_body1 = quatf::multiply(constraint.constraint_to_body1, quatf::from_euler(rotation_limits_min_euler));
+    return quatf::multiply(constraint.constraint_to_body2, quatf::conjugate(constraint_to_body1));
+}
+
+static float get_translation_limit_error(const SixDOFConstraint &constraint, uint32_t i) {
+    const float d = constraint.displacement[i];
+    if (is_fixed_axis(constraint, i) || d <= constraint.limit_min[i]) return d - constraint.limit_min[i];
+    if (d >= constraint.limit_max[i]) return d - constraint.limit_max[i];
+    return 0.0f;
+}
+
 void setup_velocity(SixDOFConstraint &constraint, Bodies &bodies, float delta_time) {
     if (!is_body_live(bodies, constraint.base.body_index_a) || !is_body_live(bodies, constraint.base.body_index_b)) return;
     RigidBody &body_a = *bodies.pool[constraint.base.body_index_a];
@@ -322,7 +345,7 @@ void setup_velocity(SixDOFConstraint &constraint, Bodies &bodies, float delta_ti
     if (is_translation_fully_constrained(constraint)) {
         // all translation locked: the point part
         point_constraint_part::calculate_constraint_properties(constraint.point_constraint_part, body_a, rotation_a,
-                                                               constraint.local_space_position1, body_b, rotation_b,
+                                                               get_fixed_local_space_position1(constraint), body_b, rotation_b,
                                                                constraint.local_space_position2, bodies.step_stamp);
     } else if (is_translation_constrained(constraint) || constraint.translation_motor_active) {
         Vec3f r1_plus_u;
@@ -581,7 +604,6 @@ void reset_warm_start(SixDOFConstraint &constraint) {
 }
 
 bool solve_velocity(SixDOFConstraint &constraint, Bodies &bodies, float delta_time, const Softness *soft) {
-    (void)soft;
     if (!is_body_live(bodies, constraint.base.body_index_a) || !is_body_live(bodies, constraint.base.body_index_b)) return false;
     RigidBody &body_a = *bodies.pool[constraint.base.body_index_a];
     RigidBody &body_b = *bodies.pool[constraint.base.body_index_b];
@@ -638,13 +660,26 @@ bool solve_velocity(SixDOFConstraint &constraint, Bodies &bodies, float delta_ti
     }
 
     if (is_rotation_fully_constrained(constraint)) {
-        impulse |= rotation_euler_constraint_part::solve_velocity_constraint(constraint.rotation_constraint_part, body_a, body_b);
+        if (soft != nullptr) {
+            impulse |= rotation_euler_constraint_part::solve_velocity_constraint_soft(constraint.rotation_constraint_part, body_a, body_b,
+                                                                                      get_fixed_inv_initial_orientation(constraint), *soft);
+        } else {
+            impulse |= rotation_euler_constraint_part::solve_velocity_constraint(constraint.rotation_constraint_part, body_a, body_b);
+        }
     } else if (is_rotation_constrained(constraint)) {
-        impulse |= swing_twist_constraint_part::solve_velocity_constraint(constraint.swing_twist_constraint_part, body_a, body_b);
+        if (soft != nullptr) {
+            impulse |= swing_twist_constraint_part::solve_velocity_constraint_soft(constraint.swing_twist_constraint_part, body_a, body_b, *soft);
+        } else {
+            impulse |= swing_twist_constraint_part::solve_velocity_constraint(constraint.swing_twist_constraint_part, body_a, body_b);
+        }
     }
 
     if (is_translation_fully_constrained(constraint)) {
-        impulse |= point_constraint_part::solve_velocity_constraint(constraint.point_constraint_part, body_a, body_b);
+        if (soft != nullptr) {
+            impulse |= point_constraint_part::solve_velocity_constraint_soft(constraint.point_constraint_part, body_a, body_b, *soft);
+        } else {
+            impulse |= point_constraint_part::solve_velocity_constraint(constraint.point_constraint_part, body_a, body_b);
+        }
     } else if (is_translation_constrained(constraint)) {
         for (uint32_t i = 0; i < 3; i++) {
             if (!axis_constraint_part::is_active(constraint.translation_constraint_part[i])) continue;
@@ -658,8 +693,15 @@ bool solve_velocity(SixDOFConstraint &constraint, Bodies &bodies, float delta_ti
                     limit_max = 0.0f;
                 }
             }
-            impulse |= axis_constraint_part::solve_velocity_constraint(constraint.translation_constraint_part[i], body_a, body_b,
-                                                                       constraint.translation_axis[i], limit_min, limit_max);
+            if (soft != nullptr) {
+                impulse |= axis_constraint_part::solve_velocity_constraint_soft(constraint.translation_constraint_part[i], body_a, body_b,
+                                                                                constraint.translation_axis[i],
+                                                                                get_translation_limit_error(constraint, i), limit_min,
+                                                                                limit_max, *soft);
+            } else {
+                impulse |= axis_constraint_part::solve_velocity_constraint(constraint.translation_constraint_part[i], body_a, body_b,
+                                                                           constraint.translation_axis[i], limit_min, limit_max);
+            }
         }
     }
 

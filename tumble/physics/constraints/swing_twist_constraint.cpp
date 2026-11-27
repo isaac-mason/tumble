@@ -359,7 +359,6 @@ void warm_start_velocity(SwingTwistConstraint &constraint, Bodies &bodies, float
 }
 
 bool solve_velocity(SwingTwistConstraint &constraint, Bodies &bodies, float delta_time, const Softness *soft) {
-    (void)soft;
     if (!is_body_live(bodies, constraint.base.body_index_a) || !is_body_live(bodies, constraint.base.body_index_b)) return false;
     RigidBody &body_a = *bodies.pool[constraint.base.body_index_a];
     RigidBody &body_b = *bodies.pool[constraint.base.body_index_b];
@@ -401,9 +400,15 @@ bool solve_velocity(SwingTwistConstraint &constraint, Bodies &bodies, float delt
         }
     }
 
-    impulse = swing_twist_constraint_part::solve_velocity_constraint(constraint.swing_twist_constraint_part, body_a, body_b) ||
-              impulse;
-    impulse = point_constraint_part::solve_velocity_constraint(constraint.point_constraint_part, body_a, body_b) || impulse;
+    if (soft != nullptr) {
+        impulse = swing_twist_constraint_part::solve_velocity_constraint_soft(constraint.swing_twist_constraint_part, body_a, body_b, *soft) ||
+                  impulse;
+        impulse = point_constraint_part::solve_velocity_constraint_soft(constraint.point_constraint_part, body_a, body_b, *soft) || impulse;
+    } else {
+        impulse = swing_twist_constraint_part::solve_velocity_constraint(constraint.swing_twist_constraint_part, body_a, body_b) ||
+                  impulse;
+        impulse = point_constraint_part::solve_velocity_constraint(constraint.point_constraint_part, body_a, body_b) || impulse;
+    }
 
     return impulse;
 }
