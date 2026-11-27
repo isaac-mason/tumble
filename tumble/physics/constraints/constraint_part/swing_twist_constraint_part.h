@@ -4,12 +4,9 @@
 
 #include "tumble/config.h"
 #include "tumble/math/types.h"
-#include "tumble/physics/constraints/constraint_part/softness.h"
-#include "tumble/physics/constraints/constraint_part/angle_constraint_part.h"
+#include "tumble/physics/constraints/joint_rows.h"
 
 TUMBLE_NAMESPACE_BEGIN
-
-struct RigidBody;
 
 // a rotation split into swing and twist, each kept within its limits
 
@@ -75,21 +72,6 @@ struct SwingTwistConstraintPart {
     float sin_swing_z_half_max_angle;
     float cos_swing_z_half_min_angle;
     float cos_swing_z_half_max_angle;
-
-    // world space rotation axes
-    Vec3f world_space_swing_limit_y_rotation_axis;
-    Vec3f world_space_swing_limit_z_rotation_axis;
-    Vec3f world_space_twist_limit_rotation_axis;
-
-    /** the rotation past each limit (radians) about its world space axis, from calculate_constraint_properties */
-    float swing_y_angle_past_limit;
-    float swing_z_angle_past_limit;
-    float twist_angle_past_limit;
-
-    // a part for each dof
-    AngleConstraintPart swing_limit_y_constraint_part;
-    AngleConstraintPart swing_limit_z_constraint_part;
-    AngleConstraintPart twist_limit_constraint_part;
 };
 
 struct SwingAngle {
@@ -100,6 +82,37 @@ struct SwingAngle {
 struct ConeMargin {
     float margin;
     Vec3f swing_axis;
+};
+
+enum class SwingRows : uint32_t {
+    NONE = 0,
+    CONE = 1,
+    PYRAMID = 2,
+};
+
+struct SwingTwistLimits {
+    bool twist;
+    float lower_twist;
+    float upper_twist;
+    SwingRows swing;
+    float cone_half_angles[2];
+    bool pyramid[2];
+    float lower_swing[2];
+    float upper_swing[2];
+};
+
+struct SwingTwistRows {
+    Vec3f twist_jacobian;
+    float twist_mass;
+    Vec3f swing_axis;
+    float swing_mass;
+    Vec3f pyramid_jacobians[2];
+    float pyramid_masses[2];
+    float lower_twist_impulse;
+    float upper_twist_impulse;
+    float swing_impulse;
+    float lower_swing_impulses[2];
+    float upper_swing_impulses[2];
 };
 
 namespace swing_twist_constraint_part {
@@ -116,19 +129,6 @@ inline SwingTwistConstraintPart create() {
     return part;
 }
 
-inline void deactivate(SwingTwistConstraintPart &part) {
-    angle_constraint_part::deactivate(part.swing_limit_y_constraint_part);
-    angle_constraint_part::deactivate(part.swing_limit_z_constraint_part);
-    angle_constraint_part::deactivate(part.twist_limit_constraint_part);
-}
-
-/** true if any of the three parts is active */
-inline bool is_active(const SwingTwistConstraintPart &part) {
-    return angle_constraint_part::is_active(part.swing_limit_y_constraint_part) ||
-           angle_constraint_part::is_active(part.swing_limit_z_constraint_part) ||
-           angle_constraint_part::is_active(part.twist_limit_constraint_part);
-}
-
 /** set the limits, every angle in radians in [-pi, pi] */
 void set_limits(SwingTwistConstraintPart &part, float twist_min_angle, float twist_max_angle, float swing_y_min_angle,
                 float swing_y_max_angle, float swing_z_min_angle, float swing_z_max_angle);
@@ -139,31 +139,20 @@ void get_swing_twist(Quatf &out_swing, Quatf &out_twist, Quatf q);
 /** clamp swing and twist (constraint space) against the limits, in place. returns the ClampedAxis flags */
 uint32_t clamp_swing_twist(const SwingTwistConstraintPart &part, Quatf &io_swing, Quatf &io_twist);
 
-/**
- * constraint_rotation is the current rotation of the constraint in constraint space, constraint_to_world
- * rotates from constraint space to world space
- */
-void calculate_constraint_properties(SwingTwistConstraintPart &part, RigidBody &body_a, RigidBody &body_b,
-                                     Quatf constraint_rotation, Quatf constraint_to_world);
-
-void warm_start(SwingTwistConstraintPart &part, RigidBody &body_a, RigidBody &body_b,
-                float warm_start_impulse_ratio);
-
-/** true if any impulse was applied */
-bool solve_velocity_constraint(SwingTwistConstraintPart &part, RigidBody &body_a, RigidBody &body_b);
-
-
-/** solve_velocity_constraint driving each active limit's angle past its limit to zero softly. true if any impulse was applied */
-bool solve_velocity_constraint_soft(SwingTwistConstraintPart &part, RigidBody &body_a, RigidBody &body_b, const Softness &soft);
-
 SwingAngle pyramid_swing_x(Quatf relative);
 SwingAngle pyramid_swing_y(Quatf relative);
 ConeMargin elliptical_cone_margin(Quatf relative, float half_angle_x, float half_angle_y);
 Vec3f cone_swing_axis(Vec3f cone_axis, Vec3f twist_axis);
 
-float get_total_swing_y_lambda(const SwingTwistConstraintPart &part);
-float get_total_swing_z_lambda(const SwingTwistConstraintPart &part);
-float get_total_twist_lambda(const SwingTwistConstraintPart &part);
+Quatf twist_axis_onto_z();
+
+SwingTwistLimits make_limits(uint32_t rotation_flags, SwingType swing_type, float twist_min_angle, float twist_max_angle, float swing_x_min_angle,
+                             float swing_x_max_angle, float swing_y_min_angle, float swing_y_max_angle);
+void zero_impulses(SwingTwistRows &rows);
+void prepare_rows(SwingTwistRows &rows, const SwingTwistLimits &limits, Quatf frame_a, Quatf frame_b, const Mat4f &inv_inertia_sum);
+Vec3f accumulated_impulse(const SwingTwistRows &rows);
+void solve_rows(SwingTwistRows &rows, AngularRows &angular, const SwingTwistLimits &limits, Quatf relative, const Softness &softness, bool use_bias,
+                float inv_substep_time);
 
 }  // namespace swing_twist_constraint_part
 

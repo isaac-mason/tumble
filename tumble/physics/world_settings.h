@@ -62,8 +62,6 @@ struct WorldSettings {
         float contact_hertz = 30.0f;
         float contact_damping_ratio = 10.0f;
         float contact_push_max_velocity = 3.0f;
-        float joint_hertz = 60.0f;
-        float joint_damping_ratio = 2.0f;
     };
 
     struct Sleeping {

@@ -243,14 +243,6 @@ void update_sleeping(Constraints &constraints, const Bodies &bodies) {
     }
 }
 
-static bool is_solvable(const ConstraintBase *constraint) {
-    return !constraint->pooled && constraint->enabled && !constraint->sleeping;
-}
-
-bool is_prepared_once_per_step(ConstraintType type) {
-    return type != ConstraintType::SIX_DOF;
-}
-
 static float determinant3x3(const Mat4f &m) {
     const float a = mat4f::element(m, 0, 0), b = mat4f::element(m, 0, 1), c = mat4f::element(m, 0, 2);
     const float d = mat4f::element(m, 1, 0), e = mat4f::element(m, 1, 1), f = mat4f::element(m, 1, 2);
@@ -285,7 +277,6 @@ static void each_joint(Constraints &constraints, collections::Span<const Constra
 
 void prepare_joints(Constraints &constraints, Bodies &bodies, collections::Span<const ConstraintId> ids, const JointContext &context) {
     each_joint(constraints, ids, [&](ConstraintType type, Constraints::Pool &pool, uint32_t index) {
-        if (!is_prepared_once_per_step(type)) return;
         prepare_base(*base_at(pool, index), bodies, context);
         switch (type) {
             case ConstraintType::HINGE:
@@ -309,14 +300,16 @@ void prepare_joints(Constraints &constraints, Bodies &bodies, collections::Span<
             case ConstraintType::SWING_TWIST:
                 swing_twist_constraint::prepare(record_at<SwingTwistConstraint>(pool, index), bodies, context);
                 break;
+            case ConstraintType::SIX_DOF:
+                six_dof_constraint::prepare(record_at<SixDOFConstraint>(pool, index), bodies, context);
+                break;
             default:
                 break;
         }
     });
 }
 
-void warm_start_joints(Constraints &constraints, Bodies &bodies, collections::Span<const ConstraintId> ids, const JointContext &context,
-                       float legacy_warm_start_ratio) {
+void warm_start_joints(Constraints &constraints, collections::Span<const ConstraintId> ids, const JointContext &context) {
     each_joint(constraints, ids, [&](ConstraintType type, Constraints::Pool &pool, uint32_t index) {
         switch (type) {
             case ConstraintType::HINGE:
@@ -340,17 +333,16 @@ void warm_start_joints(Constraints &constraints, Bodies &bodies, collections::Sp
             case ConstraintType::SWING_TWIST:
                 swing_twist_constraint::warm_start(record_at<SwingTwistConstraint>(pool, index), context);
                 break;
-            default: {
-                const ConstraintId id = base_at(pool, index)->id;
-                warm_start_velocity_constraints(constraints, bodies, {&id, 1}, legacy_warm_start_ratio);
+            case ConstraintType::SIX_DOF:
+                six_dof_constraint::warm_start(record_at<SixDOFConstraint>(pool, index), context);
                 break;
-            }
+            default:
+                break;
         }
     });
 }
 
-void solve_joints(Constraints &constraints, Bodies &bodies, collections::Span<const ConstraintId> ids, const JointContext &context, bool use_bias,
-                  const Softness *legacy_softness) {
+void solve_joints(Constraints &constraints, collections::Span<const ConstraintId> ids, const JointContext &context, bool use_bias) {
     each_joint(constraints, ids, [&](ConstraintType type, Constraints::Pool &pool, uint32_t index) {
         switch (type) {
             case ConstraintType::HINGE:
@@ -374,78 +366,13 @@ void solve_joints(Constraints &constraints, Bodies &bodies, collections::Span<co
             case ConstraintType::SWING_TWIST:
                 swing_twist_constraint::solve(record_at<SwingTwistConstraint>(pool, index), context, use_bias);
                 break;
-            default: {
-                const ConstraintId id = base_at(pool, index)->id;
-                solve_velocity_constraints_for_island(constraints, bodies, {&id, 1}, context.substep_time, use_bias ? legacy_softness : nullptr);
+            case ConstraintType::SIX_DOF:
+                six_dof_constraint::solve(record_at<SixDOFConstraint>(pool, index), context, use_bias);
                 break;
-            }
+            default:
+                break;
         }
     });
-}
-
-void setup_velocity_constraints(Constraints &constraints, Bodies &bodies, float delta_time) {
-    for (uint32_t type = 0; type < constraint_id::CONSTRAINT_TYPE_COUNT; type++) {
-        if (is_prepared_once_per_step((ConstraintType)type)) continue;
-        Constraints::Pool &pool = constraints.pools[(uint32_t)type];
-        for (uint32_t i = 0; i < pool.count; i++) {
-            if (!is_solvable(base_at(pool, i))) continue;
-            switch (pool.type) {
-                case ConstraintType::SIX_DOF:
-                    six_dof_constraint::setup_velocity(record_at<SixDOFConstraint>(pool, i), bodies, delta_time);
-                    break;
-                default:
-                    break;
-            }
-        }
-    }
-}
-
-void warm_start_velocity_constraints(Constraints &constraints, Bodies &bodies, collections::Span<const ConstraintId> ids, float warm_start_impulse_ratio) {
-    for (uint32_t i = 0; i < ids.length; i++) {
-        const ConstraintId id = ids[i];
-        const ConstraintType type = constraint_id::type(id);
-        if ((uint32_t)type >= constraint_id::CONSTRAINT_TYPE_COUNT) continue;
-        Constraints::Pool &pool = constraints.pools[(uint32_t)type];
-        if (pool.stride == 0) continue;
-        const uint32_t index = constraint_id::index(id);
-        TUMBLE_ASSERT(index < pool.count);
-
-        switch (type) {
-            case ConstraintType::SIX_DOF:
-                six_dof_constraint::warm_start_velocity(record_at<SixDOFConstraint>(pool, index), bodies, warm_start_impulse_ratio);
-                break;
-            default:
-                break;
-        }
-    }
-}
-
-bool solve_velocity_constraints_for_island(Constraints &constraints, Bodies &bodies, collections::Span<const ConstraintId> ids,
-                                           float delta_time, const Softness *soft) {
-    bool any_impulse_applied = false;
-
-    for (uint32_t i = 0; i < ids.length; i++) {
-        const ConstraintId id = ids[i];
-        const ConstraintType type = constraint_id::type(id);
-        if ((uint32_t)type >= constraint_id::CONSTRAINT_TYPE_COUNT) continue;
-        Constraints::Pool &pool = constraints.pools[(uint32_t)type];
-        if (pool.stride == 0) continue;
-        const uint32_t index = constraint_id::index(id);
-        TUMBLE_ASSERT(index < pool.count);
-
-        bool applied = false;
-        switch (type) {
-            case ConstraintType::SIX_DOF:
-                applied = six_dof_constraint::solve_velocity(record_at<SixDOFConstraint>(pool, index), bodies,
-                                                             delta_time, soft);
-                break;
-            default:
-                break;
-        }
-        any_impulse_applied = any_impulse_applied || applied;
-    }
-
-    return any_impulse_applied;
 }
 
 void remove_constraint_id_from_body(RigidBody &body, ConstraintId id) {

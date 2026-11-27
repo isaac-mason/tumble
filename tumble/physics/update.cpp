@@ -984,7 +984,6 @@ void solve(World &world) {
     const float contact_hertz = scalar::min(solver_settings.contact_hertz, 0.125f * inv_substep_time);
     const Softness contact_softness = softness::make(contact_hertz, solver_settings.contact_damping_ratio, substep_time);
     const Softness static_softness = softness::make(2.0f * contact_hertz, 0.5f * solver_settings.contact_damping_ratio, substep_time);
-    const Softness joint_softness = softness::make(solver_settings.joint_hertz, solver_settings.joint_damping_ratio, substep_time);
 
     const JointContext joint_context = {deltas, active_body_count, world.bodies.step_stamp, substep_time, inv_substep_time,
                                         solver_settings.warm_starting};
@@ -1030,22 +1029,21 @@ void solve(World &world) {
         if (world.bodies.step_stamp == motion_properties::STEP_STAMP_NONE) world.bodies.step_stamp = 0;
 
         acceleration_integration_update(world, substep_time);
-        constraints::setup_velocity_constraints(world.constraints, world.bodies, substep_time);
 
         for (uint32_t group = 0; group < contact_solver::GRAPH_GROUP_COUNT; group++) {
-            constraints::warm_start_joints(world.constraints, world.bodies, joints_of(group), joint_context, substep == 0 ? warm_start_ratio : 1.0f);
+            constraints::warm_start_joints(world.constraints, joints_of(group), joint_context);
             if (substep > 0 || warm_start_ratio > 0.0f) contact_solver::warm_start(contact_solver, group);
         }
 
         for (uint32_t group = 0; group < contact_solver::GRAPH_GROUP_COUNT; group++) {
-            constraints::solve_joints(world.constraints, world.bodies, joints_of(group), joint_context, true, &joint_softness);
+            constraints::solve_joints(world.constraints, joints_of(group), joint_context, true);
             contact_solver::push(contact_solver, deltas, group, inv_substep_time, solver_settings.contact_push_max_velocity);
         }
 
         integrate_positions(world, deltas, substep_time);
 
         for (uint32_t group = 0; group < contact_solver::GRAPH_GROUP_COUNT; group++) {
-            constraints::solve_joints(world.constraints, world.bodies, joints_of(group), joint_context, false, nullptr);
+            constraints::solve_joints(world.constraints, joints_of(group), joint_context, false);
             contact_solver::relax(contact_solver, deltas, group, inv_substep_time);
         }
     }

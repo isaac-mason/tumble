@@ -63,7 +63,6 @@ inline void step_constraint_scene(ConstraintScene &scene, float delta_time, Vec3
     const WorldSettings::Solver &solver = scene.world->settings.solver;
     const uint32_t substeps = solver.substeps > 0 ? solver.substeps : 1;
     const float substep_time = delta_time / (float)substeps;
-    const Softness soft = softness::make(solver.joint_hertz, solver.joint_damping_ratio, substep_time);
 
     constraints::update_sleeping(constraints, bodies);
     bodies.step_stamp++;
@@ -81,9 +80,8 @@ inline void step_constraint_scene(ConstraintScene &scene, float delta_time, Vec3
             velocity = vec3f::scale_and_add(velocity, gravity, substep_time);
         }
 
-        constraints::setup_velocity_constraints(constraints, bodies, substep_time);
-        constraints::warm_start_joints(constraints, bodies, scene.ids, context, 1.0f);
-        constraints::solve_joints(constraints, bodies, scene.ids, context, true, &soft);
+        constraints::warm_start_joints(constraints, scene.ids, context);
+        constraints::solve_joints(constraints, scene.ids, context, true);
 
         for (uint32_t i = 0; i < bodies.pool.length; i++) {
             RigidBody *body = bodies.pool[i];
@@ -101,7 +99,7 @@ inline void step_constraint_scene(ConstraintScene &scene, float delta_time, Vec3
             if (active) deltas[body->active_index].position = vec3f::add(deltas[body->active_index].position, displacement);
         }
 
-        constraints::solve_joints(constraints, bodies, scene.ids, context, false, nullptr);
+        constraints::solve_joints(constraints, scene.ids, context, false);
     }
 
     for (uint32_t i = 0; i < bodies.pool.length; i++) {
@@ -129,42 +127,6 @@ inline void solve_joint_velocities(ConstraintScene &scene, ConstraintId id, uint
     bodies.step_stamp++;
     const JointContext context = {deltas, bodies.active_body_count, bodies.step_stamp, 1.0f / 60.0f, 60.0f, true};
     constraints::prepare_joints(scene.world->constraints, bodies, {&id, 1}, context);
-    constraints::warm_start_joints(scene.world->constraints, bodies, {&id, 1}, context, 1.0f);
-    for (uint32_t i = 0; i < iterations; i++) constraints::solve_joints(scene.world->constraints, bodies, {&id, 1}, context, false, nullptr);
-}
-
-/**
- * the joint's soft solve from rest with Softness{baumgarte, 1, 0}, integrated over unit time: the old baumgarte position
- * step. solve sets the joint up and solves it; the velocities and the joint's impulses are left as they were
- */
-template <typename Joint, typename Solve>
-bool joint_position_step(Joint &joint, Bodies &bodies, float baumgarte, Solve &&solve) {
-    RigidBody *pair[2] = {bodies.pool[joint.base.body_index_a], bodies.pool[joint.base.body_index_b]};
-    Vec3f linear[2];
-    Vec3f angular[2];
-    for (uint32_t i = 0; i < 2; i++) {
-        linear[i] = pair[i]->motion_properties.linear_velocity;
-        angular[i] = pair[i]->motion_properties.angular_velocity;
-        pair[i]->motion_properties.linear_velocity = vec3f::zero();
-        pair[i]->motion_properties.angular_velocity = vec3f::zero();
-    }
-
-    Joint scratch = joint;
-    const Softness soft = {baumgarte, 1.0f, 0.0f};
-    const bool applied = solve(scratch, soft);
-
-    for (uint32_t i = 0; i < 2; i++) {
-        if (pair[i]->motion_type == MotionType::DYNAMIC && (i == 0 || pair[1] != pair[0])) {
-            rigid_body_step::add_position_step(pair[i], pair[i]->motion_properties.linear_velocity);
-            rigid_body_step::add_rotation_step(pair[i], pair[i]->motion_properties.angular_velocity);
-        }
-    }
-    for (uint32_t i = 0; i < 2; i++) {
-        pair[i]->motion_properties.linear_velocity = linear[i];
-        pair[i]->motion_properties.angular_velocity = angular[i];
-    }
-    for (uint32_t i = 0; i < 2; i++) {
-        if (pair[i]->motion_type != MotionType::STATIC) rigid_body_step::derive_transform(pair[i]);
-    }
-    return applied;
+    constraints::warm_start_joints(scene.world->constraints, {&id, 1}, context);
+    for (uint32_t i = 0; i < iterations; i++) constraints::solve_joints(scene.world->constraints, {&id, 1}, context, false);
 }

@@ -8,11 +8,7 @@
 #include "tumble/math/types.h"
 #include "tumble/physics/body/bodies.h"
 #include "tumble/physics/body/body_id.h"
-#include "tumble/physics/constraints/constraint_part/angle_constraint_part.h"
-#include "tumble/physics/constraints/constraint_part/axis_constraint_part.h"
 #include "tumble/physics/constraints/constraint_part/motor_settings.h"
-#include "tumble/physics/constraints/constraint_part/point_constraint_part.h"
-#include "tumble/physics/constraints/constraint_part/rotation_euler_constraint_part.h"
 #include "tumble/physics/constraints/constraint_part/spring_settings.h"
 #include "tumble/physics/constraints/constraint_part/swing_twist_constraint_part.h"
 #include "tumble/physics/constraints/constraints.h"
@@ -44,6 +40,8 @@ struct SixDOFConstraint {
     Quatf constraint_to_body1;
     /** rotation from constraint space to body 2 space */
     Quatf constraint_to_body2;
+    Quatf local_space_frame1;
+    Quatf local_space_frame2;
 
     /** per axis limits: min >= max is fixed (at min), -FLT_MAX / FLT_MAX (translation) or -pi / pi (rotation) is free */
     float limit_min[Axis::NUM];
@@ -64,28 +62,35 @@ struct SixDOFConstraint {
     Quatf target_orientation;
 
     SwingType swing_type;
+    SwingTwistConstraintPart swing_twist_constraint_part;
 
-    /** world space axes of body 1's constraint space, cached during setup */
-    Vec3f translation_axis[3];
-    /** world space axes of body 2's constraint space, the rotation motor axes */
-    Vec3f rotation_axis[3];
-    /** displacement along each translation axis, cached during setup */
-    float displacement[3];
     /** bitmasks over SixDOFConstraint::Axis */
     uint32_t free_axis;
     uint32_t fixed_axis;
     bool translation_motor_active;
     bool rotation_motor_active;
-    /** bitmask over the three rotation axes */
-    uint32_t rotation_position_motor_active;
-    bool has_spring_limits;
 
-    AxisConstraintPart translation_constraint_part[3];
-    PointConstraintPart point_constraint_part;
-    SwingTwistConstraintPart swing_twist_constraint_part;
-    RotationEulerConstraintPart rotation_constraint_part;
-    AxisConstraintPart motor_translation_constraint_part[3];
-    AngleConstraintPart motor_rotation_constraint_part[3];
+    Quatf frame_a;
+    Quatf frame_b;
+    Vec3f anchor_a;
+    Vec3f anchor_b;
+    Vec3f delta_center;
+    Vec3f translation_axes[3];
+    float displacement[3];
+    Softness limit_softness[3];
+    Mat4f rotation_mass;
+    Quatf rotation_target;
+    Vec3f motor_axes[3];
+    float motor_masses[3];
+    Softness drive_softness[Axis::NUM];
+    SwingTwistRows limit_rows;
+    Vec3f linear_impulse;
+    float translation_impulses[3];
+    float lower_impulses[3];
+    float upper_impulses[3];
+    Vec3f angular_impulse;
+    float drive_impulses[Axis::NUM];
+    float motor_impulses[Axis::NUM];
 };
 
 struct SixDOFConstraintSettings {
@@ -123,7 +128,7 @@ SixDOFConstraint *get(World &world, ConstraintId id);
 
 void set_translation_limits(SixDOFConstraint &constraint, Vec3f limit_min, Vec3f limit_max);
 void set_rotation_limits(SixDOFConstraint &constraint, Vec3f limit_min, Vec3f limit_max);
-/** a change of state clears the axis' motor warm start */
+/** a change of state clears the axis' drive and motor impulses */
 void set_motor_state(SixDOFConstraint &constraint, SixDOFConstraint::Axis axis, MotorState state);
 void set_target_velocity_cs(SixDOFConstraint &constraint, Vec3f velocity);
 void set_target_angular_velocity_cs(SixDOFConstraint &constraint, Vec3f angular_velocity);
@@ -137,10 +142,9 @@ void make_fixed_axis(SixDOFConstraint &constraint, uint32_t axis);
 /** if max < min the axis becomes fixed at 0 */
 void set_limited_axis(SixDOFConstraint &constraint, uint32_t axis, float min, float max);
 
-void setup_velocity(SixDOFConstraint &constraint, Bodies &bodies, float delta_time);
-void warm_start_velocity(SixDOFConstraint &constraint, Bodies &bodies, float warm_start_impulse_ratio);
-/** soft null is the relax pass: rigid, no position error */
-bool solve_velocity(SixDOFConstraint &constraint, Bodies &bodies, float delta_time, const Softness *soft);
+void prepare(SixDOFConstraint &constraint, Bodies &bodies, const JointContext &context);
+void warm_start(SixDOFConstraint &constraint, const JointContext &context);
+void solve(SixDOFConstraint &constraint, const JointContext &context, bool use_bias);
 /** the body's centre of mass moved by delta_com in its local space: the point on it follows, so the joint holds where it was */
 void notify_shape_changed(SixDOFConstraint &constraint, BodyId body_id, Vec3f delta_com);
 void reset_warm_start(SixDOFConstraint &constraint);

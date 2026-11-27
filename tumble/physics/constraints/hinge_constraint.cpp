@@ -7,6 +7,7 @@
 #include "tumble/math/vec4f.h"
 #include "tumble/physics/body/motion_properties.h"
 #include "tumble/physics/body/rigid_body.h"
+#include "tumble/physics/constraints/joint_rows.h"
 #include "tumble/physics/world.h"
 #include "tumble/util/assert.h"
 
@@ -354,28 +355,7 @@ void solve(HingeConstraint &constraint, const JointContext &context, bool use_bi
     {
         const Vec3f r_a = joint_solver::rotate(delta_a.rotation, constraint.anchor_a);
         const Vec3f r_b = joint_solver::rotate(delta_b.rotation, constraint.anchor_b);
-        const Vec3f cdot = vec3f::subtract(vec3f::add(v.linear_b, vec3f::cross(v.angular_b, r_b)), vec3f::add(v.linear_a, vec3f::cross(v.angular_a, r_a)));
-
-        Vec3f bias = vec3f::zero();
-        float mass_scale = 1.0f;
-        float impulse_scale = 0.0f;
-        if (use_bias) {
-            const Vec3f separation = vec3f::add(vec3f::add(vec3f::subtract(delta_b.position, delta_a.position), vec3f::subtract(r_b, r_a)),
-                                                constraint.delta_center);
-            bias = vec3f::scale(separation, base.softness.bias_rate);
-            mass_scale = base.softness.mass_scale;
-            impulse_scale = base.softness.impulse_scale;
-        }
-
-        const Vec3f solution = joint_solver::solve_point_constraint(base.inv_mass_a, base.inv_mass_b, base.inv_inertia_a, base.inv_inertia_b, r_a,
-                                                                    r_b, vec3f::add(cdot, bias));
-        const Vec3f impulse = vec3f::subtract(vec3f::scale(solution, -mass_scale), vec3f::scale(constraint.linear_impulse, impulse_scale));
-        constraint.linear_impulse = vec3f::add(constraint.linear_impulse, impulse);
-
-        v.linear_a = vec3f::scale_and_add(v.linear_a, impulse, -base.inv_mass_a);
-        v.angular_a = vec3f::subtract(v.angular_a, mat4f::multiply3x3_vec(base.inv_inertia_a, vec3f::cross(r_a, impulse)));
-        v.linear_b = vec3f::scale_and_add(v.linear_b, impulse, base.inv_mass_b);
-        v.angular_b = vec3f::add(v.angular_b, mat4f::multiply3x3_vec(base.inv_inertia_b, vec3f::cross(r_b, impulse)));
+        joint_rows::solve_point_lock(v, base, delta_a, delta_b, r_a, r_b, constraint.delta_center, constraint.linear_impulse, use_bias);
     }
 
     joint_solver::store_velocities(base.body_a, base.body_b, v);

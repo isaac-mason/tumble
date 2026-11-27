@@ -7,6 +7,7 @@
 #include "tumble/math/vec4f.h"
 #include "tumble/physics/body/motion_properties.h"
 #include "tumble/physics/body/rigid_body.h"
+#include "tumble/physics/constraints/joint_rows.h"
 #include "tumble/physics/world.h"
 #include "tumble/util/assert.h"
 
@@ -220,12 +221,6 @@ static bool has_motor_row(const SliderConstraint &constraint) {
     return constraint.motor_state == MotorState::VELOCITY || (constraint.motor_state == MotorState::OFF && constraint.max_friction_force > 0.0f);
 }
 
-static float axial_mass(const ConstraintBase &base, Vec3f s_a, Vec3f s_b) {
-    const float k = base.inv_mass_a + base.inv_mass_b + vec3f::dot(s_a, mat4f::multiply3x3_vec(base.inv_inertia_a, s_a)) +
-                    vec3f::dot(s_b, mat4f::multiply3x3_vec(base.inv_inertia_b, s_b));
-    return k > 0.0f ? 1.0f / k : 0.0f;
-}
-
 void prepare(SliderConstraint &constraint, Bodies &bodies, const JointContext &context) {
     const ConstraintBase &base = constraint.base;
     const RigidBody &body_a = *bodies.pool[base.body_index_a];
@@ -247,8 +242,8 @@ void prepare(SliderConstraint &constraint, Bodies &bodies, const JointContext &c
 
     const Vec3f d = vec3f::add(constraint.delta_center, vec3f::subtract(constraint.anchor_b, constraint.anchor_a));
     constraint.translation = vec3f::dot(d, constraint.slider_axis);
-    const float mass = axial_mass(base, vec3f::cross(vec3f::add(constraint.anchor_a, d), constraint.slider_axis),
-                                  vec3f::cross(constraint.anchor_b, constraint.slider_axis));
+    const float mass = joint_rows::axial_mass(base, vec3f::cross(vec3f::add(constraint.anchor_a, d), constraint.slider_axis),
+                                              vec3f::cross(constraint.anchor_b, constraint.slider_axis));
 
     constraint.drive_softness = drives_position(constraint)
                                     ? joint_solver::spring_softness(constraint.motor_settings.spring, mass, context.substep_time)
@@ -302,43 +297,6 @@ void warm_start(SliderConstraint &constraint, const JointContext &context) {
     joint_solver::store_velocities(base.body_a, base.body_b, v);
 }
 
-struct AxialRow {
-    Vec3f axis;
-    Vec3f s_a;
-    Vec3f s_b;
-    Vec3f r_a_plus_d;
-    Vec3f r_b;
-};
-
-static float axial_speed(const JointVelocities &v, const AxialRow &row) {
-    const Vec3f relative_velocity = vec3f::subtract(vec3f::subtract(vec3f::add(v.linear_b, vec3f::cross(v.angular_b, row.r_b)), v.linear_a),
-                                                    vec3f::cross(v.angular_a, row.r_a_plus_d));
-    return vec3f::dot(relative_velocity, row.axis);
-}
-
-static void apply_axial_impulse(JointVelocities &v, const ConstraintBase &base, const AxialRow &row, float impulse) {
-    v.linear_a = vec3f::scale_and_add(v.linear_a, row.axis, -base.inv_mass_a * impulse);
-    v.angular_a = vec3f::subtract(v.angular_a, mat4f::multiply3x3_vec(base.inv_inertia_a, vec3f::scale(row.s_a, impulse)));
-    v.linear_b = vec3f::scale_and_add(v.linear_b, row.axis, base.inv_mass_b * impulse);
-    v.angular_b = vec3f::add(v.angular_b, mat4f::multiply3x3_vec(base.inv_inertia_b, vec3f::scale(row.s_b, impulse)));
-}
-
-static float solve_limit(float &accumulated, float c, float cdot, float axial_mass, const Softness &softness, bool soft, float inv_substep_time) {
-    float bias = 0.0f;
-    float mass_scale = 1.0f;
-    float impulse_scale = 0.0f;
-    if (c > 0.0f) {
-        bias = c * inv_substep_time;
-    } else if (soft) {
-        bias = softness.bias_rate * c;
-        mass_scale = softness.mass_scale;
-        impulse_scale = softness.impulse_scale;
-    }
-    const float old_impulse = accumulated;
-    accumulated = scalar::max(old_impulse - mass_scale * axial_mass * (cdot + bias) - impulse_scale * old_impulse, 0.0f);
-    return accumulated - old_impulse;
-}
-
 void solve(SliderConstraint &constraint, const JointContext &context, bool use_bias) {
     const ConstraintBase &base = constraint.base;
     const SolverDelta &delta_a = joint_solver::delta(context, base.body_a);
@@ -350,22 +308,16 @@ void solve(SliderConstraint &constraint, const JointContext &context, bool use_b
     const Vec3f d = vec3f::add(vec3f::add(vec3f::subtract(delta_b.position, delta_a.position), constraint.delta_center), vec3f::subtract(r_b, r_a));
     const Vec3f r_a_plus_d = vec3f::add(r_a, d);
 
-    const Vec3f axis = joint_solver::rotate(delta_a.rotation, constraint.slider_axis);
-    const AxialRow row = {axis, vec3f::cross(r_a_plus_d, axis), vec3f::cross(r_b, axis), r_a_plus_d, r_b};
-    const float translation = vec3f::dot(d, axis);
-    const float mass = axial_mass(base, row.s_a, row.s_b);
+    const AxialRow row = joint_rows::axial_row(joint_solver::rotate(delta_a.rotation, constraint.slider_axis), r_a_plus_d, r_b);
+    const float translation = vec3f::dot(d, row.axis);
+    const float mass = joint_rows::axial_mass(base, row.s_a, row.s_b);
     const float min_impulse = constraint.motor_settings.min_force_limit * context.substep_time;
     const float max_impulse = constraint.motor_settings.max_force_limit * context.substep_time;
 
     if (drives_position(constraint)) {
-        const float c = translation - constraint.target_position;
         const float target_velocity = constraint.motor_state == MotorState::POSITION_AND_VELOCITY ? constraint.target_velocity : 0.0f;
-        const Softness &softness = constraint.drive_softness;
-        const float cdot = axial_speed(v, row) - target_velocity;
-        const float old_impulse = constraint.drive_impulse;
-        const float unclamped = old_impulse - softness.mass_scale * mass * (cdot + softness.bias_rate * c) - softness.impulse_scale * old_impulse;
-        constraint.drive_impulse = scalar::min(scalar::max(unclamped, min_impulse), max_impulse);
-        apply_axial_impulse(v, base, row, constraint.drive_impulse - old_impulse);
+        joint_rows::solve_axial_drive(v, base, row, mass, constraint.drive_impulse, translation - constraint.target_position, target_velocity,
+                                      constraint.drive_softness, min_impulse, max_impulse);
     }
 
     if (has_motor_row(constraint)) {
@@ -373,103 +325,26 @@ void solve(SliderConstraint &constraint, const JointContext &context, bool use_b
         const float speed = friction ? 0.0f : constraint.target_velocity;
         const float lower = friction ? -constraint.max_friction_force * context.substep_time : min_impulse;
         const float upper = friction ? constraint.max_friction_force * context.substep_time : max_impulse;
-        const float cdot = axial_speed(v, row) - speed;
-        const float old_impulse = constraint.motor_impulse;
-        constraint.motor_impulse = scalar::min(scalar::max(old_impulse - mass * cdot, lower), upper);
-        apply_axial_impulse(v, base, row, constraint.motor_impulse - old_impulse);
+        joint_rows::solve_axial_motor(v, base, row, mass, constraint.motor_impulse, speed, lower, upper);
     }
 
     if (constraint.has_limits) {
-        const float speculative_distance = 0.25f * (constraint.limits_max - constraint.limits_min);
-        const bool soft_limit = use_bias || joint_solver::has_spring(constraint.limits_spring_settings);
-
-        const float lower_c = translation - constraint.limits_min;
-        if (lower_c < speculative_distance) {
-            const float lower = solve_limit(constraint.lower_impulse, lower_c, axial_speed(v, row), mass, constraint.limit_softness, soft_limit,
-                                            context.inv_substep_time);
-            apply_axial_impulse(v, base, row, lower);
-        } else {
-            constraint.lower_impulse = 0.0f;
-        }
-
-        const float upper_c = constraint.limits_max - translation;
-        if (upper_c < speculative_distance) {
-            const float upper = solve_limit(constraint.upper_impulse, upper_c, -axial_speed(v, row), mass, constraint.limit_softness, soft_limit,
-                                            context.inv_substep_time);
-            apply_axial_impulse(v, base, row, -upper);
-        } else {
-            constraint.upper_impulse = 0.0f;
-        }
+        joint_rows::solve_axial_limits(v, base, row, mass, constraint.lower_impulse, constraint.upper_impulse, translation, constraint.limits_min,
+                                       constraint.limits_max, constraint.limit_softness,
+                                       use_bias || joint_solver::has_spring(constraint.limits_spring_settings), context.inv_substep_time);
     }
 
     if (!base.fixed_rotation) {
-        Vec3f bias = vec3f::zero();
-        float mass_scale = 1.0f;
-        float impulse_scale = 0.0f;
-        if (use_bias) {
-            const Quatf quat_a = quatf::multiply(delta_a.rotation, constraint.frame_a);
-            const Quatf quat_b = quatf::multiply(delta_b.rotation, constraint.frame_b);
-            const Vec3f c = vec3f::negate(joint_solver::rotate(quat_a, joint_solver::delta_rotation_to(joint_solver::inverse_multiply(quat_a, quat_b), quatf::identity())));
-            bias = vec3f::scale(c, base.softness.bias_rate);
-            mass_scale = base.softness.mass_scale;
-            impulse_scale = base.softness.impulse_scale;
-        }
-
-        const Vec3f cdot = vec3f::subtract(v.angular_b, v.angular_a);
-        const Vec3f impulse = vec3f::subtract(vec3f::scale(mat4f::multiply3x3_vec(constraint.rotation_mass, vec3f::add(cdot, bias)), -mass_scale),
-                                              vec3f::scale(constraint.angular_impulse, impulse_scale));
-        constraint.angular_impulse = vec3f::add(constraint.angular_impulse, impulse);
-
-        v.angular_a = vec3f::subtract(v.angular_a, mat4f::multiply3x3_vec(base.inv_inertia_a, impulse));
-        v.angular_b = vec3f::add(v.angular_b, mat4f::multiply3x3_vec(base.inv_inertia_b, impulse));
+        const Quatf quat_a = quatf::multiply(delta_a.rotation, constraint.frame_a);
+        const Quatf quat_b = quatf::multiply(delta_b.rotation, constraint.frame_b);
+        joint_rows::solve_rotation_lock(v, base, constraint.rotation_mass, constraint.angular_impulse, quat_a, joint_solver::inverse_multiply(quat_a, quat_b),
+                                        quatf::identity(), use_bias);
     }
 
-    {
-        const Vec3f perpendicular_y = joint_solver::rotate(delta_a.rotation, constraint.perpendicular_axis_y);
-        const Vec3f perpendicular_z = joint_solver::rotate(delta_a.rotation, constraint.perpendicular_axis_z);
-
-        float bias_y = 0.0f;
-        float bias_z = 0.0f;
-        float mass_scale = 1.0f;
-        float impulse_scale = 0.0f;
-        if (use_bias) {
-            bias_y = base.softness.bias_rate * vec3f::dot(perpendicular_y, d);
-            bias_z = base.softness.bias_rate * vec3f::dot(perpendicular_z, d);
-            mass_scale = base.softness.mass_scale;
-            impulse_scale = base.softness.impulse_scale;
-        }
-
-        const Vec3f relative_velocity = vec3f::subtract(vec3f::subtract(vec3f::add(v.linear_b, vec3f::cross(v.angular_b, r_b)), v.linear_a),
-                                                        vec3f::cross(v.angular_a, r_a_plus_d));
-
-        const Vec3f s_a_y = vec3f::cross(r_a_plus_d, perpendicular_y);
-        const Vec3f s_b_y = vec3f::cross(r_b, perpendicular_y);
-        const Vec3f s_a_z = vec3f::cross(r_a_plus_d, perpendicular_z);
-        const Vec3f s_b_z = vec3f::cross(r_b, perpendicular_z);
-
-        const float mass_sum = base.inv_mass_a + base.inv_mass_b;
-        const float kyy = mass_sum + vec3f::dot(s_a_y, mat4f::multiply3x3_vec(base.inv_inertia_a, s_a_y)) +
-                          vec3f::dot(s_b_y, mat4f::multiply3x3_vec(base.inv_inertia_b, s_b_y));
-        const float kyz = vec3f::dot(s_a_y, mat4f::multiply3x3_vec(base.inv_inertia_a, s_a_z)) +
-                          vec3f::dot(s_b_y, mat4f::multiply3x3_vec(base.inv_inertia_b, s_b_z));
-        const float kzz = mass_sum + vec3f::dot(s_a_z, mat4f::multiply3x3_vec(base.inv_inertia_a, s_a_z)) +
-                          vec3f::dot(s_b_z, mat4f::multiply3x3_vec(base.inv_inertia_b, s_b_z));
-
-        const joint_solver::Vec2Solve solution = joint_solver::solve2(kyy, kyz, kzz, vec3f::dot(perpendicular_y, relative_velocity) + bias_y,
-                                                                      vec3f::dot(perpendicular_z, relative_velocity) + bias_z);
-        const float delta_y = -mass_scale * solution.x - impulse_scale * constraint.perpendicular_impulse_y;
-        const float delta_z = -mass_scale * solution.y - impulse_scale * constraint.perpendicular_impulse_z;
-        constraint.perpendicular_impulse_y += delta_y;
-        constraint.perpendicular_impulse_z += delta_z;
-
-        const Vec3f impulse = vec3f::add(vec3f::scale(perpendicular_y, delta_y), vec3f::scale(perpendicular_z, delta_z));
-        v.linear_a = vec3f::scale_and_add(v.linear_a, impulse, -base.inv_mass_a);
-        v.angular_a = vec3f::subtract(v.angular_a,
-                                      mat4f::multiply3x3_vec(base.inv_inertia_a, vec3f::add(vec3f::scale(s_a_y, delta_y), vec3f::scale(s_a_z, delta_z))));
-        v.linear_b = vec3f::scale_and_add(v.linear_b, impulse, base.inv_mass_b);
-        v.angular_b =
-            vec3f::add(v.angular_b, mat4f::multiply3x3_vec(base.inv_inertia_b, vec3f::add(vec3f::scale(s_b_y, delta_y), vec3f::scale(s_b_z, delta_z))));
-    }
+    const Vec3f perpendicular_y = joint_solver::rotate(delta_a.rotation, constraint.perpendicular_axis_y);
+    const Vec3f perpendicular_z = joint_solver::rotate(delta_a.rotation, constraint.perpendicular_axis_z);
+    joint_rows::solve_axis_pair_lock(v, base, perpendicular_y, perpendicular_z, vec3f::dot(perpendicular_y, d), vec3f::dot(perpendicular_z, d), r_a_plus_d,
+                                     r_b, constraint.perpendicular_impulse_y, constraint.perpendicular_impulse_z, use_bias);
 
     joint_solver::store_velocities(base.body_a, base.body_b, v);
 }

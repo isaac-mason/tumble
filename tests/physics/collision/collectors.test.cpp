@@ -7,7 +7,6 @@
 #include "tumble/physics/ccd.h"
 #include "tumble/physics/constraints/constraints.h"
 #include "tumble/physics/constraints/contact_constraints.h"
-#include "tumble/physics/constraints/constraint_part/axis_constraint_part.h"
 #include "tumble/physics/constraints/constraint_part/motor_settings.h"
 #include "tumble/physics/contacts.h"
 #include "tumble/physics/events.h"
@@ -315,12 +314,6 @@ void test_world_tier_types(TestCtx &ctx) {
     const MotorSettings motor = motor_settings::create();
     CHECK(ctx, motor.spring.frequency_or_stiffness == 2.0f && motor.spring.damping == 1.0f && motor.max_torque_limit == __FLT_MAX__);
     CHECK(ctx, spring_settings::create().frequency_or_stiffness == 0.0f);
-    AxisConstraintPart axis = axis_constraint_part::create();
-    CHECK(ctx, !axis_constraint_part::is_active(axis));
-    axis.effective_mass = 2.0f;
-    CHECK(ctx, axis_constraint_part::is_active(axis));
-    axis_constraint_part::deactivate(axis);
-    CHECK(ctx, !axis_constraint_part::is_active(axis));
     CHECK(ctx, sizeof(ContactConstraints::Constraint) < 1024);
     CCD sweeps = ccd::create();
     CHECK(ctx, sweeps.ccd_bodies.length == 0);

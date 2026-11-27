@@ -43,20 +43,10 @@ struct SwingTwistConstraint {
     Vec3f motor_axes[3];
     float motor_masses[3];
     Softness drive_softness[3];
-    Vec3f twist_jacobian;
-    float twist_mass;
-    Vec3f swing_axis;
-    float swing_mass;
-    Vec3f pyramid_jacobians[2];
-    float pyramid_masses[2];
+    SwingTwistRows limit_rows;
     Vec3f linear_impulse;
     float drive_impulses[3];
     float motor_impulses[3];
-    float lower_twist_impulse;
-    float upper_twist_impulse;
-    float swing_impulse;
-    float lower_swing_impulses[2];
-    float upper_swing_impulses[2];
 };
 
 struct SwingTwistConstraintSettings {

@@ -7,7 +7,7 @@
 import type { Instance } from '../module.js';
 
 /** fnv-1a of the description the manifest produced; the wasm carries the same and the loader refuses a mismatch. */
-export const SCHEMA_HASH = 0xc4957aac;
+export const SCHEMA_HASH = 0x3dfcd827;
 /** bytes of scratch the loader allocates for value params: the most any one call needs. */
 export const SCRATCH_BYTES = 400;
 
@@ -1182,7 +1182,7 @@ export type SolverSettings = {
     maxPenetrationDistance: number;
 };
 export const SolverSettings = {
-    size: 60,
+    size: 52,
     create(): SolverSettings {
         return {
             minVelocityForRestitution: 0,
@@ -6419,7 +6419,7 @@ export type WorldSettingsValue = {
     ccd: CcdSettings;
 };
 export const WorldSettings = {
-    size: 224,
+    size: 208,
     align: 16,
     /** byte offset of each field, for hot paths that read the views directly. */
     offset: {
@@ -6428,8 +6428,8 @@ export const WorldSettings = {
         contacts: 84,
         narrowphase: 88,
         solver: 132,
-        sleeping: 192,
-        ccd: 204,
+        sleeping: 184,
+        ccd: 196,
     },
     createValue(): WorldSettingsValue {
         return {
@@ -6471,12 +6471,12 @@ export const WorldSettings = {
         view.setFloat32(offset + 152, value.solver.baumgarteFactor, true);
         view.setFloat32(offset + 156, value.solver.warmStartImpulseRatio, true);
         view.setFloat32(offset + 160, value.solver.maxPenetrationDistance, true);
-        view.setUint8(offset + 192, value.sleeping.allowSleeping ? 1 : 0);
-        view.setFloat32(offset + 196, value.sleeping.timeBeforeSleep, true);
-        view.setFloat32(offset + 200, value.sleeping.pointVelocitySleepThreshold, true);
-        view.setFloat32(offset + 204, value.ccd.linearCastThreshold, true);
-        view.setFloat32(offset + 208, value.ccd.linearCastMaxPenetration, true);
-        view.setFloat32(offset + 212, value.ccd.minVelocityForRestitution, true);
+        view.setUint8(offset + 184, value.sleeping.allowSleeping ? 1 : 0);
+        view.setFloat32(offset + 188, value.sleeping.timeBeforeSleep, true);
+        view.setFloat32(offset + 192, value.sleeping.pointVelocitySleepThreshold, true);
+        view.setFloat32(offset + 196, value.ccd.linearCastThreshold, true);
+        view.setFloat32(offset + 200, value.ccd.linearCastMaxPenetration, true);
+        view.setFloat32(offset + 204, value.ccd.minVelocityForRestitution, true);
     },
     /** reads it at a byte offset of any buffer (little-endian) into out, and returns out. */
     readFrom(out: WorldSettingsValue, view: DataView, offset: number): WorldSettingsValue {
@@ -6506,12 +6506,12 @@ export const WorldSettings = {
         out.solver.baumgarteFactor = view.getFloat32(offset + 152, true);
         out.solver.warmStartImpulseRatio = view.getFloat32(offset + 156, true);
         out.solver.maxPenetrationDistance = view.getFloat32(offset + 160, true);
-        out.sleeping.allowSleeping = view.getUint8(offset + 192) !== 0;
-        out.sleeping.timeBeforeSleep = view.getFloat32(offset + 196, true);
-        out.sleeping.pointVelocitySleepThreshold = view.getFloat32(offset + 200, true);
-        out.ccd.linearCastThreshold = view.getFloat32(offset + 204, true);
-        out.ccd.linearCastMaxPenetration = view.getFloat32(offset + 208, true);
-        out.ccd.minVelocityForRestitution = view.getFloat32(offset + 212, true);
+        out.sleeping.allowSleeping = view.getUint8(offset + 184) !== 0;
+        out.sleeping.timeBeforeSleep = view.getFloat32(offset + 188, true);
+        out.sleeping.pointVelocitySleepThreshold = view.getFloat32(offset + 192, true);
+        out.ccd.linearCastThreshold = view.getFloat32(offset + 196, true);
+        out.ccd.linearCastMaxPenetration = view.getFloat32(offset + 200, true);
+        out.ccd.minVelocityForRestitution = view.getFloat32(offset + 204, true);
         return out;
     },
 
@@ -6553,17 +6553,17 @@ export const WorldSettings = {
     },
 
     readSleeping(out: SleepingSettings, worldSettings: WorldSettings): SleepingSettings {
-        return SleepingSettings.read(out, worldSettings + 192);
+        return SleepingSettings.read(out, worldSettings + 184);
     },
     writeSleeping(worldSettings: WorldSettings, value: SleepingSettings): void {
-        SleepingSettings.write(worldSettings + 192, value);
+        SleepingSettings.write(worldSettings + 184, value);
     },
 
     readCcd(out: CcdSettings, worldSettings: WorldSettings): CcdSettings {
-        return CcdSettings.read(out, worldSettings + 204);
+        return CcdSettings.read(out, worldSettings + 196);
     },
     writeCcd(worldSettings: WorldSettings, value: CcdSettings): void {
-        CcdSettings.write(worldSettings + 204, value);
+        CcdSettings.write(worldSettings + 196, value);
     },
 
     create(): WorldSettings {
@@ -6598,27 +6598,27 @@ export type World = Handle<'World'>;
 /** World's fields as a plain object, for World.writeTo / readFrom over another realm's buffer. */
 export type WorldValue = { events: WorldEventsValue };
 export const World = {
-    size: 71440,
+    size: 71424,
     align: 16,
     /** byte offset of each field, for hot paths that read the views directly. */
     offset: {
-        events: 71380,
+        events: 71364,
     },
     createValue(): WorldValue {
         return { events: WorldEvents.createValue() };
     },
     /** writes it at a byte offset of any buffer (little-endian), laid out as in the wasm's memory. */
     writeTo(view: DataView, offset: number, value: WorldValue): void {
-        view.setUint32(offset + 71428, value.events.woken, true);
+        view.setUint32(offset + 71412, value.events.woken, true);
     },
     /** reads it at a byte offset of any buffer (little-endian) into out, and returns out. */
     readFrom(out: WorldValue, view: DataView, offset: number): WorldValue {
-        out.events.woken = view.getUint32(offset + 71428, true);
+        out.events.woken = view.getUint32(offset + 71412, true);
         return out;
     },
 
     events(world: World): WorldEvents {
-        return (world + 71380) as WorldEvents;
+        return (world + 71364) as WorldEvents;
     },
 
     create(settings: WorldSettings): World {
@@ -7022,8 +7022,8 @@ export const RigidBody = {
     get(world: World, id: number): RigidBody | null {
         const mem = wasm.mem;
         const index = id & 0x7fffff;
-        if (index >= mem.u32[(world + 352) >> 2]!) return null;
-        const rigidBody = mem.u32[(mem.u32[(world + 348) >> 2]! >> 2) + index]!;
+        if (index >= mem.u32[(world + 336) >> 2]!) return null;
+        const rigidBody = mem.u32[(mem.u32[(world + 332) >> 2]! >> 2) + index]!;
         return mem.u32[rigidBody >> 2] === id ? (rigidBody as RigidBody) : null;
     },
 

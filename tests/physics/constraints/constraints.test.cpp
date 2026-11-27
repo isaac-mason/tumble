@@ -274,11 +274,5 @@ void test_constraints_island_solve(TestCtx &ctx) {
     }
     CHECK(ctx, worst < 2e-2f);
     CHECK(ctx, lowest < 8.0f);
-
-    // an empty island applies nothing
-    collections::Array<ConstraintId> none = {};
-    CHECK(ctx, !constraints::solve_velocity_constraints_for_island(scene.world->constraints, scene.world->bodies, none, dt, nullptr));
-    const Softness soft = {0.2f / dt, 1.0f, 0.0f};
-    CHECK(ctx, !constraints::solve_velocity_constraints_for_island(scene.world->constraints, scene.world->bodies, none, dt, &soft));
     release_constraint_scene(scene);
 }

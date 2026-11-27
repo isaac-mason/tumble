@@ -1,7 +1,6 @@
 #include "tumble/math/quatf.h"
 #include "tumble/math/scalar.h"
 #include "tumble/math/vec3f.h"
-#include "tumble/physics/constraints/constraint_part/rotation_euler_constraint_part.h"
 #include "physics/constraints/constraint_test_scene.h"
 #include "tumble/physics/constraints/fixed_constraint.h"
 #include "test.h"
@@ -65,10 +64,7 @@ void test_fixed_constraint_create_local_space(TestCtx &ctx) {
     const FixedConstraint *constraint = fixed_constraint::get(*scene.world, id);
     CHECK(ctx, vec3f::exact_equals(constraint->local_space_position1, vec3f::make(1.0f, 0.0f, 0.0f)));
     CHECK(ctx, vec3f::exact_equals(constraint->local_space_position2, vec3f::make(-1.0f, 0.0f, 0.0f)));
-    const Quatf expected = rotation_euler_constraint_part::get_inv_initial_orientation_xy(
-        vec3f::make(1.0f, 0.0f, 0.0f), vec3f::make(0.0f, 1.0f, 0.0f), vec3f::make(0.0f, 1.0f, 0.0f), vec3f::make(-1.0f, 0.0f, 0.0f));
     const Quatf frame2_from_frame1 = quatf::multiply(constraint->local_space_frame2, quatf::conjugate(constraint->local_space_frame1));
-    CHECK(ctx, same_rotation(frame2_from_frame1, expected));
     // body 2's x axis along body 1's y: a quarter turn about z
     CHECK_NEAR(ctx, scalar::abs(quatf::dot(frame2_from_frame1, axis_angle(vec3f::make(0.0f, 0.0f, 1.0f), scalar::PI / 2.0f))), 1.0f, 1e-5f);
 

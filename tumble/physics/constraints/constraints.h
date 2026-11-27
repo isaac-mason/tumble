@@ -143,18 +143,9 @@ void sort_constraint_ids(const Constraints &constraints, collections::Span<Const
 
 /** marks each constraint sleeping when both its bodies are */
 void update_sleeping(Constraints &constraints, const Bodies &bodies);
-void setup_velocity_constraints(Constraints &constraints, Bodies &bodies, float delta_time);
-bool is_prepared_once_per_step(ConstraintType type);
 void prepare_joints(Constraints &constraints, Bodies &bodies, collections::Span<const ConstraintId> ids, const JointContext &context);
-void warm_start_joints(Constraints &constraints, Bodies &bodies, collections::Span<const ConstraintId> ids, const JointContext &context,
-                       float legacy_warm_start_ratio);
-void solve_joints(Constraints &constraints, Bodies &bodies, collections::Span<const ConstraintId> ids, const JointContext &context, bool use_bias,
-                  const Softness *legacy_softness);
-/** an island's user constraints, in their solve order */
-void warm_start_velocity_constraints(Constraints &constraints, Bodies &bodies, collections::Span<const ConstraintId> ids, float warm_start_impulse_ratio);
-/** true when any impulse was applied */
-bool solve_velocity_constraints_for_island(Constraints &constraints, Bodies &bodies, collections::Span<const ConstraintId> ids,
-                                           float delta_time, const Softness *soft);
+void warm_start_joints(Constraints &constraints, collections::Span<const ConstraintId> ids, const JointContext &context);
+void solve_joints(Constraints &constraints, collections::Span<const ConstraintId> ids, const JointContext &context, bool use_bias);
 
 /** the body's shape centre of mass moved by delta_com in its local space: each of its constraints moves its point on the body to match */
 void notify_shape_changed(Constraints &constraints, const RigidBody &body, Vec3f delta_com);
