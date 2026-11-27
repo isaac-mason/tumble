@@ -52,6 +52,7 @@ static void make_rigid_body(RigidBody *body) {
     body->in_move_set = false;
     body->head_pair_key = -1;
     body->pair_count = 0;
+    body->pair_discovery_stamp = 0;
     body->island_index = -1;
     body->active_index = sleep::INACTIVE_BODY_INDEX;
     body->ccd_body_index = -1;
@@ -145,6 +146,7 @@ static void set_rigid_body(RigidBody *body, Bodies &bodies, const RigidBodySetti
 
     body->head_pair_key = -1;
     body->pair_count = 0;
+    body->pair_discovery_stamp = 0;
     body->island_index = -1;
     body->ccd_body_index = -1;
 

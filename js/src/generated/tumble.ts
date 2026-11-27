@@ -7,7 +7,7 @@
 import type { Instance } from '../module.js';
 
 /** fnv-1a of the description the manifest produced; the wasm carries the same and the loader refuses a mismatch. */
-export const SCHEMA_HASH = 0x38f7dfa6;
+export const SCHEMA_HASH = 0x03a1ef35;
 /** bytes of scratch the loader allocates for value params: the most any one call needs. */
 export const SCRATCH_BYTES = 400;
 
@@ -6958,7 +6958,7 @@ export type RigidBodyValue = {
     activeIndex: number;
 };
 export const RigidBody = {
-    size: 592,
+    size: 608,
     align: 16,
     /** byte offset of each field, for hot paths that read the views directly. */
     offset: {
@@ -6973,7 +6973,7 @@ export const RigidBody = {
         restitution: 484,
         aabb: 512,
         objectLayer: 544,
-        activeIndex: 572,
+        activeIndex: 576,
     },
     createValue(): RigidBodyValue {
         return {
@@ -7029,7 +7029,7 @@ export const RigidBody = {
         view.setFloat32(offset + 536, value.aabb.max[2], true);
         view.setFloat32(offset + 540, value.aabb.max[2], true);
         view.setUint32(offset + 544, value.objectLayer, true);
-        view.setUint32(offset + 572, value.activeIndex, true);
+        view.setUint32(offset + 576, value.activeIndex, true);
     },
     /** reads it at a byte offset of any buffer (little-endian) into out, and returns out. */
     readFrom(out: RigidBodyValue, view: DataView, offset: number): RigidBodyValue {
@@ -7062,7 +7062,7 @@ export const RigidBody = {
         out.aabb.max[1] = view.getFloat32(offset + 532, true);
         out.aabb.max[2] = view.getFloat32(offset + 536, true);
         out.objectLayer = view.getUint32(offset + 544, true);
-        out.activeIndex = view.getUint32(offset + 572, true);
+        out.activeIndex = view.getUint32(offset + 576, true);
         return out;
     },
 
@@ -7070,8 +7070,8 @@ export const RigidBody = {
     get(world: World, id: number): RigidBody | null {
         const mem = wasm.mem;
         const index = id & 0x7fffff;
-        if (index >= mem.u32[(world + 316) >> 2]!) return null;
-        const rigidBody = mem.u32[(mem.u32[(world + 312) >> 2]! >> 2) + index]!;
+        if (index >= mem.u32[(world + 320) >> 2]!) return null;
+        const rigidBody = mem.u32[(mem.u32[(world + 316) >> 2]! >> 2) + index]!;
         return mem.u32[rigidBody >> 2] === id ? (rigidBody as RigidBody) : null;
     },
 
@@ -7141,7 +7141,7 @@ export const RigidBody = {
 
     activeIndex(rigidBody: RigidBody): number {
         const mem = wasm.mem;
-        return mem.u32[(rigidBody + 572) >> 2]!;
+        return mem.u32[(rigidBody + 576) >> 2]!;
     },
 
     defaultSettings(out: BodySettings): BodySettings {

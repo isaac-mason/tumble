@@ -234,6 +234,17 @@ struct PairDiscovery {
     RigidBody *moved_body;
 };
 
+static void stamp_pair_partners(Pairs &pairs, Bodies &bodies, const RigidBody &body) {
+    pairs.pair_discovery_stamp++;
+    int32_t edge_key = body.head_pair_key;
+    while (edge_key != INVALID_PAIR_KEY) {
+        const int32_t side = get_pair_edge_side(edge_key);
+        const Pairs::Record &pair_record = pairs.records[(uint32_t)get_pair_edge_record(edge_key)];
+        bodies.pool[(uint32_t)pair_record.body_index[1 - side]]->pair_discovery_stamp = pairs.pair_discovery_stamp;
+        edge_key = pair_record.edges[side].next;
+    }
+}
+
 static void visit_pair_discovery(BodyVisitor *visitor, RigidBody *other_body) {
     PairDiscovery &discovery = *static_cast<PairDiscovery *>(visitor->context);
     RigidBody &moved_body = *discovery.moved_body;
@@ -249,8 +260,7 @@ static void visit_pair_discovery(BodyVisitor *visitor, RigidBody *other_body) {
     // sweep re-applies the table at emission, so stale records never emit)
     if (!layers::object_layer_collides_with_object_layer(*discovery.layers, moved_body.object_layer, other_body->object_layer)) return;
 
-    // already tracked? O(pair degree), bounded by how many fat aabbs one body can overlap
-    if (find_pair_record(*discovery.pairs, moved_body, *other_body) != INVALID_PAIR_KEY) return;
+    if (other_body->pair_discovery_stamp == discovery.pairs->pair_discovery_stamp) return;
 
     add_pair_record(*discovery.pairs, moved_body, *other_body);
 }
@@ -367,6 +377,8 @@ void find_colliding_pairs(Pairs &pairs, Contacts &contacts, Broadphase &broadpha
 
         // fat leaf aabb expanded by the speculative distance: the discovery reach
         const AABox expanded_fat_aabb = aabox::expand_by_margin(broadphase::read_fat_bounds(broadphase, *body), speculative_contact_distance);
+
+        stamp_pair_partners(pairs, bodies, *body);
 
         for (uint32_t other_broadphase_layer = 0; other_broadphase_layer < broadphase.trees.length; other_broadphase_layer++) {
             if (!layers::object_layer_collides_with_broadphase_layer(layers, object_layer, other_broadphase_layer)) continue;
