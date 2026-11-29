@@ -186,13 +186,7 @@ SolverBody read_body(RigidBody &body, uint32_t step_stamp) {
     return out;
 }
 
-/** the body's gathered state, or for a body not active its record's, read into `inactive` */
-const SolverBody &solver_body(const SolverBodies &solver_bodies, Bodies &bodies, uint32_t body_index, SolverBody &inactive) {
-    const uint32_t slot = solver_bodies.slots[body_index];
-    if (slot != sleep::INACTIVE_BODY_INDEX) return solver_bodies.active[slot];
-    inactive = read_body(*bodies.pool[body_index], bodies.step_stamp);
-    return inactive;
-}
+const SolverBody &solver_body(const SolverBodies &solver_bodies, uint32_t body_index) { return solver_bodies.bodies[solver_bodies.slots[body_index]]; }
 
 void fill_lane(ContactBatch &batch, ContactPointBlock *points, uint32_t lane, ContactConstraints::Constraint &constraint, uint32_t constraint_index,
                const SolverBody &body_a, const SolverBody &body_b, uint32_t static_slot, float warm_start_ratio, Softness contact_softness,
@@ -448,20 +442,34 @@ void for_each_batch(ContactSolver &solver, uint32_t first, uint32_t end, Solve s
 
 }  // namespace
 
-void read_bodies(SolverBodies &out, TempAllocator &temp, Bodies &bodies) {
-    out.active = temp_allocator::allocate_span<SolverBody>(temp, bodies.active_body_count);
+void read_bodies(SolverBodies &out, TempAllocator &temp, Bodies &bodies, const ContactConstraints &contact_constraints) {
+    const uint32_t active_count = bodies.active_body_count;
     out.slots = temp_allocator::allocate_span<uint32_t>(temp, bodies.pool.length);
     for (uint32_t i = 0; i < out.slots.length; i++) out.slots[i] = sleep::INACTIVE_BODY_INDEX;
-    for (uint32_t i = 0; i < out.active.length; i++) {
-        const uint32_t body_index = bodies.active_body_indices[i];
-        out.active[i] = read_body(*bodies.pool[body_index], bodies.step_stamp);
-        out.slots[body_index] = i;
+    for (uint32_t i = 0; i < active_count; i++) out.slots[bodies.active_body_indices[i]] = i;
+
+    uint32_t count = active_count;
+    for (uint32_t i = 0; i < contact_constraints.count; i++) {
+        const ContactConstraints::Constraint &constraint = contact_constraints.pool[i];
+        if (out.slots[constraint.body_index_a] == sleep::INACTIVE_BODY_INDEX) out.slots[constraint.body_index_a] = count++;
+        if (out.slots[constraint.body_index_b] == sleep::INACTIVE_BODY_INDEX) out.slots[constraint.body_index_b] = count++;
+    }
+
+    out.bodies = temp_allocator::allocate_span<SolverBody>(temp, count);
+    for (uint32_t i = 0; i < active_count; i++) out.bodies[i] = read_body(*bodies.pool[bodies.active_body_indices[i]], bodies.step_stamp);
+    for (uint32_t i = 0; i < contact_constraints.count; i++) {
+        const ContactConstraints::Constraint &constraint = contact_constraints.pool[i];
+        const uint32_t body_indices[2] = {constraint.body_index_a, constraint.body_index_b};
+        for (const uint32_t body_index : body_indices) {
+            const uint32_t slot = out.slots[body_index];
+            if (slot >= active_count) out.bodies[slot] = read_body(*bodies.pool[body_index], bodies.step_stamp);
+        }
     }
 }
 
 void release_bodies(SolverBodies &solver_bodies, TempAllocator &temp) {
+    temp_allocator::free_span(temp, solver_bodies.bodies);
     temp_allocator::free_span(temp, solver_bodies.slots);
-    temp_allocator::free_span(temp, solver_bodies.active);
 }
 
 void begin_colouring(ContactSolver &solver, TempAllocator &temp, const Bodies &bodies) {
@@ -483,20 +491,19 @@ void prepare(ContactSolver &solver, TempAllocator &temp, ContactConstraints &con
     solver.order = temp_allocator::allocate_span<uint32_t>(temp, count);
     for (uint32_t i = 0; i < 8; i++) solver.static_velocity[i] = 0.0f;
 
-    SolverBody inactive_a, inactive_b;
     for (uint32_t k = 0; k < count; k++) {
         const ContactConstraints::Constraint &constraint = contact_constraints.pool[constraint_indices[k]];
         const uint32_t colour = contacts.contacts[(uint32_t)constraint.contact_index].colour;
-        const SolverBody &body_a = solver_body(solver_bodies, bodies, constraint.body_index_a, inactive_a);
-        const SolverBody &body_b = solver_body(solver_bodies, bodies, constraint.body_index_b, inactive_b);
+        const SolverBody &body_a = solver_body(solver_bodies, constraint.body_index_a);
+        const SolverBody &body_b = solver_body(solver_bodies, constraint.body_index_b);
         solver.buckets[k] = keep_colour(solver.body_colours.data, body_a, body_b, colour);
     }
 
     uint32_t bucket_counts[BUCKETS] = {};
     for (uint32_t k = 0; k < count; k++) {
         const ContactConstraints::Constraint &constraint = contact_constraints.pool[constraint_indices[k]];
-        const SolverBody &body_a = solver_body(solver_bodies, bodies, constraint.body_index_a, inactive_a);
-        const SolverBody &body_b = solver_body(solver_bodies, bodies, constraint.body_index_b, inactive_b);
+        const SolverBody &body_a = solver_body(solver_bodies, constraint.body_index_a);
+        const SolverBody &body_b = solver_body(solver_bodies, constraint.body_index_b);
         uint32_t colour = solver.buckets[k];
         if (colour == contacts::NO_COLOUR) {
             colour = assign_colour(solver.body_colours.data, body_a, body_b);
@@ -563,8 +570,8 @@ void prepare(ContactSolver &solver, TempAllocator &temp, ContactConstraints &con
         ContactBatch &batch = solver.batches[slot / 4];
         const uint32_t constraint_index = constraint_indices[k];
         ContactConstraints::Constraint &constraint = contact_constraints.pool[constraint_index];
-        const SolverBody &body_a = solver_body(solver_bodies, bodies, constraint.body_index_a, inactive_a);
-        const SolverBody &body_b = solver_body(solver_bodies, bodies, constraint.body_index_b, inactive_b);
+        const SolverBody &body_a = solver_body(solver_bodies, constraint.body_index_a);
+        const SolverBody &body_b = solver_body(solver_bodies, constraint.body_index_b);
         fill_lane(batch, &solver.points[batch.first_point], slot % 4, constraint, constraint_index, body_a, body_b, static_slot, warm_start_ratio,
                   contact_softness, static_softness, inv_speculative_distance);
     }

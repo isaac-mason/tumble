@@ -1049,7 +1049,7 @@ void solve(World &world) {
     collections::Span<uint32_t> joint_groups = temp_allocator::allocate_span<uint32_t>(world.temp_allocator, total_joints);
     collections::Span<ConstraintId> joints_by_group = temp_allocator::allocate_span<ConstraintId>(world.temp_allocator, total_joints);
     SolverBodies solver_bodies;
-    contact_solver::read_bodies(solver_bodies, world.temp_allocator, world.bodies);
+    contact_solver::read_bodies(solver_bodies, world.temp_allocator, world.bodies, world.contact_constraints);
     for (uint32_t s = 0; s < num_sets; s++) {
         SolveSet &set = sets[s];
         contact_solver::begin_colouring(set.contacts, world.temp_allocator, world.bodies);

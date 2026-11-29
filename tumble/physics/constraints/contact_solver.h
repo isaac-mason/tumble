@@ -96,9 +96,9 @@ struct SolverBody {
 };
 
 struct SolverBodies {
-    /** by active index */
-    collections::Span<SolverBody> active;
-    /** by body index: the active index, or sleep::INACTIVE_BODY_INDEX */
+    /** the active bodies by active index, then the inactive bodies the contacts touch */
+    collections::Span<SolverBody> bodies;
+    /** by body index: its entry in bodies, sleep::INACTIVE_BODY_INDEX for a body no contact touches */
     collections::Span<uint32_t> slots;
 };
 
@@ -117,8 +117,8 @@ namespace contact_solver {
 constexpr uint32_t OVERFLOW_COLOUR = GRAPH_COLOUR_COUNT - 1;
 constexpr uint32_t DYNAMIC_COLOUR_COUNT = GRAPH_COLOUR_COUNT - 4;
 
-/** the active bodies' solver state, read after anything that moves them before the solve */
-void read_bodies(SolverBodies &out, TempAllocator &temp, Bodies &bodies);
+/** the solver state of the active bodies and of the inactive bodies the contacts touch, read after anything that moves them before the solve */
+void read_bodies(SolverBodies &out, TempAllocator &temp, Bodies &bodies, const ContactConstraints &contact_constraints);
 void release_bodies(SolverBodies &solver_bodies, TempAllocator &temp);
 void begin_colouring(ContactSolver &solver, TempAllocator &temp, const Bodies &bodies);
 uint32_t colour_group(ContactSolver &solver, const RigidBody &body_a, const RigidBody &body_b);
