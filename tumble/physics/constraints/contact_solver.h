@@ -80,6 +80,28 @@ struct ContactPointBlock {
     V128 lever_arm;
 };
 
+/** a body as contact prepare reads it, gathered once a step in active order */
+struct SolverBody {
+    /** world space, zero unless dynamic */
+    Mat4f inv_inertia;
+    Vec3f centre;
+    Vec3f linear_velocity;
+    Vec3f angular_velocity;
+    /** the record's velocities, which the passes gather and scatter */
+    float *velocity;
+    MotionType motion_type;
+    /** sleep::INACTIVE_BODY_INDEX when not active */
+    uint32_t active_index;
+    bool translation_locked;
+};
+
+struct SolverBodies {
+    /** by active index */
+    collections::Span<SolverBody> active;
+    /** by body index: the active index, or sleep::INACTIVE_BODY_INDEX */
+    collections::Span<uint32_t> slots;
+};
+
 struct ContactSolver {
     collections::Span<ContactBatch> batches;
     collections::Span<ContactPointBlock> points;
@@ -95,6 +117,9 @@ namespace contact_solver {
 constexpr uint32_t OVERFLOW_COLOUR = GRAPH_COLOUR_COUNT - 1;
 constexpr uint32_t DYNAMIC_COLOUR_COUNT = GRAPH_COLOUR_COUNT - 4;
 
+/** the active bodies' solver state, read after anything that moves them before the solve */
+void read_bodies(SolverBodies &out, TempAllocator &temp, Bodies &bodies);
+void release_bodies(SolverBodies &solver_bodies, TempAllocator &temp);
 void begin_colouring(ContactSolver &solver, TempAllocator &temp, const Bodies &bodies);
 uint32_t colour_group(ContactSolver &solver, const RigidBody &body_a, const RigidBody &body_b);
 /**
@@ -102,7 +127,7 @@ uint32_t colour_group(ContactSolver &solver, const RigidBody &body_a, const Rigi
  * rest are coloured after in order, and the colours are stored back on the contacts
  */
 void prepare(ContactSolver &solver, TempAllocator &temp, ContactConstraints &contact_constraints, Contacts &contacts, Bodies &bodies,
-             collections::Span<const uint32_t> constraint_indices, float warm_start_ratio, Softness contact_softness,
+             const SolverBodies &solver_bodies, collections::Span<const uint32_t> constraint_indices, float warm_start_ratio, Softness contact_softness,
              Softness static_softness, float speculative_distance);
 void warm_start(ContactSolver &solver, uint32_t group);
 void push(ContactSolver &solver, const SolverDelta *deltas, uint32_t group, float inv_substep_time, float contact_speed);

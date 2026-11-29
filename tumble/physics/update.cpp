@@ -1048,11 +1048,13 @@ void solve(World &world) {
 
     collections::Span<uint32_t> joint_groups = temp_allocator::allocate_span<uint32_t>(world.temp_allocator, total_joints);
     collections::Span<ConstraintId> joints_by_group = temp_allocator::allocate_span<ConstraintId>(world.temp_allocator, total_joints);
+    SolverBodies solver_bodies;
+    contact_solver::read_bodies(solver_bodies, world.temp_allocator, world.bodies);
     for (uint32_t s = 0; s < num_sets; s++) {
         SolveSet &set = sets[s];
         contact_solver::begin_colouring(set.contacts, world.temp_allocator, world.bodies);
         colour_joints(world, set, joints_in_set_order, joint_groups, joints_by_group);
-        contact_solver::prepare(set.contacts, world.temp_allocator, world.contact_constraints, world.contacts, world.bodies,
+        contact_solver::prepare(set.contacts, world.temp_allocator, world.contact_constraints, world.contacts, world.bodies, solver_bodies,
                                 collections::Span<const uint32_t>(contact_order.data + set.first_contact, set.num_contacts), warm_start_ratio,
                                 contact_softness, static_softness, world.settings.narrowphase.speculative_contact_distance);
     }
@@ -1104,6 +1106,7 @@ void solve(World &world) {
     contact_constraints::store_applied_impulses(world.contact_constraints, world.contacts);
 
     for (uint32_t s = num_sets; s-- > 0;) contact_solver::release(sets[s].contacts, world.temp_allocator);
+    contact_solver::release_bodies(solver_bodies, world.temp_allocator);
     temp_allocator::free_span(world.temp_allocator, joints_by_group);
     temp_allocator::free_span(world.temp_allocator, joint_groups);
     finish_positions(world, deltas);
