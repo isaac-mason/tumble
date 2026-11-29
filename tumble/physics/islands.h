@@ -82,8 +82,7 @@ void link_bodies(Islands &islands, const Bodies &bodies, uint32_t active_index_a
 void link_contact(Islands &islands, uint32_t contact_index, const RigidBody &body_a, const RigidBody &body_b);
 void link_constraint(Islands &islands, const Bodies &bodies, ConstraintId id, const RigidBody &body_a,
                      const RigidBody &body_b);
-void link_contact_constraints(Islands &islands, const ContactConstraints &contact_constraints,
-                              const Contacts &contacts, const Bodies &bodies);
+void link_contact_constraints(Islands &islands, const ContactConstraints &contact_constraints, const Bodies &bodies);
 void link_user_constraints(Islands &islands, const Constraints &constraints, const Bodies &bodies);
 /** groups the roots into islands, each with its bodies, contacts, constraints and iteration counts */
 void finalize(Islands &islands, TempAllocator &temp, const Bodies &bodies, const Constraints &constraints,

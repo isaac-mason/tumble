@@ -973,7 +973,7 @@ void solve(World &world) {
     wake_bodies_in_user_constraints(world);
 
     islands::prepare(world.islands, world.temp_allocator, world.bodies, world.constraints, world.contact_constraints.count);
-    islands::link_contact_constraints(world.islands, world.contact_constraints, world.contacts, world.bodies);
+    islands::link_contact_constraints(world.islands, world.contact_constraints, world.bodies);
     islands::link_user_constraints(world.islands, world.constraints, world.bodies);
     islands::finalize(world.islands, world.temp_allocator, world.bodies, world.constraints, world.settings);
 
