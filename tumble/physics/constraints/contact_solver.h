@@ -20,6 +20,8 @@ constexpr uint32_t GRAPH_GROUP_COUNT = GRAPH_COLOUR_COUNT;
 
 }  // namespace contact_solver
 
+enum class StaticBody : uint32_t { NONE, A, B };
+
 struct ContactBatch {
     float *velocity_a[4];
     float *velocity_b[4];
@@ -29,6 +31,7 @@ struct ContactBatch {
     uint32_t first_point;
     uint32_t num_points;
     uint32_t translation_locked_lanes;
+    StaticBody static_body;
     V128 inv_mass_a;
     V128 inv_mass_b;
     V128 normal[3];
