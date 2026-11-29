@@ -106,7 +106,7 @@ inline void begin_contact_solve(ContactScene &scene, Softness softness = softnes
     scene.deltas = temp_allocator::allocate_span<SolverDelta>(world.temp_allocator, world.bodies.active_body_count + 1);
     for (uint32_t i = 0; i < scene.deltas.length; i++) scene.deltas[i] = {vec3f::zero(), quatf::identity()};
     contact_solver::begin_colouring(scene.solver, world.temp_allocator, world.bodies);
-    contact_solver::prepare(scene.solver, world.temp_allocator, world.contact_constraints, world.bodies, all_contact_indices(scene), 1.0f, softness,
+    contact_solver::prepare(scene.solver, world.temp_allocator, world.contact_constraints, world.contacts, world.bodies, all_contact_indices(scene), 1.0f, softness,
                             softness, world.settings.narrowphase.speculative_contact_distance);
 }
 

@@ -64,8 +64,6 @@ struct ContactConstraints {
         float inv_inertia_scale_b = 1.0f;
         /** the contact record this constraint stores its impulses back into */
         int32_t contact_index = -1;
-        /** for a deterministic solve order */
-        uint64_t sort_key;
     };
 
     /** count live, the rest reused */
@@ -73,11 +71,6 @@ struct ContactConstraints {
     uint32_t count;
     /** by material id; an id past the end, or -1, takes the body's own */
     collections::Array<WorldMaterial> materials;
-};
-
-struct ContactSortEntry {
-    uint64_t key;
-    uint32_t index;
 };
 
 namespace contact_constraints {
@@ -124,15 +117,6 @@ void apply_contact_event_changes(ContactConstraints &contact_constraints, Contac
 
 /** copies every constraint's accumulated impulses into its contact's write manifold */
 void store_applied_impulses(ContactConstraints &contact_constraints, Contacts &contacts);
-/**
- * the contact's sort key: the 64 bit fnv-1a hash of body id a, sub shape id a, body id b, sub shape id b, each id as
- * its little endian bytes (a body id as 8: index then sequence)
- */
-uint64_t compute_contact_sort_key(BodyId body_id_a, SubShapeId sub_shape_id_a, BodyId body_id_b,
-                                  SubShapeId sub_shape_id_b);
-/** by sort key, for a deterministic solve, through `scratch` (room for twice the indices) */
-void sort_contact_indices(const ContactConstraints &contact_constraints, const Bodies &bodies, collections::Span<uint32_t> contact_indices,
-                          ContactSortEntry *scratch);
 
 }  // namespace contact_constraints
 

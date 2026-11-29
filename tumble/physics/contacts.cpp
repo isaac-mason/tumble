@@ -67,6 +67,7 @@ static void set_contact(Contacts::Contact &contact, int32_t contact_index, const
     contact.sub_shape_id_a = sub_shape_id_a;
     contact.sub_shape_id_b = sub_shape_id_b;
     contact.last_processed_frame = 0;
+    contact.colour = NO_COLOUR;
 
     // reset both manifold buffers: neither holds valid prior data for a fresh contact
     reset_cached_manifold(contact.manifolds[0]);

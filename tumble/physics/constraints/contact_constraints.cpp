@@ -220,25 +220,6 @@ static void calculate_friction_constraint_properties(ContactConstraints::Constra
     }
 }
 
-/** fold the four little endian bytes of a u32 into a 64 bit fnv-1a hash */
-static inline uint64_t fnv1a_64_word(uint64_t hash, uint32_t word) {
-    for (uint32_t byte = 0; byte < 4; byte++) {
-        hash ^= (word >> (byte * 8)) & 0xffu;
-        hash *= 0x100000001b3ull;
-    }
-    return hash;
-}
-
-uint64_t compute_contact_sort_key(BodyId body_id_a, SubShapeId sub_shape_id_a, BodyId body_id_b,
-                                  SubShapeId sub_shape_id_b) {
-    uint64_t hash = 0xcbf29ce484222325ull;
-    hash = fnv1a_64_word(hash, body_id_a);
-    hash = fnv1a_64_word(hash, sub_shape_id_a);
-    hash = fnv1a_64_word(hash, body_id_b);
-    hash = fnv1a_64_word(hash, sub_shape_id_b);
-    return hash;
-}
-
 /**
  * the next constraint slot with the manifold-level fields both the narrowphase and the cache paths share: body and
  * sub-shape ids, sort key, normal and tangent basis, combined materials and scaled masses.
@@ -256,7 +237,6 @@ static ContactConstraints::Constraint *begin_contact_constraint(ContactConstrain
     constraint.sub_shape_id_a = sub_shape_id_a;
     constraint.sub_shape_id_b = sub_shape_id_b;
     constraint.contact_index = contact_index;
-    constraint.sort_key = compute_contact_sort_key(body_a.id, sub_shape_id_a, body_b.id, sub_shape_id_b);
 
     // normal and the orthonormal tangent basis from it
     vec3f::store(constraint.normal, world_space_normal);
@@ -765,29 +745,6 @@ void store_applied_impulses(ContactConstraints &contact_constraints, Contacts &c
         // manifold-level friction impulses
         mirror_friction_lambdas(write, constraint);
     }
-}
-
-/** by sort key, then body a's id, then body b's id */
-static bool contact_sorts_before(const ContactConstraints &contact_constraints, const Bodies &bodies, const ContactSortEntry &a,
-                                 const ContactSortEntry &b) {
-    if (a.key != b.key) return a.key < b.key;
-    const ContactConstraints::Constraint &constraint_a = contact_constraints.pool[a.index];
-    const ContactConstraints::Constraint &constraint_b = contact_constraints.pool[b.index];
-    const BodyId body_a_id_a = bodies.pool[constraint_a.body_index_a]->id;
-    const BodyId body_a_id_b = bodies.pool[constraint_b.body_index_a]->id;
-    if (body_a_id_a != body_a_id_b) return body_a_id_a < body_a_id_b;
-    return bodies.pool[constraint_a.body_index_b]->id < bodies.pool[constraint_b.body_index_b]->id;
-}
-
-void sort_contact_indices(const ContactConstraints &contact_constraints, const Bodies &bodies, collections::Span<uint32_t> contact_indices,
-                          ContactSortEntry *scratch) {
-    const uint32_t count = contact_indices.length;
-    ContactSortEntry *entries = scratch;
-    for (uint32_t i = 0; i < count; i++) entries[i] = {contact_constraints.pool[contact_indices[i]].sort_key, contact_indices[i]};
-    sort::merge_sort(entries, entries + count,
-                     [&](const ContactSortEntry &a, const ContactSortEntry &b) { return contact_sorts_before(contact_constraints, bodies, a, b); },
-                     scratch + count);
-    for (uint32_t i = 0; i < count; i++) contact_indices[i] = entries[i].index;
 }
 
 }  // namespace contact_constraints

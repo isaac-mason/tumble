@@ -20,6 +20,8 @@ namespace contacts {
 
 /** the end of a pair's contact chain, and a freed contact's index */
 constexpr int32_t INVALID_CONTACT_KEY = -1;
+/** a contact not yet given a graph colour */
+constexpr uint32_t NO_COLOUR = ~0u;
 
 }
 struct Contacts {
@@ -67,6 +69,8 @@ struct Contacts {
         SubShapeId sub_shape_id_b;
         /** Contacts::frame_stamp of the last step that processed this contact; 0 at first */
         uint32_t last_processed_frame;
+        /** the graph colour its constraint was solved in, kept while still free for both bodies; NO_COLOUR for none */
+        uint32_t colour;
         /** the owning pair record, INVALID_PAIR_KEY when freed */
         int32_t pair_record;
         /** the chain through the owning pair's contacts, contacts::INVALID_CONTACT_KEY at the ends */

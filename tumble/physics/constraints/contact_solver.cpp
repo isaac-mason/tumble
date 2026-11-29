@@ -323,6 +323,28 @@ uint32_t assign_colour(uint32_t *body_colours, const RigidBody &body_a, const Ri
     return OVERFLOW_COLOUR;
 }
 
+uint32_t keep_colour(uint32_t *body_colours, const RigidBody &body_a, const RigidBody &body_b, uint32_t colour) {
+    if (colour == contacts::NO_COLOUR) return contacts::NO_COLOUR;
+    const bool dynamic_a = body_a.motion_type == MotionType::DYNAMIC;
+    const bool dynamic_b = body_b.motion_type == MotionType::DYNAMIC;
+    if ((dynamic_a && body_a.active_index == sleep::INACTIVE_BODY_INDEX) || (dynamic_b && body_b.active_index == sleep::INACTIVE_BODY_INDEX)) {
+        return contacts::NO_COLOUR;
+    }
+    const uint32_t bit = 1u << colour;
+    if (dynamic_a && dynamic_b) {
+        uint32_t &colours_a = body_colours[body_a.active_index];
+        uint32_t &colours_b = body_colours[body_b.active_index];
+        if (colour >= DYNAMIC_COLOUR_COUNT || ((colours_a | colours_b) & bit)) return contacts::NO_COLOUR;
+        colours_a |= bit;
+        colours_b |= bit;
+        return colour;
+    }
+    uint32_t &colours = body_colours[dynamic_a ? body_a.active_index : body_b.active_index];
+    if (colour < 1 || colour >= OVERFLOW_COLOUR || (colours & bit)) return contacts::NO_COLOUR;
+    colours |= bit;
+    return colour;
+}
+
 uint32_t group_of(uint32_t colour) { return colour == OVERFLOW_COLOUR ? 0 : colour + 1; }
 
 constexpr uint32_t STATIC_BODY_KINDS = 3;
@@ -409,7 +431,7 @@ uint32_t colour_group(ContactSolver &solver, const RigidBody &body_a, const Rigi
     return group_of(assign_colour(solver.body_colours.data, body_a, body_b));
 }
 
-void prepare(ContactSolver &solver, TempAllocator &temp, ContactConstraints &contact_constraints, Bodies &bodies,
+void prepare(ContactSolver &solver, TempAllocator &temp, ContactConstraints &contact_constraints, Contacts &contacts, Bodies &bodies,
              collections::Span<const uint32_t> constraint_indices, float warm_start_ratio, Softness contact_softness, Softness static_softness,
              float speculative_distance) {
     const uint32_t count = constraint_indices.length;
@@ -419,12 +441,22 @@ void prepare(ContactSolver &solver, TempAllocator &temp, ContactConstraints &con
     solver.order = temp_allocator::allocate_span<uint32_t>(temp, count);
     for (uint32_t i = 0; i < 8; i++) solver.static_velocity[i] = 0.0f;
 
+    for (uint32_t k = 0; k < count; k++) {
+        const ContactConstraints::Constraint &constraint = contact_constraints.pool[constraint_indices[k]];
+        const uint32_t colour = contacts.contacts[(uint32_t)constraint.contact_index].colour;
+        solver.buckets[k] = keep_colour(solver.body_colours.data, *bodies.pool[constraint.body_index_a], *bodies.pool[constraint.body_index_b], colour);
+    }
+
     uint32_t bucket_counts[BUCKETS] = {};
     for (uint32_t k = 0; k < count; k++) {
         const ContactConstraints::Constraint &constraint = contact_constraints.pool[constraint_indices[k]];
         const RigidBody &body_a = *bodies.pool[constraint.body_index_a];
         const RigidBody &body_b = *bodies.pool[constraint.body_index_b];
-        const uint32_t colour = assign_colour(solver.body_colours.data, body_a, body_b);
+        uint32_t colour = solver.buckets[k];
+        if (colour == contacts::NO_COLOUR) {
+            colour = assign_colour(solver.body_colours.data, body_a, body_b);
+            contacts.contacts[(uint32_t)constraint.contact_index].colour = colour == OVERFLOW_COLOUR ? contacts::NO_COLOUR : colour;
+        }
         const uint32_t bucket = bucket_of(colour, constraint.num_contact_points, static_body_of(body_a, body_b));
         solver.buckets[k] = bucket;
         bucket_counts[bucket]++;

@@ -97,7 +97,11 @@ constexpr uint32_t DYNAMIC_COLOUR_COUNT = GRAPH_COLOUR_COUNT - 4;
 
 void begin_colouring(ContactSolver &solver, TempAllocator &temp, const Bodies &bodies);
 uint32_t colour_group(ContactSolver &solver, const RigidBody &body_a, const RigidBody &body_b);
-void prepare(ContactSolver &solver, TempAllocator &temp, ContactConstraints &contact_constraints, Bodies &bodies,
+/**
+ * the batches for `constraint_indices`. a contact keeps last step's colour while it is still free for both bodies, the
+ * rest are coloured after in order, and the colours are stored back on the contacts
+ */
+void prepare(ContactSolver &solver, TempAllocator &temp, ContactConstraints &contact_constraints, Contacts &contacts, Bodies &bodies,
              collections::Span<const uint32_t> constraint_indices, float warm_start_ratio, Softness contact_softness,
              Softness static_softness, float speculative_distance);
 void warm_start(ContactSolver &solver, uint32_t group);

@@ -69,18 +69,6 @@ void change_first(ContactScene &scene, const ContactSettings &settings) {
     events::change_contact(first) = settings;
 }
 
-/** 64 bit fnv-1a over the little endian bytes of six u32 words, a byte at a time */
-uint64_t fnv1a_64(const uint32_t (&words)[4]) {
-    uint64_t hash = 0xcbf29ce484222325ull;
-    for (uint32_t word : words) {
-        for (uint32_t byte = 0; byte < 4; byte++) {
-            hash ^= (word >> (byte * 8)) & 0xffu;
-            hash *= 0x100000001b3ull;
-        }
-    }
-    return hash;
-}
-
 void apply_changes(ContactScene &scene) {
     contact_constraints::apply_contact_event_changes(scene.world->contact_constraints, scene.world->contacts, scene.world->bodies,
                                                      scene.world->events, scene.world->settings, CONTACT_SCENE_DELTA_TIME);
@@ -588,48 +576,6 @@ void test_contact_constraints_reject_drops_and_zeroes_the_cache(TestCtx &ctx) {
     CHECK(ctx, scene.world->contact_constraints.count == 0);
 
     release_contact_scene(scene);
-}
-
-void test_contact_constraints_sort_is_by_key_then_ids(TestCtx &ctx) {
-    ContactScene scene = make_contact_scene();
-    RigidBody *ground = add_ground(scene);
-    RigidBody *balls[5];
-    begin_contact_step(scene);
-    for (uint32_t i = 0; i < 5; i++) {
-        balls[i] = add_contact_body(scene, sphere::create({.radius = SPHERE_RADIUS}), MotionType::DYNAMIC, {(float)i * 2.0f, SPHERE_RADIUS, 0.0f});
-        const Float3 point = {(float)i * 2.0f, 0.0f, 0.0f};
-        CHECK(ctx, add_contact(scene, ground, balls[i], touching_manifold(&point, 1, {0.0f, 1.0f, 0.0f})));
-    }
-
-    collections::Array<uint32_t> indices = {};
-    for (uint32_t i = 5; i-- > 0;) indices.push(i);
-    ContactSortEntry scratch[10];
-    contact_constraints::sort_contact_indices(scene.world->contact_constraints, scene.world->bodies, indices, scratch);
-    CHECK(ctx, indices.length == 5);
-    for (uint32_t i = 1; i < indices.length; i++) {
-        CHECK(ctx, scene.world->contact_constraints.pool[indices[i - 1]].sort_key <= scene.world->contact_constraints.pool[indices[i]].sort_key);
-    }
-    // the key is the 64 bit fnv-1a hash of body id a, sub shape a, body id b, sub shape b, each as its four little
-    // endian bytes
-    const ContactConstraints::Constraint &first = scene.world->contact_constraints.pool[0];
-    const BodyId id_a = scene.world->bodies.pool[first.body_index_a]->id;
-    const BodyId id_b = scene.world->bodies.pool[first.body_index_b]->id;
-    CHECK(ctx, first.sort_key == fnv1a_64({id_a, sub_shape::EMPTY_SUB_SHAPE_ID, id_b, sub_shape::EMPTY_SUB_SHAPE_ID}));
-
-    indices.release();
-    release_contact_scene(scene);
-}
-
-void test_contact_constraints_sort_key_known_pair(TestCtx &ctx) {
-    // bodies 1 and 2 (sequence 0) with no sub shapes: each id is one word of the hash
-    CHECK(ctx, contact_constraints::compute_contact_sort_key(body_id::ser(1, 0), sub_shape::EMPTY_SUB_SHAPE_ID, body_id::ser(2, 0),
-                                                             sub_shape::EMPTY_SUB_SHAPE_ID) ==
-                   fnv1a_64({1, sub_shape::EMPTY_SUB_SHAPE_ID, 2, sub_shape::EMPTY_SUB_SHAPE_ID}));
-    // the sequence and the sub shapes take part
-    CHECK(ctx, contact_constraints::compute_contact_sort_key(body_id::ser(3, 1), 0x12345678u, body_id::ser(7, 2), 0) ==
-                   fnv1a_64({body_id::ser(3, 1), 0x12345678u, body_id::ser(7, 2), 0}));
-    CHECK(ctx, contact_constraints::compute_contact_sort_key(body_id::ser(3, 1), 0, body_id::ser(7, 2), 0) !=
-                   contact_constraints::compute_contact_sort_key(body_id::ser(3, 2), 0, body_id::ser(7, 2), 0));
 }
 
 void test_contact_constraints_dynamic_body_without_mass_makes_a_constraint(TestCtx &ctx) {

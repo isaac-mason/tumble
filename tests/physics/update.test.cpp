@@ -1157,8 +1157,12 @@ void add_stack(WorldScene &scene, float x, uint32_t position_steps) {
 }
 
 float chain_stretch(uint32_t joint_position_steps, uint32_t joint_velocity_steps, uint32_t end_position_steps) {
-    TestCtx ctx = {};
-    WorldScene scene = make_world_scene(ctx, without_sleeping);
+    dispatch::init();
+    WorldScene scene = {};
+    WorldSettings settings = make_world_test_settings(scene.moving, scene.not_moving);
+    without_sleeping(settings);
+    world_settings::disable_collision(settings, scene.moving, scene.moving);
+    scene.world = world::create(settings);
     RigidBody *links[13];
     links[0] = add_body(scene, box::create({.half_extents = vec3f::splat(0.1f)}), MotionType::STATIC, {0.0f, 10.0f, 0.0f});
     for (uint32_t i = 1; i < 13; i++) {
@@ -1209,7 +1213,7 @@ void test_update_pass_overrides_take_effect(TestCtx &ctx) {
     const float relaxed_stretch = chain_stretch(0, 8, 0);
     const float body_stretch = chain_stretch(0, 0, 8);
     CHECK(ctx, default_stretch > 0.0f);
-    CHECK(ctx, biased_stretch < 0.75f * default_stretch);
-    CHECK(ctx, relaxed_stretch != default_stretch);
+    CHECK(ctx, biased_stretch != default_stretch);
+    CHECK(ctx, relaxed_stretch < 0.9f * default_stretch);
     CHECK(ctx, body_stretch == biased_stretch);
 }

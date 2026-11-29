@@ -991,12 +991,10 @@ void solve(World &world) {
     const uint32_t num_islands = world.islands.islands.length;
     uint32_t total_contacts = 0;
     uint32_t total_joints = 0;
-    uint32_t most_island_contacts = 0;
     for (uint32_t i = 0; i < num_islands; i++) {
         const Islands::Island &island = world.islands.islands[i];
         total_contacts += island.num_contacts;
         total_joints += island.num_constraints;
-        if (island.num_contacts > most_island_contacts) most_island_contacts = island.num_contacts;
     }
     world.ccd.ccd_body_capacity = world.bodies.active_body_count;
     world.ccd.ccd_bodies = {temp_allocator::allocate<CCD::Body>(world.temp_allocator, world.ccd.ccd_body_capacity), 0};
@@ -1017,25 +1015,20 @@ void solve(World &world) {
 
     collections::Span<uint32_t> contact_order = temp_allocator::allocate_span<uint32_t>(world.temp_allocator, total_contacts);
     collections::Span<ConstraintId> joints_in_set_order = temp_allocator::allocate_span<ConstraintId>(world.temp_allocator, total_joints);
-    {
-        ContactSortEntry *sort_scratch = temp_allocator::allocate<ContactSortEntry>(world.temp_allocator, 2 * most_island_contacts);
-        for (uint32_t s = 0; s < num_sets; s++) {
-            sets[s].num_contacts = 0;
-            sets[s].num_joints = 0;
-        }
-        for (uint32_t i = 0; i < num_islands; i++) {
-            const Islands::Island &island = islands::sorted_island(world.islands, i);
-            SolveSet &set = sets[island_sets[i]];
-            const collections::Span<uint32_t> island_contacts = islands::contacts_of(world.islands, island);
-            const collections::Span<ConstraintId> island_joints = islands::constraints_of(world.islands, island);
-            constraints::sort_constraint_ids(world.constraints, island_joints);
-            contact_constraints::sort_contact_indices(world.contact_constraints, world.bodies, island_contacts, sort_scratch);
-            for (uint32_t j = 0; j < island_contacts.length; j++) contact_order[set.first_contact + set.num_contacts + j] = island_contacts[j];
-            for (uint32_t j = 0; j < island_joints.length; j++) joints_in_set_order[set.first_joint + set.num_joints + j] = island_joints[j];
-            set.num_contacts += island_contacts.length;
-            set.num_joints += island_joints.length;
-        }
-        temp_allocator::free(world.temp_allocator, sort_scratch, 2 * most_island_contacts);
+    for (uint32_t s = 0; s < num_sets; s++) {
+        sets[s].num_contacts = 0;
+        sets[s].num_joints = 0;
+    }
+    for (uint32_t i = 0; i < num_islands; i++) {
+        const Islands::Island &island = islands::sorted_island(world.islands, i);
+        SolveSet &set = sets[island_sets[i]];
+        const collections::Span<uint32_t> island_contacts = islands::contacts_of(world.islands, island);
+        const collections::Span<ConstraintId> island_joints = islands::constraints_of(world.islands, island);
+        constraints::sort_constraint_ids(world.constraints, island_joints);
+        for (uint32_t j = 0; j < island_contacts.length; j++) contact_order[set.first_contact + set.num_contacts + j] = island_contacts[j];
+        for (uint32_t j = 0; j < island_joints.length; j++) joints_in_set_order[set.first_joint + set.num_joints + j] = island_joints[j];
+        set.num_contacts += island_contacts.length;
+        set.num_joints += island_joints.length;
     }
 
     const uint32_t active_body_count = world.bodies.active_body_count;
@@ -1059,7 +1052,7 @@ void solve(World &world) {
         SolveSet &set = sets[s];
         contact_solver::begin_colouring(set.contacts, world.temp_allocator, world.bodies);
         colour_joints(world, set, joints_in_set_order, joint_groups, joints_by_group);
-        contact_solver::prepare(set.contacts, world.temp_allocator, world.contact_constraints, world.bodies,
+        contact_solver::prepare(set.contacts, world.temp_allocator, world.contact_constraints, world.contacts, world.bodies,
                                 collections::Span<const uint32_t>(contact_order.data + set.first_contact, set.num_contacts), warm_start_ratio,
                                 contact_softness, static_softness, world.settings.narrowphase.speculative_contact_distance);
     }
