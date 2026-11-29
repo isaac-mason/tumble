@@ -7,7 +7,7 @@
 import type { Instance } from '../module.js';
 
 /** fnv-1a of the description the manifest produced; the wasm carries the same and the loader refuses a mismatch. */
-export const SCHEMA_HASH = 0x7883af63;
+export const SCHEMA_HASH = 0xade29fe0;
 /** bytes of scratch the loader allocates for value params: the most any one call needs. */
 export const SCRATCH_BYTES = 416;
 
@@ -8306,26 +8306,26 @@ export type ConvexHullData = Handle<'ConvexHullData'>;
 /** ConvexHullData's fields as a plain object, for ConvexHullData.writeTo / readFrom over another realm's buffer. */
 export type ConvexHullDataValue = { convexRadius: number };
 export const ConvexHullData = {
-    size: 240,
+    size: 272,
     align: 16,
     /** byte offset of each field, for hot paths that read the views directly. */
     offset: {
         points: 0,
-        faces: 48,
-        planes: 60,
-        vertexIndices: 72,
-        convexRadius: 108,
+        faces: 72,
+        planes: 84,
+        vertexIndices: 96,
+        convexRadius: 132,
     },
     createValue(): ConvexHullDataValue {
         return { convexRadius: 0 };
     },
     /** writes it at a byte offset of any buffer (little-endian), laid out as in the wasm's memory. */
     writeTo(view: DataView, offset: number, value: ConvexHullDataValue): void {
-        view.setFloat32(offset + 108, value.convexRadius, true);
+        view.setFloat32(offset + 132, value.convexRadius, true);
     },
     /** reads it at a byte offset of any buffer (little-endian) into out, and returns out. */
     readFrom(out: ConvexHullDataValue, view: DataView, offset: number): ConvexHullDataValue {
-        out.convexRadius = view.getFloat32(offset + 108, true);
+        out.convexRadius = view.getFloat32(offset + 132, true);
         return out;
     },
 
@@ -8345,46 +8345,46 @@ export const ConvexHullData = {
 
     facesLength(convexHullData: ConvexHullData): number {
         const mem = wasm.mem;
-        return mem.u32[(convexHullData + 52) >> 2]!;
+        return mem.u32[(convexHullData + 76) >> 2]!;
     },
     /** the address of the element at index, to read or write its fields in place. */
     facesAddress(convexHullData: ConvexHullData, index: number): number {
         const mem = wasm.mem;
-        return mem.u32[(convexHullData + 48) >> 2]! + index * 8;
+        return mem.u32[(convexHullData + 72) >> 2]! + index * 8;
     },
     readFaces(out: ConvexHullFace, convexHullData: ConvexHullData, index: number): ConvexHullFace {
         const mem = wasm.mem;
-        return ConvexHullFace.read(out, mem.u32[(convexHullData + 48) >> 2]! + index * 8);
+        return ConvexHullFace.read(out, mem.u32[(convexHullData + 72) >> 2]! + index * 8);
     },
 
     /** a face's: its normal in x, y and z, its constant in w. */
     planesLength(convexHullData: ConvexHullData): number {
         const mem = wasm.mem;
-        return mem.u32[(convexHullData + 64) >> 2]!;
+        return mem.u32[(convexHullData + 88) >> 2]!;
     },
     /** the address of the element at index, to read or write its fields in place. */
     planesAddress(convexHullData: ConvexHullData, index: number): number {
         const mem = wasm.mem;
-        return mem.u32[(convexHullData + 60) >> 2]! + index * 16;
+        return mem.u32[(convexHullData + 84) >> 2]! + index * 16;
     },
     readPlanes(out: Planef, convexHullData: ConvexHullData, index: number): Planef {
         const mem = wasm.mem;
-        return Planef.read(out, mem.u32[(convexHullData + 60) >> 2]! + index * 16);
+        return Planef.read(out, mem.u32[(convexHullData + 84) >> 2]! + index * 16);
     },
 
     /** each face's points, counter clockwise seen from outside. */
     vertexIndicesLength(convexHullData: ConvexHullData): number {
         const mem = wasm.mem;
-        return mem.u32[(convexHullData + 76) >> 2]!;
+        return mem.u32[(convexHullData + 100) >> 2]!;
     },
     vertexIndicesAt(convexHullData: ConvexHullData, index: number): number {
         const mem = wasm.mem;
-        return mem.u32[(mem.u32[(convexHullData + 72) >> 2]! + index * 4) >> 2]!;
+        return mem.u32[(mem.u32[(convexHullData + 96) >> 2]! + index * 4) >> 2]!;
     },
 
     convexRadius(convexHullData: ConvexHullData): number {
         const mem = wasm.mem;
-        return mem.f32[(convexHullData + 108) >> 2]!;
+        return mem.f32[(convexHullData + 132) >> 2]!;
     },
 };
 

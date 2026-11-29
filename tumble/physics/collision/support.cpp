@@ -32,14 +32,6 @@ Vec3f sphere_support(Support &support, Vec3f direction) {
     return point;
 }
 
-/** the corner picked by the sign of the local direction on each axis */
-Vec3f box_support(Support &support, Vec3f direction) {
-    const Vec3f local = to_local_direction(support, direction);
-    const Vec3f half_extents = support.box.half_extents;
-    const Vec3f point = {v4f::select(half_extents.v, v4f::neg(half_extents.v), v4f::ge(local.v, v4f::zero()))};
-    return to_caller_space(support, add_radius_along(point, local, support.add_radius));
-}
-
 /** the near end of the core segment, rounded by the capsule radius */
 Vec3f capsule_support(Support &support, Vec3f direction) {
     const Vec3f local = to_local_direction(support, direction);
@@ -81,106 +73,6 @@ Vec3f point_support(Support &support, Vec3f direction) {
     return to_caller_space(support, point);
 }
 
-/**
- * the index of the vertex with the greatest dot against `direction`, the first on a tie; -1 when none
- * beats -inf. four vertices per iteration, each lane keeping its own running max and index, then
- * the lanes reduced and a scalar tail.
- */
-static int32_t hull_brute_scan(const Vec3f *vertices, uint32_t vertex_count, Vec3f direction) {
-    const float dx = vec3f::x(direction), dy = vec3f::y(direction), dz = vec3f::z(direction);
-    const float neg_inf = -scalar::INF;
-    float best_dot = neg_inf;
-    int32_t best_index = -1;
-    uint32_t i = 0;
-    if (vertex_count >= 4) {
-        const V128 direction_x = v4f::splat(dx);
-        const V128 direction_y = v4f::splat(dy);
-        const V128 direction_z = v4f::splat(dz);
-        V128 lane_best_dot = v4f::splat(neg_inf);
-        V128 lane_best_index = v4i::splat(-1);
-        V128 lane_index = v4i::make(0, 1, 2, 3);
-        const V128 four = v4i::splat(4);
-        for (; i + 4 <= vertex_count; i += 4) {
-            V128 x, y, z;
-            v4f::transpose3x4(vertices[i].v, vertices[i + 1].v, vertices[i + 2].v, vertices[i + 3].v, x, y, z);
-            // x·dx + y·dy + z·dz in the scalar order, so lanes and tail agree bit for bit
-            const V128 dot = v4f::add(v4f::add(v4f::mul(x, direction_x), v4f::mul(y, direction_y)), v4f::mul(z, direction_z));
-            const V128 better = v4f::gt(dot, lane_best_dot);
-            lane_best_dot = v4f::select(dot, lane_best_dot, better);
-            lane_best_index = v4f::select(lane_index, lane_best_index, better);
-            lane_index = v4i::add(lane_index, four);
-        }
-        const float lane_dots[4] = {v4f::lane<0>(lane_best_dot), v4f::lane<1>(lane_best_dot), v4f::lane<2>(lane_best_dot),
-                                    v4f::lane<3>(lane_best_dot)};
-        const int32_t lane_indices[4] = {v4i::lane<0>(lane_best_index), v4i::lane<1>(lane_best_index), v4i::lane<2>(lane_best_index),
-                                         v4i::lane<3>(lane_best_index)};
-        for (uint32_t lane = 0; lane < 4; lane++) {
-            if (lane_indices[lane] < 0) continue;
-            if (lane_dots[lane] > best_dot || (lane_dots[lane] == best_dot && lane_indices[lane] < best_index)) {
-                best_dot = lane_dots[lane];
-                best_index = lane_indices[lane];
-            }
-        }
-    }
-    for (; i < vertex_count; i++) {
-        const float dot = vec3f::x(vertices[i]) * dx + vec3f::y(vertices[i]) * dy + vec3f::z(vertices[i]) * dz;
-        if (dot > best_dot) {
-            best_dot = dot;
-            best_index = (int32_t)i;
-        }
-    }
-    return best_index;
-}
-
-/**
- * a hull or a polygon face. brute scan when no adjacency is baked or the pair is cold; otherwise a
- * warm hill-climb over the baked 1-ring.
- */
-Vec3f hull_support(Support &support, Vec3f direction) {
-    const Vec3f local = to_local_direction(support, direction);
-    const float lx = vec3f::x(local), ly = vec3f::y(local), lz = vec3f::z(local);
-    auto &hull = support.hull;
-    const Vec3f *vertices = hull.vertices;
-    const uint32_t *neighbors_start = hull.neighbors_start;
-    Vec3f point = vec3f::zero();
-
-    if (neighbors_start == nullptr || hull.last_vertex == -1) {
-        // brute scan: no adjacency baked, or cold pair-fill. when accelerated, this first call seeds
-        // the warm-start hint with the exact argmax.
-        const int32_t best = hull_brute_scan(vertices, hull.vertex_count, local);
-        if (best >= 0) point = vertices[best];
-        if (neighbors_start != nullptr) hull.last_vertex = best < 0 ? 0 : best;
-    } else {
-        // warm hill-climb over the baked 1-ring: take the best neighbour of the current vertex,
-        // repeat until none improves. a local max over a convex hull's vertex graph is the global
-        // max, so this returns a true support vertex. steps cap guards non-termination.
-        const uint32_t *neighbors = hull.neighbors;
-        const uint32_t vertex_count = hull.vertex_count;
-        uint32_t current = (uint32_t)hull.last_vertex;
-        float best_dot = vec3f::x(vertices[current]) * lx + vec3f::y(vertices[current]) * ly + vec3f::z(vertices[current]) * lz;
-        uint32_t steps = 0;
-        uint32_t previous;
-        do {
-            previous = current;
-            const uint32_t end = neighbors_start[current + 1];
-            for (uint32_t k = neighbors_start[current]; k < end; k++) {
-                const uint32_t neighbor = neighbors[k];
-                const Vec3f neighbor_vertex = vertices[neighbor];
-                const float dot = vec3f::x(neighbor_vertex) * lx + vec3f::y(neighbor_vertex) * ly + vec3f::z(neighbor_vertex) * lz;
-                if (dot > best_dot) {
-                    best_dot = dot;
-                    current = neighbor;
-                }
-            }
-        } while (current != previous && ++steps <= vertex_count);
-        hull.last_vertex = (int32_t)current;
-        point = vertices[current];
-    }
-
-    // uniform-scale fast path: scale the winning local vertex (must precede add_radius + transform-back)
-    return to_caller_space(support, add_radius_along(vec3f::scale(point, hull.output_scale), local, support.add_radius));
-}
-
 /** triangle operand (mesh): copies the 3 verts */
 void set_triangle_support(Support &out, Vec3f a, Vec3f b, Vec3f c, float convex_radius) {
     out.get_support = triangle_support;
@@ -204,6 +96,7 @@ void set_polygon_support(Support &out, const Vec3f *vertices, uint32_t vertex_co
     out.hull.vertices = out.hull.scratch;
     out.hull.vertex_count = vertex_count;
     out.hull.output_scale = 1.0f;
+    out.hull.vertex_blocks = nullptr;
     // a borrowed polygon face carries no adjacency: force the brute scan
     out.hull.neighbors_start = nullptr;
     out.hull.neighbors = nullptr;
@@ -291,6 +184,22 @@ void compute_shrunk_hull_points(collections::Array<Vec3f> &dst, uint32_t num_poi
         }
 
         dst[pi] = result;
+    }
+}
+
+void compute_vertex_blocks(collections::Array<V128> &dst, uint32_t num_vertices, const Vec3f *vertices) {
+    const uint32_t num_blocks = (num_vertices + 3) / 4;
+    dst.reserve(num_blocks * 3);
+    for (uint32_t block = 0; block < num_blocks; block++) {
+        float lanes[3][4];
+        for (uint32_t lane = 0; lane < 4; lane++) {
+            const uint32_t index = block * 4 + lane;
+            const Vec3f vertex = vertices[index < num_vertices ? index : 0];
+            lanes[0][lane] = vec3f::x(vertex);
+            lanes[1][lane] = vec3f::y(vertex);
+            lanes[2][lane] = vec3f::z(vertex);
+        }
+        for (uint32_t axis = 0; axis < 3; axis++) dst.push(v4f::load4(lanes[axis]));
     }
 }
 

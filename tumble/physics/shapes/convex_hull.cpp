@@ -370,6 +370,9 @@ static bool build(ConvexHullShape::Data &data, const ConvexHullShapeSettings &se
         support::compute_shrunk_hull_points(data.shrunk_points, num_points, points, point_num_faces, point_faces, planes, final_convex_radius);
     }
 
+    support::compute_vertex_blocks(data.point_blocks, num_points, points);
+    if (final_convex_radius != 0.0f) support::compute_vertex_blocks(data.shrunk_point_blocks, num_points, data.shrunk_points.data);
+
     // bake the vertex 1-ring adjacency (csr) for support hill climbing. one table serves every scale
     // path (affine transforms preserve hull vertex adjacency) and the shrunk point set (same count/order).
     const ConvexHullShape::BakeSupportAdjacency bake = settings.bake_support_adjacency;
@@ -583,15 +586,18 @@ void set_support(Support &out, const Shape *shape, SupportFunctionMode mode, Vec
         if (raw_vertices) {
             out.convex_radius = 0.0f;
             hull.vertices = data.points.data;
+            hull.vertex_blocks = data.point_blocks.data;
         } else {
             out.convex_radius = data.convex_radius * s;
             hull.vertices = data.shrunk_points.data;
+            hull.vertex_blocks = data.shrunk_point_blocks.data;
         }
         return;
     }
 
     // slow path: non-uniform / mirrored scale bakes per-pair vertices into scratch
     hull.output_scale = 1.0f;
+    hull.vertex_blocks = nullptr;
     TUMBLE_ASSERT(data.points.length <= support::MAX_HULL_POINTS);
 
     if (raw_vertices) {

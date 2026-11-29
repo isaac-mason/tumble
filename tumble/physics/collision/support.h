@@ -5,6 +5,7 @@
 #include "tumble/config.h"
 #include "tumble/math/mat4f.h"
 #include "tumble/math/scalar.h"
+#include "tumble/math/simd.h"
 #include "tumble/math/types.h"
 #include "tumble/math/vec3f.h"
 #include "tumble/util/collections.h"
@@ -74,6 +75,8 @@ struct Support {
     struct {
         /** the vertices scanned by the evaluator; a borrow valid for the current pair */
         const Vec3f *vertices;
+        /** `vertices` as blocks of four, x y z lanes per block, padded with vertex 0; null to transpose per call */
+        const V128 *vertex_blocks;
         uint32_t vertex_count;
         /** per-vertex output scale: the winning vertex is multiplied by it (uniform-scale fast path); 1 when `vertices` are baked */
         float output_scale;
@@ -118,17 +121,137 @@ inline Vec3f to_caller_space(const Support &support, Vec3f point) {
     return {vec3f::fix_w(v4f::add(mat4f::combine3(support.transform, point.v), support.transform.c[3]))};
 }
 
+/** the corner picked by the sign of the local direction on each axis */
+inline Vec3f box_support(Support &support, Vec3f direction) {
+    const Vec3f local = to_local_direction(support, direction);
+    const Vec3f half_extents = support.box.half_extents;
+    const Vec3f point = {v4f::select(half_extents.v, v4f::neg(half_extents.v), v4f::ge(local.v, v4f::zero()))};
+    return to_caller_space(support, add_radius_along(point, local, support.add_radius));
+}
+
+/**
+ * the index of the vertex with the greatest dot against `direction`, the first on a tie; -1 when none
+ * beats -inf. four vertices per iteration, each lane keeping its own running max and index, then
+ * the lanes reduced and a scalar tail.
+ */
+inline int32_t hull_brute_scan(const Vec3f *vertices, const V128 *vertex_blocks, uint32_t vertex_count, Vec3f direction) {
+    const float dx = vec3f::x(direction), dy = vec3f::y(direction), dz = vec3f::z(direction);
+    const float neg_inf = -scalar::INF;
+    float best_dot = neg_inf;
+    int32_t best_index = -1;
+    uint32_t i = 0;
+    if (vertex_count >= 4 || vertex_blocks != nullptr) {
+        const V128 direction_x = v4f::splat(dx);
+        const V128 direction_y = v4f::splat(dy);
+        const V128 direction_z = v4f::splat(dz);
+        const float no_index = (float)support::MAX_HULL_POINTS;
+        V128 lane_best_dot = v4f::splat(neg_inf);
+        V128 lane_best_index = v4f::splat(no_index);
+        V128 lane_index = v4f::make(0.0f, 1.0f, 2.0f, 3.0f);
+        const V128 four = v4f::splat(4.0f);
+        const auto take = [&](V128 x, V128 y, V128 z) {
+            // x·dx + y·dy + z·dz in the scalar order, so lanes and tail agree bit for bit
+            const V128 dot = v4f::add(v4f::add(v4f::mul(x, direction_x), v4f::mul(y, direction_y)), v4f::mul(z, direction_z));
+            const V128 better = v4f::gt(dot, lane_best_dot);
+            lane_best_dot = v4f::select(dot, lane_best_dot, better);
+            lane_best_index = v4f::select(lane_index, lane_best_index, better);
+            lane_index = v4f::add(lane_index, four);
+        };
+        if (vertex_blocks != nullptr) {
+            for (; i < vertex_count; i += 4, vertex_blocks += 3) take(vertex_blocks[0], vertex_blocks[1], vertex_blocks[2]);
+        } else {
+            for (; i + 4 <= vertex_count; i += 4) {
+                V128 x, y, z;
+                v4f::transpose3x4(vertices[i].v, vertices[i + 1].v, vertices[i + 2].v, vertices[i + 3].v, x, y, z);
+                take(x, y, z);
+            }
+        }
+        V128 max_dot = v4f::max(lane_best_dot, v4f::shuffle<1, 0, 3, 2>(lane_best_dot));
+        max_dot = v4f::max(max_dot, v4f::shuffle<2, 3, 0, 1>(max_dot));
+        V128 first_index = v4f::select(lane_best_index, v4f::splat(no_index), v4f::eq(lane_best_dot, max_dot));
+        first_index = v4f::min(first_index, v4f::shuffle<1, 0, 3, 2>(first_index));
+        first_index = v4f::min(first_index, v4f::shuffle<2, 3, 0, 1>(first_index));
+        const float index = v4f::lane<0>(first_index);
+        if (index != no_index) {
+            best_dot = v4f::lane<0>(max_dot);
+            best_index = (int32_t)index;
+        }
+    }
+    for (; i < vertex_count; i++) {
+        const float dot = vec3f::x(vertices[i]) * dx + vec3f::y(vertices[i]) * dy + vec3f::z(vertices[i]) * dz;
+        if (dot > best_dot) {
+            best_dot = dot;
+            best_index = (int32_t)i;
+        }
+    }
+    return best_index;
+}
+
+/**
+ * a hull or a polygon face. brute scan when no adjacency is baked or the pair is cold; otherwise a
+ * warm hill-climb over the baked 1-ring.
+ */
+inline Vec3f hull_support(Support &support, Vec3f direction) {
+    const Vec3f local = to_local_direction(support, direction);
+    const float lx = vec3f::x(local), ly = vec3f::y(local), lz = vec3f::z(local);
+    auto &hull = support.hull;
+    const Vec3f *vertices = hull.vertices;
+    const uint32_t *neighbors_start = hull.neighbors_start;
+    Vec3f point = vec3f::zero();
+
+    if (neighbors_start == nullptr || hull.last_vertex == -1) {
+        // brute scan: no adjacency baked, or cold pair-fill. when accelerated, this first call seeds
+        // the warm-start hint with the exact argmax.
+        const int32_t best = hull_brute_scan(vertices, hull.vertex_blocks, hull.vertex_count, local);
+        if (best >= 0) point = vertices[best];
+        if (neighbors_start != nullptr) hull.last_vertex = best < 0 ? 0 : best;
+    } else {
+        // warm hill-climb over the baked 1-ring: take the best neighbour of the current vertex,
+        // repeat until none improves. a local max over a convex hull's vertex graph is the global
+        // max, so this returns a true support vertex. steps cap guards non-termination.
+        const uint32_t *neighbors = hull.neighbors;
+        const uint32_t vertex_count = hull.vertex_count;
+        uint32_t current = (uint32_t)hull.last_vertex;
+        float best_dot = vec3f::x(vertices[current]) * lx + vec3f::y(vertices[current]) * ly + vec3f::z(vertices[current]) * lz;
+        uint32_t steps = 0;
+        uint32_t previous;
+        do {
+            previous = current;
+            const uint32_t end = neighbors_start[current + 1];
+            for (uint32_t k = neighbors_start[current]; k < end; k++) {
+                const uint32_t neighbor = neighbors[k];
+                const Vec3f neighbor_vertex = vertices[neighbor];
+                const float dot = vec3f::x(neighbor_vertex) * lx + vec3f::y(neighbor_vertex) * ly + vec3f::z(neighbor_vertex) * lz;
+                if (dot > best_dot) {
+                    best_dot = dot;
+                    current = neighbor;
+                }
+            }
+        } while (current != previous && ++steps <= vertex_count);
+        hull.last_vertex = (int32_t)current;
+        point = vertices[current];
+    }
+
+    // uniform-scale fast path: scale the winning local vertex (must precede add_radius + transform-back)
+    return to_caller_space(support, add_radius_along(vec3f::scale(point, hull.output_scale), local, support.add_radius));
+}
+
+/** the support point, with the common evaluators inlined */
+inline Vec3f evaluate(Support &support, Vec3f direction) {
+    if (support.get_support == hull_support) return hull_support(support, direction);
+    if (support.get_support == box_support) return box_support(support, direction);
+    return support.get_support(support, direction);
+}
+
 /** a support as a zero-radius sphere at the origin. */
 Support create();
 
 // the evaluators, installed by the shape fills (support.cpp)
 Vec3f sphere_support(Support &support, Vec3f direction);
-Vec3f box_support(Support &support, Vec3f direction);
 Vec3f capsule_support(Support &support, Vec3f direction);
 Vec3f cylinder_support(Support &support, Vec3f direction);
 Vec3f triangle_support(Support &support, Vec3f direction);
 Vec3f point_support(Support &support, Vec3f direction);
-Vec3f hull_support(Support &support, Vec3f direction);
 
 // the fills for operands that are not shapes (support.cpp); shape fills live with their shapes
 void set_triangle_support(Support &out, Vec3f a, Vec3f b, Vec3f c, float convex_radius);
@@ -144,6 +267,8 @@ void compute_shrunk_hull_points(collections::Array<Vec3f> &dst, uint32_t num_poi
 /** the shrunk vertices at a non-uniform or mirrored `scale` into `dst` (num_points long): the hull fill's slow path into `hull.scratch`. */
 void compute_scaled_shrunk_hull_points(Vec3f *dst, uint32_t num_points, const Vec3f *points, const uint32_t *point_num_faces,
                                        const int32_t *point_faces, const Plane *planes, float convex_radius, Vec3f scale);
+/** `vertices` into `dst` as blocks of four, x y z lanes per block, the last padded with vertex 0 */
+void compute_vertex_blocks(collections::Array<V128> &dst, uint32_t num_vertices, const Vec3f *vertices);
 /** a convex radius at `scale`: scaled by the smallest absolute component. */
 float scale_convex_radius(float radius, Vec3f scale);
 

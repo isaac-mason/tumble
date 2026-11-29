@@ -62,6 +62,10 @@ struct ConvexHullShape : Shape {
         collections::Array<Vec3f> points;
         /** the vertices shrunk by convex_radius, in the same order; empty when convex_radius is 0 (the shrink is the identity) */
         collections::Array<Vec3f> shrunk_points;
+        /** points as blocks of four, x y z lanes per block, the last padded with point 0 */
+        collections::Array<V128> point_blocks;
+        /** shrunk_points as blocks of four, empty with them */
+        collections::Array<V128> shrunk_point_blocks;
         /** neighbouring faces per vertex (1..3), used by the convex-radius shrink */
         collections::Array<uint32_t> point_num_faces;
         /** up to 3 neighbouring face indices per vertex, 3 per vertex, -1 unused */

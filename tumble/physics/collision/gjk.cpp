@@ -734,8 +734,8 @@ void closest_points(GjkClosestPoints &out, Support &support_a, Support &support_
     uint32_t iterations = 0;
     while (iterations++ < GJK_MAX_ITERATIONS) {
         // get support points for shape a and b in the direction of v
-        const Vec3f p = support_a.get_support(support_a, closest_point_to_simplex.point);
-        const Vec3f q = support_b.get_support(support_b, vec3f::negate(closest_point_to_simplex.point));
+        const Vec3f p = support::evaluate(support_a, closest_point_to_simplex.point);
+        const Vec3f q = support::evaluate(support_b, vec3f::negate(closest_point_to_simplex.point));
 
         // get support point of the minkowski sum a - b of v
         const Vec3f w = vec3f::subtract(p, q);
