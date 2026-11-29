@@ -468,7 +468,7 @@ static void integrate_positions(World &world, SolverDelta *deltas, float substep
 
         const Vec3f rotation_vector = vec3f::scale(mp.angular_velocity, substep_time);
         const float angle = vec3f::length(rotation_vector);
-        if (angle > 1e-6f) {
+        if (angle > 0.0f) {
             const Quatf rotation = quatf::set_axis_angle(vec3f::scale(rotation_vector, 1.0f / angle), angle);
             body->quaternion = quatf::normalize(quatf::multiply(rotation, body->quaternion));
             deltas[i].rotation = quatf::normalize(quatf::multiply(rotation, deltas[i].rotation));

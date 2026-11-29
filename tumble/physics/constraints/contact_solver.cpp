@@ -151,12 +151,6 @@ inline void put3(V128 *v, uint32_t lane, Vec3f value) {
     put(v[2], lane, vec3f::z(value));
 }
 
-inline void put3(V128 *v, uint32_t lane, const Float3 &value) {
-    put(v[0], lane, value.x);
-    put(v[1], lane, value.y);
-    put(v[2], lane, value.z);
-}
-
 Mat4f scaled_inverse_inertia(const SolverBody &body, float scale) {
     if (body.motion_type != MotionType::DYNAMIC) return mat4f::zero();
     return mat4f::multiply_scalar(body.inv_inertia, scale);
@@ -226,7 +220,6 @@ void fill_lane(ContactBatch &batch, ContactPointBlock *points, uint32_t lane, Co
     const Vec3f velocity_b = moving_b ? body_b.linear_velocity : vec3f::zero();
     const Vec3f angular_a = moving_a ? body_a.angular_velocity : vec3f::zero();
     const Vec3f angular_b = moving_b ? body_b.angular_velocity : vec3f::zero();
-    const Float3 zero = {0.0f, 0.0f, 0.0f};
 
     Vec3f centre_a = vec3f::zero();
     Vec3f centre_b = vec3f::zero();
@@ -245,13 +238,18 @@ void fill_lane(ContactBatch &batch, ContactPointBlock *points, uint32_t lane, Co
         const Vec3f relative_velocity = vec3f::subtract(vec3f::add(velocity_b, vec3f::cross(angular_b, anchor_b)),
                                                         vec3f::add(velocity_a, vec3f::cross(angular_a, anchor_a)));
 
-        put3(block.r1_x_normal, lane, moving_a ? part.r1_plus_u_x_axis : zero);
-        put3(block.r2_x_normal, lane, moving_b ? part.r2_x_axis : zero);
-        put3(block.inv_i1_r1_x_normal, lane, body_a.motion_type == MotionType::DYNAMIC ? part.inv_i1_r1_plus_u_x_axis : zero);
-        put3(block.inv_i2_r2_x_normal, lane, body_b.motion_type == MotionType::DYNAMIC ? part.inv_i2_r2_x_axis : zero);
+        const Vec3f r1_x_normal = moving_a ? vec3f::cross(anchor_a, normal) : vec3f::zero();
+        const Vec3f r2_x_normal = moving_b ? vec3f::cross(anchor_b, normal) : vec3f::zero();
+        const Vec3f inv_i1_r1_x_normal = mat4f::multiply3x3_vec(inv_inertia_a, r1_x_normal);
+        const Vec3f inv_i2_r2_x_normal = mat4f::multiply3x3_vec(inv_inertia_b, r2_x_normal);
+        const float normal_k = inv_mass_a + inv_mass_b + vec3f::dot(r1_x_normal, inv_i1_r1_x_normal) + vec3f::dot(r2_x_normal, inv_i2_r2_x_normal);
+        put3(block.r1_x_normal, lane, r1_x_normal);
+        put3(block.r2_x_normal, lane, r2_x_normal);
+        put3(block.inv_i1_r1_x_normal, lane, inv_i1_r1_x_normal);
+        put3(block.inv_i2_r2_x_normal, lane, inv_i2_r2_x_normal);
         put3(block.anchor_a, lane, anchor_a);
         put3(block.anchor_b, lane, anchor_b);
-        put(block.normal_mass, lane, part.effective_mass);
+        put(block.normal_mass, lane, normal_k > 0.0f ? 1.0f / normal_k : 0.0f);
         put(block.normal_impulse, lane, part.total_lambda * warm_start_ratio);
         put(block.total_normal_impulse, lane, 0.0f);
         put(block.restitution_impulse, lane, 0.0f);

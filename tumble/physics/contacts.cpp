@@ -52,6 +52,8 @@ static void reset_cached_manifold(Contacts::CachedManifold &m) {
         Contacts::CachedContactPoint &point = m.contact_points[i];
         point.position_1 = {0.0f, 0.0f, 0.0f};
         point.position_2 = {0.0f, 0.0f, 0.0f};
+        point.anchor_a = {0.0f, 0.0f, 0.0f};
+        point.anchor_b = {0.0f, 0.0f, 0.0f};
         point.normal_lambda = 0.0f;
     }
 }

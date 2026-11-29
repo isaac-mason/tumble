@@ -542,6 +542,8 @@ bool add_contact_constraint(ContactConstraints &contact_constraints, Contacts &c
             Contacts::CachedContactPoint &cached = write.contact_points[i];
             cached.position_1 = point.local_position_a;
             cached.position_2 = point.local_position_b;
+            vec3f::store(cached.anchor_a, vec3f::subtract(vec3f::load(point.position_a), body_a.center_of_mass_position));
+            vec3f::store(cached.anchor_b, vec3f::subtract(vec3f::load(point.position_b), body_b.center_of_mass_position));
             cached.normal_lambda = point.normal_constraint.total_lambda;
         }
         mirror_friction_lambdas(write, *constraint);
@@ -554,6 +556,8 @@ bool add_contact_constraint(ContactConstraints &contact_constraints, Contacts &c
         Contacts::CachedContactPoint &cached = write.contact_points[i];
         cached.position_1 = local_positions_a[i];
         cached.position_2 = local_positions_b[i];
+        vec3f::store(cached.anchor_a, vec3f::subtract(vec3f::load(positions_a[i]), body_a.center_of_mass_position));
+        vec3f::store(cached.anchor_b, vec3f::subtract(vec3f::load(positions_b[i]), body_b.center_of_mass_position));
         cached.normal_lambda = 0.0f;
     }
     zero_friction_lambdas(write);
@@ -584,14 +588,21 @@ bool add_contact_constraint_from_cache(ContactConstraints &contact_constraints, 
     // the normal is cached in b's local space
     const Vec3f world_space_normal = vec3f::normalize(mat4f::multiply3x3_vec(rotation_b, vec3f::load(read.contact_normal)));
 
-    // world positions of the cached body-local points under the current transforms
+    // the anchors keep their world orientation from the last narrowphase; a's point moves along the normal so the
+    // separation follows the cached body-local points under the current transforms
     const Vec3f center_of_mass_a = body_a.center_of_mass_position;
     const Vec3f center_of_mass_b = body_b.center_of_mass_position;
     Float3 positions_a[manifold::MAX_CONTACT_POINTS];
     Float3 positions_b[manifold::MAX_CONTACT_POINTS];
     for (uint32_t i = 0; i < num_points; i++) {
-        vec3f::store(positions_a[i], vec3f::add(mat4f::multiply3x3_vec(rotation_a, vec3f::load(read.contact_points[i].position_1)), center_of_mass_a));
-        vec3f::store(positions_b[i], vec3f::add(mat4f::multiply3x3_vec(rotation_b, vec3f::load(read.contact_points[i].position_2)), center_of_mass_b));
+        const Contacts::CachedContactPoint &cached = read.contact_points[i];
+        const Vec3f moved_a = vec3f::add(mat4f::multiply3x3_vec(rotation_a, vec3f::load(cached.position_1)), center_of_mass_a);
+        const Vec3f moved_b = vec3f::add(mat4f::multiply3x3_vec(rotation_b, vec3f::load(cached.position_2)), center_of_mass_b);
+        const Vec3f anchored_a = vec3f::add(vec3f::load(cached.anchor_a), center_of_mass_a);
+        const Vec3f anchored_b = vec3f::add(vec3f::load(cached.anchor_b), center_of_mass_b);
+        const float separation_change = vec3f::dot(vec3f::subtract(vec3f::subtract(anchored_b, anchored_a), vec3f::subtract(moved_b, moved_a)), world_space_normal);
+        vec3f::store(positions_a[i], vec3f::scale_and_add(anchored_a, world_space_normal, separation_change));
+        vec3f::store(positions_b[i], anchored_b);
     }
 
     // the cache keeps no materials: look them up through the shapes by sub shape id

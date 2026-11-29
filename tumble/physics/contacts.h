@@ -41,6 +41,10 @@ struct Contacts {
         Float3 position_1;
         /** in body b's local centre of mass space */
         Float3 position_2;
+        /** world oriented, relative to body a's centre of mass at the last narrowphase */
+        Float3 anchor_a;
+        /** world oriented, relative to body b's centre of mass at the last narrowphase */
+        Float3 anchor_b;
         float normal_lambda;
     };
 
