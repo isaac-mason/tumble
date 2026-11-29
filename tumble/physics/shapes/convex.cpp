@@ -136,9 +136,11 @@ void collide_point_vs_convex(CollidePointCollector &collector, const CollidePoin
 
 /* collide convex vs convex */
 
-void collide_convex_vs_convex(CollideShapeCollector &collector, const CollideShapeSettings &settings,
-                              const Shape *shape_a, const SubShapeIdBuilder &sub_shape_id_a, const Transform &transform_a,
-                              const Shape *shape_b, const SubShapeIdBuilder &sub_shape_id_b, const Transform &transform_b) {
+static void collide_convex_vs_convex_with_cache(CollideShapeCollector &collector, const CollideShapeSettings &settings,
+                                                const Shape *shape_a, const SubShapeIdBuilder &sub_shape_id_a,
+                                                const Transform &transform_a, const Shape *shape_b,
+                                                const SubShapeIdBuilder &sub_shape_id_b, const Transform &transform_b,
+                                                GjkCache *cache) {
     // to transform shape b into a's local space, we need to compute:
     // 1. the relative rotation: inv(quat_a) * quat_b
     // 2. the relative position: inv(quat_a) * (pos_b - pos_a)
@@ -161,13 +163,25 @@ void collide_convex_vs_convex(CollideShapeCollector &collector, const CollideSha
 
     // delegate to local-space collision function
     collide_convex_vs_convex_local(collector, settings, shape_a, sub_shape_id_a.value, shape_b, sub_shape_id_b.value, transform_b_in_a,
-                                   transform_a_in_world, transform_a.scale, transform_b.scale);
+                                   transform_a_in_world, transform_a.scale, transform_b.scale, cache);
+}
+
+void collide_convex_vs_convex(CollideShapeCollector &collector, const CollideShapeSettings &settings,
+                              const Shape *shape_a, const SubShapeIdBuilder &sub_shape_id_a, const Transform &transform_a,
+                              const Shape *shape_b, const SubShapeIdBuilder &sub_shape_id_b, const Transform &transform_b) {
+    collide_convex_vs_convex_with_cache(collector, settings, shape_a, sub_shape_id_a, transform_a, shape_b, sub_shape_id_b, transform_b, nullptr);
+}
+
+void collide_convex_vs_convex_cached(CollideShapeCollector &collector, const CollideShapeSettings &settings, const Shape *shape_a,
+                                     const SubShapeIdBuilder &sub_shape_id_a, const Transform &transform_a, const Shape *shape_b,
+                                     const SubShapeIdBuilder &sub_shape_id_b, const Transform &transform_b, GjkCache &cache) {
+    collide_convex_vs_convex_with_cache(collector, settings, shape_a, sub_shape_id_a, transform_a, shape_b, sub_shape_id_b, transform_b, &cache);
 }
 
 void collide_convex_vs_convex_local(CollideShapeCollector &collector, const CollideShapeSettings &settings,
                                     const Shape *shape_a, SubShapeId sub_shape_id_a, const Shape *shape_b,
                                     SubShapeId sub_shape_id_b, const Mat4f &transform_b_in_a, const Mat4f &transform_a_in_world,
-                                    Vec3f scale_a, Vec3f scale_b) {
+                                    Vec3f scale_a, Vec3f scale_b, GjkCache *cache) {
     // TODO: OBB3 early out?
 
     // get supports (shrunk cores; convex radius reported and applied by gjk)
@@ -194,12 +208,16 @@ void collide_convex_vs_convex_local(CollideShapeCollector &collector, const Coll
     PenetrationDepth penetration_depth;
     Simplex simplex;
     simplex.size = 0;
+    Simplex start;
+    start.size = 0;
+    if (cache != nullptr) gjk::restore_cache(start, *cache, transform_b_in_a);
 
     float max_separation_distance_to_use = settings.max_separation_distance;
 
     penetration::penetration_depth_step_gjk(penetration_depth, simplex, support_a, support_b,
                                             support_a.convex_radius + max_separation_distance_to_use, support_b.convex_radius,
-                                            penetration_axis, settings.collision_tolerance);
+                                            penetration_axis, settings.collision_tolerance, start.size > 0 ? &start : nullptr);
+    if (cache != nullptr) gjk::store_cache(*cache, simplex, transform_b_in_a);
 
     // check result of collision detection
     switch (penetration_depth.status) {

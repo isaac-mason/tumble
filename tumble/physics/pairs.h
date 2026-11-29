@@ -7,6 +7,7 @@
 #include "tumble/physics/body/bodies.h"
 #include "tumble/physics/body/rigid_body.h"
 #include "tumble/physics/broadphase/broadphase.h"
+#include "tumble/physics/collision/gjk.h"
 #include "tumble/physics/events.h"
 #include "tumble/physics/layers.h"
 #include "tumble/util/collections.h"
@@ -46,6 +47,14 @@ struct Pairs {
         Float4 delta_rotation;
     };
 
+    /** the gjk query the pair's last narrowphase ended on, valid while body a and both shapes are the ones it was made with */
+    struct SimplexCache {
+        const Shape *shape_a;
+        const Shape *shape_b;
+        uint32_t body_index_a;
+        GjkCache gjk;
+    };
+
     /** this step's narrowphase input: the more active body first, and the record */
     struct CollidingPair {
         uint32_t body_index_a;
@@ -60,6 +69,8 @@ struct Pairs {
     uint32_t record_count;
     /** per record; a reused record starts invalid */
     collections::Array<PoseCache> pose_cache;
+    /** per record; a reused record starts invalid */
+    collections::Array<SimplexCache> simplex_cache;
     collections::Array<CollidingPair> colliding_pairs;
     /** per record, the head of its contact chain or contacts::INVALID_CONTACT_KEY */
     collections::Array<int32_t> first_contact;
@@ -93,8 +104,10 @@ int32_t add_pair_record(Pairs &pairs, RigidBody &body_a, RigidBody &body_b);
 void set_cache(Pairs &pairs, int32_t record, Vec3f delta_position, Quatf delta_rotation);
 /** the record of the pair, or INVALID_PAIR_KEY */
 int32_t find_pair_record(const Pairs &pairs, const RigidBody &body_a, const RigidBody &body_b);
-/** every pair of the body runs the narrowphase next step instead of reusing its cached manifolds: its shape changed */
+/** every pair of the body runs the narrowphase next step instead of reusing its cached manifolds, and gjk from scratch: its shape changed */
 void invalidate_body_cache(Pairs &pairs, const RigidBody &body);
+/** the record's gjk cache for body a's and b's shapes in that order, emptied when it was made for others */
+GjkCache &get_gjk_cache(Pairs &pairs, int32_t record, const RigidBody &body_a, const RigidBody &body_b);
 /** unlinks and frees every record of the body, destroying their contact chains */
 void purge_body_pairs(Pairs &pairs, Contacts &contacts, Bodies &bodies, RigidBody &body,
                       WorldEvents &events);

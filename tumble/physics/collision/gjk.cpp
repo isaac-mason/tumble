@@ -717,10 +717,12 @@ void cast_shape(GjkCastShapeResult &out, const Mat4f &transform_a_to_b, Support 
 }
 
 void closest_points(GjkClosestPoints &out, Support &support_a, Support &support_b, float tolerance,
-                    Vec3f direction, float max_distance_squared) {
+                    Vec3f direction, float max_distance_squared, const Simplex *start) {
     const float squared_tolerance = tolerance * tolerance;
 
-    Simplex simplex = {};
+    Simplex simplex;
+    simplex.size = 0;
+    if (start != nullptr) simplex::copy(simplex, *start);
 
     // v and its length^2
     ClosestPointToSimplexResult closest_point_to_simplex;
@@ -732,6 +734,19 @@ void closest_points(GjkClosestPoints &out, Support &support_a, Support &support_
     float previous_squared_distance = scalar::FLOAT_MAX;
 
     uint32_t iterations = 0;
+    if (simplex.size > 0) {
+        compute_closest_point_to_simplex(closest_point_to_simplex, previous_squared_distance, false, simplex);
+        if (closest_point_to_simplex.point_set != 0xf) update_point_set_ypq(simplex, closest_point_to_simplex.point_set);
+        if (closest_point_to_simplex.point_set == 0xf || closest_point_to_simplex.squared_distance <= squared_tolerance) {
+            closest_point_to_simplex.point = vec3f::zero();
+            closest_point_to_simplex.squared_distance = 0.0f;
+            iterations = GJK_MAX_ITERATIONS;
+        } else {
+            previous_squared_distance = closest_point_to_simplex.squared_distance;
+            closest_point_to_simplex.point = vec3f::negate(closest_point_to_simplex.point);
+        }
+    }
+
     while (iterations++ < GJK_MAX_ITERATIONS) {
         // get support points for shape a and b in the direction of v
         const Vec3f p = support::evaluate(support_a, closest_point_to_simplex.point);
@@ -746,6 +761,7 @@ void closest_points(GjkClosestPoints &out, Support &support_a, Support &support_
         if (dot < 0.0f && dot * dot > closest_point_to_simplex.squared_distance * max_distance_squared) {
             out.squared_distance = scalar::FLOAT_MAX;
             out.penetration_axis = closest_point_to_simplex.point;
+            simplex::copy(out.simplex, simplex);
             return;
         }
 
@@ -850,6 +866,44 @@ void closest_points(GjkClosestPoints &out, Support &support_a, Support &support_
     // store the separating axis / penetration axis
     out.penetration_axis = closest_point_to_simplex.point;
     out.squared_distance = closest_point_to_simplex.squared_distance;
+}
+
+static float simplex_metric(const Simplex &simplex) {
+    const Vec3f *y = simplex.y;
+    switch (simplex.size) {
+        case 2:
+            return vec3f::distance(y[0], y[1]);
+        case 3:
+            return vec3f::length(vec3f::cross(vec3f::subtract(y[1], y[0]), vec3f::subtract(y[2], y[0]))) / 2.0f;
+        case 4:
+            return vec3f::dot(vec3f::cross(vec3f::subtract(y[1], y[0]), vec3f::subtract(y[2], y[0])), vec3f::subtract(y[3], y[0])) / 6.0f;
+        default:
+            return 0.0f;
+    }
+}
+
+void restore_cache(Simplex &out_simplex, const GjkCache &cache, const Mat4f &transform_b_in_a) {
+    out_simplex.size = cache.size;
+    for (uint32_t i = 0; i < cache.size; i++) {
+        out_simplex.p[i] = vec3f::load(cache.points_a[i]);
+        out_simplex.q[i] = vec3f::transform_mat4(vec3f::load(cache.points_b[i]), transform_b_in_a);
+        out_simplex.y[i] = vec3f::subtract(out_simplex.p[i], out_simplex.q[i]);
+    }
+
+    if (out_simplex.size > 1) {
+        const float metric = simplex_metric(out_simplex);
+        if (2.0f * cache.metric < metric || metric < 0.5f * cache.metric || metric < scalar::FLOAT_EPSILON) out_simplex.size = 0;
+    }
+}
+
+void store_cache(GjkCache &cache, const Simplex &simplex, const Mat4f &transform_b_in_a) {
+    const Vec3f translation = mat4f::get_translation(transform_b_in_a);
+    cache.size = simplex.size;
+    for (uint32_t i = 0; i < simplex.size; i++) {
+        vec3f::store(cache.points_a[i], simplex.p[i]);
+        vec3f::store(cache.points_b[i], mat4f::multiply3x3_transposed_vec(transform_b_in_a, vec3f::subtract(simplex.q[i], translation)));
+    }
+    cache.metric = simplex_metric(simplex);
 }
 
 }  // namespace gjk

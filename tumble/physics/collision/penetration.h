@@ -60,12 +60,12 @@ void reset(PenetrationDepth &depth);
 /**
  * the gjk step: closest points between the cores of a and b (supports that exclude their convex
  * radius). NOT_COLLIDING when further apart than the radii sum; COLLIDING with the points moved
- * out by the radii when within it; INDETERMINATE (epa needed, `out_simplex` filled) when the cores
- * overlap.
+ * out by the radii when within it; INDETERMINATE (epa needed) when the cores overlap. gjk begins from
+ * `start` when given, and `out_simplex` is the simplex it ended on.
  */
 void penetration_depth_step_gjk(PenetrationDepth &out_penetration_depth, Simplex &out_simplex, Support &support_a,
                                 Support &support_b, float convex_radius_a, float convex_radius_b, Vec3f direction,
-                                float tolerance);
+                                float tolerance, const Simplex *start = nullptr);
 
 /**
  * the epa step from the gjk simplex. expects supports that INCLUDE their convex radius; the caller

@@ -4,6 +4,7 @@
 
 #include "tumble/config.h"
 #include "tumble/math/types.h"
+#include "tumble/physics/collision/gjk.h"
 #include "tumble/physics/shapes/shapes.h"
 
 TUMBLE_NAMESPACE_BEGIN
@@ -29,11 +30,19 @@ void collide_convex_vs_convex(CollideShapeCollector &collector, const CollideSha
                               const Shape *shape_a, const SubShapeIdBuilder &sub_shape_id_a, const Transform &transform_a,
                               const Shape *shape_b, const SubShapeIdBuilder &sub_shape_id_b, const Transform &transform_b);
 
-/** convex vs convex in a's local space: `transform_b_in_a` places b relative to a, both rotation + translation only. */
+/** collide_convex_vs_convex with gjk starting from `cache`, the pair's last query, and leaving this one in it */
+void collide_convex_vs_convex_cached(CollideShapeCollector &collector, const CollideShapeSettings &settings, const Shape *shape_a,
+                                     const SubShapeIdBuilder &sub_shape_id_a, const Transform &transform_a, const Shape *shape_b,
+                                     const SubShapeIdBuilder &sub_shape_id_b, const Transform &transform_b, GjkCache &cache);
+
+/**
+ * convex vs convex in a's local space: `transform_b_in_a` places b relative to a, both rotation + translation only. gjk
+ * starts from `cache` and leaves its simplex there when it is given.
+ */
 void collide_convex_vs_convex_local(CollideShapeCollector &collector, const CollideShapeSettings &settings,
                                     const Shape *shape_a, SubShapeId sub_shape_id_a, const Shape *shape_b,
                                     SubShapeId sub_shape_id_b, const Mat4f &transform_b_in_a, const Mat4f &transform_a_in_world,
-                                    Vec3f scale_a, Vec3f scale_b);
+                                    Vec3f scale_a, Vec3f scale_b, GjkCache *cache = nullptr);
 
 /** world-space entry point for sweeping convex a by `displacement_a` against convex b: moves a into b's local space. */
 void cast_convex_vs_convex(CastShapeCollector &collector, const CastShapeSettings &settings, const Shape *shape_a,

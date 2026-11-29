@@ -127,10 +127,12 @@ static void grow_record_slots(Pairs &pairs) {
     const uint32_t record_slots = pairs.records.length + 1;
     reserve_doubling(pairs.records, record_slots);
     reserve_doubling(pairs.pose_cache, record_slots);
+    reserve_doubling(pairs.simplex_cache, record_slots);
     reserve_doubling(pairs.first_contact, record_slots);
     reserve_doubling(pairs.sweep_stamps, record_slots);
     pairs.records.push({{INVALID_PAIR_KEY, INVALID_PAIR_KEY}, {{INVALID_PAIR_KEY, INVALID_PAIR_KEY}, {INVALID_PAIR_KEY, INVALID_PAIR_KEY}}});
     pairs.pose_cache.push({});
+    pairs.simplex_cache.push({});
     pairs.first_contact.push(contacts::INVALID_CONTACT_KEY);
     pairs.sweep_stamps.push(0);
 }
@@ -154,6 +156,7 @@ int32_t add_pair_record(Pairs &pairs, RigidBody &body_a, RigidBody &body_b) {
 
     // a fresh record has no last-narrowphase pose and no contacts yet
     pairs.pose_cache[(uint32_t)record].valid = false;
+    pairs.simplex_cache[(uint32_t)record].shape_a = nullptr;
     pairs.first_contact[(uint32_t)record] = contacts::INVALID_CONTACT_KEY;
     pairs.sweep_stamps[(uint32_t)record] = 0;
     pairs.record_count++;
@@ -186,6 +189,17 @@ void set_cache(Pairs &pairs, int32_t record, Vec3f delta_position, Quatf delta_r
     quatf::store(cache.delta_rotation, delta_rotation);
 }
 
+GjkCache &get_gjk_cache(Pairs &pairs, int32_t record, const RigidBody &body_a, const RigidBody &body_b) {
+    Pairs::SimplexCache &cache = pairs.simplex_cache[(uint32_t)record];
+    if (cache.shape_a != body_a.shape || cache.shape_b != body_b.shape || cache.body_index_a != body_a.index) {
+        cache.shape_a = body_a.shape;
+        cache.shape_b = body_b.shape;
+        cache.body_index_a = body_a.index;
+        cache.gjk = gjk::create_cache();
+    }
+    return cache.gjk;
+}
+
 int32_t find_pair_record(const Pairs &pairs, const RigidBody &body_a, const RigidBody &body_b) {
     const bool walk_a = body_a.pair_count <= body_b.pair_count;
     const RigidBody &walked = walk_a ? body_a : body_b;
@@ -206,6 +220,7 @@ void invalidate_body_cache(Pairs &pairs, const RigidBody &body) {
     while (edge_key != INVALID_PAIR_KEY) {
         const int32_t record = get_pair_edge_record(edge_key);
         pairs.pose_cache[(uint32_t)record].valid = false;
+        pairs.simplex_cache[(uint32_t)record].shape_a = nullptr;
         edge_key = pairs.records[(uint32_t)record].edges[get_pair_edge_side(edge_key)].next;
     }
 }

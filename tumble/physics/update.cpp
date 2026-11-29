@@ -14,6 +14,7 @@
 #include "tumble/physics/constraints/constraint_part/contact_constraint_part.h"
 #include "tumble/physics/constraints/contact_solver.h"
 #include "tumble/physics/manifold/manifold.h"
+#include "tumble/physics/shapes/convex.h"
 #include "tumble/physics/shapes/shapes.h"
 #include "tumble/util/sort.h"
 
@@ -288,6 +289,9 @@ static bool narrowphase_pair(World &world, RigidBody &body_a, RigidBody &body_b,
     if (body_a.enhanced_internal_edge_removal || body_b.enhanced_internal_edge_removal) {
         narrowphase::collide_shape_vs_shape_with_internal_edge_removal(collector, settings, body_a.shape, sub_shape::builder(), transform_a,
                                                                        body_b.shape, sub_shape::builder(), transform_b);
+    } else if (shapes::collide_fn(body_a.shape->type, body_b.shape->type) == convex::collide_convex_vs_convex) {
+        convex::collide_convex_vs_convex_cached(collector, settings, body_a.shape, sub_shape::builder(), transform_a, body_b.shape,
+                                                sub_shape::builder(), transform_b, pairs::get_gjk_cache(world.pairs, pair_record, body_a, body_b));
     } else {
         narrowphase::collide_shape_vs_shape(collector, settings, body_a.shape, sub_shape::builder(), transform_a, body_b.shape,
                                             sub_shape::builder(), transform_b);

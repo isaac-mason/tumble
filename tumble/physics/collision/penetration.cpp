@@ -25,13 +25,14 @@ void reset(PenetrationDepth &depth) {
 
 void penetration_depth_step_gjk(PenetrationDepth &out_penetration_depth, Simplex &out_simplex, Support &support_a,
                                 Support &support_b, float convex_radius_a, float convex_radius_b, Vec3f direction,
-                                float tolerance) {
+                                float tolerance, const Simplex *start) {
     const float combined_radius = convex_radius_a + convex_radius_b;
     const float combined_radius_squared = combined_radius * combined_radius;
 
     // run gjk to find the closest points between shapes
     GjkClosestPoints closest = gjk::create_gjk_closest_points();
-    gjk::closest_points(closest, support_a, support_b, tolerance, direction, combined_radius_squared);
+    gjk::closest_points(closest, support_a, support_b, tolerance, direction, combined_radius_squared, start);
+    simplex::copy(out_simplex, closest.simplex);
 
     // check if shapes are separated by more than the combined convex radius
     if (closest.squared_distance > combined_radius_squared) {
@@ -47,8 +48,6 @@ void penetration_depth_step_gjk(PenetrationDepth &out_penetration_depth, Simplex
     out_penetration_depth.point_a = closest.point_a;
     out_penetration_depth.point_b = closest.point_b;
     out_penetration_depth.penetration_axis = closest.penetration_axis;
-
-    simplex::copy(out_simplex, closest.simplex);
 
     if (closest.squared_distance > 0.0f) {
         // collision within convex radius - adjust contact points based on convex radii

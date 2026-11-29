@@ -528,7 +528,7 @@ void test_kcc_golden_pushing_and_standing_on_dynamics(TestCtx &ctx) {
     CHECK(ctx, vec3f::x(small_crate->position) > 5.5f);
     CHECK(ctx, character->ground.body_id == slab->id);
     CHECK_NEAR(ctx, y_of(*character), 0.3f, 0.01f);
-    check_golden(ctx, "pushing_and_standing_on_dynamics", golden.physics.value, 0xc607a91bu);
+    check_golden(ctx, "pushing_and_standing_on_dynamics", golden.physics.value, 0xd17ae514u);
     release(scene, character);
 }
 
@@ -704,7 +704,7 @@ void test_kcc_golden_unpushable_crate(TestCtx &ctx) {
     }
     CHECK_NEAR(ctx, vec3f::x(unpushable->position), 1.5f, 1e-3f);
     CHECK(ctx, vec3f::x(pushable->position) > 3.5f);
-    check_golden(ctx, "unpushable_crate", golden.physics.value, 0xb70cafabu);
+    check_golden(ctx, "unpushable_crate", golden.physics.value, 0xea6123f0u);
     check_golden(ctx, "unpushable_crate log", golden.log.value, 0xaeb4122au);
     release(scene, character);
 }
