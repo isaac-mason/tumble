@@ -7,6 +7,7 @@
 #include "tumble/physics/broadphase/broadphase.h"
 #include "tumble/physics/constraints/constraints.h"
 #include "tumble/physics/pairs.h"
+#include "tumble/physics/shapes/convex.h"
 #include "tumble/physics/shapes/empty.h"
 #include "tumble/physics/world.h"
 #include "tumble/util/assert.h"
@@ -252,8 +253,12 @@ void update_aabb(RigidBody *body) {
     body->aabb = aabox::make(vec3f::subtract(center, extents), vec3f::add(center, extents));
 }
 
+static thread_local PolytopeScratch g_reach_scratch;
+
 static void update_body_shape(RigidBody *body) {
     body->caches_pairs = shapes::caches_pairs(body->shape);
+    ConvexGeometry geometry;
+    body->convex_reach = convex::get_convex_geometry(geometry, body->shape, vec3f::splat(1.0f), g_reach_scratch) ? geometry.reach : -1.0f;
 
     // handle mass properties based on mode
     if (body->mass_properties_override == RigidBody::MassPropertiesOverride::CALCULATE_MASS_AND_INERTIA) {

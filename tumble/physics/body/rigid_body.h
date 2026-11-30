@@ -179,6 +179,9 @@ struct RigidBody {
     /** read only: shapes::caches_pairs of its shape, worked out as the shape is set */
     bool caches_pairs;
 
+    /** read only: how far its shape reaches from the body's origin when it collides by the convex manifolds, -1 when it does not */
+    float convex_reach;
+
     /** world space */
     AABox aabb;
 

@@ -464,6 +464,15 @@ static void narrowphase(World &world) {
             body_b = temp;
         }
 
+        // a convex pair with no contacts whose shapes cannot reach each other has nothing to collide
+        if (world.pairs.first_contact[(uint32_t)pair_record] == contacts::INVALID_CONTACT_KEY && body_a->convex_reach >= 0.0f &&
+            body_b->convex_reach >= 0.0f && !body_a->enhanced_internal_edge_removal && !body_b->enhanced_internal_edge_removal &&
+            shapes::collide_fn(body_a->shape->type, body_b->shape->type) == convex::collide_convex_vs_convex) {
+            const float speculative_distance = body_a->sensor || body_b->sensor ? 0.0f : world.settings.narrowphase.speculative_contact_distance;
+            const float reach = body_a->convex_reach + body_b->convex_reach + speculative_distance;
+            if (vec3f::squared_length(vec3f::subtract(body_b->position, body_a->position)) > reach * reach) continue;
+        }
+
         // the body pair contact cache: a pair that barely moved relative to itself since the last narrowphase reuses its
         // manifolds, skipping the collision (and the per step jitter of the penetration axis that perturbs friction in stacks)
         bool pair_handled = false;

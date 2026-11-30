@@ -7,7 +7,7 @@
 import type { Instance } from '../module.js';
 
 /** fnv-1a of the description the manifest produced; the wasm carries the same and the loader refuses a mismatch. */
-export const SCHEMA_HASH = 0xd7f9b800;
+export const SCHEMA_HASH = 0x83dbf8b1;
 /** bytes of scratch the loader allocates for value params: the most any one call needs. */
 export const SCRATCH_BYTES = 416;
 
@@ -7020,7 +7020,7 @@ export type RigidBodyValue = {
     activeIndex: number;
 };
 export const RigidBody = {
-    size: 608,
+    size: 624,
     align: 16,
     /** byte offset of each field, for hot paths that read the views directly. */
     offset: {
@@ -7033,9 +7033,9 @@ export const RigidBody = {
         motionProperties: 208,
         friction: 480,
         restitution: 484,
-        aabb: 512,
-        objectLayer: 544,
-        activeIndex: 576,
+        aabb: 528,
+        objectLayer: 560,
+        activeIndex: 592,
     },
     createValue(): RigidBodyValue {
         return {
@@ -7082,16 +7082,16 @@ export const RigidBody = {
         view.setFloat32(offset + 296, value.motionProperties.invMass, true);
         view.setFloat32(offset + 480, value.friction, true);
         view.setFloat32(offset + 484, value.restitution, true);
-        view.setFloat32(offset + 512, value.aabb.min[0], true);
-        view.setFloat32(offset + 516, value.aabb.min[1], true);
-        view.setFloat32(offset + 520, value.aabb.min[2], true);
-        view.setFloat32(offset + 524, value.aabb.min[2], true);
-        view.setFloat32(offset + 528, value.aabb.max[0], true);
-        view.setFloat32(offset + 532, value.aabb.max[1], true);
-        view.setFloat32(offset + 536, value.aabb.max[2], true);
-        view.setFloat32(offset + 540, value.aabb.max[2], true);
-        view.setUint32(offset + 544, value.objectLayer, true);
-        view.setUint32(offset + 576, value.activeIndex, true);
+        view.setFloat32(offset + 528, value.aabb.min[0], true);
+        view.setFloat32(offset + 532, value.aabb.min[1], true);
+        view.setFloat32(offset + 536, value.aabb.min[2], true);
+        view.setFloat32(offset + 540, value.aabb.min[2], true);
+        view.setFloat32(offset + 544, value.aabb.max[0], true);
+        view.setFloat32(offset + 548, value.aabb.max[1], true);
+        view.setFloat32(offset + 552, value.aabb.max[2], true);
+        view.setFloat32(offset + 556, value.aabb.max[2], true);
+        view.setUint32(offset + 560, value.objectLayer, true);
+        view.setUint32(offset + 592, value.activeIndex, true);
     },
     /** reads it at a byte offset of any buffer (little-endian) into out, and returns out. */
     readFrom(out: RigidBodyValue, view: DataView, offset: number): RigidBodyValue {
@@ -7117,14 +7117,14 @@ export const RigidBody = {
         out.motionProperties.invMass = view.getFloat32(offset + 296, true);
         out.friction = view.getFloat32(offset + 480, true);
         out.restitution = view.getFloat32(offset + 484, true);
-        out.aabb.min[0] = view.getFloat32(offset + 512, true);
-        out.aabb.min[1] = view.getFloat32(offset + 516, true);
-        out.aabb.min[2] = view.getFloat32(offset + 520, true);
-        out.aabb.max[0] = view.getFloat32(offset + 528, true);
-        out.aabb.max[1] = view.getFloat32(offset + 532, true);
-        out.aabb.max[2] = view.getFloat32(offset + 536, true);
-        out.objectLayer = view.getUint32(offset + 544, true);
-        out.activeIndex = view.getUint32(offset + 576, true);
+        out.aabb.min[0] = view.getFloat32(offset + 528, true);
+        out.aabb.min[1] = view.getFloat32(offset + 532, true);
+        out.aabb.min[2] = view.getFloat32(offset + 536, true);
+        out.aabb.max[0] = view.getFloat32(offset + 544, true);
+        out.aabb.max[1] = view.getFloat32(offset + 548, true);
+        out.aabb.max[2] = view.getFloat32(offset + 552, true);
+        out.objectLayer = view.getUint32(offset + 560, true);
+        out.activeIndex = view.getUint32(offset + 592, true);
         return out;
     },
 
@@ -7193,17 +7193,17 @@ export const RigidBody = {
     },
 
     readAabb(out: AABox, rigidBody: RigidBody): AABox {
-        return AABox.read(out, rigidBody + 512);
+        return AABox.read(out, rigidBody + 528);
     },
 
     objectLayer(rigidBody: RigidBody): number {
         const mem = wasm.mem;
-        return mem.u32[(rigidBody + 544) >> 2]!;
+        return mem.u32[(rigidBody + 560) >> 2]!;
     },
 
     activeIndex(rigidBody: RigidBody): number {
         const mem = wasm.mem;
-        return mem.u32[(rigidBody + 576) >> 2]!;
+        return mem.u32[(rigidBody + 592) >> 2]!;
     },
 
     defaultSettings(out: BodySettings): BodySettings {
