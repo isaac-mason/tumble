@@ -91,7 +91,7 @@ static void acceleration_integration_update(uint32_t count, const BodyMotion *mo
     }
 }
 
-static void step_begin(World &world, float delta_time) {
+[[gnu::noinline]] static void step_begin(World &world, float delta_time) {
     world.step_index++;
     world.delta_time = delta_time;
 
@@ -130,7 +130,7 @@ static void step_begin(World &world, float delta_time) {
     broadphase::optimize(world.broadphase, world.bodies);
 }
 
-static void find_pairs(World &world) {
+[[gnu::noinline]] static void find_pairs(World &world) {
     if (world.delta_time <= 0.0f) return;
     const float speculative_contact_distance = world.settings.narrowphase.speculative_contact_distance;
     if (!world.pairs.swept) {
@@ -409,7 +409,7 @@ static PairEvent make_pair_event(const RigidBody &more_active, const RigidBody &
     return {a.index, b.index, a.id, b.id, a.user_data, b.user_data, pair_record};
 }
 
-static void narrowphase(World &world) {
+[[gnu::noinline]] static void narrowphase(World &world) {
     if (world.delta_time <= 0.0f) return;
     const bool use_body_pair_cache = world.settings.narrowphase.use_body_pair_contact_cache;
     const collections::Array<Pairs::CollidingPair> &colliding_pairs = world.pairs.colliding_pairs;
@@ -538,7 +538,7 @@ static void integrate_positions(uint32_t count, const BodyMotion *motions, BodyS
  * moves each active body by its motion this step. a dynamic linear cast body moving further than its threshold only
  * rotates here and becomes a ccd body; the ccd resolution moves it
  */
-static void finish_positions(World &world, const BodyState *states) {
+[[gnu::noinline]] static void finish_positions(World &world, const BodyState *states) {
     for (uint32_t i = 0; i < world.bodies.active_body_count; i++) {
         RigidBody *body = world.bodies.pool[world.bodies.active_body_indices[i]];
         MotionProperties &mp = body->motion_properties;
@@ -776,7 +776,7 @@ static bool on_ccd_contact_added(World &world, RigidBody &body_a, RigidBody &bod
 }
 
 /** each ccd body's earliest hit along its displacement, after velocity integration */
-static void find_ccd_contacts(World &world, float delta_time) {
+[[gnu::noinline]] static void find_ccd_contacts(World &world, float delta_time) {
     Filter &body_filter = world.ccd.body_filter;
 
     for (uint32_t i = 0; i < world.ccd.ccd_bodies.length; i++) {
@@ -957,7 +957,7 @@ static void sort_ccd_bodies(CCD &ccd, TempAllocator &temp) {
 }
 
 /** in time of impact order: each ccd body moves to its impact (or the whole way), with the impulse of its contact */
-static void resolve_ccd_contacts(World &world) {
+[[gnu::noinline]] static void resolve_ccd_contacts(World &world) {
     const collections::Span<uint32_t> order = world.ccd.order;
     for (uint32_t i = 0; i < order.length; i++) {
         CCD::Body &ccd_body = world.ccd.ccd_bodies[order[i]];
@@ -1028,7 +1028,7 @@ static void colour_joints(World &world, SolveSet &set, collections::Span<Constra
     for (uint32_t i = set.first_joint; i < set.first_joint + set.num_joints; i++) joints_by_group[fill[joint_groups[i]]++] = joints_in_set_order[i];
 }
 
-static void solve(World &world) {
+[[gnu::noinline]] static void solve(World &world) {
     const float delta_time = world.delta_time;
     if (delta_time <= 0.0f) return;
 

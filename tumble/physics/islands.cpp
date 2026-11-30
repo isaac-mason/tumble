@@ -113,7 +113,7 @@ void link_constraint(Islands &islands, const Bodies &bodies, ConstraintId id, co
     islands.constraint_links.data[islands.constraint_links.length++] = first_dynamic(body_a, body_b).active_index;
 }
 
-void link_contact_constraints(Islands &islands, const ContactConstraints &contact_constraints, const Bodies &bodies) {
+[[gnu::noinline]] void link_contact_constraints(Islands &islands, const ContactConstraints &contact_constraints, const Bodies &bodies) {
     for (uint32_t constraint_index = 0; constraint_index < contact_constraints.count; constraint_index++) {
         const ContactConstraints::Constraint &constraint = contact_constraints.pool[constraint_index];
         const RigidBody &body_a = *bodies.pool[constraint.body_index_a];
@@ -200,7 +200,7 @@ static void group_by_island(TempAllocator &temp, collections::Span<Islands::Isla
     }
 }
 
-void finalize(Islands &islands, TempAllocator &temp, const Bodies &bodies, const Constraints &constraints,
+[[gnu::noinline]] void finalize(Islands &islands, TempAllocator &temp, const Bodies &bodies, const Constraints &constraints,
               const WorldSettings &settings) {
     const uint32_t num_active_bodies = bodies.active_body_count;
 

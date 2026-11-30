@@ -594,7 +594,7 @@ uint32_t colour_group(ContactSolver &solver, const RigidBody &body_a, const Rigi
     return group_of(assign_colour(solver.body_colours.data, body_a, body_b));
 }
 
-void prepare(ContactSolver &solver, TempAllocator &temp, ContactConstraints &contact_constraints, Contacts &contacts, Bodies &bodies,
+[[gnu::noinline]] void prepare(ContactSolver &solver, TempAllocator &temp, ContactConstraints &contact_constraints, Contacts &contacts, Bodies &bodies,
              const SolverBodies &solver_bodies, collections::Span<const uint32_t> constraint_indices, float warm_start_ratio,
              Softness contact_softness, Softness static_softness, float speculative_distance) {
     const uint32_t count = constraint_indices.length;
@@ -712,7 +712,7 @@ void prepare(ContactSolver &solver, TempAllocator &temp, ContactConstraints &con
     }
 }
 
-void warm_start(ContactSolver &solver, uint32_t group) {
+[[gnu::noinline]] void warm_start(ContactSolver &solver, uint32_t group) {
     const V128 zero = v4f::zero();
     for_each_batch(solver, solver.group_batch_start[group], solver.group_batch_start[group + 1], [&]<StaticBody STATIC>(const ContactBatch &batch) {
         V128 total_normal_impulse = zero;
@@ -741,7 +741,7 @@ void warm_start(ContactSolver &solver, uint32_t group) {
     });
 }
 
-void push(ContactSolver &solver, uint32_t group, float inv_substep_time, float contact_speed) {
+[[gnu::noinline]] void push(ContactSolver &solver, uint32_t group, float inv_substep_time, float contact_speed) {
     const V128 zero = v4f::zero();
     const V128 one = v4f::splat(1.0f);
     const V128 inv_h = v4f::splat(inv_substep_time);
@@ -789,7 +789,7 @@ void push(ContactSolver &solver, uint32_t group, float inv_substep_time, float c
     });
 }
 
-void relax(ContactSolver &solver, uint32_t group, float inv_substep_time) {
+[[gnu::noinline]] void relax(ContactSolver &solver, uint32_t group, float inv_substep_time) {
     const V128 zero = v4f::zero();
     const V128 one = v4f::splat(1.0f);
     const V128 epsilon = v4f::splat(scalar::FLOAT_EPSILON);
@@ -880,7 +880,7 @@ void relax(ContactSolver &solver, uint32_t group, float inv_substep_time) {
     });
 }
 
-void apply_restitution(ContactSolver &solver, float inv_substep_time, float threshold) {
+[[gnu::noinline]] void apply_restitution(ContactSolver &solver, float inv_substep_time, float threshold) {
     const V128 zero = v4f::zero();
     const V128 inv_h = v4f::splat(inv_substep_time);
     const V128 negative_threshold = v4f::splat(-threshold);
@@ -930,7 +930,7 @@ void apply_restitution(ContactSolver &solver, float inv_substep_time, float thre
     });
 }
 
-void store_impulses(const ContactSolver &solver, ContactConstraints &contact_constraints) {
+[[gnu::noinline]] void store_impulses(const ContactSolver &solver, ContactConstraints &contact_constraints) {
     for (uint32_t i = 0; i < solver.batches.length; i++) {
         const ContactBatch &batch = solver.batches[i];
         for (uint32_t lane = 0; lane < 4; lane++) {

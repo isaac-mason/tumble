@@ -81,6 +81,6 @@ link_wasm() {
         "$WASM_LD" $LDFLAGS -o "$out" $OBJS || exit 1
     else
         "$WASM_LD" $LDFLAGS --strip-debug -o "$out" $OBJS || exit 1
-        "$WASM_OPT" $OPT --strip-debug --enable-simd --enable-bulk-memory --enable-nontrapping-float-to-int --enable-sign-ext "$out" -o "$out" || exit 1
+        "$WASM_OPT" $OPT --one-caller-inline-max-function-size=1000 --strip-debug --enable-simd --enable-bulk-memory --enable-nontrapping-float-to-int --enable-sign-ext "$out" -o "$out" || exit 1
     fi
 }
