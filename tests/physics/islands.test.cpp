@@ -33,8 +33,9 @@ void touch(TestCtx &ctx, IslandScene &scene, RigidBody *a, RigidBody *b) {
 /** the islands of this step's contact constraints and, with `link_user`, the user constraints */
 void build(IslandScene &scene, bool link_user) {
     islands::prepare(scene.contact.world->islands, scene.contact.world->temp_allocator, scene.contact.world->bodies, scene.contact.world->constraints,
-                     scene.contact.world->contact_constraints.count);
-    islands::link_contact_constraints(scene.contact.world->islands, scene.contact.world->contact_constraints, scene.contact.world->bodies);
+                     scene.contact.world->contact_constraints.contact_indices.length);
+    islands::link_contact_constraints(scene.contact.world->islands, scene.contact.world->contact_constraints, scene.contact.world->contacts,
+                                      scene.contact.world->bodies);
     if (link_user) islands::link_user_constraints(scene.contact.world->islands, scene.contact.world->constraints, scene.contact.world->bodies);
     islands::finalize(scene.contact.world->islands, scene.contact.world->temp_allocator, scene.contact.world->bodies, scene.contact.world->constraints,
                       scene.contact.world->settings);

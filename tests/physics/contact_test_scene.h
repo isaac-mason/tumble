@@ -78,7 +78,7 @@ inline ContactManifold touching_manifold(const Float3 *points, uint32_t num_poin
 
 /** a new step: no constraints, no contact events, the stamps advanced */
 inline void begin_contact_step(ContactScene &scene) {
-    scene.world->contact_constraints.count = 0;
+    scene.world->contact_constraints.contact_indices.length = 0;
     scene.world->step_index++;
     scene.world->contacts.frame_stamp++;
     scene.world->bodies.step_stamp++;
@@ -96,14 +96,14 @@ inline bool add_contact(ContactScene &scene, RigidBody *body_a, RigidBody *body_
 /** every live constraint, in pool order */
 inline const collections::Array<uint32_t> &all_contact_indices(ContactScene &scene) {
     scene.indices.length = 0;
-    for (uint32_t i = 0; i < scene.world->contact_constraints.count; i++) scene.indices.push(i);
+    for (uint32_t i = 0; i < scene.world->contact_constraints.contact_indices.length; i++) scene.indices.push(i);
     return scene.indices;
 }
 
 /** every live constraint batched for the contact solver, with no body moved since the step began */
 inline void begin_contact_solve(ContactScene &scene, Softness softness = softness::rigid()) {
     World &world = *scene.world;
-    contact_solver::read_bodies(scene.solver_bodies, world.temp_allocator, world.bodies, world.contact_constraints);
+    contact_solver::read_bodies(scene.solver_bodies, world.temp_allocator, world.bodies, world.contact_constraints, world.contacts);
     contact_solver::begin_colouring(scene.solver, world.temp_allocator, world.bodies);
     contact_solver::prepare(scene.solver, world.temp_allocator, world.contact_constraints, world.contacts, world.bodies, scene.solver_bodies,
                             all_contact_indices(scene), 1.0f, softness,
@@ -131,7 +131,7 @@ inline void solve_contacts(ContactScene &scene, uint32_t iterations) {
 
 /** the solver's impulses back into the constraints */
 inline void end_contact_solve(ContactScene &scene) {
-    contact_solver::store_impulses(scene.solver, scene.world->contact_constraints);
+    contact_solver::store_impulses(scene.solver, scene.world->contacts);
     contact_solver::write_velocities(scene.solver_bodies, scene.world->bodies);
     contact_solver::release(scene.solver, scene.world->temp_allocator);
     contact_solver::release_bodies(scene.solver_bodies, scene.world->temp_allocator);
@@ -149,7 +149,3 @@ inline void solve_contact_velocities(ContactScene &scene, uint32_t iterations) {
     end_contact_solve(scene);
 }
 
-/** the impulses into the cache, which the next step reads */
-inline void end_contact_step(ContactScene &scene) {
-    contact_constraints::store_applied_impulses(scene.world->contact_constraints, scene.world->contacts);
-}

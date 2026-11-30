@@ -518,22 +518,22 @@ void test_pairs_recycled_contact_takes_a_new_friction_next_step(TestCtx &ctx) {
     Ref<Shape> floor_shape, box_shape;
     RigidBody *floor;
     RigidBody *box = resting_box(world, layer, floor_shape, box_shape, floor);
-    CHECK(ctx, world.contact_constraints.count == 1);
-    CHECK_NEAR(ctx, world.contact_constraints.pool[0].friction, 0.5f, 1e-6f);
-    const int32_t record = world.contacts.contacts[(uint32_t)world.contact_constraints.pool[0].contact_index].pair_record;
+    CHECK(ctx, world.contact_constraints.contact_indices.length == 1);
+    CHECK_NEAR(ctx, contact_constraints::constraint_at(world.contact_constraints, world.contacts, 0).friction, 0.5f, 1e-6f);
+    const int32_t record = world.contacts.contacts[(uint32_t)contact_constraints::contact_at(world.contact_constraints, world.contacts, 0).contact_index].pair_record;
     CHECK(ctx, world.pairs.pose_cache[(uint32_t)record].valid);
 
     rigid_body::set_friction(world, box, 0.0f);
     world::step(world, 1.0f / 60.0f);
-    CHECK(ctx, world.contact_constraints.count == 1);
-    CHECK_NEAR(ctx, world.contact_constraints.pool[0].friction, 0.0f, 1e-6f);
+    CHECK(ctx, world.contact_constraints.contact_indices.length == 1);
+    CHECK_NEAR(ctx, contact_constraints::constraint_at(world.contact_constraints, world.contacts, 0).friction, 0.0f, 1e-6f);
 
     rigid_body::set_friction(world, box, 0.5f);
     rigid_body::set_friction_combine_mode(world, floor, MaterialCombineMode::MAX);
     rigid_body::set_friction_combine_mode(world, box, MaterialCombineMode::MAX);
     rigid_body::set_friction(world, floor, 0.9f);
     world::step(world, 1.0f / 60.0f);
-    CHECK_NEAR(ctx, world.contact_constraints.pool[0].friction, 0.9f, 1e-6f);
+    CHECK_NEAR(ctx, contact_constraints::constraint_at(world.contact_constraints, world.contacts, 0).friction, 0.9f, 1e-6f);
 
     release_world(world);
     floor_shape = nullptr;
@@ -547,18 +547,18 @@ void test_pairs_recycled_contact_takes_a_new_restitution_next_step(TestCtx &ctx)
     Ref<Shape> floor_shape, box_shape;
     RigidBody *floor;
     resting_box(world, layer, floor_shape, box_shape, floor);
-    CHECK(ctx, world.contact_constraints.count == 1);
-    CHECK_NEAR(ctx, world.contact_constraints.pool[0].restitution, 0.0f, 1e-6f);
+    CHECK(ctx, world.contact_constraints.contact_indices.length == 1);
+    CHECK_NEAR(ctx, contact_constraints::constraint_at(world.contact_constraints, world.contacts, 0).restitution, 0.0f, 1e-6f);
 
     rigid_body::set_restitution(world, floor, 0.4f);
     world::step(world, 1.0f / 60.0f);
-    CHECK_NEAR(ctx, world.contact_constraints.pool[0].restitution, 0.4f, 1e-6f);
+    CHECK_NEAR(ctx, contact_constraints::constraint_at(world.contact_constraints, world.contacts, 0).restitution, 0.4f, 1e-6f);
 
     const WorldMaterial material = {0.7f, 0.1f};
     world::set_materials(world, &material, 1);
     rigid_body::set_restitution(world, floor, 0.0f);
     world::step(world, 1.0f / 60.0f);
-    CHECK_NEAR(ctx, world.contact_constraints.pool[0].restitution, 0.0f, 1e-6f);
+    CHECK_NEAR(ctx, contact_constraints::constraint_at(world.contact_constraints, world.contacts, 0).restitution, 0.0f, 1e-6f);
 
     release_world(world);
     floor_shape = nullptr;

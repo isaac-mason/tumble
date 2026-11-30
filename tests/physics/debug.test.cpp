@@ -342,12 +342,13 @@ void test_debug_contacts_of_a_resting_box(TestCtx &ctx) {
     add_body(scene, box::create({.half_extents = vec3f::splat(0.5f)}), MotionType::DYNAMIC, {0.0f, 0.5f, 0.0f});
     for (uint32_t i = 0; i < 10; i++) step_world(*scene.world);
 
-    CHECK(ctx, scene.world->contact_constraints.count == 1);
-    if (scene.world->contact_constraints.count != 1) {
+    CHECK(ctx, scene.world->contact_constraints.contact_indices.length == 1);
+    if (scene.world->contact_constraints.contact_indices.length != 1) {
         release_world_scene(scene);
         return;
     }
-    const ContactConstraints::Constraint &constraint = scene.world->contact_constraints.pool[0];
+    const Contacts::Contact &contact = contact_constraints::contact_at(scene.world->contact_constraints, scene.world->contacts, 0);
+    const ContactConstraints::Constraint &constraint = contact.constraint;
     CHECK(ctx, constraint.num_contact_points == 4);
     CHECK_NEAR(ctx, scalar::abs(constraint.normal.y), 1.0f, 1e-4f);
 
@@ -360,7 +361,7 @@ void test_debug_contacts_of_a_resting_box(TestCtx &ctx) {
         const Float3 to = vertex_position(buffers, normal_line * 2 + 1);
         // from point a on the box's bottom face corner, 0.15 along the normal, magenta
         Float3 point_a;
-        vec3f::store(point_a, contact_constraints::world_point_a(constraint, constraint.contact_points[j], scene.world->bodies));
+        vec3f::store(point_a, contact_constraints::world_point_a(contact, constraint.contact_points[j], scene.world->bodies));
         CHECK(ctx, near3(from, point_a, 0.0f));
         CHECK_NEAR(ctx, scalar::abs(from.x), 0.5f, 1e-2f);
         CHECK_NEAR(ctx, scalar::abs(from.z), 0.5f, 1e-2f);
@@ -491,7 +492,7 @@ void test_debug_contacts_draw_each_manifold_point_with_its_normal(TestCtx &ctx) 
     add_body(scene, box::create({.half_extents = vec3f::splat(0.5f)}), MotionType::DYNAMIC, {0.0f, 0.99f, 0.0f});
     step_world(*scene.world);
     uint32_t points = 0;
-    for (uint32_t i = 0; i < scene.world->contact_constraints.count; i++) points += scene.world->contact_constraints.pool[i].num_contact_points;
+    for (uint32_t i = 0; i < scene.world->contact_constraints.contact_indices.length; i++) points += contact_constraints::constraint_at(scene.world->contact_constraints, scene.world->contacts, i).num_contact_points;
     CHECK(ctx, points == 4);
     DebugDraw buffers;
     debug::contacts(buffers, *scene.world);

@@ -22,15 +22,11 @@ struct ContactConstraintPoint {
 };
 
 struct ContactConstraint {
-    uint32_t body_index_a = ~0u;
-    uint32_t body_index_b = ~0u;
     /** world space, from a to b */
     Float3 normal;
     Float3 tangent_1;
     Float3 tangent_2;
     uint32_t num_contact_points;
-    /** the contact record this constraint stores its impulses back into */
-    int32_t contact_index = -1;
     ContactConstraintPoint contact_points[manifold::MAX_CONTACT_POINTS];
     float friction = 0.5f;
     float restitution;

@@ -511,15 +511,15 @@ void for_each_batch(ContactSolver &solver, uint32_t first, uint32_t end, Solve s
 
 }  // namespace
 
-void read_bodies(SolverBodies &out, TempAllocator &temp, Bodies &bodies, const ContactConstraints &contact_constraints) {
-    read_inactive_bodies(out, temp, bodies, contact_constraints);
+void read_bodies(SolverBodies &out, TempAllocator &temp, Bodies &bodies, const ContactConstraints &contact_constraints, const Contacts &contacts) {
+    read_inactive_bodies(out, temp, bodies, contact_constraints, contacts);
     for (uint32_t i = 0; i < bodies.active_body_count; i++) read_solver_body(out, i, *bodies.pool[bodies.active_body_indices[i]], bodies.step_stamp);
 }
 
-void read_inactive_bodies(SolverBodies &out, TempAllocator &temp, Bodies &bodies, const ContactConstraints &contact_constraints) {
+void read_inactive_bodies(SolverBodies &out, TempAllocator &temp, Bodies &bodies, const ContactConstraints &contact_constraints, const Contacts &contacts) {
     const uint32_t active_count = bodies.active_body_count;
     out.slots = {bodies.solver_slots.data, bodies.solver_slots.length};
-    out.slotted_capacity = active_count + 2 * contact_constraints.count;
+    out.slotted_capacity = active_count + 2 * contact_constraints.contact_indices.length;
     out.slotted = temp_allocator::allocate_span<uint32_t>(temp, out.slotted_capacity);
     for (uint32_t i = 0; i < active_count; i++) {
         out.slotted[i] = bodies.active_body_indices[i];
@@ -528,15 +528,15 @@ void read_inactive_bodies(SolverBodies &out, TempAllocator &temp, Bodies &bodies
 
     uint32_t count = active_count + 2;
     uint32_t num_slotted = active_count;
-    for (uint32_t i = 0; i < contact_constraints.count; i++) {
-        const ContactConstraints::Constraint &constraint = contact_constraints.pool[i];
-        if (out.slots[constraint.body_index_a] == sleep::INACTIVE_BODY_INDEX) {
-            out.slots[constraint.body_index_a] = count++;
-            out.slotted[num_slotted++] = constraint.body_index_a;
+    for (uint32_t i = 0; i < contact_constraints.contact_indices.length; i++) {
+        const Contacts::Contact &contact = contact_constraints::contact_at(contact_constraints, contacts, i);
+        if (out.slots[contact.body_index_a] == sleep::INACTIVE_BODY_INDEX) {
+            out.slots[contact.body_index_a] = count++;
+            out.slotted[num_slotted++] = contact.body_index_a;
         }
-        if (out.slots[constraint.body_index_b] == sleep::INACTIVE_BODY_INDEX) {
-            out.slots[constraint.body_index_b] = count++;
-            out.slotted[num_slotted++] = constraint.body_index_b;
+        if (out.slots[contact.body_index_b] == sleep::INACTIVE_BODY_INDEX) {
+            out.slots[contact.body_index_b] = count++;
+            out.slotted[num_slotted++] = contact.body_index_b;
         }
     }
     out.slotted.length = num_slotted;
@@ -609,10 +609,11 @@ uint32_t colour_group(ContactSolver &solver, const RigidBody &body_a, const Rigi
     uint32_t bucket_counts[BUCKETS] = {};
     uint32_t uncoloured = 0;
     for (uint32_t k = 0; k < count; k++) {
-        const ContactConstraints::Constraint &constraint = contact_constraints.pool[constraint_indices[k]];
-        const uint32_t colour = contacts.contacts[(uint32_t)constraint.contact_index].colour;
-        const SolverBody &body_a = solver_body(solver_bodies, constraint.body_index_a);
-        const SolverBody &body_b = solver_body(solver_bodies, constraint.body_index_b);
+        const Contacts::Contact &contact = contacts.contacts[contact_constraints.contact_indices[constraint_indices[k]]];
+        const ContactConstraints::Constraint &constraint = contact.constraint;
+        const uint32_t colour = contact.colour;
+        const SolverBody &body_a = solver_body(solver_bodies, contact.body_index_a);
+        const SolverBody &body_b = solver_body(solver_bodies, contact.body_index_b);
         const uint32_t kept = keep_colour(solver.body_colours.data, body_a, body_b, colour);
         if (kept == contacts::NO_COLOUR) {
             solver.order[uncoloured++] = k;
@@ -624,11 +625,12 @@ uint32_t colour_group(ContactSolver &solver, const RigidBody &body_a, const Rigi
     }
     for (uint32_t i = 0; i < uncoloured; i++) {
         const uint32_t k = solver.order[i];
-        const ContactConstraints::Constraint &constraint = contact_constraints.pool[constraint_indices[k]];
-        const SolverBody &body_a = solver_body(solver_bodies, constraint.body_index_a);
-        const SolverBody &body_b = solver_body(solver_bodies, constraint.body_index_b);
+        Contacts::Contact &contact = contacts.contacts[contact_constraints.contact_indices[constraint_indices[k]]];
+        const ContactConstraints::Constraint &constraint = contact.constraint;
+        const SolverBody &body_a = solver_body(solver_bodies, contact.body_index_a);
+        const SolverBody &body_b = solver_body(solver_bodies, contact.body_index_b);
         const uint32_t colour = assign_colour(solver.body_colours.data, body_a, body_b);
-        contacts.contacts[(uint32_t)constraint.contact_index].colour = colour == OVERFLOW_COLOUR ? contacts::NO_COLOUR : colour;
+        contact.colour = colour == OVERFLOW_COLOUR ? contacts::NO_COLOUR : colour;
         const uint32_t bucket = bucket_of(colour, constraint.num_contact_points, static_body_of(body_a, body_b));
         solver.buckets[k] = bucket;
         bucket_counts[bucket]++;
@@ -671,7 +673,7 @@ uint32_t colour_group(ContactSolver &solver, const RigidBody &body_a, const Rigi
             for (uint32_t lane = 0; lane < 4; lane++) {
                 batch.state_a[lane] = padding_slot;
                 batch.state_b[lane] = padding_slot;
-                batch.constraint_index[lane] = ~0u;
+                batch.contact_index[lane] = ~0u;
             }
             for (uint32_t lane = 0; lane < lanes_per_batch && next < end; lane++, next++) solver.buckets[next] = (batch_index - 1) * 4 + lane;
             point_index += points_per_lane;
@@ -683,11 +685,11 @@ uint32_t colour_group(ContactSolver &solver, const RigidBody &body_a, const Rigi
         const uint32_t slot = solver.buckets[solver.order[k]];
         ContactBatch &batch = solver.batches[slot / 4];
         const uint32_t lane = slot % 4;
-        const uint32_t constraint_index = constraint_indices[k];
-        const ContactConstraints::Constraint &constraint = contact_constraints.pool[constraint_index];
-        batch.state_a[lane] = slot_of(solver_bodies, constraint.body_index_a);
-        batch.state_b[lane] = slot_of(solver_bodies, constraint.body_index_b);
-        batch.constraint_index[lane] = constraint_index;
+        const uint32_t constraint_index = contact_constraints.contact_indices[constraint_indices[k]];
+        const Contacts::Contact &contact = contacts.contacts[constraint_index];
+        batch.state_a[lane] = slot_of(solver_bodies, contact.body_index_a);
+        batch.state_b[lane] = slot_of(solver_bodies, contact.body_index_b);
+        batch.contact_index[lane] = constraint_index;
         if (solver_bodies.bodies[batch.state_a[lane]].translation_locked) batch.translation_locked_lanes |= 1u << lane;
         if (solver_bodies.bodies[batch.state_b[lane]].translation_locked) batch.translation_locked_lanes |= 16u << lane;
     }
@@ -699,12 +701,12 @@ uint32_t colour_group(ContactSolver &solver, const RigidBody &body_a, const Rigi
         LaneInput inputs[4];
         uint32_t valid_lanes = 0;
         for (uint32_t lane = 0; lane < 4; lane++) {
-            if (batch.constraint_index[lane] == ~0u) {
+            if (batch.contact_index[lane] == ~0u) {
                 inputs[lane] = {&empty_constraint, &still_body, &still_body};
                 continue;
             }
             valid_lanes |= 1u << lane;
-            inputs[lane] = {&contact_constraints.pool[batch.constraint_index[lane]], &solver_bodies.bodies[batch.state_a[lane]],
+            inputs[lane] = {&contacts.contacts[batch.contact_index[lane]].constraint, &solver_bodies.bodies[batch.state_a[lane]],
                             &solver_bodies.bodies[batch.state_b[lane]]};
         }
         fill_batch(batch, &solver.points[batch.first_point], inputs, solver_bodies.states.data, valid_lanes, warm_start_ratio, contact_softness, static_softness,
@@ -930,12 +932,12 @@ uint32_t colour_group(ContactSolver &solver, const RigidBody &body_a, const Rigi
     });
 }
 
-[[gnu::noinline]] void store_impulses(const ContactSolver &solver, ContactConstraints &contact_constraints) {
+[[gnu::noinline]] void store_impulses(const ContactSolver &solver, Contacts &contacts) {
     for (uint32_t i = 0; i < solver.batches.length; i++) {
         const ContactBatch &batch = solver.batches[i];
         for (uint32_t lane = 0; lane < 4; lane++) {
-            if (batch.constraint_index[lane] == ~0u) continue;
-            ContactConstraints::Constraint &constraint = contact_constraints.pool[batch.constraint_index[lane]];
+            if (batch.contact_index[lane] == ~0u) continue;
+            ContactConstraints::Constraint &constraint = contacts.contacts[batch.contact_index[lane]].constraint;
             for (uint32_t p = 0; p < constraint.num_contact_points; p++) {
                 constraint.contact_points[p].normal_lambda = take(solver.points[batch.first_point + p].normal_impulse, lane);
             }

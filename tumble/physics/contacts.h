@@ -28,40 +28,6 @@ constexpr uint32_t NO_COLOUR = ~0u;
 struct Contacts {
       // namespace contacts
 
-    enum CachedManifoldFlags : uint32_t {
-        MANIFOLD_FLAG_NONE = 0,
-        /** matched and reused from the step before */
-        MANIFOLD_FLAG_CONTACT_PERSISTED = 1u << 0,
-        /** made by ccd */
-        MANIFOLD_FLAG_CCD_CONTACT = 1u << 1,
-    };
-
-    /** a point with the normal impulse that built up on it, for warm starting */
-    struct CachedContactPoint {
-        /** in body a's local centre of mass space */
-        Float3 position_1;
-        /** in body b's local centre of mass space */
-        Float3 position_2;
-        /** world oriented, relative to body a's centre of mass at the last narrowphase */
-        Float3 anchor_a;
-        /** world oriented, relative to body b's centre of mass at the last narrowphase */
-        Float3 anchor_b;
-        float normal_lambda;
-    };
-
-    /** the manifold a contact was last solved with: read at the start of a step, written once it is solved */
-    struct CachedManifold {
-        /** in body b's local space */
-        Float3 contact_normal;
-        uint32_t num_contact_points;
-        CachedContactPoint contact_points[manifold::MAX_CONTACT_POINTS];
-        /** the manifold's friction impulses, for warm starting */
-        Float3 friction_impulse;
-        float angular_friction_lambda;
-        /** CachedManifoldFlags */
-        uint32_t flags;
-    };
-
     struct Contact {
         /** index in Contacts::contacts when live, contacts::INVALID_CONTACT_KEY when freed */
         int32_t contact_index;
@@ -84,11 +50,14 @@ struct Contacts {
         /** the combined materials of its last narrowphase, which a recycled step solves with */
         float combined_friction;
         float combined_restitution;
-        CachedManifold manifold;
-        /** whether solved holds the constraint of the contact's last solve */
         bool has_solved;
-        /** the constraint the contact was last solved with, which a recycled step solves again with its separations updated */
-        ContactConstraint solved;
+        ContactConstraint constraint;
+        /** in body b's local space */
+        Float3 contact_normal;
+        /** in body a's local centre of mass space */
+        Float3 local_points_a[manifold::MAX_CONTACT_POINTS];
+        /** in body b's local centre of mass space */
+        Float3 local_points_b[manifold::MAX_CONTACT_POINTS];
     };
 
     /** every contact, live or freed */

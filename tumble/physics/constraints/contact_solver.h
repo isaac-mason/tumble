@@ -25,7 +25,7 @@ enum class StaticBody : uint32_t { NONE, A, B };
 struct ContactBatch {
     uint32_t state_a[4];
     uint32_t state_b[4];
-    uint32_t constraint_index[4];
+    uint32_t contact_index[4];
     uint32_t first_point;
     uint32_t num_points;
     uint32_t translation_locked_lanes;
@@ -112,9 +112,9 @@ constexpr uint32_t OVERFLOW_COLOUR = GRAPH_COLOUR_COUNT - 1;
 constexpr uint32_t DYNAMIC_COLOUR_COUNT = GRAPH_COLOUR_COUNT - 4;
 
 /** the solver state of the active bodies and of the inactive bodies the contacts touch, read after anything that moves them before the solve */
-void read_bodies(SolverBodies &out, TempAllocator &temp, Bodies &bodies, const ContactConstraints &contact_constraints);
+void read_bodies(SolverBodies &out, TempAllocator &temp, Bodies &bodies, const ContactConstraints &contact_constraints, const Contacts &contacts);
 /** read_bodies without the active bodies, whose slots are their active indices, each read by read_solver_body */
-void read_inactive_bodies(SolverBodies &out, TempAllocator &temp, Bodies &bodies, const ContactConstraints &contact_constraints);
+void read_inactive_bodies(SolverBodies &out, TempAllocator &temp, Bodies &bodies, const ContactConstraints &contact_constraints, const Contacts &contacts);
 /** a body's solver state into a slot */
 void read_solver_body(SolverBodies &out, uint32_t slot, RigidBody &body, uint32_t step_stamp);
 /** the solved velocities back to every body that is not static */
@@ -135,7 +135,7 @@ void warm_start(ContactSolver &solver, uint32_t group);
 void push(ContactSolver &solver, uint32_t group, float inv_substep_time, float contact_speed);
 void relax(ContactSolver &solver, uint32_t group, float inv_substep_time);
 void apply_restitution(ContactSolver &solver, float inv_substep_time, float threshold);
-void store_impulses(const ContactSolver &solver, ContactConstraints &contact_constraints);
+void store_impulses(const ContactSolver &solver, Contacts &contacts);
 void release(ContactSolver &solver, TempAllocator &temp);
 
 }  // namespace contact_solver

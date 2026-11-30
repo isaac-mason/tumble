@@ -43,16 +43,19 @@ void flush_pending_contact_removed(Contacts &contacts, WorldEvents &events) {
 }
 
 /** reset a cached manifold to default empty values */
-static void reset_cached_manifold(Contacts::CachedManifold &m) {
-    m.contact_normal = {0.0f, 0.0f, 0.0f};
-    m.num_contact_points = 0;
-    m.friction_impulse = {0.0f, 0.0f, 0.0f};
-    m.angular_friction_lambda = 0.0f;
-    m.flags = Contacts::CachedManifoldFlags::MANIFOLD_FLAG_NONE;
+static void reset_cached_manifold(Contacts::Contact &contact) {
+    contact.contact_normal = {0.0f, 0.0f, 0.0f};
+    ContactConstraint &constraint = contact.constraint;
+    constraint.num_contact_points = 0;
+    constraint.tangent_1 = {0.0f, 0.0f, 0.0f};
+    constraint.tangent_2 = {0.0f, 0.0f, 0.0f};
+    constraint.friction_lambda_1 = 0.0f;
+    constraint.friction_lambda_2 = 0.0f;
+    constraint.twist_lambda = 0.0f;
     for (uint32_t i = 0; i < manifold::MAX_CONTACT_POINTS; i++) {
-        Contacts::CachedContactPoint &point = m.contact_points[i];
-        point.position_1 = {0.0f, 0.0f, 0.0f};
-        point.position_2 = {0.0f, 0.0f, 0.0f};
+        contact.local_points_a[i] = {0.0f, 0.0f, 0.0f};
+        contact.local_points_b[i] = {0.0f, 0.0f, 0.0f};
+        ContactConstraintPoint &point = constraint.contact_points[i];
         point.anchor_a = {0.0f, 0.0f, 0.0f};
         point.anchor_b = {0.0f, 0.0f, 0.0f};
         point.normal_lambda = 0.0f;
@@ -73,7 +76,7 @@ static void set_contact(Contacts::Contact &contact, int32_t contact_index, const
     contact.colour = NO_COLOUR;
     contact.has_solved = false;
 
-    reset_cached_manifold(contact.manifold);
+    reset_cached_manifold(contact);
 }
 
 /** unlink a contact from its owning pair's chain, updating neighbours and the record's head */

@@ -598,7 +598,7 @@ void check_rejected_pair_never_contacts(TestCtx &ctx, WorldScene &scene) {
     step_rejecting_pairs(*scene.world);
     CHECK(ctx, step_events(*scene.world).pairs.length == 1);
     CHECK(ctx, step_events(*scene.world).contacts_added.length == 0);
-    CHECK(ctx, scene.world->contact_constraints.count == 0);
+    CHECK(ctx, scene.world->contact_constraints.contact_indices.length == 0);
 
     // rejected every step, the ball falls through the floor as if it were not there
     float previous_y = vec3f::y(ball->position);
@@ -821,14 +821,15 @@ void test_update_speculative_friction_acts_at_each_bodys_point(TestCtx &ctx) {
 
     step_world(*scene.world);
 
-    CHECK(ctx, scene.world->contact_constraints.count == 1);
-    const ContactConstraints::Constraint &constraint = scene.world->contact_constraints.pool[0];
-    CHECK(ctx, constraint.body_index_a == ball->index);
+    CHECK(ctx, scene.world->contact_constraints.contact_indices.length == 1);
+    const Contacts::Contact &contact = contact_constraints::contact_at(scene.world->contact_constraints, scene.world->contacts, 0);
+    const ContactConstraints::Constraint &constraint = contact.constraint;
+    CHECK(ctx, contact.body_index_a == ball->index);
     // the ball's friction acts at its own point at the bottom of the ball, the floor's at the floor, not halfway across
     // the gap
     CHECK(ctx, constraint.num_contact_points == 1);
-    CHECK_NEAR(ctx, vec3f::y(contact_constraints::world_point_a(constraint, constraint.contact_points[0], scene.world->bodies)), gap, 1e-5f);
-    CHECK_NEAR(ctx, vec3f::y(contact_constraints::world_point_b(constraint, constraint.contact_points[0], scene.world->bodies)), 0.0f, 1e-5f);
+    CHECK_NEAR(ctx, vec3f::y(contact_constraints::world_point_a(contact, constraint.contact_points[0], scene.world->bodies)), gap, 1e-5f);
+    CHECK_NEAR(ctx, vec3f::y(contact_constraints::world_point_b(contact, constraint.contact_points[0], scene.world->bodies)), 0.0f, 1e-5f);
     release_world_scene(scene);
 }
 

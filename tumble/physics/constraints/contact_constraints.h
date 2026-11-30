@@ -31,9 +31,7 @@ struct ContactConstraints {
     using WorldContactPoint = ContactConstraintPoint;
     using Constraint = ContactConstraint;
 
-    /** count live, the rest reused */
-    collections::Array<Constraint> pool;
-    uint32_t count;
+    collections::Array<uint32_t> contact_indices;
     /** by material id; an id past the end, or -1, takes the body's own */
     collections::Array<WorldMaterial> materials;
 };
@@ -62,11 +60,20 @@ bool add_contact_constraint_from_cache(ContactConstraints &contact_constraints, 
                                        RigidBody &body_b, Contacts::Contact &contact, WorldEvents &events);
 
 /** the point on body a, or on b, in world space */
-Vec3f world_point_a(const ContactConstraints::Constraint &constraint, const ContactConstraints::WorldContactPoint &point, const Bodies &bodies);
-Vec3f world_point_b(const ContactConstraints::Constraint &constraint, const ContactConstraints::WorldContactPoint &point, const Bodies &bodies);
+Vec3f world_point_a(const Contacts::Contact &contact, const ContactConstraints::WorldContactPoint &point, const Bodies &bodies);
+Vec3f world_point_b(const Contacts::Contact &contact, const ContactConstraints::WorldContactPoint &point, const Bodies &bodies);
 
-/** copies every constraint's accumulated impulses into its contact's write manifold */
-void store_applied_impulses(ContactConstraints &contact_constraints, Contacts &contacts);
+inline const Contacts::Contact &contact_at(const ContactConstraints &contact_constraints, const Contacts &contacts, uint32_t index) {
+    return contacts.contacts[contact_constraints.contact_indices[index]];
+}
+
+inline ContactConstraint &constraint_at(const ContactConstraints &contact_constraints, Contacts &contacts, uint32_t index) {
+    return contacts.contacts[contact_constraints.contact_indices[index]].constraint;
+}
+
+inline const ContactConstraint &constraint_at(const ContactConstraints &contact_constraints, const Contacts &contacts, uint32_t index) {
+    return contacts.contacts[contact_constraints.contact_indices[index]].constraint;
+}
 
 }  // namespace contact_constraints
 

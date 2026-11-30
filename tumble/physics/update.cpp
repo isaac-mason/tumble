@@ -114,7 +114,7 @@ static void acceleration_integration_update(uint32_t count, const BodyMotion *mo
     temp_allocator::grow(world.temp_allocator);
 
     // the step before's contact constraints
-    world.contact_constraints.count = 0;
+    world.contact_constraints.contact_indices.length = 0;
 
     // this step's first find_pairs sweeps
     world.pairs.swept = false;
@@ -387,7 +387,7 @@ static bool get_contacts_from_cache(World &world, const RigidBody &body_a, const
         Contacts::Contact &contact = world.contacts.contacts[(uint32_t)contact_index];
         const int32_t next_index = contact.next_in_pair;
 
-        if (contact.manifold.num_contact_points > 0) {
+        if (contact.constraint.num_contact_points > 0) {
             // the contact stores body a's id at most b's; passing the bodies that way round makes the build's swap a no-op
             RigidBody &ordered_a = *world.bodies.pool[contact.body_index_a];
             RigidBody &ordered_b = *world.bodies.pool[contact.body_index_b];
@@ -731,13 +731,9 @@ static bool on_ccd_contact_added(World &world, RigidBody &body_a, RigidBody &bod
     Contacts::Contact *contact = contacts::find_contact_in_pair(world.contacts, world.pairs, record, ordered_manifold->sub_shape_id_a,
                                                                 ordered_manifold->sub_shape_id_b);
     const bool persisted = contact != nullptr;
-    if (persisted) {
-        // a ccd contact so its stale impulses never warm start
-        contact->manifold.flags |= Contacts::CachedManifoldFlags::MANIFOLD_FLAG_CCD_CONTACT;
-    } else {
+    if (!persisted) {
         contact = contacts::create_contact(world.contacts, world.pairs, record, *ordered_a, *ordered_b, ordered_manifold->sub_shape_id_a,
                                            ordered_manifold->sub_shape_id_b);
-        contact->manifold.flags = Contacts::CachedManifoldFlags::MANIFOLD_FLAG_CCD_CONTACT;
     }
     contact->last_processed_frame = world.contacts.frame_stamp;
 
@@ -1034,8 +1030,8 @@ static void colour_joints(World &world, SolveSet &set, collections::Span<Constra
 
     wake_bodies_in_user_constraints(world);
 
-    islands::prepare(world.islands, world.temp_allocator, world.bodies, world.constraints, world.contact_constraints.count);
-    islands::link_contact_constraints(world.islands, world.contact_constraints, world.bodies);
+    islands::prepare(world.islands, world.temp_allocator, world.bodies, world.constraints, world.contact_constraints.contact_indices.length);
+    islands::link_contact_constraints(world.islands, world.contact_constraints, world.contacts, world.bodies);
     islands::link_user_constraints(world.islands, world.constraints, world.bodies);
     islands::finalize(world.islands, world.temp_allocator, world.bodies, world.constraints, world.settings);
 
@@ -1095,7 +1091,7 @@ static void colour_joints(World &world, SolveSet &set, collections::Span<Constra
 
     const uint32_t active_body_count = world.bodies.active_body_count;
     SolverBodies solver_bodies;
-    contact_solver::read_inactive_bodies(solver_bodies, world.temp_allocator, world.bodies, world.contact_constraints);
+    contact_solver::read_inactive_bodies(solver_bodies, world.temp_allocator, world.bodies, world.contact_constraints, world.contacts);
     BodyState *states = solver_bodies.states.data;
     BodyMotion *motions = temp_allocator::allocate<BodyMotion>(world.temp_allocator, active_body_count);
     read_motions(world, solver_bodies, motions, substep_time);
@@ -1160,10 +1156,9 @@ static void colour_joints(World &world, SolveSet &set, collections::Span<Constra
         for (uint32_t i = 0; i < solver_settings.restitution_iterations; i++) {
             contact_solver::apply_restitution(sets[s].contacts, inv_substep_time, solver_settings.min_velocity_for_restitution);
         }
-        contact_solver::store_impulses(sets[s].contacts, world.contact_constraints);
+        contact_solver::store_impulses(sets[s].contacts, world.contacts);
     }
     constraints::append_joint_events(world.constraints, joints_in_set_order, world.events.joints);
-    contact_constraints::store_applied_impulses(world.contact_constraints, world.contacts);
 
     contact_solver::write_inactive_velocities(solver_bodies, world.bodies);
     for (uint32_t s = num_sets; s-- > 0;) contact_solver::release(sets[s].contacts, world.temp_allocator);
