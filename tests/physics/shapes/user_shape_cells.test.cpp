@@ -9,6 +9,8 @@
 #include "tumble/physics/query.h"
 #include "tumble/physics/shapes/compound.h"
 #include "tumble/physics/shapes/convex.h"
+#include "tumble/physics/shapes/cylinder.h"
+#include "tumble/physics/shapes/convex.h"
 
 // a grid of 1 m cubes in user slot 2, its sub shape id naming a cell, as a voxel shape is: not convex, so its own collide
 // and cast rows hand each solid cell's cube to the narrowphase, and every call that takes a sub shape id reads the
@@ -125,33 +127,75 @@ void cells_collide_point(CollidePointCollector &collector, const CollidePointSet
     }
 }
 
-/** the cells as shape a: each solid cell's cube against b, through the row its type and b's take */
-void collide_cells_vs_shape(CollideShapeCollector &collector, const CollideShapeSettings &settings,
-                            const Shape *shape_a, const SubShapeIdBuilder &sub_shape_id_a, const Transform &transform_a,
-                            const Shape *shape_b, const SubShapeIdBuilder &sub_shape_id_b, const Transform &transform_b) {
-    const CellsShape &cells = cells_of(shape_a);
-    for (uint32_t i = 0; i < cell_count(cells); i++) {
-        if (cells.solid[i] == 0) continue;
-        SubShapeIdBuilder cell_id;
-        sub_shape::push_index(cell_id, sub_shape_id_a, i, cell_count(cells));
-        Transform at;
-        compound::child_transform(at, transform_a, cell_child(cells, i));
-        shapes::collide_fn(cells.cube->type, shape_b->type)(collector, settings, cells.cube, cell_id, at, shape_b, sub_shape_id_b, transform_b);
-    }
+bool cell_solid(const void *context, int x, int y, int z) {
+    const CellsShape &cells = *static_cast<const CellsShape *>(context);
+    const int size = (int)cells.size;
+    if (x < 0 || y < 0 || z < 0 || x >= size || y >= size || z >= size) return false;
+    return cells.solid[(uint32_t)(y * size * size + z * size + x)] != 0;
 }
 
+/**
+ * a convex a against the cells' exposed faces, each face's triangles in a's frame, so the seams between cells catch
+ * nothing; anything else against each solid cell's cube
+ */
 void collide_shape_vs_cells(CollideShapeCollector &collector, const CollideShapeSettings &settings,
                             const Shape *shape_a, const SubShapeIdBuilder &sub_shape_id_a, const Transform &transform_a,
                             const Shape *shape_b, const SubShapeIdBuilder &sub_shape_id_b, const Transform &transform_b) {
     const CellsShape &cells = cells_of(shape_b);
+    static PolytopeScratch scratch;
+    ConvexGeometry geometry;
+    const bool convex_a = convex::get_convex_geometry(geometry, shape_a, transform_a.scale, scratch);
+    const Mat4f a_in_world = mat4f::from_rotation_translation(transform_a.quaternion, transform_a.position);
+    Mat4f world_to_a = mat4f::identity();
+    mat4f::invert(world_to_a, a_in_world);
+    const Mat4f cells_to_a = mat4f::multiply(world_to_a, mat4f::from_rotation_translation(transform_b.quaternion, transform_b.position));
     for (uint32_t i = 0; i < cell_count(cells); i++) {
         if (cells.solid[i] == 0) continue;
         SubShapeIdBuilder cell_id;
         sub_shape::push_index(cell_id, sub_shape_id_b, i, cell_count(cells));
-        Transform at;
-        compound::child_transform(at, transform_b, cell_child(cells, i));
-        shapes::collide_fn(shape_a->type, cells.cube->type)(collector, settings, shape_a, sub_shape_id_a, transform_a, cells.cube, cell_id, at);
+        if (!convex_a) {
+            Transform at;
+            compound::child_transform(at, transform_b, cell_child(cells, i));
+            shapes::collide_fn(shape_a->type, cells.cube->type)(collector, settings, shape_a, sub_shape_id_a, transform_a, cells.cube, cell_id, at);
+            continue;
+        }
+        uint32_t x, y, z;
+        cell_at(x, y, z, cells, i);
+        CellFace faces[6];
+        const uint32_t face_count = convex::exposed_cell_faces(faces, (int)x, (int)y, (int)z, cell_solid, &cells);
+        for (uint32_t f = 0; f < face_count; f++) {
+            Float3 corners[4];
+            for (uint32_t k = 0; k < 4; k++) vec3f::store(corners[k], vec3f::transform_mat4(vec3f::load(faces[f].corners[k]), cells_to_a));
+            LocalManifold manifolds[2];
+            Float3 triangles[6];
+            convex::collide_geometry_and_cell_face(manifolds, triangles, geometry, corners, faces[f].active_edges, settings.max_separation_distance);
+            for (uint32_t t = 0; t < 2; t++) {
+                convex::add_triangle_hit(collector, settings, manifolds[t], shape_a, sub_shape_id_a.value, triangles + 3 * t, cell_id.value,
+                                         a_in_world, transform_a.scale);
+            }
+            if (collide_shape::should_early_out(collector)) return;
+        }
     }
+}
+
+/** the cells as shape a: through the convex row with a and b swapped */
+void collide_cells_vs_shape(CollideShapeCollector &collector, const CollideShapeSettings &settings,
+                            const Shape *shape_a, const SubShapeIdBuilder &sub_shape_id_a, const Transform &transform_a,
+                            const Shape *shape_b, const SubShapeIdBuilder &sub_shape_id_b, const Transform &transform_b) {
+    if (shape_b->type == ShapeType::USER_2) {
+        const CellsShape &cells = cells_of(shape_a);
+        for (uint32_t i = 0; i < cell_count(cells); i++) {
+            if (cells.solid[i] == 0) continue;
+            SubShapeIdBuilder cell_id;
+            sub_shape::push_index(cell_id, sub_shape_id_a, i, cell_count(cells));
+            Transform at;
+            compound::child_transform(at, transform_a, cell_child(cells, i));
+            shapes::collide_fn(cells.cube->type, shape_b->type)(collector, settings, cells.cube, cell_id, at, shape_b, sub_shape_id_b, transform_b);
+        }
+        return;
+    }
+    collide_shape::reversed_collide_shape_vs_shape<collide_shape_vs_cells>(collector, settings, shape_a, sub_shape_id_a, transform_a, shape_b,
+                                                                           sub_shape_id_b, transform_b);
 }
 
 void cast_shape_vs_cells(CastShapeCollector &collector, const CastShapeSettings &settings, const Shape *shape_a,
@@ -444,4 +488,47 @@ void test_user_shape_cells_queries_name_the_cell_they_meet(TestCtx &ctx) {
     release_world_scene(scene);
     floor.shape = nullptr;
     cube = nullptr;
+}
+
+/** a body slid across the floor's cell seams without friction: the largest vertical speed it picks up, and how far it rises */
+static void slide_over_seams(TestCtx &ctx, float &out_max_vertical_speed, float &out_rise, Shape *shape, float rest_height) {
+    Ref<Shape> cube = box::create({.half_extents = vec3f::splat(0.5f)});
+    Floor floor;
+    make_floor(floor, cube);
+    WorldScene scene = make_world_scene(ctx);
+    init_cells();
+    add_floor_body(scene, floor.shape);
+    RigidBodySettings settings = body_settings(shape, scene.moving, MotionType::DYNAMIC, {-2.6f, rest_height, 0.1f});
+    settings.allow_sleeping = false;
+    settings.friction = 0.0f;
+    RigidBody *body = rigid_body::create(*scene.world, settings);
+    rigid_body::set_linear_velocity(*scene.world, body, vec3f::make(3.0f, 0.0f, 0.0f));
+    out_max_vertical_speed = 0.0f;
+    out_rise = 0.0f;
+    for (uint32_t i = 0; i < 90 && vec3f::x(body->position) < 2.4f; i++) {
+        step_world(*scene.world);
+        if (i < 10) continue;
+        out_max_vertical_speed = scalar::max(out_max_vertical_speed, scalar::abs(vec3f::y(body->motion_properties.linear_velocity)));
+        out_rise = scalar::max(out_rise, vec3f::y(body->position) - rest_height);
+    }
+    release_world_scene(scene);
+    floor.shape = nullptr;
+}
+
+void test_user_shape_cells_bodies_slide_over_cell_seams_without_bumping(TestCtx &ctx) {
+    const struct {
+        Ref<Shape> shape;
+        float rest_height;
+    } cases[] = {
+        {box::create({.half_extents = vec3f::splat(0.4f)}), 0.4f},
+        {sphere::create({.radius = 0.4f}), 0.4f},
+        {capsule::create({.half_height_of_cylinder = 0.3f, .radius = 0.25f}), 0.55f},
+        {cylinder::create({.half_height = 0.3f, .radius = 0.3f}), 0.3f},
+    };
+    for (const auto &c : cases) {
+        float speed, rise;
+        slide_over_seams(ctx, speed, rise, c.shape, c.rest_height);
+        CHECK(ctx, speed < 0.05f);
+        CHECK(ctx, rise < 0.005f);
+    }
 }

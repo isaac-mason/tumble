@@ -276,7 +276,7 @@ static bool narrowphase_pair(World &world, RigidBody &body_a, RigidBody &body_b,
     const WorldSettings::Narrowphase &narrowphase_settings = world.settings.narrowphase;
 
     CollideShapeSettings settings = collide_shape::default_settings();
-    settings.collect_faces = true;
+    settings.collect_faces = body_a.enhanced_internal_edge_removal || body_b.enhanced_internal_edge_removal;
     settings.collide_with_backfaces = narrowphase_settings.collide_with_backfaces;
     settings.collision_tolerance = narrowphase_settings.collision_tolerance;
     settings.collide_only_with_active_edges = narrowphase_settings.collide_only_with_active_edges;

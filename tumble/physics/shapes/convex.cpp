@@ -389,6 +389,51 @@ void add_triangle_hit(CollideShapeCollector &collector, const CollideShapeSettin
     add_reversed_hit(collector, settings, manifold, shape_a, sub_shape_id_a, sub_shape_id_b, a_in_world, scale_a, &face);
 }
 
+uint32_t exposed_cell_faces(CellFace *out, int x, int y, int z, CellSolidFn solid, const void *context) {
+    static const int AXES[6][3] = {{-1, 0, 0}, {1, 0, 0}, {0, -1, 0}, {0, 1, 0}, {0, 0, -1}, {0, 0, 1}};
+    uint32_t count = 0;
+    for (uint32_t d = 0; d < 6; d++) {
+        const int *n = AXES[d];
+        if (solid(context, x + n[0], y + n[1], z + n[2])) continue;
+        // tangents u, v with u x v = n
+        const uint32_t axis = d / 2;
+        const int sign = (d & 1) ? 1 : -1;
+        int u[3] = {0, 0, 0}, v[3] = {0, 0, 0};
+        u[(axis + 1) % 3] = 1;
+        v[(axis + 2) % 3] = sign;
+        CellFace &face = out[count++];
+        face.direction = d;
+        const float centre[3] = {(float)x + 0.5f + 0.5f * (float)n[0], (float)y + 0.5f + 0.5f * (float)n[1], (float)z + 0.5f + 0.5f * (float)n[2]};
+        const float su[4] = {-0.5f, 0.5f, 0.5f, -0.5f};
+        const float sv[4] = {-0.5f, -0.5f, 0.5f, 0.5f};
+        for (uint32_t k = 0; k < 4; k++) {
+            face.corners[k] = {centre[0] + su[k] * (float)u[0] + sv[k] * (float)v[0], centre[1] + su[k] * (float)u[1] + sv[k] * (float)v[1],
+                               centre[2] + su[k] * (float)u[2] + sv[k] * (float)v[2]};
+        }
+        // edge k's neighbour across it: -v, +u, +v, -u
+        const int neighbours[4][3] = {{-v[0], -v[1], -v[2]}, {u[0], u[1], u[2]}, {v[0], v[1], v[2]}, {-u[0], -u[1], -u[2]}};
+        face.active_edges = 0;
+        for (uint32_t k = 0; k < 4; k++) {
+            if (!solid(context, x + neighbours[k][0], y + neighbours[k][1], z + neighbours[k][2])) face.active_edges |= 1u << k;
+        }
+    }
+    return count;
+}
+
+void collide_geometry_and_cell_face(LocalManifold out[2], Float3 triangles[6], const ConvexGeometry &geometry, const Float3 corners[4],
+                                    uint32_t active_edges, float speculative_distance) {
+    triangles[0] = corners[0];
+    triangles[1] = corners[1];
+    triangles[2] = corners[2];
+    triangles[3] = corners[0];
+    triangles[4] = corners[2];
+    triangles[5] = corners[3];
+    const uint32_t first = active_edges & 0b011;
+    const uint32_t second = (active_edges >> 1) & 0b110;
+    collide_geometry_and_triangle(out[0], geometry, triangles, first, speculative_distance, nullptr);
+    collide_geometry_and_triangle(out[1], geometry, triangles + 3, second, speculative_distance, nullptr);
+}
+
 static thread_local PolytopeScratch g_pair_scratch[2];
 
 static void collide_convex_vs_convex_with_cache(CollideShapeCollector &collector, const CollideShapeSettings &settings,

@@ -28,6 +28,18 @@ struct PolytopeScratch {
     alignas(16) uint8_t bytes[polytope::MAX_BYTES];
 };
 
+/** an exposed face of a unit cell: its corners counter clockwise seen from outside, and which of its edges are active */
+struct CellFace {
+    Float3 corners[4];
+    /** bit k for the edge from corner k to corner k + 1 */
+    uint32_t active_edges;
+    /** 0 to 5: -x, +x, -y, +y, -z, +z */
+    uint32_t direction;
+};
+
+/** whether the cell at (x, y, z) of a grid of unit cells is solid */
+typedef bool (*CellSolidFn)(const void *context, int x, int y, int z);
+
 namespace convex {
 
 /** the shape's geometry at `scale` through its def, a scaled polytope made in `scratch`; false for a shape that has none */
@@ -93,6 +105,20 @@ void add_reversed_hit(CollideShapeCollector &collector, const CollideShapeSettin
 void add_triangle_hit(CollideShapeCollector &collector, const CollideShapeSettings &settings, const LocalManifold &manifold,
                       const Shape *shape_a, SubShapeId sub_shape_id_a, const Float3 *triangle, SubShapeId sub_shape_id_b,
                       const Mat4f &a_in_world, Vec3f scale_a);
+
+/**
+ * the faces of the solid cell at (x, y, z), spanning [x, x + 1) on each axis, that no solid cell covers, into `out` (room
+ * for 6): an edge is active only where the surface folds outward there, so the seam between coplanar faces of two cells
+ * and the inside corner between a floor and a wall do not catch
+ */
+uint32_t exposed_cell_faces(CellFace *out, int x, int y, int z, CellSolidFn solid, const void *context);
+
+/**
+ * the geometry against a cell face, its corners in the geometry's frame, as the face's two triangles: their manifolds
+ * into `out`, the second triangle's corners into `triangles` (three per triangle) for add_triangle_hit
+ */
+void collide_geometry_and_cell_face(LocalManifold out[2], Float3 triangles[6], const ConvexGeometry &geometry, const Float3 corners[4],
+                                    uint32_t active_edges, float speculative_distance);
 
 /** world-space entry point for convex vs convex collision: moves b into a's local space and delegates to the local function. */
 void collide_convex_vs_convex(CollideShapeCollector &collector, const CollideShapeSettings &settings,
