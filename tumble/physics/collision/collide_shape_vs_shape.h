@@ -15,6 +15,7 @@
 TUMBLE_NAMESPACE_BEGIN
 
 struct Shape;
+struct MeshContactCache;
 
 namespace collide_shape {
 
@@ -88,6 +89,8 @@ struct CollideShapeSettings {
     bool collect_faces;
     /** max squared distance to consider a vertex to be the same as another vertex, used by the internal edge removal algorithm to determine if two edges are shared (meters squared) */
     float internal_edge_removal_vertex_tolerance_sq;
+    /** a convex shape against a triangle mesh starts from and keeps the pair's triangles here; null for none */
+    MeshContactCache *mesh_cache;
 };
 
 namespace collide_shape {
@@ -96,7 +99,7 @@ constexpr float DEFAULT_INTERNAL_EDGE_REMOVAL_VERTEX_TOLERANCE_SQ = 1e-8f;
 
 /** back faces off */
 inline CollideShapeSettings default_settings() {
-    return {0.0f, 1e-4f, false, true, vec3f::zero(), false, DEFAULT_INTERNAL_EDGE_REMOVAL_VERTEX_TOLERANCE_SQ};
+    return {0.0f, 1e-4f, false, true, vec3f::zero(), false, DEFAULT_INTERNAL_EDGE_REMOVAL_VERTEX_TOLERANCE_SQ, nullptr};
 }
 
 }  // namespace collide_shape

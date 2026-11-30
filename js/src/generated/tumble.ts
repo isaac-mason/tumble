@@ -7,7 +7,7 @@
 import type { Instance } from '../module.js';
 
 /** fnv-1a of the description the manifest produced; the wasm carries the same and the loader refuses a mismatch. */
-export const SCHEMA_HASH = 0xbf2a3e99;
+export const SCHEMA_HASH = 0x5661f1f8;
 /** bytes of scratch the loader allocates for value params: the most any one call needs. */
 export const SCRATCH_BYTES = 416;
 
@@ -6859,27 +6859,27 @@ export type World = Handle<'World'>;
 /** World's fields as a plain object, for World.writeTo / readFrom over another realm's buffer. */
 export type WorldValue = { events: WorldEventsValue };
 export const World = {
-    size: 145968,
+    size: 146000,
     align: 16,
     /** byte offset of each field, for hot paths that read the views directly. */
     offset: {
-        events: 145892,
+        events: 145924,
     },
     createValue(): WorldValue {
         return { events: WorldEvents.createValue() };
     },
     /** writes it at a byte offset of any buffer (little-endian), laid out as in the wasm's memory. */
     writeTo(view: DataView, offset: number, value: WorldValue): void {
-        view.setUint32(offset + 145952, value.events.woken, true);
+        view.setUint32(offset + 145984, value.events.woken, true);
     },
     /** reads it at a byte offset of any buffer (little-endian) into out, and returns out. */
     readFrom(out: WorldValue, view: DataView, offset: number): WorldValue {
-        out.events.woken = view.getUint32(offset + 145952, true);
+        out.events.woken = view.getUint32(offset + 145984, true);
         return out;
     },
 
     events(world: World): WorldEvents {
-        return (world + 145892) as WorldEvents;
+        return (world + 145924) as WorldEvents;
     },
 
     create(settings: WorldSettings): World {
@@ -7298,8 +7298,8 @@ export const RigidBody = {
     get(world: World, id: number): RigidBody | null {
         const mem = wasm.mem;
         const index = id & 0x7fffff;
-        if (index >= mem.u32[(world + 332) >> 2]!) return null;
-        const rigidBody = mem.u32[(mem.u32[(world + 328) >> 2]! >> 2) + index]!;
+        if (index >= mem.u32[(world + 368) >> 2]!) return null;
+        const rigidBody = mem.u32[(mem.u32[(world + 364) >> 2]! >> 2) + index]!;
         return mem.u32[rigidBody >> 2] === id ? (rigidBody as RigidBody) : null;
     },
 

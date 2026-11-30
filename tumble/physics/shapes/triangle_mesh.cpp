@@ -19,6 +19,7 @@
 #include "tumble/physics/shapes/utils/bvh.h"
 #include "tumble/physics/shapes/utils/triangle_mesh_builder.h"
 #include "tumble/physics/shapes/utils/triangle_mesh_bvh.h"
+#include "tumble/util/sort.h"
 #include "tumble/util/assert.h"
 
 TUMBLE_NAMESPACE_BEGIN
@@ -563,6 +564,106 @@ void cast_convex_vs_triangle_mesh(CastShapeCollector &collector, const CastShape
 
 /* collide shape */
 
+/** what testing one triangle against a convex shape shares across a mesh */
+struct ConvexTriangleQuery {
+    CollideShapeCollector *collector;
+    const CollideShapeSettings *settings;
+    const TriangleMeshShape::Data *data;
+    const Shape *shape_a;
+    SubShapeId sub_shape_id_a;
+    const SubShapeIdBuilder *sub_shape_id_b;
+    ConvexGeometry geometry;
+    AABox bounds_of_1;
+    Mat4f b_to_a;
+    Mat4f a_to_world;
+    Vec3f scale_a;
+    float scale_sign;
+};
+
+/** the triangle against the convex shape, a hit added when they touch; whether the collector is done */
+static bool collide_convex_and_triangle(const ConvexTriangleQuery &query, uint32_t triangle_index, SatCache *sat) {
+    const CollideShapeSettings &settings = *query.settings;
+    const TriangleMeshShape::Data &data = *query.data;
+
+    // scaled and transformed into shape a's local space in one affine multiply each
+    Vec3f a, b, c;
+    triangle_mesh_data::get_triangle_vertices(a, b, c, data, triangle_index);
+    a = vec3f::transform_mat4(a, query.b_to_a);
+    b = vec3f::transform_mat4(b, query.b_to_a);
+    c = vec3f::transform_mat4(c, query.b_to_a);
+
+    if (!aabox::intersects(aabox::from_triangle(a, b, c), query.bounds_of_1)) return false;
+
+    // the front is the side shape a is on, a back face's taken as the front when back faces collide
+    const Vec3f normal = vec3f::scale(vec3f::cross(vec3f::subtract(b, a), vec3f::subtract(c, a)), query.scale_sign);
+    const bool back_facing = vec3f::dot(normal, a) > 0.0f;
+    if (!settings.collide_with_backfaces && back_facing) return false;
+    const bool reversed = (query.scale_sign < 0.0f) != back_facing;
+
+    uint32_t active_edges = settings.collide_only_with_active_edges ? triangle_mesh_data::get_active_edges(data, triangle_index) : 0b111;
+    Float3 triangle[3];
+    vec3f::store(triangle[0], a);
+    if (reversed) {
+        vec3f::store(triangle[1], c);
+        vec3f::store(triangle[2], b);
+        active_edges = (active_edges & 0b010) | ((active_edges & 0b001) << 2) | ((active_edges & 0b100) >> 2);
+    } else {
+        vec3f::store(triangle[1], b);
+        vec3f::store(triangle[2], c);
+    }
+
+    LocalManifold manifold;
+    convex::collide_geometry_and_triangle(manifold, query.geometry, triangle, active_edges, settings.max_separation_distance, sat);
+    if (manifold.count == 0) return false;
+
+    SubShapeIdBuilder triangle_sub_shape_id;
+    sub_shape::push_index(triangle_sub_shape_id, *query.sub_shape_id_b, triangle_index, data.triangle_count);
+    convex::add_triangle_hit(*query.collector, settings, manifold, query.shape_a, query.sub_shape_id_a, triangle, triangle_sub_shape_id.value,
+                             query.a_to_world, query.scale_a);
+    return collide_shape::should_early_out(*query.collector);
+}
+
+/** how far past the shape's bounds a cache's query reaches, so small motion keeps its triangles */
+static constexpr float MESH_CACHE_MARGIN = 0.05f;
+
+/** the cache's triangles: every one whose bounds meet `bounds`, by index, each keeping the axis it had */
+static void refresh_mesh_cache(MeshContactCache &cache, const TriangleMeshShape::Data &data, const AABox &bounds) {
+    // the new triangles go after the old, which they take their axes from, then down over them
+    collections::Array<TriangleCache> &triangles = cache.triangles;
+    const uint32_t old_count = triangles.length;
+
+    const BvhNode *nodes = data.nodes;
+    int32_t stack_nodes[STACK_SIZE];
+    int32_t stack_size = 0;
+    push_node(stack_nodes, stack_size, 0);
+    while (stack_size > 0) {
+        const int32_t node = stack_nodes[--stack_size];
+        if (!bvh::node_intersects_box(nodes, node, bounds)) continue;
+        if (bvh::node_is_leaf(nodes, node)) {
+            const uint32_t tri_start = triangle_mesh_bvh::node_tri_start(nodes, node);
+            const uint32_t tri_count = triangle_mesh_bvh::node_tri_count(nodes, node);
+            for (uint32_t i = 0; i < tri_count; i++) triangles.push({tri_start + i, convex_manifold::create_sat_cache()});
+        } else {
+            push_node(stack_nodes, stack_size, bvh::node_right(nodes, node));
+            push_node(stack_nodes, stack_size, bvh::node_left(node));
+        }
+    }
+
+    TriangleCache *found = triangles.data + old_count;
+    const uint32_t found_count = triangles.length - old_count;
+    sort::insertion_sort(found, found + found_count, [](const TriangleCache &a, const TriangleCache &b) { return a.triangle_index < b.triangle_index; });
+
+    uint32_t old_index = 0;
+    for (uint32_t i = 0; i < found_count; i++) {
+        while (old_index < old_count && triangles[old_index].triangle_index < found[i].triangle_index) old_index++;
+        if (old_index < old_count && triangles[old_index].triangle_index == found[i].triangle_index) found[i].sat = triangles[old_index].sat;
+    }
+    for (uint32_t i = 0; i < found_count; i++) triangles[i] = found[i];
+    triangles.length = found_count;
+    cache.query_bounds = bounds;
+    cache.valid = true;
+}
+
 void collide_convex_vs_triangle_mesh(CollideShapeCollector &collector, const CollideShapeSettings &settings,
                                      const Shape *shape_a, const SubShapeIdBuilder &sub_shape_id_a, const Transform &transform_a,
                                      const Shape *shape_b, const SubShapeIdBuilder &sub_shape_id_b, const Transform &transform_b) {
@@ -608,9 +709,24 @@ void collide_convex_vs_triangle_mesh(CollideShapeCollector &collector, const Col
     const float scale_sign = vec3f::is_scale_inside_out(scale_b) ? -1.0f : 1.0f;
 
     static thread_local PolytopeScratch scratch;
-    ConvexGeometry geometry;
-    if (!convex::get_convex_geometry(geometry, shape_a, scale_a, scratch)) return;
-    const bool inside_out = scale_sign < 0.0f;
+    ConvexTriangleQuery query = {&collector, &settings, &data, shape_a, sub_shape_id_a.value, &sub_shape_id_b, {}, bounds_of_1, b_to_a, a_to_world,
+                                 scale_a, scale_sign};
+    if (!convex::get_convex_geometry(query.geometry, shape_a, scale_a, scratch)) return;
+
+    MeshContactCache *cache = settings.mesh_cache;
+    if (cache != nullptr) {
+        if (!cache->valid || cache->convex != shape_a || cache->mesh != shape_b || !aabox::contains(cache->query_bounds, bounds_of_1_in_space_of_2)) {
+            cache->convex = shape_a;
+            cache->mesh = shape_b;
+            const AABox reach = aabox::expand_by_margin(bounds_of_1_in_space_of_2, MESH_CACHE_MARGIN);
+            refresh_mesh_cache(*cache, data, reach);
+        }
+        for (uint32_t i = 0; i < cache->triangles.length; i++) {
+            TriangleCache &triangle = cache->triangles[i];
+            if (collide_convex_and_triangle(query, triangle.triangle_index, &triangle.sat)) return;
+        }
+        return;
+    }
 
     // query shape centre in b's space for the centre-to-centre distance ordering
     const Vec3f query_center = aabox::center(bounds_of_1_in_space_of_2);
@@ -629,44 +745,7 @@ void collide_convex_vs_triangle_mesh(CollideShapeCollector &collector, const Col
             const uint32_t tri_start = triangle_mesh_bvh::node_tri_start(nodes, node);
             const uint32_t tri_count = triangle_mesh_bvh::node_tri_count(nodes, node);
             for (uint32_t i = 0; i < tri_count; i++) {
-                const uint32_t triangle_index = tri_start + i;
-
-                // scaled and transformed into shape a's local space in one affine multiply each
-                Vec3f a, b, c;
-                triangle_mesh_data::get_triangle_vertices(a, b, c, data, triangle_index);
-                a = vec3f::transform_mat4(a, b_to_a);
-                b = vec3f::transform_mat4(b, b_to_a);
-                c = vec3f::transform_mat4(c, b_to_a);
-
-                if (!aabox::intersects(aabox::from_triangle(a, b, c), bounds_of_1)) continue;
-
-                // the front is the side shape a is on, a back face's taken as the front when back faces collide
-                const Vec3f normal = vec3f::scale(vec3f::cross(vec3f::subtract(b, a), vec3f::subtract(c, a)), scale_sign);
-                const bool back_facing = vec3f::dot(normal, a) > 0.0f;
-                if (!settings.collide_with_backfaces && back_facing) continue;
-                const bool reversed = inside_out != back_facing;
-
-                uint32_t active_edges = settings.collide_only_with_active_edges ? triangle_mesh_data::get_active_edges(data, triangle_index) : 0b111;
-                Float3 triangle[3];
-                vec3f::store(triangle[0], a);
-                if (reversed) {
-                    vec3f::store(triangle[1], c);
-                    vec3f::store(triangle[2], b);
-                    active_edges = (active_edges & 0b010) | ((active_edges & 0b001) << 2) | ((active_edges & 0b100) >> 2);
-                } else {
-                    vec3f::store(triangle[1], b);
-                    vec3f::store(triangle[2], c);
-                }
-
-                LocalManifold manifold;
-                convex::collide_geometry_and_triangle(manifold, geometry, triangle, active_edges, settings.max_separation_distance, nullptr);
-                if (manifold.count == 0) continue;
-
-                SubShapeIdBuilder triangle_sub_shape_id;
-                sub_shape::push_index(triangle_sub_shape_id, sub_shape_id_b, triangle_index, data.triangle_count);
-                convex::add_triangle_hit(collector, settings, manifold, shape_a, sub_shape_id_a.value, triangle, triangle_sub_shape_id.value,
-                                         a_to_world, scale_a);
-                if (collide_shape::should_early_out(collector)) return;
+                if (collide_convex_and_triangle(query, tri_start + i, nullptr)) return;
             }
         } else {
             // internal node: push the child whose centre is farther from the query centre first

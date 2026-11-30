@@ -3,7 +3,10 @@
 #include <stdint.h>
 
 #include "tumble/config.h"
+#include "tumble/math/aabox.h"
+#include "tumble/physics/collision/convex_manifold.h"
 #include "tumble/physics/shapes/shapes.h"
+#include "tumble/util/collections.h"
 
 TUMBLE_NAMESPACE_BEGIN
 
@@ -44,6 +47,25 @@ struct TriangleMeshShape : Shape {
 };
 
 /** settings for building a triangle mesh */
+/** a triangle near a convex shape and the separating axis the pair last had with it */
+struct TriangleCache {
+    uint32_t triangle_index;
+    SatCache sat;
+};
+
+/**
+ * a convex shape's triangles of a mesh, kept between steps: every triangle within the query bounds, by index, so the
+ * bvh is walked again only once the shape leaves the bounds
+ */
+struct MeshContactCache {
+    const Shape *convex;
+    const Shape *mesh;
+    /** in the mesh's unscaled space */
+    AABox query_bounds;
+    bool valid;
+    collections::Array<TriangleCache> triangles;
+};
+
 struct TriangleMeshShapeSettings {
     /** flat input positions xyz; read during build only */
     const float *positions = nullptr;

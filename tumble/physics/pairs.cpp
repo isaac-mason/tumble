@@ -128,11 +128,13 @@ static void grow_record_slots(Pairs &pairs) {
     reserve_doubling(pairs.records, record_slots);
     reserve_doubling(pairs.pose_cache, record_slots);
     reserve_doubling(pairs.simplex_cache, record_slots);
+    reserve_doubling(pairs.mesh_cache_index, record_slots);
     reserve_doubling(pairs.first_contact, record_slots);
     reserve_doubling(pairs.sweep_stamps, record_slots);
     pairs.records.push({{INVALID_PAIR_KEY, INVALID_PAIR_KEY}, {{INVALID_PAIR_KEY, INVALID_PAIR_KEY}, {INVALID_PAIR_KEY, INVALID_PAIR_KEY}}});
     pairs.pose_cache.push({});
     pairs.simplex_cache.push({});
+    pairs.mesh_cache_index.push(-1);
     pairs.first_contact.push(contacts::INVALID_CONTACT_KEY);
     pairs.sweep_stamps.push(0);
 }
@@ -179,6 +181,12 @@ static void remove_pair_record_at(Pairs &pairs, Contacts &contacts, Bodies &bodi
     // body_index[0] == INVALID_PAIR_KEY marks a free slot
     pairs.records[(uint32_t)record].body_index[0] = INVALID_PAIR_KEY;
     pairs.free_records.push(record);
+    int32_t &mesh_cache = pairs.mesh_cache_index[(uint32_t)record];
+    if (mesh_cache != -1) {
+        pairs.mesh_caches[(uint32_t)mesh_cache].valid = false;
+        pairs.free_mesh_caches.push(mesh_cache);
+        mesh_cache = -1;
+    }
     pairs.record_count--;
 }
 
@@ -198,6 +206,20 @@ ConvexPairCache &get_convex_cache(Pairs &pairs, int32_t record, const RigidBody 
         cache.convex = convex_manifold::create_pair_cache();
     }
     return cache.convex;
+}
+
+MeshContactCache &get_mesh_cache(Pairs &pairs, int32_t record) {
+    int32_t &index = pairs.mesh_cache_index[(uint32_t)record];
+    if (index == -1) {
+        if (pairs.free_mesh_caches.length > 0) {
+            index = pairs.free_mesh_caches[pairs.free_mesh_caches.length - 1];
+            pairs.free_mesh_caches.pop();
+        } else {
+            index = (int32_t)pairs.mesh_caches.length;
+            pairs.mesh_caches.push({});
+        }
+    }
+    return pairs.mesh_caches[(uint32_t)index];
 }
 
 int32_t find_pair_record(const Pairs &pairs, const RigidBody &body_a, const RigidBody &body_b) {
@@ -221,6 +243,7 @@ void invalidate_body_cache(Pairs &pairs, const RigidBody &body) {
         const int32_t record = get_pair_edge_record(edge_key);
         pairs.pose_cache[(uint32_t)record].valid = false;
         pairs.simplex_cache[(uint32_t)record].shape_a = nullptr;
+        if (pairs.mesh_cache_index[(uint32_t)record] != -1) pairs.mesh_caches[(uint32_t)pairs.mesh_cache_index[(uint32_t)record]].valid = false;
         edge_key = pairs.records[(uint32_t)record].edges[get_pair_edge_side(edge_key)].next;
     }
 }

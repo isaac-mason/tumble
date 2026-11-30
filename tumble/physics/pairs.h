@@ -11,6 +11,7 @@
 #include "tumble/physics/collision/gjk.h"
 #include "tumble/physics/events.h"
 #include "tumble/physics/layers.h"
+#include "tumble/physics/shapes/triangle_mesh.h"
 #include "tumble/util/collections.h"
 
 TUMBLE_NAMESPACE_BEGIN
@@ -72,6 +73,11 @@ struct Pairs {
     collections::Array<PoseCache> pose_cache;
     /** per record; a reused record starts invalid */
     collections::Array<SimplexCache> simplex_cache;
+    /** per record: its entry in mesh_caches, -1 for none */
+    collections::Array<int32_t> mesh_cache_index;
+    /** the triangles of the convex and mesh pairs; a freed one keeps its storage for the next */
+    collections::Array<MeshContactCache> mesh_caches;
+    collections::Array<int32_t> free_mesh_caches;
     collections::Array<CollidingPair> colliding_pairs;
     /** per record, the head of its contact chain or contacts::INVALID_CONTACT_KEY */
     collections::Array<int32_t> first_contact;
@@ -109,6 +115,9 @@ int32_t find_pair_record(const Pairs &pairs, const RigidBody &body_a, const Rigi
 void invalidate_body_cache(Pairs &pairs, const RigidBody &body);
 /** the record's convex cache for body a's and b's shapes in that order, emptied when it was made for others */
 ConvexPairCache &get_convex_cache(Pairs &pairs, int32_t record, const RigidBody &body_a, const RigidBody &body_b);
+/** the record's mesh contact cache, made on first use */
+MeshContactCache &get_mesh_cache(Pairs &pairs, int32_t record);
+
 /** unlinks and frees every record of the body, destroying their contact chains */
 void purge_body_pairs(Pairs &pairs, Contacts &contacts, Bodies &bodies, RigidBody &body,
                       WorldEvents &events);

@@ -345,6 +345,9 @@ static bool narrowphase_pair(World &world, RigidBody &body_a, RigidBody &body_b,
     // the active edges direction from the relative linear velocity
     settings.active_edge_movement_direction = vec3f::subtract(body_a.motion_properties.linear_velocity, body_b.motion_properties.linear_velocity);
     settings.max_separation_distance = body_a.sensor || body_b.sensor ? 0.0f : narrowphase_settings.speculative_contact_distance;
+    if (shapes::collide_fn(body_a.shape->type, body_b.shape->type) == triangle_mesh::collide_convex_vs_triangle_mesh) {
+        settings.mesh_cache = &pairs::get_mesh_cache(world.pairs, pair_record);
+    }
 
     const bool use_manifold_reduction =
         narrowphase_settings.use_manifold_reduction && body_a.use_manifold_reduction && body_b.use_manifold_reduction;
