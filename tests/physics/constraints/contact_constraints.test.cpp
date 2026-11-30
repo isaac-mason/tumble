@@ -63,17 +63,17 @@ ContactSettings default_contact_settings() {
     return settings;
 }
 
-ContactSettings next_settings;
+alignas(ContactSettings) unsigned char next_settings[sizeof(ContactSettings)];
 int32_t rejected_contact_index = -1;
 
 void change_once(EventLog &log, const ContactEvent &, ContactSettings &settings) {
-    settings = next_settings;
+    __builtin_memcpy(&settings, next_settings, sizeof(ContactSettings));
     log.change_contact = nullptr;
 }
 
 /** the next contact the scene adds or keeps is built from `settings` */
 void change_next(ContactScene &scene, const ContactSettings &settings) {
-    next_settings = settings;
+    __builtin_memcpy(next_settings, &settings, sizeof(ContactSettings));
     step_events(*scene.world).change_contact = change_once;
 }
 
