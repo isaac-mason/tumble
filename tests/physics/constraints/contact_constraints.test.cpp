@@ -289,8 +289,7 @@ void test_contact_constraints_sensor_reports_without_impulse(TestCtx &ctx) {
 
     // the contact is cached with no impulse, so the next step reports it persisted
     Contacts::Contact &contact = scene.world->contacts.contacts[(uint32_t)step_events(*scene.world).contacts_added[0].contact_index];
-    const Contacts::CachedManifold &write = contacts::get_write_manifold(contact, scene.world->contacts);
-    CHECK(ctx, write.num_contact_points == 1 && write.contact_points[0].normal_lambda == 0.0f);
+    CHECK(ctx, contact.manifold.num_contact_points == 1 && contact.manifold.contact_points[0].normal_lambda == 0.0f);
     end_contact_step(scene);
     begin_contact_step(scene);
     CHECK(ctx, !add_contact(scene, ground, ball, ball_manifold()));
@@ -539,8 +538,10 @@ void test_contact_constraints_reject_drops_and_zeroes_the_cache(TestCtx &ctx) {
     begin_contact_step(scene);
     ball->motion_properties.linear_velocity = vec3f::make(0.0f, -1.0f, 0.0f);
     CHECK(ctx, add_contact(scene, ground, ball, ball_manifold()));
+    const int32_t ball_contact_index = scene.world->contact_constraints.pool[0].contact_index;
     solve_contact_velocities(scene, 10);
     end_contact_step(scene);
+    CHECK(ctx, scene.world->contacts.contacts[(uint32_t)ball_contact_index].manifold.contact_points[0].normal_lambda > 0.0f);
 
     // persisted with last step's impulse, plus a second contact; the listener rejects the first
     begin_contact_step(scene);
@@ -550,14 +551,13 @@ void test_contact_constraints_reject_drops_and_zeroes_the_cache(TestCtx &ctx) {
     CHECK(ctx, !add_contact(scene, ground, ball, ball_manifold()));
     CHECK(ctx, add_contact(scene, ground, other, other_manifold));
     CHECK(ctx, step_events(*scene.world).contacts_persisted.length == 0 && step_events(*scene.world).contacts_added.length == 1);
-    CHECK(ctx, rejected_contact_index >= 0);
+    CHECK(ctx, rejected_contact_index == ball_contact_index);
     Contacts::Contact &rejected = scene.world->contacts.contacts[(uint32_t)rejected_contact_index];
-    CHECK(ctx, contacts::get_read_manifold(rejected, scene.world->contacts).contact_points[0].normal_lambda > 0.0f);
 
     // the other ball's contact was added, untouched. the ball's, rejected, makes no constraint and caches no impulse
     CHECK(ctx, scene.world->contact_constraints.count == 1);
     CHECK(ctx, scene.world->contact_constraints.pool[0].contact_index != rejected_contact_index);
-    const Contacts::CachedManifold &write = contacts::get_write_manifold(rejected, scene.world->contacts);
+    const Contacts::CachedManifold &write = rejected.manifold;
     CHECK(ctx, write.contact_points[0].normal_lambda == 0.0f && vec3f::exact_equals(vec3f::load(write.friction_impulse), vec3f::zero()));
 
     // nothing holds the rejected ball up

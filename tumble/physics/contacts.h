@@ -14,7 +14,7 @@
 
 TUMBLE_NAMESPACE_BEGIN
 
-// a world's contacts, each in its pair record's doubly linked chain, with a double buffered manifold for warm starting
+// a world's contacts, each in its pair record's doubly linked chain, with the manifold it was last solved with for warm starting
 
 namespace contacts {
 
@@ -48,7 +48,7 @@ struct Contacts {
         float normal_lambda;
     };
 
-    /** the per-step cache: read from the step before, written this step */
+    /** the manifold a contact was last solved with: read at the start of a step, written once it is solved */
     struct CachedManifold {
         /** in body b's local space */
         Float3 contact_normal;
@@ -80,15 +80,12 @@ struct Contacts {
         /** the chain through the owning pair's contacts, contacts::INVALID_CONTACT_KEY at the ends */
         int32_t prev_in_pair;
         int32_t next_in_pair;
-        /** the double buffer; read through get_read_manifold / get_write_manifold, never by index */
-        CachedManifold manifolds[2];
+        CachedManifold manifold;
     };
 
     /** every contact, live or freed */
     collections::Array<Contact> contacts;
     collections::Array<int32_t> free_indices;
-    /** which manifold buffer holds the step before's data; flipped once per step after the solver stores impulses */
-    uint32_t read_index;
     /**
      * a removed body's contacts, reported at the start of the next step: [body_id_a, body_id_b, sub_shape_id_a,
      * sub_shape_id_b] each
@@ -105,9 +102,6 @@ Contacts create();
 /** reports the removals queued since the last step */
 void flush_pending_contact_removed(Contacts &contacts, WorldEvents &events);
 
-inline Contacts::CachedManifold &get_read_manifold(Contacts::Contact &contact, const Contacts &contacts) { return contact.manifolds[contacts.read_index]; }
-inline Contacts::CachedManifold &get_write_manifold(Contacts::Contact &contact, const Contacts &contacts) { return contact.manifolds[1 - contacts.read_index]; }
-inline void flip_manifold_cache(Contacts &contacts) { contacts.read_index = 1 - contacts.read_index; }
 
 /**
  * a contact under the pair record, linked at the head of its chain, from the pool or new. the pointer is into

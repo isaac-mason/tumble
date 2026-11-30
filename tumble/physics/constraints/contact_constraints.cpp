@@ -232,9 +232,10 @@ bool add_contact_constraint(ContactConstraints &contact_constraints, Contacts &c
     // stamp contact as processed this frame (for stale contact cleanup)
     contact->last_processed_frame = contacts.frame_stamp;
 
-    // double-buffered cache: read the step before's data, write this step's
-    const Contacts::CachedManifold &read = contacts::get_read_manifold(*contact, contacts);
-    Contacts::CachedManifold &write = contacts::get_write_manifold(*contact, contacts);
+    // the manifold the contact was last solved with, which this step's replaces
+    Contacts::CachedManifold &write = contact->manifold;
+    Contacts::CachedManifold read;
+    if (persisted) read = write;
 
     // rotation matrices for both bodies, transposed for the inverse rotation
     const Mat4f rotation_a = mat4f::from_quat(body_a.quaternion);
@@ -362,16 +363,11 @@ bool add_contact_constraint_from_cache(ContactConstraints &contact_constraints, 
     // stamp contact as processed this frame (for stale contact cleanup)
     contact.last_processed_frame = contacts.frame_stamp;
 
-    const Contacts::CachedManifold &read = contacts::get_read_manifold(contact, contacts);
-    Contacts::CachedManifold &write = contacts::get_write_manifold(contact, contacts);
+    Contacts::CachedManifold &write = contact.manifold;
+    const Contacts::CachedManifold &read = write;
     const uint32_t num_points = read.num_contact_points;
 
-    // carry the cached manifold forward; store_applied_impulses overwrites the lambdas once solved
-    write.contact_normal = read.contact_normal;
-    write.num_contact_points = num_points;
-    for (uint32_t i = 0; i < num_points; i++) write.contact_points[i] = read.contact_points[i];
-    write.friction_impulse = read.friction_impulse;
-    write.angular_friction_lambda = read.angular_friction_lambda;
+    // the cached manifold carries forward as it is; store_applied_impulses overwrites the lambdas once solved
     write.flags |= Contacts::CachedManifoldFlags::MANIFOLD_FLAG_CONTACT_PERSISTED;
 
     const Mat4f rotation_a = mat4f::from_quat(body_a.quaternion);
@@ -463,7 +459,7 @@ bool add_contact_constraint_from_cache(ContactConstraints &contact_constraints, 
 void store_applied_impulses(ContactConstraints &contact_constraints, Contacts &contacts) {
     for (uint32_t i = 0; i < contact_constraints.count; i++) {
         const ContactConstraints::Constraint &constraint = contact_constraints.pool[i];
-        Contacts::CachedManifold &write = contacts::get_write_manifold(contacts.contacts[(uint32_t)constraint.contact_index], contacts);
+        Contacts::CachedManifold &write = contacts.contacts[(uint32_t)constraint.contact_index].manifold;
 
         // per-point non-penetration impulse
         for (uint32_t j = 0; j < constraint.num_contact_points; j++) {

@@ -412,7 +412,7 @@ static bool get_contacts_from_cache(World &world, Vec3f current_delta_position, 
         Contacts::Contact &contact = world.contacts.contacts[(uint32_t)contact_index];
         const int32_t next_index = contact.next_in_pair;
 
-        if (contacts::get_read_manifold(contact, world.contacts).num_contact_points > 0) {
+        if (contact.manifold.num_contact_points > 0) {
             // the contact stores body a's id at most b's; passing the bodies that way round makes the build's swap a no-op
             RigidBody &ordered_a = *world.bodies.pool[contact.body_index_a];
             RigidBody &ordered_b = *world.bodies.pool[contact.body_index_b];
@@ -743,11 +743,11 @@ static bool on_ccd_contact_added(World &world, RigidBody &body_a, RigidBody &bod
     const bool persisted = contact != nullptr;
     if (persisted) {
         // a ccd contact so its stale impulses never warm start
-        contacts::get_write_manifold(*contact, world.contacts).flags |= Contacts::CachedManifoldFlags::MANIFOLD_FLAG_CCD_CONTACT;
+        contact->manifold.flags |= Contacts::CachedManifoldFlags::MANIFOLD_FLAG_CCD_CONTACT;
     } else {
         contact = contacts::create_contact(world.contacts, world.pairs, record, *ordered_a, *ordered_b, ordered_manifold->sub_shape_id_a,
                                            ordered_manifold->sub_shape_id_b);
-        contacts::get_write_manifold(*contact, world.contacts).flags = Contacts::CachedManifoldFlags::MANIFOLD_FLAG_CCD_CONTACT;
+        contact->manifold.flags = Contacts::CachedManifoldFlags::MANIFOLD_FLAG_CCD_CONTACT;
     }
     contact->last_processed_frame = world.contacts.frame_stamp;
 
@@ -1197,13 +1197,6 @@ static void solve(World &world) {
     }
 }
 
-static void step_end(World &world) {
-    if (world.delta_time <= 0.0f) return;
-
-    // this step's cache writes become the next step's reads
-    contacts::flip_manifold_cache(world.contacts);
-}
-
 void step(World &world, float delta_time) {
     step_begin(world, delta_time);
     do {
@@ -1211,7 +1204,6 @@ void step(World &world, float delta_time) {
         narrowphase(world);
     } while (world.events.woken > 0);
     solve(world);
-    step_end(world);
 }
 
 }  // namespace update

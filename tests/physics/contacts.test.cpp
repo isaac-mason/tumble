@@ -101,7 +101,7 @@ void find_pairs(World &world) {
 void test_contacts_create_empty(TestCtx &ctx) {
     const Contacts contacts = contacts::create();
     CHECK(ctx, contacts.contacts.length == 0 && contacts.free_indices.length == 0);
-    CHECK(ctx, contacts.frame_stamp == 0 && contacts.read_index == 0 && active_contact_count(contacts) == 0);
+    CHECK(ctx, contacts.frame_stamp == 0 && active_contact_count(contacts) == 0);
 }
 
 void test_contacts_create_nested_under_record(TestCtx &ctx) {
@@ -116,8 +116,7 @@ void test_contacts_create_nested_under_record(TestCtx &ctx) {
     CHECK(ctx, contact->body_id_a == a->id && contact->body_id_b == b->id);
     CHECK(ctx, contact->body_index_a == a->index && contact->body_index_b == b->index);
     CHECK(ctx, contact->sub_shape_id_a == 0 && contact->sub_shape_id_b == 0 && contact->last_processed_frame == 0);
-    CHECK(ctx, contacts::get_read_manifold(*contact, world.contacts).num_contact_points == 0);
-    CHECK(ctx, contacts::get_write_manifold(*contact, world.contacts).num_contact_points == 0);
+    CHECK(ctx, contact->manifold.num_contact_points == 0);
     CHECK(ctx, world.contacts.contacts.length == 1 && active_contact_count(world.contacts) == 1);
 
     // nested under the record: the chain's head, empty links, the record set
@@ -154,34 +153,15 @@ void test_contacts_reuse_freed_index(TestCtx &ctx) {
 
     Contacts::Contact *first = contacts::create_contact(world.contacts, world.pairs, record, *a, *b, 0, 0);
     const int32_t first_index = first->contact_index;
-    contacts::get_write_manifold(*first, world.contacts).num_contact_points = 3;
-    contacts::get_write_manifold(*first, world.contacts).contact_points[0].normal_lambda = 5;
+    first->manifold.num_contact_points = 3;
+    first->manifold.contact_points[0].normal_lambda = 5;
     contacts::destroy_contact(world.contacts, world.pairs, *first, world.events);
 
-    // the freed slot comes back, its manifolds reset
+    // the freed slot comes back, its manifold reset
     Contacts::Contact *second = contacts::create_contact(world.contacts, world.pairs, record, *a, *b, 1, 1);
     CHECK(ctx, second->contact_index == first_index && world.contacts.contacts.length == 1);
-    CHECK(ctx, contacts::get_write_manifold(*second, world.contacts).num_contact_points == 0);
-    CHECK(ctx, contacts::get_write_manifold(*second, world.contacts).contact_points[0].normal_lambda == 0);
-
-    release_scene(scene);
-}
-
-void test_contacts_manifold_double_buffer(TestCtx &ctx) {
-    Scene scene = make_scene();
-    World &world = *scene.world;
-    RigidBody *a = make_body(scene);
-    RigidBody *b = make_body(scene);
-    const int32_t record = pairs::add_pair_record(world.pairs, *a, *b);
-    Contacts::Contact *contact = contacts::create_contact(world.contacts, world.pairs, record, *a, *b, 0, 0);
-
-    // this step's write is the next step's read
-    contacts::get_write_manifold(*contact, world.contacts).num_contact_points = 2;
-    CHECK(ctx, contacts::get_read_manifold(*contact, world.contacts).num_contact_points == 0);
-    contacts::flip_manifold_cache(world.contacts);
-    CHECK(ctx, world.contacts.read_index == 1);
-    CHECK(ctx, contacts::get_read_manifold(*contact, world.contacts).num_contact_points == 2);
-    CHECK(ctx, &contacts::get_write_manifold(*contact, world.contacts) == &contact->manifolds[0]);
+    CHECK(ctx, second->manifold.num_contact_points == 0);
+    CHECK(ctx, second->manifold.contact_points[0].normal_lambda == 0);
 
     release_scene(scene);
 }

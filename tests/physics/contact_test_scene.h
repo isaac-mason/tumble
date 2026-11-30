@@ -149,8 +149,7 @@ inline void solve_contact_velocities(ContactScene &scene, uint32_t iterations) {
     end_contact_solve(scene);
 }
 
-/** the impulses into the cache, which becomes the next step's read side */
+/** the impulses into the cache, which the next step reads */
 inline void end_contact_step(ContactScene &scene) {
     contact_constraints::store_applied_impulses(scene.world->contact_constraints, scene.world->contacts);
-    contacts::flip_manifold_cache(scene.world->contacts);
 }

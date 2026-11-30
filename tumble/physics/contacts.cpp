@@ -12,7 +12,6 @@ static constexpr uint32_t PENDING_REMOVED_STRIDE = 4;
 
 Contacts create() {
     Contacts contacts = {};
-    contacts.read_index = 0;
     contacts.frame_stamp = 0;
     return contacts;
 }
@@ -73,9 +72,7 @@ static void set_contact(Contacts::Contact &contact, int32_t contact_index, const
     contact.last_processed_frame = 0;
     contact.colour = NO_COLOUR;
 
-    // reset both manifold buffers: neither holds valid prior data for a fresh contact
-    reset_cached_manifold(contact.manifolds[0]);
-    reset_cached_manifold(contact.manifolds[1]);
+    reset_cached_manifold(contact.manifold);
 }
 
 /** unlink a contact from its owning pair's chain, updating neighbours and the record's head */

@@ -281,14 +281,6 @@ void test_world_tier_types(TestCtx &ctx) {
     CHECK(ctx, pairs::pair_edge_key(5, 1) == 11 && pairs::get_pair_edge_record(11) == 5 && pairs::get_pair_edge_side(11) == 1);
     CHECK(ctx, pairs::get_pair_edge_side(pairs::pair_edge_key(5, 0)) == 0);
 
-    // the manifold cache double buffers: the write side is the other one, and a flip swaps them
-    Contacts cs = {};
-    Contacts::Contact c = {};
-    c.manifolds[1].num_contact_points = 3;
-    CHECK(ctx, &contacts::get_read_manifold(c, cs) == &c.manifolds[0] && contacts::get_write_manifold(c, cs).num_contact_points == 3);
-    contacts::flip_manifold_cache(cs);
-    CHECK(ctx, &contacts::get_read_manifold(c, cs) == &c.manifolds[1]);
-
     const ContactSettings defaults = ContactSettings();
     CHECK(ctx, defaults.inv_mass_scale_2 == 1.0f && defaults.combined_friction == 0.0f && !defaults.is_sensor);
 
