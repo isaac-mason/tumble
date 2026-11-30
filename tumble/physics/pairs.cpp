@@ -299,7 +299,7 @@ static void emit_colliding_pair(Pairs &pairs, const RigidBody &more_active, cons
 }
 
 /** the pairs of one body woken after the sweep */
-static void emit_woken_body_pairs(Pairs &pairs, Broadphase &broadphase, const Layers &layers, Bodies &bodies,
+static void emit_woken_body_pairs(Pairs &pairs, const Layers &layers, Bodies &bodies,
                                   const RigidBody &body, float speculative_contact_distance, WorldEvents &events) {
     if (body.broadphase_layer == -1) return;
 
@@ -312,12 +312,9 @@ static void emit_woken_body_pairs(Pairs &pairs, Broadphase &broadphase, const La
         const RigidBody &other = *bodies.pool[(uint32_t)pair_record.body_index[1 - side]];
 
         // the sweep's tests, the field compares first: most of a woken body's partners were awake at the sweep and
-        // reported the pair then. the record's own order for the fat leaves, as the sweep keeps it
+        // reported the pair then
         if (other.broadphase_layer == -1 || !should_report_pair(layers, body, other)) continue;
-        const RigidBody &body_a = side == 0 ? body : other;
-        const RigidBody &body_b = side == 0 ? other : body;
-        if (fat_leaves_overlap(broadphase, body_a, body_b, speculative_contact_distance) &&
-            overlaps_for_narrowphase(body, other, speculative_contact_distance)) {
+        if (overlaps_for_narrowphase(body, other, speculative_contact_distance)) {
             emit_colliding_pair(pairs, body, other, record, events);
         }
     }
@@ -336,8 +333,7 @@ static void emit_woken_body_pairs(Pairs &pairs, Broadphase &broadphase, const La
         return;
     }
 
-    if (body_a.broadphase_layer == -1 || body_b.broadphase_layer == -1 ||
-        !fat_leaves_overlap(broadphase, body_a, body_b, speculative_contact_distance)) {
+    if (body_a.broadphase_layer == -1 || body_b.broadphase_layer == -1) {
         remove_pair_record_at(pairs, contacts, bodies, record, events, false);
         return;
     }
@@ -345,8 +341,15 @@ static void emit_woken_body_pairs(Pairs &pairs, Broadphase &broadphase, const La
     const RigidBody &more_active = body_a.active_index <= body_b.active_index ? body_a : body_b;
     const RigidBody &less_active = &more_active == &body_a ? body_b : body_a;
 
+    // the fat boxes hold the bodies' boxes, so boxes that overlap mean fat boxes that do
+    const bool overlapping = overlaps_for_narrowphase(more_active, less_active, speculative_contact_distance);
+    if (!overlapping && !fat_leaves_overlap(broadphase, body_a, body_b, speculative_contact_distance)) {
+        remove_pair_record_at(pairs, contacts, bodies, record, events, false);
+        return;
+    }
+
     bool emitted = false;
-    if (overlaps_for_narrowphase(more_active, less_active, speculative_contact_distance) && should_report_pair(layers, more_active, less_active)) {
+    if (overlapping && should_report_pair(layers, more_active, less_active)) {
         emit_colliding_pair(pairs, more_active, less_active, record, events);
         emitted = true;
     }
@@ -441,11 +444,11 @@ void find_colliding_pairs(Pairs &pairs, Contacts &contacts, Broadphase &broadpha
     pairs.active_read_index = bodies.active_body_count;
 }
 
-void find_woken_body_pairs(Pairs &pairs, Broadphase &broadphase, const Layers &layers, Bodies &bodies,
+void find_woken_body_pairs(Pairs &pairs, const Layers &layers, Bodies &bodies,
                            float speculative_contact_distance, WorldEvents &events) {
     while (pairs.active_read_index < bodies.active_body_count) {
         const RigidBody &woken = *bodies.pool[bodies.active_body_indices[pairs.active_read_index++]];
-        emit_woken_body_pairs(pairs, broadphase, layers, bodies, woken, speculative_contact_distance, events);
+        emit_woken_body_pairs(pairs, layers, bodies, woken, speculative_contact_distance, events);
     }
 }
 

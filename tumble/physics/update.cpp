@@ -140,7 +140,7 @@ void find_pairs(World &world) {
                                     speculative_contact_distance, world.events);
     } else {
         // a later call this step: the bodies the narrowphase's contacts woke bring their own pairs
-        pairs::find_woken_body_pairs(world.pairs, world.broadphase, world.settings.layers, world.bodies, speculative_contact_distance,
+        pairs::find_woken_body_pairs(world.pairs, world.settings.layers, world.bodies, speculative_contact_distance,
                                      world.events);
     }
 }

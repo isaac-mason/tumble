@@ -126,7 +126,7 @@ void find_colliding_pairs(Pairs &pairs, Contacts &contacts, Broadphase &broadpha
  * events.pairs: each such body's records that pass the sweep's overlap tests and that it reports (the other body
  * asleep, or woken after it). a record that no longer overlaps is left for the next sweep to destroy
  */
-void find_woken_body_pairs(Pairs &pairs, Broadphase &broadphase, const Layers &layers, Bodies &bodies,
+void find_woken_body_pairs(Pairs &pairs, const Layers &layers, Bodies &bodies,
                            float speculative_contact_distance, WorldEvents &events);
 
 }  // namespace pairs
