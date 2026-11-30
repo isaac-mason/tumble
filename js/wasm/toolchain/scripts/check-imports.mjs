@@ -77,11 +77,14 @@ while (pos < bytes.length) {
 const KIND = ['function', 'table', 'memory', 'global'];
 const ALLOWED = [
     { field: 'memory', kind: 2 },
-    { field: 'tumble_listener', kind: 0 },
+    { field: 'tumble_body_pair_validate', kind: 0 },
+    { field: 'tumble_contact_validate', kind: 0 },
+    { field: 'tumble_contact_added', kind: 0 },
+    { field: 'tumble_contact_persisted', kind: 0 },
 ];
 const bad = imports.filter((i) => !(i.module === 'env' && ALLOWED.some((a) => a.field === i.field && a.kind === i.kind)));
 if (bad.length > 0) {
-    console.error(`${path}: the wasm may import only env.memory and env.tumble_listener, but imports:`);
+    console.error(`${path}: the wasm may import only env.memory and the listener's functions, but imports:`);
     for (const i of imports) console.error(`  ${i.module}.${i.field} (${KIND[i.kind]})`);
     process.exit(1);
 }

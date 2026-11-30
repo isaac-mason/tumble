@@ -1,7 +1,7 @@
 import type { BodyId } from './body.js';
 import type { ConstraintId } from './constraints/common.js';
 import * as Low from './generated/tumble.js';
-import { setListenerDispatch } from './module.js';
+import { fail, hasFailed, setHooks, takeFailure } from './listener.js';
 import type { World } from './world.js';
 
 /** how a contact is solved: its combined material, and the scales and surface velocities a hook may change */
@@ -45,65 +45,16 @@ export type Listener = {
 };
 
 const activation = Low.ActivationEvent.create();
-const pair = Low.PairEvent.create();
-const contact = Low.ContactEvent.create();
-const settings = Low.ContactSettings.create();
 const removed = Low.ContactRemovedEvent.create();
 const joint = Low.JointEvent.create();
-
-let failed = false;
-let failure: unknown;
-
-function fail(error: unknown): void {
-    if (failed) return;
-    failed = true;
-    failure = error;
-}
-
-let hooks: Listener = {};
-/** the contact the validate hook just read, so its added or persisted hook does not read it again */
-let validated = 0;
-
-function dispatch(hook: number, event: number, settingsAddress: number): number {
-    if (failed) return 1;
-    const wasm = Low.getWasm();
-    if (wasm.mem.u8.length === 0) wasm.grew();
-    try {
-        switch (hook) {
-            case Low.ListenerHook.BODY_PAIR_VALIDATE:
-                Low.PairEvent.read(pair, event);
-                return hooks.onBodyPairValidate!(pair.bodyIdA, pair.bodyIdB) ? 1 : 0;
-            case Low.ListenerHook.CONTACT_VALIDATE:
-                Low.ContactEvent.read(contact, event);
-                validated = event;
-                return hooks.onContactValidate!(contact) ? 1 : 0;
-            default: {
-                if (validated !== event) Low.ContactEvent.read(contact, event);
-                validated = 0;
-                Low.ContactSettings.read(settings, settingsAddress);
-                const settingsHook = hook === Low.ListenerHook.CONTACT_ADDED ? hooks.onContactAdded! : hooks.onContactPersisted!;
-                settingsHook(contact, settings);
-                Low.ContactSettings.write(settingsAddress, settings);
-                return 1;
-            }
-        }
-    } catch (error) {
-        fail(error);
-        return 1;
-    }
-}
-
-setListenerDispatch(dispatch);
 
 const NO_LISTENER: Listener = Object.freeze({});
 
 /** a step, its hooks called by the wasm as it finds pairs and contacts */
 export function stepWith(world: World, listener: Listener | undefined, deltaTime: number): void {
-    hooks = listener ?? NO_LISTENER;
+    const hooks = listener ?? NO_LISTENER;
     const { onBodyPairValidate, onContactValidate, onContactAdded, onContactPersisted, onContactRemoved } = hooks;
-    failed = false;
-    failure = undefined;
-    validated = 0;
+    setHooks(onBodyPairValidate, onContactValidate, onContactAdded, onContactPersisted);
     const mask =
         (onBodyPairValidate !== undefined ? Low.ListenerHook.BODY_PAIR_VALIDATE : 0) |
         (onContactValidate !== undefined ? Low.ListenerHook.CONTACT_VALIDATE : 0) |
@@ -114,7 +65,7 @@ export function stepWith(world: World, listener: Listener | undefined, deltaTime
     else Low.World.stepWithListener(world, deltaTime, mask);
     if (onContactRemoved !== undefined) {
         const count = Low.World.contactsRemovedCount(world);
-        for (let i = 0; i < count && !failed; i++) {
+        for (let i = 0; i < count && !hasFailed(); i++) {
             Low.World.readContactRemoved(removed, world, i);
             try {
                 onContactRemoved(removed);
@@ -126,7 +77,7 @@ export function stepWith(world: World, listener: Listener | undefined, deltaTime
     const { onJointThreshold } = hooks;
     if (onJointThreshold !== undefined) {
         const count = Low.World.jointEventsCount(world);
-        for (let i = 0; i < count && !failed; i++) {
+        for (let i = 0; i < count && !hasFailed(); i++) {
             Low.World.readJointEvent(joint, world, i);
             try {
                 onJointThreshold(joint.constraintId, joint.userData);
@@ -138,7 +89,7 @@ export function stepWith(world: World, listener: Listener | undefined, deltaTime
     const { onBodyActivated, onBodyDeactivated } = hooks;
     if (onBodyActivated !== undefined || onBodyDeactivated !== undefined) {
         // the count read each time round: a hook that wakes a body records another change
-        for (let i = 0; i < Low.Activation.events(world) && !failed; i++) {
+        for (let i = 0; i < Low.Activation.events(world) && !hasFailed(); i++) {
             Low.Activation.readEvent(activation, world, i);
             const hook = activation.activated !== 0 ? onBodyActivated : onBodyDeactivated;
             if (hook === undefined) continue;
@@ -150,9 +101,5 @@ export function stepWith(world: World, listener: Listener | undefined, deltaTime
         }
     }
     Low.Activation.clear(world);
-    if (failed) {
-        const error = failure;
-        failure = undefined;
-        throw error;
-    }
+    if (hasFailed()) throw takeFailure();
 }

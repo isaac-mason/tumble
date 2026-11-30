@@ -73,7 +73,7 @@ const check = process.argv.includes('--check');
 // ---- run the schema binary ----
 
 const memory = new WebAssembly.Memory({ initial: 64, maximum: 4096 });
-const { instance } = await WebAssembly.instantiate(readFileSync(wasmPath), { env: { memory, tumble_listener: () => 1 } });
+const { instance } = await WebAssembly.instantiate(readFileSync(wasmPath), { env: { memory, tumble_body_pair_validate: () => 1, tumble_contact_validate: () => 1, tumble_contact_added: () => {}, tumble_contact_persisted: () => {} } });
 const exports = instance.exports as { schema_json(): number };
 
 function readCString(address: number): string {

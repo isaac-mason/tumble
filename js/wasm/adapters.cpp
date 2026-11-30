@@ -103,20 +103,22 @@ void step(tumble::World *world, float delta_time) {
     tumble::world::step(*world, delta_time);
 }
 
-extern "C" __attribute__((import_module("env"), import_name("tumble_listener"))) uint32_t tumble_listener(uint32_t hook, const void *event,
-                                                                                                             void *settings);
+#define LISTENER_IMPORT(name) extern "C" __attribute__((import_module("env"), import_name(#name)))
+LISTENER_IMPORT(tumble_body_pair_validate) uint32_t tumble_body_pair_validate(uint32_t body_id_a, uint32_t body_id_b);
+LISTENER_IMPORT(tumble_contact_validate) uint32_t tumble_contact_validate(const ContactEvent *contact);
+LISTENER_IMPORT(tumble_contact_added) void tumble_contact_added(const ContactEvent *contact, ContactSettings *settings);
+LISTENER_IMPORT(tumble_contact_persisted) void tumble_contact_persisted(const ContactEvent *contact, ContactSettings *settings);
+#undef LISTENER_IMPORT
 
 static bool listener_validate_body_pair(ContactListener &, const PairEvent &pair) {
-    return tumble_listener(LISTENER_BODY_PAIR_VALIDATE, &pair, nullptr) != 0;
+    return tumble_body_pair_validate(pair.body_id_a, pair.body_id_b) != 0;
 }
-static bool listener_validate_contact(ContactListener &, const ContactEvent &contact) {
-    return tumble_listener(LISTENER_CONTACT_VALIDATE, &contact, nullptr) != 0;
-}
+static bool listener_validate_contact(ContactListener &, const ContactEvent &contact) { return tumble_contact_validate(&contact) != 0; }
 static void listener_contact_added(ContactListener &, const ContactEvent &contact, ContactSettings &settings) {
-    tumble_listener(LISTENER_CONTACT_ADDED, &contact, &settings);
+    tumble_contact_added(&contact, &settings);
 }
 static void listener_contact_persisted(ContactListener &, const ContactEvent &contact, ContactSettings &settings) {
-    tumble_listener(LISTENER_CONTACT_PERSISTED, &contact, &settings);
+    tumble_contact_persisted(&contact, &settings);
 }
 static void listener_contact_removed(ContactListener &listener, const ContactRemovedEvent &removed) {
     static_cast<WorldState *>(listener.context)->removed.push(removed);
