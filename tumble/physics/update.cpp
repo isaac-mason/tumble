@@ -451,15 +451,25 @@ static void narrowphase(World &world) {
         // manifolds, skipping the collision (and the per step jitter of the penetration axis that perturbs friction in stacks)
         bool pair_handled = false;
         const bool pair_cacheable = use_body_pair_cache && body_a->caches_pairs && body_b->caches_pairs;
-        const bool cache_may_hit = pair_cacheable && world.pairs.pose_cache[(uint32_t)pair_record].valid &&
-                                   world.pairs.first_contact[(uint32_t)pair_record] != contacts::INVALID_CONTACT_KEY;
-        if (cache_may_hit) pair_handled = get_contacts_from_cache(world, *body_a, *body_b, pair_record);
+        const Pairs::PoseCache &pose_cache = world.pairs.pose_cache[(uint32_t)pair_record];
+        const bool has_contacts = world.pairs.first_contact[(uint32_t)pair_record] != contacts::INVALID_CONTACT_KEY;
+        const bool senses = body_a->sensor || body_b->sensor;
+        if (pair_cacheable && pose_cache.valid) {
+            if (has_contacts) {
+                pair_handled = get_contacts_from_cache(world, *body_a, *body_b, pair_record);
+            } else if (!pose_cache.touching && !senses) {
+                // a pair the last narrowphase found apart stays apart while it moves less than the speculative distance
+                const float recycle_distance = scalar::min(world.settings.narrowphase.contact_recycle_distance,
+                                                           world.settings.narrowphase.speculative_contact_distance);
+                pair_handled = pairs::can_recycle(pose_cache, *body_a, *body_b, recycle_distance);
+            }
+        }
 
         const bool any_constraints_created = pair_handled ? true : narrowphase_pair(world, *body_a, *body_b, pair_record);
 
         // the cache keeps the relative pose of the last fresh narrowphase, refreshed only when the narrowphase ran: a hit
         // carries the old pose forward so the threshold measures the total drift since then, not since the last step
-        if (pair_cacheable && !pair_handled && any_constraints_created) pairs::set_cache(world.pairs, pair_record, *body_a, *body_b);
+        if (pair_cacheable && !pair_handled && any_constraints_created) pairs::set_cache(world.pairs, pair_record, *body_a, *body_b, true);
 
         // a contact constraint wakes the sleeping dynamic bodies
         if (any_constraints_created) {
@@ -469,6 +479,11 @@ static void narrowphase(World &world) {
 
         // contacts not stamped this step (sub shapes no longer colliding); a cache hit stamped every one
         if (!pair_handled) contacts::destroy_stale_contacts_in_pair(world.contacts, world.pairs, pair_record, world.events);
+
+        if (pair_cacheable && !pair_handled && !any_constraints_created && !senses &&
+            world.pairs.first_contact[(uint32_t)pair_record] == contacts::INVALID_CONTACT_KEY) {
+            pairs::set_cache(world.pairs, pair_record, *body_a, *body_b, false);
+        }
     }
 
     world.pairs.narrowphase_index = colliding_pair_count;

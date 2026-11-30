@@ -419,7 +419,7 @@ void test_pairs_pose_cache(TestCtx &ctx) {
     CHECK(ctx, !cache.valid && world.pairs.first_contact[(uint32_t)record] == contacts::INVALID_CONTACT_KEY);
 
     a->quaternion = quatf::make(0, 0, 0.6f, 0.8f);
-    pairs::set_cache(world.pairs, record, *a, *b);
+    pairs::set_cache(world.pairs, record, *a, *b, true);
     CHECK(ctx, cache.valid);
     CHECK(ctx, near3(cache.relative_position, 0.112f, -0.384f, 0.0f, 1e-5f));
     CHECK(ctx, cache.relative_rotation.z == -0.6f && cache.relative_rotation.w == 0.8f);
@@ -446,7 +446,7 @@ void test_pairs_recycle_within_the_distance(TestCtx &ctx) {
     RigidBody *a = add_body(world, shape, layer, {0, 0, 0});
     RigidBody *b = add_body(world, shape, layer, {1, 0, 0});
     const int32_t record = pairs::add_pair_record(world.pairs, *a, *b);
-    pairs::set_cache(world.pairs, record, *a, *b);
+    pairs::set_cache(world.pairs, record, *a, *b, true);
     const Pairs::PoseCache &cache = world.pairs.pose_cache[(uint32_t)record];
 
     CHECK(ctx, pairs::can_recycle(cache, *a, *b, 0.05f));
@@ -469,7 +469,7 @@ void test_pairs_recycle_rejects_translation_turn_and_slack(TestCtx &ctx) {
     RigidBody *a = add_body(world, shape, layer, {0, 0, 0});
     RigidBody *b = add_body(world, shape, layer, {1, 0, 0});
     const int32_t record = pairs::add_pair_record(world.pairs, *a, *b);
-    pairs::set_cache(world.pairs, record, *a, *b);
+    pairs::set_cache(world.pairs, record, *a, *b, true);
     const Pairs::PoseCache &cache = world.pairs.pose_cache[(uint32_t)record];
 
     // the relative translation past the distance

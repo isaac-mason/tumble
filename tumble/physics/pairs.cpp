@@ -224,9 +224,10 @@ bool can_recycle(const Pairs::PoseCache &cache, const RigidBody &body_a, const R
     return 4.0f * vec3f::squared_length(arc) < slack * slack;
 }
 
-void set_cache(Pairs &pairs, int32_t record, const RigidBody &body_a, const RigidBody &body_b) {
+void set_cache(Pairs &pairs, int32_t record, const RigidBody &body_a, const RigidBody &body_b, bool touching) {
     Pairs::PoseCache &cache = pairs.pose_cache[(uint32_t)record];
     cache.valid = true;
+    cache.touching = touching;
     Vec3f position;
     Quatf rotation;
     relative_pose(position, rotation, body_a, body_b);

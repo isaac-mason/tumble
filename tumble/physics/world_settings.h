@@ -36,7 +36,8 @@ struct WorldSettings {
         /**
          * a pair keeps last step's manifolds while neither body has turned 10 degrees since its last narrowphase and
          * the bodies' relative motion, their turn across their extents included, stays inside this distance, m (5 cm);
-         * 0 runs the narrowphase every step
+         * a pair it found apart stays apart inside the smaller of this and the speculative distance. 0 runs the narrowphase
+         * every step
          */
         float contact_recycle_distance = 0.05f;
         /** squared distance under which two vertices are one for the internal edge removal, m2 */

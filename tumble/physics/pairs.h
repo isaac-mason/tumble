@@ -45,6 +45,8 @@ struct Pairs {
     /** at the pair's last narrowphase: body b's origin and rotation in a's frame, and each body's rotation */
     struct PoseCache {
         bool valid;
+        /** whether that narrowphase made contacts; a pair without may keep having none while it moves less */
+        bool touching;
         Float3 relative_position;
         Float4 relative_rotation;
         Float4 rotation_a;
@@ -110,7 +112,7 @@ inline int32_t get_pair_edge_side(int32_t key) { return key & 1; }
 
 /** a new record for the pair, linked into both bodies' lists, its cache invalid and its chain empty */
 int32_t add_pair_record(Pairs &pairs, RigidBody &body_a, RigidBody &body_b);
-void set_cache(Pairs &pairs, int32_t record, const RigidBody &body_a, const RigidBody &body_b);
+void set_cache(Pairs &pairs, int32_t record, const RigidBody &body_a, const RigidBody &body_b, bool touching);
 /**
  * whether the pair may keep the manifolds of the pose it cached: each body turned under 10 degrees since, and the
  * relative translation plus twice the relative turn across the larger of the moving bodies' extents within the distance
