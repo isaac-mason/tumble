@@ -512,6 +512,11 @@ void for_each_batch(ContactSolver &solver, uint32_t first, uint32_t end, Solve s
 }  // namespace
 
 void read_bodies(SolverBodies &out, TempAllocator &temp, Bodies &bodies, const ContactConstraints &contact_constraints) {
+    read_inactive_bodies(out, temp, bodies, contact_constraints);
+    for (uint32_t i = 0; i < bodies.active_body_count; i++) read_solver_body(out, i, *bodies.pool[bodies.active_body_indices[i]], bodies.step_stamp);
+}
+
+void read_inactive_bodies(SolverBodies &out, TempAllocator &temp, Bodies &bodies, const ContactConstraints &contact_constraints) {
     const uint32_t active_count = bodies.active_body_count;
     out.slots = temp_allocator::allocate_span<uint32_t>(temp, bodies.pool.length);
     for (uint32_t i = 0; i < out.slots.length; i++) out.slots[i] = sleep::INACTIVE_BODY_INDEX;
@@ -527,12 +532,7 @@ void read_bodies(SolverBodies &out, TempAllocator &temp, Bodies &bodies, const C
     out.bodies = temp_allocator::allocate_span<SolverBody>(temp, count);
     out.states = temp_allocator::allocate_span<BodyState>(temp, count);
     out.allowed_dofs = temp_allocator::allocate_span<uint32_t>(temp, count);
-    const auto read = [&](uint32_t slot, RigidBody &body) {
-        out.bodies[slot] = read_body(body, bodies.step_stamp);
-        out.states[slot] = {body.motion_properties.linear_velocity, body.motion_properties.angular_velocity, vec3f::zero(), quatf::identity()};
-        out.allowed_dofs[slot] = body.motion_properties.allowed_degrees_of_freedom;
-    };
-    for (uint32_t i = 0; i < active_count; i++) read(i, *bodies.pool[bodies.active_body_indices[i]]);
+    const auto read = [&](uint32_t slot, RigidBody &body) { read_solver_body(out, slot, body, bodies.step_stamp); };
     for (uint32_t slot = active_count; slot < active_count + 2; slot++) {
         out.states[slot] = {vec3f::zero(), vec3f::zero(), vec3f::zero(), quatf::identity()};
         out.allowed_dofs[slot] = 0;
@@ -547,12 +547,22 @@ void read_bodies(SolverBodies &out, TempAllocator &temp, Bodies &bodies, const C
     }
 }
 
+void read_solver_body(SolverBodies &out, uint32_t slot, RigidBody &body, uint32_t step_stamp) {
+    out.bodies[slot] = read_body(body, step_stamp);
+    out.states[slot] = {body.motion_properties.linear_velocity, body.motion_properties.angular_velocity, vec3f::zero(), quatf::identity()};
+    out.allowed_dofs[slot] = body.motion_properties.allowed_degrees_of_freedom;
+}
+
 void write_velocities(const SolverBodies &solver_bodies, Bodies &bodies) {
     for (uint32_t i = 0; i < bodies.active_body_count; i++) {
         MotionProperties &motion_properties = bodies.pool[bodies.active_body_indices[i]]->motion_properties;
         motion_properties.linear_velocity = solver_bodies.states[i].linear_velocity;
         motion_properties.angular_velocity = solver_bodies.states[i].angular_velocity;
     }
+    write_inactive_velocities(solver_bodies, bodies);
+}
+
+void write_inactive_velocities(const SolverBodies &solver_bodies, Bodies &bodies) {
     for (uint32_t body_index = 0; body_index < solver_bodies.slots.length; body_index++) {
         const uint32_t slot = solver_bodies.slots[body_index];
         if (slot == sleep::INACTIVE_BODY_INDEX || slot < bodies.active_body_count) continue;

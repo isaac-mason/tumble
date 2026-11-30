@@ -42,11 +42,12 @@ struct BodyMotion {
     bool torqued;
 };
 
-static void read_motions(World &world, BodyMotion *motions, float substep_time) {
+static void read_motions(World &world, SolverBodies &solver_bodies, BodyMotion *motions, float substep_time) {
     const float gravity_enabled = world.settings.gravity_enabled ? 1.0f : 0.0f;
     const Vec3f gravity = world.settings.gravity;
     for (uint32_t i = 0; i < world.bodies.active_body_count; i++) {
-        const RigidBody *body = world.bodies.pool[world.bodies.active_body_indices[i]];
+        RigidBody *body = world.bodies.pool[world.bodies.active_body_indices[i]];
+        contact_solver::read_solver_body(solver_bodies, i, *body, world.bodies.step_stamp);
         const MotionProperties &mp = body->motion_properties;
         BodyMotion &motion = motions[i];
         const bool dynamic = body->motion_type == MotionType::DYNAMIC;
@@ -541,6 +542,8 @@ static void finish_positions(World &world, const BodyState *states) {
     for (uint32_t i = 0; i < world.bodies.active_body_count; i++) {
         RigidBody *body = world.bodies.pool[world.bodies.active_body_indices[i]];
         MotionProperties &mp = body->motion_properties;
+        mp.linear_velocity = states[i].linear_velocity;
+        mp.angular_velocity = states[i].angular_velocity;
         const Vec3f displacement = states[i].position;
         const Quatf rotated = quatf::normalize(quatf::multiply(states[i].rotation, body->quaternion));
 
@@ -1091,10 +1094,10 @@ static void solve(World &world) {
 
     const uint32_t active_body_count = world.bodies.active_body_count;
     SolverBodies solver_bodies;
-    contact_solver::read_bodies(solver_bodies, world.temp_allocator, world.bodies, world.contact_constraints);
+    contact_solver::read_inactive_bodies(solver_bodies, world.temp_allocator, world.bodies, world.contact_constraints);
     BodyState *states = solver_bodies.states.data;
     BodyMotion *motions = temp_allocator::allocate<BodyMotion>(world.temp_allocator, active_body_count);
-    read_motions(world, motions, substep_time);
+    read_motions(world, solver_bodies, motions, substep_time);
 
     const float contact_hertz = scalar::min(solver_settings.contact_hertz, 0.125f * inv_substep_time);
     const Softness contact_softness = softness::make(contact_hertz, solver_settings.contact_damping_ratio, substep_time);
@@ -1161,7 +1164,7 @@ static void solve(World &world) {
     constraints::append_joint_events(world.constraints, joints_in_set_order, world.events.joints);
     contact_constraints::store_applied_impulses(world.contact_constraints, world.contacts);
 
-    contact_solver::write_velocities(solver_bodies, world.bodies);
+    contact_solver::write_inactive_velocities(solver_bodies, world.bodies);
     for (uint32_t s = num_sets; s-- > 0;) contact_solver::release(sets[s].contacts, world.temp_allocator);
     temp_allocator::free_span(world.temp_allocator, joints_by_group);
     temp_allocator::free_span(world.temp_allocator, joint_groups);

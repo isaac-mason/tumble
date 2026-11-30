@@ -110,8 +110,14 @@ constexpr uint32_t DYNAMIC_COLOUR_COUNT = GRAPH_COLOUR_COUNT - 4;
 
 /** the solver state of the active bodies and of the inactive bodies the contacts touch, read after anything that moves them before the solve */
 void read_bodies(SolverBodies &out, TempAllocator &temp, Bodies &bodies, const ContactConstraints &contact_constraints);
+/** read_bodies without the active bodies, whose slots are their active indices, each read by read_solver_body */
+void read_inactive_bodies(SolverBodies &out, TempAllocator &temp, Bodies &bodies, const ContactConstraints &contact_constraints);
+/** a body's solver state into a slot */
+void read_solver_body(SolverBodies &out, uint32_t slot, RigidBody &body, uint32_t step_stamp);
 /** the solved velocities back to every body that is not static */
 void write_velocities(const SolverBodies &solver_bodies, Bodies &bodies);
+/** write_velocities without the active bodies */
+void write_inactive_velocities(const SolverBodies &solver_bodies, Bodies &bodies);
 void release_bodies(SolverBodies &solver_bodies, TempAllocator &temp);
 void begin_colouring(ContactSolver &solver, TempAllocator &temp, const Bodies &bodies);
 uint32_t colour_group(ContactSolver &solver, const RigidBody &body_a, const RigidBody &body_b);
