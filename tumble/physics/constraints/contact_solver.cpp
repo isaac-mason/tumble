@@ -227,7 +227,6 @@ void fill_lane(ContactBatch &batch, ContactPointBlock *points, uint32_t lane, Co
     Vec3f anchors_a[manifold::MAX_CONTACT_POINTS];
     for (uint32_t i = 0; i < constraint.num_contact_points; i++) {
         const ContactConstraints::WorldContactPoint &point = constraint.contact_points[i];
-        const ContactConstraintPart &part = point.normal_constraint;
         ContactPointBlock &block = points[i];
         const Vec3f position_a = vec3f::load(point.position_a);
         const Vec3f position_b = vec3f::load(point.position_b);
@@ -250,7 +249,7 @@ void fill_lane(ContactBatch &batch, ContactPointBlock *points, uint32_t lane, Co
         put3(block.anchor_a, lane, anchor_a);
         put3(block.anchor_b, lane, anchor_b);
         put(block.normal_mass, lane, normal_k > 0.0f ? 1.0f / normal_k : 0.0f);
-        put(block.normal_impulse, lane, part.total_lambda * warm_start_ratio);
+        put(block.normal_impulse, lane, point.normal_lambda * warm_start_ratio);
         put(block.total_normal_impulse, lane, 0.0f);
         put(block.restitution_impulse, lane, 0.0f);
         put(block.base_separation, lane, separation - vec3f::dot(vec3f::subtract(anchor_b, anchor_a), normal));
@@ -293,21 +292,19 @@ void fill_lane(ContactBatch &batch, ContactPointBlock *points, uint32_t lane, Co
     put(batch.inverse_tangent_mass_12, lane, -inv_determinant * k_12);
     put(batch.inverse_tangent_mass_22, lane, inv_determinant * k_11);
 
-    const bool friction_active = contact_constraint_part::is_active(constraint.friction_constraint_1);
-    put(batch.tangent_velocity_1, lane, friction_active ? -constraint.friction_constraint_1.bias : 0.0f);
-    put(batch.tangent_velocity_2, lane, friction_active ? -constraint.friction_constraint_2.bias : 0.0f);
-    put(batch.friction_impulse_1, lane, constraint.friction_constraint_1.total_lambda * warm_start_ratio);
-    put(batch.friction_impulse_2, lane, constraint.friction_constraint_2.total_lambda * warm_start_ratio);
+    put(batch.tangent_velocity_1, lane, -constraint.surface_velocity_1);
+    put(batch.tangent_velocity_2, lane, -constraint.surface_velocity_2);
+    put(batch.friction_impulse_1, lane, constraint.friction_lambda_1 * warm_start_ratio);
+    put(batch.friction_impulse_2, lane, constraint.friction_lambda_2 * warm_start_ratio);
 
     const Vec3f inv_i1_normal = mat4f::multiply3x3_vec(inv_inertia_a, normal);
     const Vec3f inv_i2_normal = mat4f::multiply3x3_vec(inv_inertia_b, normal);
     const float twist_k = vec3f::dot(normal, vec3f::add(inv_i1_normal, inv_i2_normal));
-    const AngularFrictionConstraintPart &twist = constraint.angular_friction_constraint;
     put3(batch.inv_i1_normal, lane, inv_i1_normal);
     put3(batch.inv_i2_normal, lane, inv_i2_normal);
     put(batch.twist_mass, lane, twist_k > 0.0f ? 1.0f / twist_k : 0.0f);
-    put(batch.twist_velocity, lane, angular_friction_constraint_part::is_active(twist) ? -twist.bias : 0.0f);
-    put(batch.twist_impulse, lane, twist.total_lambda * warm_start_ratio);
+    put(batch.twist_velocity, lane, -constraint.surface_twist);
+    put(batch.twist_impulse, lane, constraint.twist_lambda * warm_start_ratio);
 }
 
 template <typename Body>
@@ -741,11 +738,11 @@ void store_impulses(const ContactSolver &solver, ContactConstraints &contact_con
             if (batch.constraint_index[lane] == ~0u) continue;
             ContactConstraints::Constraint &constraint = contact_constraints.pool[batch.constraint_index[lane]];
             for (uint32_t p = 0; p < constraint.num_contact_points; p++) {
-                constraint.contact_points[p].normal_constraint.total_lambda = take(solver.points[batch.first_point + p].normal_impulse, lane);
+                constraint.contact_points[p].normal_lambda = take(solver.points[batch.first_point + p].normal_impulse, lane);
             }
-            constraint.friction_constraint_1.total_lambda = take(batch.friction_impulse_1, lane);
-            constraint.friction_constraint_2.total_lambda = take(batch.friction_impulse_2, lane);
-            constraint.angular_friction_constraint.total_lambda = take(batch.twist_impulse, lane);
+            constraint.friction_lambda_1 = take(batch.friction_impulse_1, lane);
+            constraint.friction_lambda_2 = take(batch.friction_impulse_2, lane);
+            constraint.twist_lambda = take(batch.twist_impulse, lane);
         }
     }
 }

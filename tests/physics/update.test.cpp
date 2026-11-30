@@ -833,10 +833,11 @@ void test_update_speculative_friction_acts_at_each_bodys_point(TestCtx &ctx) {
     CHECK(ctx, scene.world->contact_constraints.count == 1);
     const ContactConstraints::Constraint &constraint = scene.world->contact_constraints.pool[0];
     CHECK(ctx, constraint.body_index_a == ball->index);
-    // the ball's lever arm for both friction directions is its radius, not halfway across the gap: r x t with r straight
-    // down, length radius
-    CHECK_NEAR(ctx, vec3f::length(vec3f::load(constraint.friction_constraint_1.r1_plus_u_x_axis)), radius, 1e-5f);
-    CHECK_NEAR(ctx, vec3f::length(vec3f::load(constraint.friction_constraint_2.r1_plus_u_x_axis)), radius, 1e-5f);
+    // the ball's friction acts at its own point at the bottom of the ball, the floor's at the floor, not halfway across
+    // the gap
+    CHECK(ctx, constraint.num_contact_points == 1);
+    CHECK_NEAR(ctx, constraint.contact_points[0].position_a.y, gap, 1e-5f);
+    CHECK_NEAR(ctx, constraint.contact_points[0].position_b.y, 0.0f, 1e-5f);
     release_world_scene(scene);
 }
 

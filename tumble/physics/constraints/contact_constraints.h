@@ -7,8 +7,6 @@
 #include "tumble/physics/body/bodies.h"
 #include "tumble/physics/body/rigid_body.h"
 #include "tumble/physics/body/sub_shape.h"
-#include "tumble/physics/constraints/constraint_part/angular_friction_constraint_part.h"
-#include "tumble/physics/constraints/constraint_part/contact_constraint_part.h"
 #include "tumble/physics/constraints/contact_settings.h"
 #include "tumble/physics/contacts.h"
 #include "tumble/physics/events.h"
@@ -25,8 +23,9 @@ struct WorldMaterial {
     float restitution;
 };
 
-// the solver's contact constraints, one per manifold, rebuilt every step from the narrowphase or the pair cache: an
-// axis part per point, and a friction pair and a twist part per manifold
+// the solver's contact constraints, one per manifold, rebuilt every step from the narrowphase or the pair cache: the
+// points and the impulses they warm start from, the friction pair's and the twist's with the surface velocities they
+// drive towards
 
 struct ContactConstraints {
     struct WorldContactPoint {
@@ -36,9 +35,8 @@ struct ContactConstraints {
         /** in each body's local centre of mass space, for the cache */
         Float3 local_position_a;
         Float3 local_position_b;
-        ContactConstraintPart normal_constraint;
-        /** from the point on a to the mean of a's points, in the contact plane: the moment arm of the angular friction cap */
-        float distance_to_friction_center;
+        /** the non-penetration impulse, the warm start until the solve and the applied impulse after */
+        float normal_lambda;
     };
 
     struct Constraint {
@@ -54,9 +52,14 @@ struct ContactConstraints {
         float restitution;
         uint32_t num_contact_points;
         WorldContactPoint contact_points[manifold::MAX_CONTACT_POINTS];
-        ContactConstraintPart friction_constraint_1;
-        ContactConstraintPart friction_constraint_2;
-        AngularFrictionConstraintPart angular_friction_constraint;
+        /** the friction impulses along each tangent and about the normal, as the normal lambdas */
+        float friction_lambda_1;
+        float friction_lambda_2;
+        float twist_lambda;
+        /** the relative surface velocity along each tangent and about the normal; 0 without friction, the twist's also with one point */
+        float surface_velocity_1;
+        float surface_velocity_2;
+        float surface_twist;
         /** the bodies' inverse masses after the contact's scales */
         float inv_mass_a;
         float inv_mass_b;
@@ -91,20 +94,17 @@ void combine_materials(ContactSettings &io_settings, const ContactConstraints &c
  */
 bool add_contact_constraint(ContactConstraints &contact_constraints, Contacts &contacts, Pairs &pairs, int32_t pair_record,
                             RigidBody &body_a, RigidBody &body_b, const ContactManifold &manifold,
-                            const WorldSettings &settings, WorldEvents &events, float delta_time,
-                            uint32_t step_stamp);
+                            const WorldSettings &settings, WorldEvents &events);
 /** builds a constraint from last step's cached manifold when the pair barely moved; appends to contacts_persisted */
 bool add_contact_constraint_from_cache(ContactConstraints &contact_constraints, Contacts &contacts, RigidBody &body_a,
-                                       RigidBody &body_b, Contacts::Contact &contact, const WorldSettings &settings,
-                                       WorldEvents &events, float delta_time, uint32_t step_stamp);
+                                       RigidBody &body_b, Contacts::Contact &contact, WorldEvents &events);
 /**
  * rebuilds a constraint's friction, restitution, masses and surface velocities from changed settings, before the solve,
- * keeping its warm start impulses; friction the build left off starts from the contact's cached friction impulses. the settings must still make a constraint (not a sensor, some dynamic mass); the normal bias is
- * rebuilt for the new restitution, which is why it takes the world settings and the step's delta time.
+ * keeping its warm start impulses; friction the build left off starts from the contact's cached friction impulses. the
+ * settings must still make a constraint (not a sensor, some dynamic mass).
  */
 void apply_contact_settings(ContactConstraints &contact_constraints, uint32_t constraint_index, Contacts &contacts,
-                            Bodies &bodies, const ContactSettings &settings, const WorldSettings &world_settings,
-                            float delta_time);
+                            Bodies &bodies, const ContactSettings &settings);
 /**
  * every contact event the caller rejected or changed, before the solve: a rejected contact, or changed settings that make
  * a sensor or leave no dynamic mass (no dynamic body with a nonzero inverse mass scale), drops the contact's constraint and
@@ -113,7 +113,7 @@ void apply_contact_settings(ContactConstraints &contact_constraints, uint32_t co
  * compacted out, keeping order.
  */
 void apply_contact_event_changes(ContactConstraints &contact_constraints, Contacts &contacts, Bodies &bodies,
-                                 const WorldEvents &events, const WorldSettings &world_settings, float delta_time);
+                                 const WorldEvents &events);
 
 /** copies every constraint's accumulated impulses into its contact's write manifold */
 void store_applied_impulses(ContactConstraints &contact_constraints, Contacts &contacts);

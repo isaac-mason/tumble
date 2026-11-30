@@ -453,12 +453,11 @@ void contact_constraints(DebugDraw &out, const World &world) {
         const ContactConstraints::Constraint &constraint = manifolds.pool[i];
         if (constraint.num_contact_points == 0) continue;
 
-        const bool manifold_impulse = constraint.friction_constraint_1.total_lambda != 0.0f ||
-                                      constraint.friction_constraint_2.total_lambda != 0.0f ||
-                                      constraint.angular_friction_constraint.total_lambda != 0.0f;
+        const bool manifold_impulse =
+            constraint.friction_lambda_1 != 0.0f || constraint.friction_lambda_2 != 0.0f || constraint.twist_lambda != 0.0f;
         for (uint32_t j = 0; j < constraint.num_contact_points; j++) {
             const ContactConstraints::WorldContactPoint &point = constraint.contact_points[j];
-            const bool has_impulse = manifold_impulse || point.normal_constraint.total_lambda != 0.0f;
+            const bool has_impulse = manifold_impulse || point.normal_lambda != 0.0f;
             const float size = has_impulse ? 0.04f : 0.02f;
             // point a cyan, point b magenta, bright if active
             push_cross(out, vec3f::load(point.position_a), size, has_impulse ? color::CYAN : color::make(0, 102, 153));

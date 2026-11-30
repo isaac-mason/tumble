@@ -128,7 +128,6 @@ struct NarrowphaseContext {
     RigidBody *body_a;
     RigidBody *body_b;
     int32_t pair_record;
-    float delta_time;
     /** the reduction collector's manifolds in use */
     uint32_t num_manifolds;
     /** the non-reduction collector: whether any constraint was created */
@@ -237,7 +236,7 @@ static bool reduction_finalize_and_create_constraints(NarrowphaseContext &contex
         if (m.num_contact_points > 0) {
             const bool created = contact_constraints::add_contact_constraint(
                 world.contact_constraints, world.contacts, world.pairs, context.pair_record, *context.body_a, *context.body_b, m,
-                world.settings, world.events, context.delta_time, world.bodies.step_stamp);
+                world.settings, world.events);
             constraints_created = constraints_created || created;
         }
     }
@@ -259,15 +258,14 @@ static void non_reduction_add_hit(CollideShapeCollector &collector, const Collid
     if (m.num_contact_points > 0) {
         const bool created =
             contact_constraints::add_contact_constraint(world.contact_constraints, world.contacts, world.pairs, context.pair_record,
-                                                        *context.body_a, *context.body_b, m, world.settings, world.events,
-                                                        context.delta_time, world.bodies.step_stamp);
+                                                        *context.body_a, *context.body_b, m, world.settings, world.events);
         context.constraints_created = context.constraints_created || created;
     }
 }
 
 /** a convex pair's manifold made straight into its contact constraint; whether one was created */
 static bool narrowphase_convex_pair(World &world, RigidBody &body_a, RigidBody &body_b, const Transform &transform_a,
-                                    const Transform &transform_b, float speculative_distance, float delta_time, int32_t pair_record) {
+                                    const Transform &transform_b, float speculative_distance, int32_t pair_record) {
     LocalManifold local;
     if (!convex::collide_convex_pair(local, body_a.shape, transform_a, body_b.shape, transform_b, speculative_distance,
                                      pairs::get_convex_cache(world.pairs, pair_record, body_a, body_b),
@@ -297,7 +295,7 @@ static bool narrowphase_convex_pair(World &world, RigidBody &body_a, RigidBody &
     if (m.num_contact_points > manifold::MAX_CONTACT_POINTS) manifold::prune_contact_points(m, m.world_space_normal);
 
     return contact_constraints::add_contact_constraint(world.contact_constraints, world.contacts, world.pairs, pair_record, body_a, body_b, m,
-                                                       world.settings, world.events, delta_time, world.bodies.step_stamp);
+                                                       world.settings, world.events);
 }
 
 /**
@@ -307,7 +305,7 @@ static bool narrowphase_convex_pair(World &world, RigidBody &body_a, RigidBody &
  * the collision runs in world space and each shape pair handler moves into a shape's local space, so the manifolds keep
  * their precision; the constraints take centre of mass local points.
  */
-static bool narrowphase_pair(World &world, RigidBody &body_a, RigidBody &body_b, float delta_time, int32_t pair_record) {
+static bool narrowphase_pair(World &world, RigidBody &body_a, RigidBody &body_b, int32_t pair_record) {
     const WorldSettings::Narrowphase &narrowphase_settings = world.settings.narrowphase;
 
     CollideShapeSettings settings = collide_shape::default_settings();
@@ -323,7 +321,7 @@ static bool narrowphase_pair(World &world, RigidBody &body_a, RigidBody &body_b,
     const bool use_manifold_reduction =
         narrowphase_settings.use_manifold_reduction && body_a.use_manifold_reduction && body_b.use_manifold_reduction;
 
-    NarrowphaseContext context = {&world, &body_a, &body_b, pair_record, delta_time, 0, false};
+    NarrowphaseContext context = {&world, &body_a, &body_b, pair_record, 0, false};
     CollideShapeCollector collector = collide_shape::create_collector(CollectorKind::CUSTOM);
     collector.body_id_b = body_b.id;
     collector.custom_add_hit = use_manifold_reduction ? reduction_add_hit : non_reduction_add_hit;
@@ -335,8 +333,7 @@ static bool narrowphase_pair(World &world, RigidBody &body_a, RigidBody &body_b,
         narrowphase::collide_shape_vs_shape_with_internal_edge_removal(collector, settings, body_a.shape, sub_shape::builder(), transform_a,
                                                                        body_b.shape, sub_shape::builder(), transform_b);
     } else if (shapes::collide_fn(body_a.shape->type, body_b.shape->type) == convex::collide_convex_vs_convex) {
-        return narrowphase_convex_pair(world, body_a, body_b, transform_a, transform_b, settings.max_separation_distance, delta_time,
-                                       pair_record);
+        return narrowphase_convex_pair(world, body_a, body_b, transform_a, transform_b, settings.max_separation_distance, pair_record);
     } else {
         narrowphase::collide_shape_vs_shape(collector, settings, body_a.shape, sub_shape::builder(), transform_a, body_b.shape,
                                             sub_shape::builder(), transform_b);
@@ -360,7 +357,7 @@ static void compute_body_pair_delta(Vec3f &out_delta_position, Quatf &out_delta_
  * the pair from last step's cached manifolds instead of the narrowphase: true when neither body moved enough relative to
  * the other since the pair's last narrowphase and every contact of its chain was rebuilt into a constraint
  */
-static bool get_contacts_from_cache(World &world, float delta_time, Vec3f current_delta_position, Quatf current_delta_rotation,
+static bool get_contacts_from_cache(World &world, Vec3f current_delta_position, Quatf current_delta_rotation,
                                     int32_t pair_record) {
     const Pairs::PoseCache &cache = world.pairs.pose_cache[(uint32_t)pair_record];
 
@@ -395,7 +392,7 @@ static bool get_contacts_from_cache(World &world, float delta_time, Vec3f curren
             RigidBody &ordered_a = *world.bodies.pool[contact.body_index_a];
             RigidBody &ordered_b = *world.bodies.pool[contact.body_index_b];
             contact_constraints::add_contact_constraint_from_cache(world.contact_constraints, world.contacts, ordered_a, ordered_b, contact,
-                                                                   world.settings, world.events, delta_time, world.bodies.step_stamp);
+                                                                   world.events);
         }
 
         contact_index = next_index;
@@ -405,8 +402,7 @@ static bool get_contacts_from_cache(World &world, float delta_time, Vec3f curren
 }
 
 void narrowphase(World &world) {
-    const float delta_time = world.delta_time;
-    if (delta_time <= 0.0f) return;
+    if (world.delta_time <= 0.0f) return;
     const bool use_body_pair_cache = world.settings.narrowphase.use_body_pair_contact_cache;
     const collections::Array<Pairs::CollidingPair> &colliding_pairs = world.pairs.colliding_pairs;
     const uint32_t colliding_pair_count = colliding_pairs.length;
@@ -443,10 +439,10 @@ void narrowphase(World &world) {
         const bool pair_cacheable = use_body_pair_cache && body_a->caches_pairs && body_b->caches_pairs;
         if (pair_cacheable) {
             compute_body_pair_delta(current_delta_position, current_delta_rotation, *body_a, *body_b);
-            pair_handled = get_contacts_from_cache(world, delta_time, current_delta_position, current_delta_rotation, pair_record);
+            pair_handled = get_contacts_from_cache(world, current_delta_position, current_delta_rotation, pair_record);
         }
 
-        const bool any_constraints_created = pair_handled ? true : narrowphase_pair(world, *body_a, *body_b, delta_time, pair_record);
+        const bool any_constraints_created = pair_handled ? true : narrowphase_pair(world, *body_a, *body_b, pair_record);
 
         // the cache keeps the relative pose of the last fresh narrowphase, refreshed only when the narrowphase ran: a hit
         // carries the old pose forward so the threshold measures the total drift since then, not since the last step
@@ -1011,8 +1007,7 @@ void solve(World &world) {
     const float delta_time = world.delta_time;
     if (delta_time <= 0.0f) return;
 
-    contact_constraints::apply_contact_event_changes(world.contact_constraints, world.contacts, world.bodies, world.events,
-                                                     world.settings, delta_time);
+    contact_constraints::apply_contact_event_changes(world.contact_constraints, world.contacts, world.bodies, world.events);
 
     wake_bodies_in_user_constraints(world);
 

@@ -37,7 +37,7 @@ Float3 ball_contact_velocity(const RigidBody *ball) {
 
 float sum_normal_lambdas(const ContactConstraints::Constraint &constraint) {
     float sum = 0.0f;
-    for (uint32_t i = 0; i < constraint.num_contact_points; i++) sum += constraint.contact_points[i].normal_constraint.total_lambda;
+    for (uint32_t i = 0; i < constraint.num_contact_points; i++) sum += constraint.contact_points[i].normal_lambda;
     return sum;
 }
 
@@ -71,7 +71,7 @@ void change_first(ContactScene &scene, const ContactSettings &settings) {
 
 void apply_changes(ContactScene &scene) {
     contact_constraints::apply_contact_event_changes(scene.world->contact_constraints, scene.world->contacts, scene.world->bodies,
-                                                     scene.world->events, scene.world->settings, CONTACT_SCENE_DELTA_TIME);
+                                                     scene.world->events);
 }
 
 }  // namespace
@@ -110,9 +110,9 @@ void test_contact_constraints_box_resting_removes_approach_and_warm_starts(TestC
     float moment_z = 0.0f;
     for (uint32_t i = 0; i < 4; i++) {
         const ContactConstraints::WorldContactPoint &point = constraint.contact_points[i];
-        CHECK(ctx, point.normal_constraint.total_lambda >= 0.0f);
-        moment_x += point.normal_constraint.total_lambda * point.position_b.z;
-        moment_z += point.normal_constraint.total_lambda * point.position_b.x;
+        CHECK(ctx, point.normal_lambda >= 0.0f);
+        moment_x += point.normal_lambda * point.position_b.z;
+        moment_z += point.normal_lambda * point.position_b.x;
     }
     CHECK_NEAR(ctx, moment_x, 0.0f, 1.0f);
     CHECK_NEAR(ctx, moment_z, 0.0f, 1.0f);
@@ -182,7 +182,7 @@ void test_contact_constraints_restitution_bounces_less_gravity(TestCtx &ctx) {
     CHECK_NEAR(ctx, scene.world->contact_constraints.pool[0].restitution, 0.5f, 1e-7f);
     solve_contact_velocities(scene, 10);
     CHECK_NEAR(ctx, vec3f::y(ball->motion_properties.linear_velocity), 0.5f * 5.0f, 1e-4f);
-    CHECK_NEAR(ctx, scene.world->contact_constraints.pool[0].contact_points[0].normal_constraint.total_lambda,
+    CHECK_NEAR(ctx, scene.world->contact_constraints.pool[0].contact_points[0].normal_lambda,
                ball_mass(ball) * (5.0f + 0.5f * 5.0f), 0.1f);
 
     // below min_velocity_for_restitution (1 m/s) there is no bounce
@@ -365,8 +365,7 @@ void test_contact_constraints_from_cache_carries_the_manifold(TestCtx &ctx) {
     box->motion_properties.angular_velocity = vec3f::zero();
     Contacts::Contact &contact = scene.world->contacts.contacts[(uint32_t)contact_index];
     CHECK(ctx, contact_constraints::add_contact_constraint_from_cache(scene.world->contact_constraints, scene.world->contacts, *scenario.ground, *box,
-                                                                      contact, scene.world->settings, scene.world->events, CONTACT_SCENE_DELTA_TIME,
-                                                                      scene.world->bodies.step_stamp));
+                                                                      contact, scene.world->events));
     CHECK(ctx, contact.last_processed_frame == scene.world->contacts.frame_stamp);
     CHECK(ctx, scene.world->events.contacts_persisted.length == 1 && scene.world->events.contacts_added.length == 0);
     const ContactEvent &event = scene.world->events.contacts_persisted[0];
@@ -439,8 +438,7 @@ void test_contact_constraints_from_cache_keeps_the_materials(TestCtx &ctx) {
         begin_contact_step(scene);
         Contacts::Contact &contact = scene.world->contacts.contacts[(uint32_t)contact_index];
         CHECK(ctx, contact_constraints::add_contact_constraint_from_cache(scene.world->contact_constraints, scene.world->contacts, *floor, *ball, contact,
-                                                                          scene.world->settings, scene.world->events, CONTACT_SCENE_DELTA_TIME,
-                                                                          scene.world->bodies.step_stamp));
+                                                                          scene.world->events));
         CHECK(ctx, scene.world->events.contacts_persisted.length == 1 && scene.world->contact_constraints.count == 1);
         const ContactEvent &persisted = scene.world->events.contacts_persisted[0];
         CHECK(ctx, persisted.sub_shape_id_a == added.sub_shape_id_a && persisted.sub_shape_id_b == added.sub_shape_id_b);
@@ -463,7 +461,7 @@ void test_contact_constraints_change_conveyor(TestCtx &ctx) {
     begin_contact_step(scene);
     ball->motion_properties.linear_velocity = vec3f::make(0.0f, -1.0f, 0.0f);
     CHECK(ctx, add_contact(scene, belt, ball, ball_manifold()));
-    CHECK(ctx, !contact_constraint_part::is_active(scene.world->contact_constraints.pool[0].friction_constraint_1));
+    CHECK(ctx, scene.world->contact_constraints.pool[0].surface_velocity_1 == 0.0f && scene.world->contact_constraints.pool[0].surface_velocity_2 == 0.0f);
 
     ContactSettings settings = default_contact_settings();
     settings.combined_friction = 1.0f;
@@ -472,7 +470,7 @@ void test_contact_constraints_change_conveyor(TestCtx &ctx) {
     apply_changes(scene);
     CHECK(ctx, scene.world->contact_constraints.count == 1);
     CHECK_NEAR(ctx, scene.world->contact_constraints.pool[0].friction, 1.0f, 0.0f);
-    CHECK(ctx, contact_constraint_part::is_active(scene.world->contact_constraints.pool[0].friction_constraint_1));
+    CHECK(ctx, scene.world->contact_constraints.pool[0].surface_velocity_1 != 0.0f || scene.world->contact_constraints.pool[0].surface_velocity_2 != 0.0f);
 
     // the ball's contact point is carried along with the belt (it sticks: 4/7 m of the m friction allows)
     solve_contact_velocities(scene, 10);
@@ -511,7 +509,7 @@ void test_contact_constraints_change_restitution_and_mass_scale(TestCtx &ctx) {
     apply_changes(scene);
     CHECK_NEAR(ctx, scene.world->contact_constraints.pool[0].inv_mass_b, 0.5f * ball->motion_properties.inv_mass, 1e-12f);
     solve_contact_velocities(scene, 10);
-    CHECK_NEAR(ctx, scene.world->contact_constraints.pool[0].contact_points[0].normal_constraint.total_lambda, 2.0f * ball_mass(ball), 0.05f);
+    CHECK_NEAR(ctx, scene.world->contact_constraints.pool[0].contact_points[0].normal_lambda, 2.0f * ball_mass(ball), 0.05f);
 
     // an inverse mass scale of 0 on the only dynamic body leaves no constraint
     begin_contact_step(scene);
@@ -549,7 +547,7 @@ void test_contact_constraints_reject_drops_and_zeroes_the_cache(TestCtx &ctx) {
     CHECK(ctx, scene.world->events.contacts_persisted.length == 1 && scene.world->events.contacts_added.length == 1);
     const int32_t rejected_contact = scene.world->contact_constraints.pool[0].contact_index;
     const int32_t kept_contact = scene.world->contact_constraints.pool[1].contact_index;
-    CHECK(ctx, scene.world->contact_constraints.pool[0].contact_points[0].normal_constraint.total_lambda > 0.0f);
+    CHECK(ctx, scene.world->contact_constraints.pool[0].contact_points[0].normal_lambda > 0.0f);
 
     // the other ball's contact was added, untouched. the ball's persisted, rejected
     scene.world->events.contacts_persisted[0].rejected = true;

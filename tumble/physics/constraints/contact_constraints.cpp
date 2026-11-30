@@ -63,99 +63,9 @@ static float calculate_friction_bias(const ContactSettings &settings, Vec3f r_a,
     return vec3f::dot(tangent, surface_velocity);
 }
 
-/**
- * the normal velocity bias for a contact point: speculative contacts, restitution, and the gravity and force correction.
- * penetration > 0 when the points overlap along the normal, < 0 when apart; normal from a to b, r_a / r_b the moment arms
- * from each centre of mass to that body's contact point.
- */
-template <MotionType TYPE_A, MotionType TYPE_B>
-static float calculate_normal_velocity_bias(const RigidBody &body_a, const RigidBody &body_b, float penetration, Vec3f normal, Vec3f r_a,
-                                            Vec3f r_b, float combined_restitution, float delta_time, Vec3f gravity,
-                                            float min_velocity_for_restitution) {
-    static_assert(TYPE_A != MotionType::STATIC || TYPE_B != MotionType::STATIC, "static against static");
-
-    // step 1: relative velocity at the contact point; kinematic bodies contribute velocity too
-    constexpr bool a_is_moving = TYPE_A != MotionType::STATIC;
-    constexpr bool b_is_moving = TYPE_B != MotionType::STATIC;
-    constexpr bool a_is_dynamic = TYPE_A == MotionType::DYNAMIC;
-    constexpr bool b_is_dynamic = TYPE_B == MotionType::DYNAMIC;
-
-    Vec3f relative_velocity;
-    if constexpr (a_is_moving && b_is_moving) {
-        relative_velocity =
-            vec3f::subtract(rigid_body::get_velocity_at_point_com(&body_b, r_b), rigid_body::get_velocity_at_point_com(&body_a, r_a));
-    } else if constexpr (a_is_moving) {
-        relative_velocity = vec3f::negate(rigid_body::get_velocity_at_point_com(&body_a, r_a));
-    } else {
-        relative_velocity = rigid_body::get_velocity_at_point_com(&body_b, r_b);
-    }
-    const float normal_velocity = vec3f::dot(relative_velocity, normal);
-
-    // step 2: if there is no penetration, this is a speculative contact and we apply a bias so that the constraint
-    // becomes relative_velocity . contact normal > -penetration / delta_time instead of relative_velocity . contact
-    // normal > 0. see: gdc 2013, "physics for game programmers; continuous collision", erin catto
-    const float speculative_contact_velocity_bias = scalar::max(0.0f, -penetration / delta_time);
-
-    // step 3: the bias, with restitution when the velocity is big enough
-    if (combined_restitution > 0.0f && normal_velocity < -min_velocity_for_restitution) {
-        // this is where speculative contacts don't work great: we decide now whether to apply restitution. if the
-        // relative velocity is big enough for a hit, we apply it (other constraints may still keep the objects apart)
-        if (normal_velocity < -speculative_contact_velocity_bias) {
-            // gravity and constant forces are applied at the beginning of the time step, so if we get here there was a
-            // collision at the beginning of the step and we've applied too much force; restitution would add energy,
-            // so we cancel the velocity those forces added
-            Vec3f relative_acceleration = vec3f::zero();
-
-            // the effect of gravity, on every non-static body
-            if constexpr (a_is_moving && b_is_moving) {
-                relative_acceleration = vec3f::scale(gravity, body_b.motion_properties.gravity_factor - body_a.motion_properties.gravity_factor);
-            } else if constexpr (a_is_moving) {
-                relative_acceleration = vec3f::scale(gravity, -body_a.motion_properties.gravity_factor);
-            } else {
-                relative_acceleration = vec3f::scale(gravity, body_b.motion_properties.gravity_factor);
-            }
-
-            // the effect of accumulated forces, on dynamic bodies only
-            if constexpr (a_is_dynamic) {
-                relative_acceleration = vec3f::scale_and_add(relative_acceleration, vec3f::load(body_a.motion_properties.force),
-                                                             -body_a.motion_properties.inv_mass);
-            }
-            if constexpr (b_is_dynamic) {
-                relative_acceleration = vec3f::scale_and_add(relative_acceleration, vec3f::load(body_b.motion_properties.force),
-                                                             body_b.motion_properties.inv_mass);
-            }
-
-            // we only compensate forces towards the contact normal
-            const float force_delta_velocity = scalar::min(0.0f, vec3f::dot(relative_acceleration, normal) * delta_time);
-
-            return combined_restitution * (normal_velocity - force_delta_velocity);
-        }
-
-        // we predicted no hit; if other constraints make one happen, the speculative contact prevents penetration but
-        // applies no restitution
-        return speculative_contact_velocity_bias;
-    }
-
-    // no restitution, we can safely apply our contact velocity bias
-    return speculative_contact_velocity_bias;
-}
-
-/** the world inverse inertias a constraint's parts are set up with, scaled by the contact's settings; zero for non-dynamic bodies */
-struct ContactInertia {
-    Mat4f inv_inertia_a;
-    Mat4f inv_inertia_b;
-};
-
-/** the scaled world inverse inertia of a dynamic body, memoised per body per step (step_stamp) before the scale */
-static Mat4f scaled_world_inverse_inertia(RigidBody &body, float scale, uint32_t step_stamp) {
-    if (body.motion_type != MotionType::DYNAMIC) return mat4f::zero();
-    const Mat4f world_inverse_inertia = motion_properties::get_world_inverse_inertia(body.motion_properties, body.quaternion, step_stamp);
-    return scale == 1.0f ? world_inverse_inertia : mat4f::multiply_scalar(world_inverse_inertia, scale);
-}
-
-/** combined materials and the bodies' inverse masses and inertias after the contact's scales */
-static void set_constraint_settings(ContactConstraints::Constraint &constraint, RigidBody &body_a, RigidBody &body_b, const ContactSettings &settings,
-                                    uint32_t step_stamp, ContactInertia &out_inertia) {
+/** combined materials and the bodies' inverse masses and inertia scales after the contact's scales */
+static void set_constraint_settings(ContactConstraints::Constraint &constraint, const RigidBody &body_a, const RigidBody &body_b,
+                                    const ContactSettings &settings) {
     constraint.friction = settings.combined_friction;
     constraint.restitution = settings.combined_restitution;
 
@@ -163,60 +73,35 @@ static void set_constraint_settings(ContactConstraints::Constraint &constraint, 
     constraint.inv_mass_b = body_b.motion_type == MotionType::DYNAMIC ? body_b.motion_properties.inv_mass * settings.inv_mass_scale_2 : 0.0f;
     constraint.inv_inertia_scale_a = settings.inv_inertia_scale_1;
     constraint.inv_inertia_scale_b = settings.inv_inertia_scale_2;
-
-    out_inertia.inv_inertia_a = scaled_world_inverse_inertia(body_a, settings.inv_inertia_scale_1, step_stamp);
-    out_inertia.inv_inertia_b = scaled_world_inverse_inertia(body_b, settings.inv_inertia_scale_2, step_stamp);
 }
 
 /**
- * the manifold-level friction: each body's friction point (the mean of that body's own contact points, so a speculative
- * contact's separation along the normal does not lengthen the lever arms), each point's moment arm to a's friction point in
- * the contact plane, and the two linear parts and the angular part. r_as / r_bs are each point relative to its body's centre
- * of mass, in world space.
+ * the manifold's friction from the given lambdas, zero without friction: the relative surface velocity at a's friction
+ * point (the mean of a's points, `r_as` each relative to a's centre of mass) along each tangent, and about the normal with
+ * more than one point
  */
-template <MotionType TYPE_A, MotionType TYPE_B>
-static void calculate_friction_constraint_properties(ContactConstraints::Constraint &constraint, const ContactInertia &inertia, const Vec3f *r_as,
-                                                     const Vec3f *r_bs, const ContactSettings &settings) {
+static void set_friction(ContactConstraints::Constraint &constraint, const ContactSettings &settings, const Vec3f *r_as, float friction_lambda_1,
+                         float friction_lambda_2, float twist_lambda) {
     const uint32_t num_points = constraint.num_contact_points;
-
-    // friction points = the mean of each body's own contact points
+    if (settings.combined_friction <= 0.0f || num_points == 0) {
+        constraint.friction_lambda_1 = constraint.friction_lambda_2 = constraint.twist_lambda = 0.0f;
+        constraint.surface_velocity_1 = constraint.surface_velocity_2 = constraint.surface_twist = 0.0f;
+        return;
+    }
     Vec3f friction_point_a = r_as[0];
-    Vec3f friction_point_b = r_bs[0];
-    for (uint32_t i = 1; i < num_points; i++) {
-        friction_point_a = vec3f::add(friction_point_a, r_as[i]);
-        friction_point_b = vec3f::add(friction_point_b, r_bs[i]);
-    }
-    const Vec3f count = vec3f::splat((float)num_points);
-    friction_point_a = vec3f::divide(friction_point_a, count);
-    friction_point_b = vec3f::divide(friction_point_b, count);
+    for (uint32_t i = 1; i < num_points; i++) friction_point_a = vec3f::add(friction_point_a, r_as[i]);
+    friction_point_a = vec3f::divide(friction_point_a, vec3f::splat((float)num_points));
 
-    // per-point moment arm to a's friction point, projected onto the contact plane
-    const Vec3f normal = vec3f::load(constraint.normal);
-    for (uint32_t i = 0; i < num_points; i++) {
-        const Vec3f delta = vec3f::subtract(r_as[i], friction_point_a);
-        constraint.contact_points[i].distance_to_friction_center = vec3f::length(vec3f::scale_and_add(delta, normal, -vec3f::dot(delta, normal)));
-    }
-
-    const Vec3f tangent_1 = vec3f::load(constraint.tangent_1);
-    const Vec3f tangent_2 = vec3f::load(constraint.tangent_2);
-    const float friction_bias_1 = calculate_friction_bias(settings, friction_point_a, tangent_1);
-    const float friction_bias_2 = calculate_friction_bias(settings, friction_point_a, tangent_2);
-
-    contact_constraint_part::calculate_constraint_properties<TYPE_A, TYPE_B>(constraint.friction_constraint_1, constraint.inv_mass_a,
-                                                                             inertia.inv_inertia_a, friction_point_a, constraint.inv_mass_b,
-                                                                             inertia.inv_inertia_b, friction_point_b, tangent_1, friction_bias_1);
-    contact_constraint_part::calculate_constraint_properties<TYPE_A, TYPE_B>(constraint.friction_constraint_2, constraint.inv_mass_a,
-                                                                             inertia.inv_inertia_a, friction_point_a, constraint.inv_mass_b,
-                                                                             inertia.inv_inertia_b, friction_point_b, tangent_2, friction_bias_2);
-
-    // only apply angular friction with more than 1 contact point; its bias is the relative angular surface velocity
-    // along the normal
+    constraint.friction_lambda_1 = friction_lambda_1;
+    constraint.friction_lambda_2 = friction_lambda_2;
+    constraint.surface_velocity_1 = calculate_friction_bias(settings, friction_point_a, vec3f::load(constraint.tangent_1));
+    constraint.surface_velocity_2 = calculate_friction_bias(settings, friction_point_a, vec3f::load(constraint.tangent_2));
     if (num_points > 1) {
-        angular_friction_constraint_part::calculate_constraint_properties<TYPE_A, TYPE_B>(
-            constraint.angular_friction_constraint, inertia.inv_inertia_a, inertia.inv_inertia_b, normal,
-            vec3f::dot(settings.relative_angular_surface_velocity, normal));
+        constraint.twist_lambda = twist_lambda;
+        constraint.surface_twist = vec3f::dot(settings.relative_angular_surface_velocity, vec3f::load(constraint.normal));
     } else {
-        angular_friction_constraint_part::deactivate(constraint.angular_friction_constraint);
+        constraint.twist_lambda = 0.0f;
+        constraint.surface_twist = 0.0f;
     }
 }
 
@@ -224,10 +109,9 @@ static void calculate_friction_constraint_properties(ContactConstraints::Constra
  * the next constraint slot with the manifold-level fields both the narrowphase and the cache paths share: body and
  * sub-shape ids, sort key, normal and tangent basis, combined materials and scaled masses.
  */
-static ContactConstraints::Constraint *begin_contact_constraint(ContactConstraints &contact_constraints, RigidBody &body_a, RigidBody &body_b,
-                                                   SubShapeId sub_shape_id_a, SubShapeId sub_shape_id_b,
-                                                   int32_t contact_index, Vec3f world_space_normal, const ContactSettings &settings,
-                                                   uint32_t step_stamp, ContactInertia &out_inertia) {
+static ContactConstraints::Constraint *begin_contact_constraint(ContactConstraints &contact_constraints, const RigidBody &body_a,
+                                                   const RigidBody &body_b, SubShapeId sub_shape_id_a, SubShapeId sub_shape_id_b,
+                                                   int32_t contact_index, Vec3f world_space_normal, const ContactSettings &settings) {
     if (contact_constraints.count >= contact_constraints.pool.length) contact_constraints.pool.push(ContactConstraints::Constraint());
     ContactConstraints::Constraint &constraint = contact_constraints.pool[contact_constraints.count];
     contact_constraints.count++;
@@ -244,30 +128,10 @@ static ContactConstraints::Constraint *begin_contact_constraint(ContactConstrain
     vec3f::store(constraint.tangent_1, tangent_1);
     vec3f::store(constraint.tangent_2, vec3f::cross(world_space_normal, tangent_1));
 
-    set_constraint_settings(constraint, body_a, body_b, settings, step_stamp, out_inertia);
+    set_constraint_settings(constraint, body_a, body_b, settings);
 
     constraint.num_contact_points = 0;
     return &constraint;
-}
-
-/**
- * finish contact point i of a constraint whose local positions and warm start lambda are set: its restitution /
- * speculative bias and non-penetration part, r_a / r_b from each body's centre of mass to that body's own contact point
- */
-template <MotionType TYPE_A, MotionType TYPE_B>
-static void setup_contact_point(ContactConstraints::Constraint &constraint, uint32_t i, const RigidBody &body_a, const RigidBody &body_b,
-                                const ContactInertia &inertia, Vec3f r_a, Vec3f r_b, float penetration,
-                                const ContactSettings &settings, const WorldSettings &world_settings, float delta_time) {
-    ContactConstraints::WorldContactPoint &point = constraint.contact_points[i];
-
-    const Vec3f normal = vec3f::load(constraint.normal);
-    const float normal_velocity_bias = calculate_normal_velocity_bias<TYPE_A, TYPE_B>(
-        body_a, body_b, penetration, normal, r_a, r_b, settings.combined_restitution, delta_time, world_settings.gravity,
-        world_settings.solver.min_velocity_for_restitution);
-
-    contact_constraint_part::calculate_constraint_properties<TYPE_A, TYPE_B>(point.normal_constraint, constraint.inv_mass_a,
-                                                                             inertia.inv_inertia_a, r_a, constraint.inv_mass_b,
-                                                                             inertia.inv_inertia_b, r_b, normal, normal_velocity_bias);
 }
 
 /** a point relative to a manifold's base offset into body space: rot^T point - rot^T (centre of mass - base offset) */
@@ -276,84 +140,13 @@ static Vec3f to_body_space(const Mat4f &rotation, Vec3f point, Vec3f com_minus_b
 }
 
 /**
- * the cached body-local points of a constraint relative to each body's centre of mass under the current rotations, and
- * their penetration along the normal
- */
-static void cached_moment_arms(Vec3f &out_r_a, Vec3f &out_r_b, float &out_penetration, const Mat4f &rotation_a, const Mat4f &rotation_b,
-                               Vec3f delta_com, Vec3f local_a, Vec3f local_b, Vec3f normal) {
-    out_r_a = mat4f::multiply3x3_vec(rotation_a, local_a);
-    out_r_b = mat4f::multiply3x3_vec(rotation_b, local_b);
-    out_penetration = vec3f::dot(vec3f::add(vec3f::subtract(out_r_a, out_r_b), delta_com), normal);
-}
-
-/** the manifold-level friction parts with the previous step's lambdas transferred wholesale (zero for a new contact) */
-template <MotionType TYPE_A, MotionType TYPE_B>
-static void setup_friction_constraints(ContactConstraints::Constraint &constraint, const ContactInertia &inertia, const ContactSettings &settings,
-                                       const Vec3f *r_as, const Vec3f *r_bs, float previous_friction_lambda_1, float previous_friction_lambda_2,
-                                       float previous_angular_friction_lambda) {
-    if (settings.combined_friction > 0.0f && constraint.num_contact_points > 0) {
-        constraint.friction_constraint_1.total_lambda = previous_friction_lambda_1;
-        constraint.friction_constraint_2.total_lambda = previous_friction_lambda_2;
-        constraint.angular_friction_constraint.total_lambda = previous_angular_friction_lambda;
-        calculate_friction_constraint_properties<TYPE_A, TYPE_B>(constraint, inertia, r_as, r_bs, settings);
-    } else {
-        contact_constraint_part::deactivate(constraint.friction_constraint_1);
-        contact_constraint_part::deactivate(constraint.friction_constraint_2);
-        angular_friction_constraint_part::deactivate(constraint.angular_friction_constraint);
-    }
-}
-
-/**
- * every part of a constraint whose points, local positions and warm start lambdas are set: each point's non-penetration
- * part from its moment arms and penetration, then the manifold's friction parts starting from the given lambdas
- */
-template <MotionType TYPE_A, MotionType TYPE_B>
-static void calculate_contact_constraint_properties(ContactConstraints::Constraint &constraint, const RigidBody &body_a, const RigidBody &body_b,
-                                                    const ContactInertia &inertia, const Vec3f *r_as, const Vec3f *r_bs, const float *penetrations,
-                                                    const ContactSettings &settings, const WorldSettings &world_settings,
-                                                    float delta_time, float previous_friction_lambda_1, float previous_friction_lambda_2,
-                                                    float previous_angular_friction_lambda) {
-    for (uint32_t i = 0; i < constraint.num_contact_points; i++) {
-        setup_contact_point<TYPE_A, TYPE_B>(constraint, i, body_a, body_b, inertia, r_as[i], r_bs[i], penetrations[i], settings, world_settings,
-                                            delta_time);
-    }
-    setup_friction_constraints<TYPE_A, TYPE_B>(constraint, inertia, settings, r_as, r_bs, previous_friction_lambda_1, previous_friction_lambda_2,
-                                               previous_angular_friction_lambda);
-}
-
-typedef void (*CalculatePropertiesFn)(ContactConstraints::Constraint &constraint, const RigidBody &body_a, const RigidBody &body_b,
-                                      const ContactInertia &inertia, const Vec3f *r_as, const Vec3f *r_bs, const float *penetrations,
-                                      const ContactSettings &settings, const WorldSettings &world_settings, float delta_time,
-                                      float previous_friction_lambda_1, float previous_friction_lambda_2, float previous_angular_friction_lambda);
-
-/** by [motion type a][motion type b]; a constraint always has a dynamic body */
-static constexpr CalculatePropertiesFn CALCULATE_PROPERTIES_TABLE[3][3] = {
-    {nullptr, nullptr, calculate_contact_constraint_properties<MotionType::STATIC, MotionType::DYNAMIC>},
-    {nullptr, nullptr, calculate_contact_constraint_properties<MotionType::KINEMATIC, MotionType::DYNAMIC>},
-    {calculate_contact_constraint_properties<MotionType::DYNAMIC, MotionType::STATIC>,
-     calculate_contact_constraint_properties<MotionType::DYNAMIC, MotionType::KINEMATIC>,
-     calculate_contact_constraint_properties<MotionType::DYNAMIC, MotionType::DYNAMIC>},
-};
-
-static void calculate_contact_constraint_properties(ContactConstraints::Constraint &constraint, const RigidBody &body_a, const RigidBody &body_b,
-                                                    const ContactInertia &inertia, const Vec3f *r_as, const Vec3f *r_bs, const float *penetrations,
-                                                    const ContactSettings &settings, const WorldSettings &world_settings,
-                                                    float delta_time, float previous_friction_lambda_1, float previous_friction_lambda_2,
-                                                    float previous_angular_friction_lambda) {
-    const CalculatePropertiesFn fn = CALCULATE_PROPERTIES_TABLE[(uint32_t)body_a.motion_type][(uint32_t)body_b.motion_type];
-    TUMBLE_ASSERT(fn != nullptr);
-    fn(constraint, body_a, body_b, inertia, r_as, r_bs, penetrations, settings, world_settings, delta_time, previous_friction_lambda_1,
-       previous_friction_lambda_2, previous_angular_friction_lambda);
-}
-
-/**
  * the transferred friction lambdas mirrored into the write-side cache, so they hold if the constraint never runs;
  * store_applied_impulses overwrites them once solved
  */
 static void mirror_friction_lambdas(Contacts::CachedManifold &write, const ContactConstraints::Constraint &constraint) {
-    vec3f::store(write.friction_impulse, vec3f::scale_and_add(vec3f::scale(vec3f::load(constraint.tangent_1), constraint.friction_constraint_1.total_lambda),
-                                                              vec3f::load(constraint.tangent_2), constraint.friction_constraint_2.total_lambda));
-    write.angular_friction_lambda = constraint.angular_friction_constraint.total_lambda;
+    vec3f::store(write.friction_impulse, vec3f::scale_and_add(vec3f::scale(vec3f::load(constraint.tangent_1), constraint.friction_lambda_1),
+                                                              vec3f::load(constraint.tangent_2), constraint.friction_lambda_2));
+    write.angular_friction_lambda = constraint.twist_lambda;
 }
 
 static float cached_friction_along(const Contacts::CachedManifold &read, const Float3 &tangent) {
@@ -403,8 +196,7 @@ static void append_contact_event(WorldEvents &events, bool persisted, int32_t co
 
 bool add_contact_constraint(ContactConstraints &contact_constraints, Contacts &contacts, Pairs &pairs, int32_t pair_record,
                             RigidBody &body_a_in, RigidBody &body_b_in, const ContactManifold &manifold_in,
-                            const WorldSettings &settings, WorldEvents &events, float delta_time,
-                            uint32_t step_stamp) {
+                            const WorldSettings &settings, WorldEvents &events) {
     TUMBLE_ASSERT(manifold_in.num_contact_points <= manifold::MAX_CONTACT_POINTS);
 
     // swap bodies so that body a id < body b id
@@ -485,17 +277,14 @@ bool add_contact_constraint(ContactConstraints &contact_constraints, Contacts &c
                          contact_settings);
 
     ContactConstraints::Constraint *constraint = nullptr;
-    ContactInertia inertia;
     if (constrained) {
         constraint = begin_contact_constraint(contact_constraints, body_a, body_b, contact_manifold.sub_shape_id_a,
                                               contact_manifold.sub_shape_id_b, contact->contact_index, world_space_normal,
-                                              contact_settings, step_stamp, inertia);
+                                              contact_settings);
     }
 
     if (constraint != nullptr) {
         Vec3f r_as[manifold::MAX_CONTACT_POINTS];
-        Vec3f r_bs[manifold::MAX_CONTACT_POINTS];
-        float penetrations[manifold::MAX_CONTACT_POINTS];
         const float threshold = settings.contacts.contact_point_preserve_lambda_max_dist_sq;
 
         for (uint32_t i = 0; i < num_points; i++) {
@@ -508,32 +297,26 @@ bool add_contact_constraint(ContactConstraints &contact_constraints, Contacts &c
 
             // a close contact point from last update carries its lambda over (first match wins, both points within the
             // threshold); friction lambdas carry over at manifold level below
-            point.normal_constraint.total_lambda = 0.0f;
+            point.normal_lambda = 0.0f;
             if (persisted) {
                 for (uint32_t j = 0; j < read.num_contact_points; j++) {
                     const Contacts::CachedContactPoint &cached = read.contact_points[j];
                     if (vec3f::squared_distance(vec3f::load(point.local_position_a), vec3f::load(cached.position_1)) <= threshold &&
                         vec3f::squared_distance(vec3f::load(point.local_position_b), vec3f::load(cached.position_2)) <= threshold) {
-                        point.normal_constraint.total_lambda = cached.normal_lambda;
+                        point.normal_lambda = cached.normal_lambda;
                         break;
                     }
                 }
             }
 
-            // penetration along the normal, then the points relative to each body's centre of mass
-            const Vec3f point_a = contact_manifold.relative_contact_points_on_a[i];
-            const Vec3f point_b = contact_manifold.relative_contact_points_on_b[i];
-            penetrations[i] = vec3f::dot(vec3f::subtract(point_a, point_b), world_space_normal);
-            r_as[i] = vec3f::subtract(point_a, com_minus_base_a);
-            r_bs[i] = vec3f::subtract(point_b, com_minus_base_b);
+            r_as[i] = vec3f::subtract(contact_manifold.relative_contact_points_on_a[i], com_minus_base_a);
         }
 
         if (persisted) {
-            calculate_contact_constraint_properties(*constraint, body_a, body_b, inertia, r_as, r_bs, penetrations, contact_settings, settings,
-                                                    delta_time, cached_friction_along(read, constraint->tangent_1), cached_friction_along(read, constraint->tangent_2), read.angular_friction_lambda);
+            set_friction(*constraint, contact_settings, r_as, cached_friction_along(read, constraint->tangent_1),
+                         cached_friction_along(read, constraint->tangent_2), read.angular_friction_lambda);
         } else {
-            calculate_contact_constraint_properties(*constraint, body_a, body_b, inertia, r_as, r_bs, penetrations, contact_settings, settings,
-                                                    delta_time, 0.0f, 0.0f, 0.0f);
+            set_friction(*constraint, contact_settings, r_as, 0.0f, 0.0f, 0.0f);
         }
 
         // the write-side cache for next frame's warm starting; the impulses are updated after solving
@@ -544,7 +327,7 @@ bool add_contact_constraint(ContactConstraints &contact_constraints, Contacts &c
             cached.position_2 = point.local_position_b;
             vec3f::store(cached.anchor_a, vec3f::subtract(vec3f::load(point.position_a), body_a.center_of_mass_position));
             vec3f::store(cached.anchor_b, vec3f::subtract(vec3f::load(point.position_b), body_b.center_of_mass_position));
-            cached.normal_lambda = point.normal_constraint.total_lambda;
+            cached.normal_lambda = point.normal_lambda;
         }
         mirror_friction_lambdas(write, *constraint);
         return true;
@@ -565,8 +348,7 @@ bool add_contact_constraint(ContactConstraints &contact_constraints, Contacts &c
 }
 
 bool add_contact_constraint_from_cache(ContactConstraints &contact_constraints, Contacts &contacts, RigidBody &body_a,
-                                       RigidBody &body_b, Contacts::Contact &contact, const WorldSettings &settings,
-                                       WorldEvents &events, float delta_time, uint32_t step_stamp) {
+                                       RigidBody &body_b, Contacts::Contact &contact, WorldEvents &events) {
     // stamp contact as processed this frame (for stale contact cleanup)
     contact.last_processed_frame = contacts.frame_stamp;
 
@@ -623,19 +405,13 @@ bool add_contact_constraint_from_cache(ContactConstraints &contact_constraints, 
                          num_points == 0 ? 0.0f : max_penetration, num_points, positions_a, positions_b, contact_settings);
 
     ContactConstraints::Constraint *constraint = nullptr;
-    ContactInertia inertia;
     if (constrained) {
         constraint = begin_contact_constraint(contact_constraints, body_a, body_b, contact.sub_shape_id_a, contact.sub_shape_id_b,
-                                              contact.contact_index, world_space_normal, contact_settings, step_stamp, inertia);
+                                              contact.contact_index, world_space_normal, contact_settings);
     }
 
     if (constraint != nullptr) {
-        // a's centre of mass relative to b's
-        const Vec3f delta_com = vec3f::subtract(center_of_mass_a, center_of_mass_b);
-
         Vec3f r_as[manifold::MAX_CONTACT_POINTS];
-        Vec3f r_bs[manifold::MAX_CONTACT_POINTS];
-        float penetrations[manifold::MAX_CONTACT_POINTS];
         for (uint32_t i = 0; i < num_points; i++) {
             ContactConstraints::WorldContactPoint &point = constraint->contact_points[i];
             constraint->num_contact_points++;
@@ -643,13 +419,12 @@ bool add_contact_constraint_from_cache(ContactConstraints &contact_constraints, 
             point.position_b = positions_b[i];
             point.local_position_a = read.contact_points[i].position_1;
             point.local_position_b = read.contact_points[i].position_2;
-            point.normal_constraint.total_lambda = read.contact_points[i].normal_lambda;
-            cached_moment_arms(r_as[i], r_bs[i], penetrations[i], rotation_a, rotation_b, delta_com, vec3f::load(point.local_position_a),
-                               vec3f::load(point.local_position_b), world_space_normal);
+            point.normal_lambda = read.contact_points[i].normal_lambda;
+            r_as[i] = mat4f::multiply3x3_vec(rotation_a, vec3f::load(point.local_position_a));
         }
 
-        calculate_contact_constraint_properties(*constraint, body_a, body_b, inertia, r_as, r_bs, penetrations, contact_settings, settings,
-                                                delta_time, cached_friction_along(read, constraint->tangent_1), cached_friction_along(read, constraint->tangent_2), read.angular_friction_lambda);
+        set_friction(*constraint, contact_settings, r_as, cached_friction_along(read, constraint->tangent_1),
+                     cached_friction_along(read, constraint->tangent_2), read.angular_friction_lambda);
         mirror_friction_lambdas(write, *constraint);
         return true;
     }
@@ -662,46 +437,36 @@ bool add_contact_constraint_from_cache(ContactConstraints &contact_constraints, 
 }
 
 void apply_contact_settings(ContactConstraints &contact_constraints, uint32_t constraint_index, Contacts &contacts,
-                            Bodies &bodies, const ContactSettings &settings, const WorldSettings &world_settings,
-                            float delta_time) {
+                            Bodies &bodies, const ContactSettings &settings) {
     TUMBLE_ASSERT(constraint_index < contact_constraints.count);
     TUMBLE_ASSERT(!settings.is_sensor);
     ContactConstraints::Constraint &constraint = contact_constraints.pool[constraint_index];
     RigidBody &body_a = *bodies.pool[constraint.body_index_a];
     RigidBody &body_b = *bodies.pool[constraint.body_index_b];
 
-    ContactInertia inertia;
-    set_constraint_settings(constraint, body_a, body_b, settings, bodies.step_stamp, inertia);
+    set_constraint_settings(constraint, body_a, body_b, settings);
 
-    // the parts keep their total lambdas, the warm start the build gave them; friction the build left off (no friction at
-    // build time) starts from the cached impulses instead, as it would have had the settings been there when it was built
+    // the impulses stay the warm start the build gave them; friction the build left off (no friction at build time)
+    // starts from the cached impulses instead, as it would have had the settings been there when it was built
     const Mat4f rotation_a = mat4f::from_quat(body_a.quaternion);
-    const Mat4f rotation_b = mat4f::from_quat(body_b.quaternion);
-    const Vec3f delta_com = vec3f::subtract(body_a.center_of_mass_position, body_b.center_of_mass_position);
-    const Vec3f normal = vec3f::load(constraint.normal);
     Vec3f r_as[manifold::MAX_CONTACT_POINTS];
-    Vec3f r_bs[manifold::MAX_CONTACT_POINTS];
-    float penetrations[manifold::MAX_CONTACT_POINTS];
     for (uint32_t i = 0; i < constraint.num_contact_points; i++) {
-        const ContactConstraints::WorldContactPoint &point = constraint.contact_points[i];
-        cached_moment_arms(r_as[i], r_bs[i], penetrations[i], rotation_a, rotation_b, delta_com, vec3f::load(point.local_position_a),
-                           vec3f::load(point.local_position_b), normal);
+        r_as[i] = mat4f::multiply3x3_vec(rotation_a, vec3f::load(constraint.contact_points[i].local_position_a));
     }
-    float friction_1 = constraint.friction_constraint_1.total_lambda;
-    float friction_2 = constraint.friction_constraint_2.total_lambda;
-    float angular_friction = constraint.angular_friction_constraint.total_lambda;
-    if (friction_1 == 0.0f && friction_2 == 0.0f && angular_friction == 0.0f && settings.combined_friction > 0.0f) {
+    float friction_1 = constraint.friction_lambda_1;
+    float friction_2 = constraint.friction_lambda_2;
+    float twist = constraint.twist_lambda;
+    if (friction_1 == 0.0f && friction_2 == 0.0f && twist == 0.0f && settings.combined_friction > 0.0f) {
         const Contacts::CachedManifold &read = contacts::get_read_manifold(contacts.contacts[(uint32_t)constraint.contact_index], contacts);
         friction_1 = cached_friction_along(read, constraint.tangent_1);
         friction_2 = cached_friction_along(read, constraint.tangent_2);
-        angular_friction = read.angular_friction_lambda;
+        twist = read.angular_friction_lambda;
     }
-    calculate_contact_constraint_properties(constraint, body_a, body_b, inertia, r_as, r_bs, penetrations, settings, world_settings, delta_time,
-                                            friction_1, friction_2, angular_friction);
+    set_friction(constraint, settings, r_as, friction_1, friction_2, twist);
 }
 
 void apply_contact_event_changes(ContactConstraints &contact_constraints, Contacts &contacts, Bodies &bodies,
-                                 const WorldEvents &events, const WorldSettings &world_settings, float delta_time) {
+                                 const WorldEvents &events) {
     const uint32_t num_added = events.contacts_added.length;
     const uint32_t num_events = num_added + events.contacts_persisted.length;
 
@@ -728,7 +493,7 @@ void apply_contact_event_changes(ContactConstraints &contact_constraints, Contac
             any_dropped = true;
             continue;
         }
-        apply_contact_settings(contact_constraints, (uint32_t)constraint_index, contacts, bodies, settings, world_settings, delta_time);
+        apply_contact_settings(contact_constraints, (uint32_t)constraint_index, contacts, bodies, settings);
     }
 
     if (any_dropped) {
@@ -750,7 +515,7 @@ void store_applied_impulses(ContactConstraints &contact_constraints, Contacts &c
 
         // per-point non-penetration impulse
         for (uint32_t j = 0; j < constraint.num_contact_points; j++) {
-            write.contact_points[j].normal_lambda = constraint.contact_points[j].normal_constraint.total_lambda;
+            write.contact_points[j].normal_lambda = constraint.contact_points[j].normal_lambda;
         }
 
         // manifold-level friction impulses

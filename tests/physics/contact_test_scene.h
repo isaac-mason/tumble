@@ -90,8 +90,7 @@ inline bool add_contact(ContactScene &scene, RigidBody *body_a, RigidBody *body_
     int32_t record = pairs::find_pair_record(scene.world->pairs, *body_a, *body_b);
     if (record == pairs::INVALID_PAIR_KEY) record = pairs::add_pair_record(scene.world->pairs, *body_a, *body_b);
     return contact_constraints::add_contact_constraint(scene.world->contact_constraints, scene.world->contacts, scene.world->pairs, record, *body_a, *body_b,
-                                                       manifold, scene.world->settings, scene.world->events, CONTACT_SCENE_DELTA_TIME,
-                                                       scene.world->bodies.step_stamp);
+                                                       manifold, scene.world->settings, scene.world->events);
 }
 
 /** every live constraint, in pool order */
