@@ -307,9 +307,14 @@ static bool narrowphase_convex_pair(World &world, RigidBody &body_a, RigidBody &
  */
 static bool narrowphase_pair(World &world, RigidBody &body_a, RigidBody &body_b, int32_t pair_record) {
     const WorldSettings::Narrowphase &narrowphase_settings = world.settings.narrowphase;
+    const bool edge_removal = body_a.enhanced_internal_edge_removal || body_b.enhanced_internal_edge_removal;
+    if (!edge_removal && shapes::collide_fn(body_a.shape->type, body_b.shape->type) == convex::collide_convex_vs_convex) {
+        const float speculative_distance = body_a.sensor || body_b.sensor ? 0.0f : narrowphase_settings.speculative_contact_distance;
+        return narrowphase_convex_pair(world, body_a, body_b, body_transform(body_a), body_transform(body_b), speculative_distance, pair_record);
+    }
 
     CollideShapeSettings settings = collide_shape::default_settings();
-    settings.collect_faces = body_a.enhanced_internal_edge_removal || body_b.enhanced_internal_edge_removal;
+    settings.collect_faces = edge_removal;
     settings.collide_with_backfaces = narrowphase_settings.collide_with_backfaces;
     settings.collision_tolerance = narrowphase_settings.collision_tolerance;
     settings.collide_only_with_active_edges = narrowphase_settings.collide_only_with_active_edges;
@@ -329,11 +334,9 @@ static bool narrowphase_pair(World &world, RigidBody &body_a, RigidBody &body_b,
 
     const Transform transform_a = body_transform(body_a);
     const Transform transform_b = body_transform(body_b);
-    if (body_a.enhanced_internal_edge_removal || body_b.enhanced_internal_edge_removal) {
+    if (edge_removal) {
         narrowphase::collide_shape_vs_shape_with_internal_edge_removal(collector, settings, body_a.shape, sub_shape::builder(), transform_a,
                                                                        body_b.shape, sub_shape::builder(), transform_b);
-    } else if (shapes::collide_fn(body_a.shape->type, body_b.shape->type) == convex::collide_convex_vs_convex) {
-        return narrowphase_convex_pair(world, body_a, body_b, transform_a, transform_b, settings.max_separation_distance, pair_record);
     } else {
         narrowphase::collide_shape_vs_shape(collector, settings, body_a.shape, sub_shape::builder(), transform_a, body_b.shape,
                                             sub_shape::builder(), transform_b);
@@ -437,7 +440,9 @@ void narrowphase(World &world) {
         Vec3f current_delta_position;
         Quatf current_delta_rotation;
         const bool pair_cacheable = use_body_pair_cache && body_a->caches_pairs && body_b->caches_pairs;
-        if (pair_cacheable) {
+        const bool cache_may_hit = pair_cacheable && world.pairs.pose_cache[(uint32_t)pair_record].valid &&
+                                   world.pairs.first_contact[(uint32_t)pair_record] != contacts::INVALID_CONTACT_KEY;
+        if (cache_may_hit) {
             compute_body_pair_delta(current_delta_position, current_delta_rotation, *body_a, *body_b);
             pair_handled = get_contacts_from_cache(world, current_delta_position, current_delta_rotation, pair_record);
         }
@@ -447,6 +452,7 @@ void narrowphase(World &world) {
         // the cache keeps the relative pose of the last fresh narrowphase, refreshed only when the narrowphase ran: a hit
         // carries the old pose forward so the threshold measures the total drift since then, not since the last step
         if (pair_cacheable && !pair_handled && any_constraints_created) {
+            if (!cache_may_hit) compute_body_pair_delta(current_delta_position, current_delta_rotation, *body_a, *body_b);
             pairs::set_cache(world.pairs, pair_record, current_delta_position, current_delta_rotation);
         }
 
