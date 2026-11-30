@@ -74,7 +74,6 @@ struct ContactPointBlock {
 struct SolverBody {
     /** world space, zero unless dynamic */
     Mat4f inv_inertia;
-    Vec3f centre;
     Vec3f linear_velocity;
     Vec3f angular_velocity;
     MotionType motion_type;

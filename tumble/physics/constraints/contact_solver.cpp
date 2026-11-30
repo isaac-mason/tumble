@@ -206,7 +206,6 @@ SolverBody read_body(RigidBody &body, uint32_t step_stamp) {
     out.inv_inertia = body.motion_type == MotionType::DYNAMIC
                           ? motion_properties::get_world_inverse_inertia(motion_properties, body.quaternion, step_stamp)
                           : mat4f::zero();
-    out.centre = body.center_of_mass_position;
     out.linear_velocity = motion_properties.linear_velocity;
     out.angular_velocity = motion_properties.angular_velocity;
     out.motion_type = body.motion_type;
