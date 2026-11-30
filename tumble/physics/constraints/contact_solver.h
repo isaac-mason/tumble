@@ -72,10 +72,9 @@ struct ContactPointBlock {
 
 /** a body as contact prepare reads it, gathered once a step in active order */
 struct SolverBody {
-    /** world space, zero unless dynamic */
-    Mat4f inv_inertia;
-    Vec3f linear_velocity;
-    Vec3f angular_velocity;
+    /** the world inverse inertia, zero unless dynamic: its xx, xy and xz, then its yy, yz and zz */
+    Vec3f inv_inertia_x;
+    Vec3f inv_inertia_yz;
     MotionType motion_type;
     /** sleep::INACTIVE_BODY_INDEX when not active */
     uint32_t active_index;

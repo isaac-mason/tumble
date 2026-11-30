@@ -153,11 +153,6 @@ inline void store3(V128 *out, const W3 &a, V128 mask) {
     out[2] = v4f::bit_and(a.z, mask);
 }
 
-/** a body's world inverse inertia across the lanes, by column */
-struct W33 {
-    W3 c[3];
-};
-
 /** a symmetric matrix across the lanes */
 struct WSym {
     V128 xx, xy, xz, yy, yz, zz;
@@ -174,8 +169,6 @@ inline W3 multiply(const WSym &m, const W3 &a) {
 inline WSym add(const WSym &a, const WSym &b) {
     return {v4f::add(a.xx, b.xx), v4f::add(a.xy, b.xy), v4f::add(a.xz, b.xz), v4f::add(a.yy, b.yy), v4f::add(a.yz, b.yz), v4f::add(a.zz, b.zz)};
 }
-
-inline WSym symmetric(const W33 &m) { return {m.c[0].x, m.c[1].x, m.c[2].x, m.c[1].y, m.c[2].y, m.c[2].z}; }
 
 inline void store_sym(V128 *out, const WSym &m, V128 mask) {
     out[0] = v4f::bit_and(m.xx, mask);
@@ -203,11 +196,11 @@ bool translation_locked(const RigidBody &body) {
 SolverBody read_body(RigidBody &body, uint32_t step_stamp) {
     MotionProperties &motion_properties = body.motion_properties;
     SolverBody out;
-    out.inv_inertia = body.motion_type == MotionType::DYNAMIC
-                          ? motion_properties::get_world_inverse_inertia(motion_properties, body.quaternion, step_stamp)
-                          : mat4f::zero();
-    out.linear_velocity = motion_properties.linear_velocity;
-    out.angular_velocity = motion_properties.angular_velocity;
+    const Mat4f inv_inertia = body.motion_type == MotionType::DYNAMIC
+                                  ? motion_properties::get_world_inverse_inertia(motion_properties, body.quaternion, step_stamp)
+                                  : mat4f::zero();
+    out.inv_inertia_x = {v4f::shuffle2<0, 1, 4, 5>(v4f::shuffle2<0, 4, 0, 4>(inv_inertia.c[0], inv_inertia.c[1]), inv_inertia.c[2])};
+    out.inv_inertia_yz = {v4f::shuffle2<1, 5, 6, 6>(inv_inertia.c[1], inv_inertia.c[2])};
     out.motion_type = body.motion_type;
     out.active_index = body.active_index;
     out.translation_locked = translation_locked(body);
@@ -225,20 +218,19 @@ struct LaneInput {
     const SolverBody *body_b;
 };
 
-W33 inverse_inertia_lanes(const SolverBody *const bodies[4], const float scales[4]) {
-    W33 m;
-    for (uint32_t c = 0; c < 3; c++) {
-        m.c[c] = gather3({bodies[0]->inv_inertia.c[c]}, {bodies[1]->inv_inertia.c[c]}, {bodies[2]->inv_inertia.c[c]}, {bodies[3]->inv_inertia.c[c]});
-    }
+WSym inverse_inertia_lanes(const SolverBody *const bodies[4], const float scales[4]) {
+    const W3 x = gather3(bodies[0]->inv_inertia_x, bodies[1]->inv_inertia_x, bodies[2]->inv_inertia_x, bodies[3]->inv_inertia_x);
+    const W3 yz = gather3(bodies[0]->inv_inertia_yz, bodies[1]->inv_inertia_yz, bodies[2]->inv_inertia_yz, bodies[3]->inv_inertia_yz);
     float dynamic[4];
     for (uint32_t lane = 0; lane < 4; lane++) dynamic[lane] = bodies[lane]->motion_type == MotionType::DYNAMIC ? __builtin_bit_cast(float, ~0u) : 0.0f;
     const V128 scale_lanes = lanes(scales);
     const V128 dynamic_mask = lanes(dynamic);
-    for (uint32_t c = 0; c < 3; c++) m.c[c] = mask3(scale(m.c[c], scale_lanes), dynamic_mask);
-    return m;
+    const W3 sx = mask3(scale(x, scale_lanes), dynamic_mask);
+    const W3 syz = mask3(scale(yz, scale_lanes), dynamic_mask);
+    return {sx.x, sx.y, sx.z, syz.x, syz.y, syz.z};
 }
 
-void fill_batch(ContactBatch &batch, ContactPointBlock *points, const LaneInput inputs[4], uint32_t valid_lanes, float warm_start_ratio,
+void fill_batch(ContactBatch &batch, ContactPointBlock *points, const LaneInput inputs[4], const BodyState *states, uint32_t valid_lanes, float warm_start_ratio,
                 Softness contact_softness, Softness static_softness, float inv_speculative_distance) {
     const V128 zero = v4f::zero();
     const float all = __builtin_bit_cast(float, ~0u);
@@ -277,8 +269,8 @@ void fill_batch(ContactBatch &batch, ContactPointBlock *points, const LaneInput 
     const V128 im_a = lanes(inv_mass_a);
     const V128 im_b = lanes(inv_mass_b);
     const V128 warm = v4f::splat(warm_start_ratio);
-    const WSym ii_a = symmetric(inverse_inertia_lanes(body_a, scale_a));
-    const WSym ii_b = symmetric(inverse_inertia_lanes(body_b, scale_b));
+    const WSym ii_a = inverse_inertia_lanes(body_a, scale_a);
+    const WSym ii_b = inverse_inertia_lanes(body_b, scale_b);
 
     const W3 normal = gather3(vec3f::load(c[0]->normal), vec3f::load(c[1]->normal), vec3f::load(c[2]->normal), vec3f::load(c[3]->normal));
     const W3 tangent_1 = gather3(vec3f::load(c[0]->tangent_1), vec3f::load(c[1]->tangent_1), vec3f::load(c[2]->tangent_1), vec3f::load(c[3]->tangent_1));
@@ -379,10 +371,10 @@ void fill_batch(ContactBatch &batch, ContactPointBlock *points, const LaneInput 
     batch.twist_impulse = v4f::bit_and(v4f::mul(lanes(twist_lambda), warm), mask);
 
     if (!v4f::any_true(v4f::gt(v4f::bit_and(restitution_lanes, mask), zero))) return;
-    const W3 velocity_a = select3(gather3(body_a[0]->linear_velocity, body_a[1]->linear_velocity, body_a[2]->linear_velocity, body_a[3]->linear_velocity), still, mask_a);
-    const W3 velocity_b = select3(gather3(body_b[0]->linear_velocity, body_b[1]->linear_velocity, body_b[2]->linear_velocity, body_b[3]->linear_velocity), still, mask_b);
-    const W3 angular_a = select3(gather3(body_a[0]->angular_velocity, body_a[1]->angular_velocity, body_a[2]->angular_velocity, body_a[3]->angular_velocity), still, mask_a);
-    const W3 angular_b = select3(gather3(body_b[0]->angular_velocity, body_b[1]->angular_velocity, body_b[2]->angular_velocity, body_b[3]->angular_velocity), still, mask_b);
+    const W3 velocity_a = select3(gather<&BodyState::linear_velocity>(states, batch.state_a), still, mask_a);
+    const W3 velocity_b = select3(gather<&BodyState::linear_velocity>(states, batch.state_b), still, mask_b);
+    const W3 angular_a = select3(gather<&BodyState::angular_velocity>(states, batch.state_a), still, mask_a);
+    const W3 angular_b = select3(gather<&BodyState::angular_velocity>(states, batch.state_b), still, mask_b);
     for (uint32_t i = 0; i < batch.num_points; i++) {
         ContactPointBlock &block = points[i];
         const W3 anchor_a = load3(block.anchor_a);
@@ -709,7 +701,7 @@ void prepare(ContactSolver &solver, TempAllocator &temp, ContactConstraints &con
             inputs[lane] = {&contact_constraints.pool[batch.constraint_index[lane]], &solver_bodies.bodies[batch.state_a[lane]],
                             &solver_bodies.bodies[batch.state_b[lane]]};
         }
-        fill_batch(batch, &solver.points[batch.first_point], inputs, valid_lanes, warm_start_ratio, contact_softness, static_softness,
+        fill_batch(batch, &solver.points[batch.first_point], inputs, solver_bodies.states.data, valid_lanes, warm_start_ratio, contact_softness, static_softness,
                    inv_speculative_distance);
     }
 }
