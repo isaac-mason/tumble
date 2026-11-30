@@ -90,6 +90,9 @@ struct SolverBodies {
     collections::Span<uint32_t> allowed_dofs;
     /** by body index: its entry in bodies, sleep::INACTIVE_BODY_INDEX for a body no contact touches */
     collections::Span<uint32_t> slots;
+    /** the body indices given a slot: the active bodies, then the inactive ones in slot order from the first after the padding slot */
+    collections::Span<uint32_t> slotted;
+    uint32_t slotted_capacity;
 };
 
 struct ContactSolver {

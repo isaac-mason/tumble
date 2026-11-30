@@ -38,6 +38,8 @@ struct Bodies {
     /** current count of active bodies */
     uint32_t active_body_count = 0;
     collections::Array<uint32_t> deactivated_body_indices;
+    /** per slot: its solver slot during a solve, sleep::INACTIVE_BODY_INDEX outside one */
+    collections::Array<uint32_t> solver_slots;
     /**
      * incremented once at the start of every world step. keys the per-step memos on bodies
      * (motion_properties.world_inverse_inertia_stamp); never equals STEP_STAMP_NONE.

@@ -518,16 +518,28 @@ void read_bodies(SolverBodies &out, TempAllocator &temp, Bodies &bodies, const C
 
 void read_inactive_bodies(SolverBodies &out, TempAllocator &temp, Bodies &bodies, const ContactConstraints &contact_constraints) {
     const uint32_t active_count = bodies.active_body_count;
-    out.slots = temp_allocator::allocate_span<uint32_t>(temp, bodies.pool.length);
-    for (uint32_t i = 0; i < out.slots.length; i++) out.slots[i] = sleep::INACTIVE_BODY_INDEX;
-    for (uint32_t i = 0; i < active_count; i++) out.slots[bodies.active_body_indices[i]] = i;
+    out.slots = {bodies.solver_slots.data, bodies.solver_slots.length};
+    out.slotted_capacity = active_count + 2 * contact_constraints.count;
+    out.slotted = temp_allocator::allocate_span<uint32_t>(temp, out.slotted_capacity);
+    for (uint32_t i = 0; i < active_count; i++) {
+        out.slotted[i] = bodies.active_body_indices[i];
+        out.slots[out.slotted[i]] = i;
+    }
 
     uint32_t count = active_count + 2;
+    uint32_t num_slotted = active_count;
     for (uint32_t i = 0; i < contact_constraints.count; i++) {
         const ContactConstraints::Constraint &constraint = contact_constraints.pool[i];
-        if (out.slots[constraint.body_index_a] == sleep::INACTIVE_BODY_INDEX) out.slots[constraint.body_index_a] = count++;
-        if (out.slots[constraint.body_index_b] == sleep::INACTIVE_BODY_INDEX) out.slots[constraint.body_index_b] = count++;
+        if (out.slots[constraint.body_index_a] == sleep::INACTIVE_BODY_INDEX) {
+            out.slots[constraint.body_index_a] = count++;
+            out.slotted[num_slotted++] = constraint.body_index_a;
+        }
+        if (out.slots[constraint.body_index_b] == sleep::INACTIVE_BODY_INDEX) {
+            out.slots[constraint.body_index_b] = count++;
+            out.slotted[num_slotted++] = constraint.body_index_b;
+        }
     }
+    out.slotted.length = num_slotted;
 
     out.bodies = temp_allocator::allocate_span<SolverBody>(temp, count);
     out.states = temp_allocator::allocate_span<BodyState>(temp, count);
@@ -537,14 +549,7 @@ void read_inactive_bodies(SolverBodies &out, TempAllocator &temp, Bodies &bodies
         out.states[slot] = {vec3f::zero(), vec3f::zero(), vec3f::zero(), quatf::identity()};
         out.allowed_dofs[slot] = 0;
     }
-    for (uint32_t i = 0; i < contact_constraints.count; i++) {
-        const ContactConstraints::Constraint &constraint = contact_constraints.pool[i];
-        const uint32_t body_indices[2] = {constraint.body_index_a, constraint.body_index_b};
-        for (const uint32_t body_index : body_indices) {
-            const uint32_t slot = out.slots[body_index];
-            if (slot >= active_count + 2) read(slot, *bodies.pool[body_index]);
-        }
-    }
+    for (uint32_t i = active_count; i < num_slotted; i++) read(i + 2, *bodies.pool[out.slotted[i]]);
 }
 
 void read_solver_body(SolverBodies &out, uint32_t slot, RigidBody &body, uint32_t step_stamp) {
@@ -563,10 +568,9 @@ void write_velocities(const SolverBodies &solver_bodies, Bodies &bodies) {
 }
 
 void write_inactive_velocities(const SolverBodies &solver_bodies, Bodies &bodies) {
-    for (uint32_t body_index = 0; body_index < solver_bodies.slots.length; body_index++) {
-        const uint32_t slot = solver_bodies.slots[body_index];
-        if (slot == sleep::INACTIVE_BODY_INDEX || slot < bodies.active_body_count) continue;
-        RigidBody &body = *bodies.pool[body_index];
+    const uint32_t first_inactive = solver_bodies.bodies.length - (solver_bodies.slotted.length - bodies.active_body_count);
+    for (uint32_t slot = first_inactive; slot < solver_bodies.bodies.length; slot++) {
+        RigidBody &body = *bodies.pool[solver_bodies.slotted[slot - 2]];
         if (body.motion_type == MotionType::STATIC) continue;
         body.motion_properties.linear_velocity = solver_bodies.states[slot].linear_velocity;
         body.motion_properties.angular_velocity = solver_bodies.states[slot].angular_velocity;
@@ -577,7 +581,8 @@ void release_bodies(SolverBodies &solver_bodies, TempAllocator &temp) {
     temp_allocator::free_span(temp, solver_bodies.allowed_dofs);
     temp_allocator::free_span(temp, solver_bodies.states);
     temp_allocator::free_span(temp, solver_bodies.bodies);
-    temp_allocator::free_span(temp, solver_bodies.slots);
+    for (uint32_t i = 0; i < solver_bodies.slotted.length; i++) solver_bodies.slots[solver_bodies.slotted[i]] = sleep::INACTIVE_BODY_INDEX;
+    temp_allocator::free(temp, solver_bodies.slotted.data, solver_bodies.slotted_capacity);
 }
 
 void begin_colouring(ContactSolver &solver, TempAllocator &temp, const Bodies &bodies) {

@@ -3,6 +3,7 @@
 #include "tumble/util/error.h"
 
 #include "tumble/physics/body/rigid_body.h"
+#include "tumble/physics/body/sleep.h"
 #include "tumble/physics/shapes/empty.h"
 #include "tumble/util/assert.h"
 #include "tumble/util/mem.h"
@@ -33,6 +34,7 @@ BodyId add_slot(Bodies &bodies) {
         bodies.sequences.push(SLOT_FREE);
         bodies.slot_sequences.push(0);
         bodies.active_body_indices.push(0);
+        bodies.solver_slots.push(sleep::INACTIVE_BODY_INDEX);
         // reserved to the pool's capacity, so remove_slot never has to grow it
         bodies.free_indices.reserve(bodies.pool.capacity);
     }
