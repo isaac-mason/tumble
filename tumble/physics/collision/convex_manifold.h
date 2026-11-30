@@ -117,6 +117,12 @@ void collide_triangle_and_capsule(LocalManifold &out, const Float3 *triangle, co
 void collide_triangle_and_polytope(LocalManifold &out, const Float3 *triangle, const Polytope &polytope, float speculative_distance,
                                    SatCache &cache);
 
+// a plane, (normal, offset) in the shape's frame, against the shape: the normal is the plane's
+
+void collide_plane_and_sphere(LocalManifold &out, Float4 plane, const SphereGeometry &sphere, float speculative_distance);
+void collide_plane_and_capsule(LocalManifold &out, Float4 plane, const CapsuleGeometry &capsule, float speculative_distance);
+void collide_plane_and_polytope(LocalManifold &out, Float4 plane, const Polytope &polytope, float speculative_distance);
+
 /** the triangle's face alone against the shape: the contact when its edges and vertices are not to be touched */
 void collide_triangle_face_and_sphere(LocalManifold &out, const Float3 *triangle, const SphereGeometry &sphere,
                                       float speculative_distance);

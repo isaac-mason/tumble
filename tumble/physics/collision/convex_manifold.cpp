@@ -2246,6 +2246,46 @@ void collide_triangle_face_and_polytope(LocalManifold &out, const Float3 *triang
     collide_triangle_face(out, t, polytope, query_triangle_face(t, polytope), cache, speculative_distance);
 }
 
+void collide_plane_and_sphere(LocalManifold &out, Float4 plane, const SphereGeometry &sphere, float speculative_distance) {
+    clear(out);
+    const PlaneV p = {{plane.x, plane.y, plane.z}, plane.w};
+    const V3 center = v3(sphere.center);
+    const float separation = plane_separation(p, center) - sphere.radius;
+    if (separation > speculative_distance) return;
+    out.normal = f3(p.normal);
+    out.count = 1;
+    set_point(out, 0, mul_sub(center, sphere.radius + 0.5f * separation, p.normal), separation, SINGLE_FEATURE);
+}
+
+void collide_plane_and_capsule(LocalManifold &out, Float4 plane, const CapsuleGeometry &capsule, float speculative_distance) {
+    clear(out);
+    const PlaneV p = {{plane.x, plane.y, plane.z}, plane.w};
+    const V3 ends[2] = {v3(capsule.center1), v3(capsule.center2)};
+    out.normal = f3(p.normal);
+    for (int i = 0; i < 2; i++) {
+        const float separation = plane_separation(p, ends[i]) - capsule.radius;
+        if (separation > speculative_distance) continue;
+        set_point(out, out.count++, mul_sub(ends[i], capsule.radius + 0.5f * separation, p.normal), separation,
+                  feature_id(make_pair(OWNER_A, i, OWNER_A, i)));
+    }
+}
+
+void collide_plane_and_polytope(LocalManifold &out, Float4 plane, const Polytope &polytope, float speculative_distance) {
+    clear(out);
+    const PlaneV p = {{plane.x, plane.y, plane.z}, plane.w};
+    ClipPoint points[MAX_CLIP_POINTS];
+    int count = 0;
+    for (uint32_t i = 0; i < polytope.vertex_count && count < (int)MAX_CLIP_POINTS; i++) {
+        const V3 vertex = point_at(polytope, (int)i);
+        const float separation = plane_separation(p, vertex);
+        if (separation > speculative_distance) continue;
+        points[count++] = {mul_sub(vertex, 0.5f * separation, p.normal), separation, make_pair(OWNER_B, (int)i, OWNER_B, (int)i)};
+    }
+    if (count == 0) return;
+    out.normal = f3(p.normal);
+    reduce_points(out, points, count, speculative_distance);
+}
+
 TriangleFeature touched_triangle_feature(const LocalManifold &manifold, const Float3 *triangle) {
     uint32_t deepest = 0;
     for (uint32_t i = 1; i < manifold.count; i++) {

@@ -67,6 +67,18 @@ void collide_point_vs_convex(CollidePointCollector &collector, const CollidePoin
 void collide_geometry_and_triangle(LocalManifold &out, const ConvexGeometry &geometry, const Float3 *triangle, uint32_t active_edges,
                                    float speculative_distance, SatCache *cache);
 
+/** a plane, (normal, offset) in the geometry's frame, against the geometry: the plane's normal */
+void collide_geometry_and_plane(LocalManifold &out, const ConvexGeometry &geometry, Float4 plane, float speculative_distance);
+
+/**
+ * a manifold whose normal points from b to a, a triangle's or a plane's, as a hit of shape a against b: the normal
+ * reversed, the points into world space by `a_in_world`, `face_b` (world space) as b's face when the settings collect
+ * faces
+ */
+void add_reversed_hit(CollideShapeCollector &collector, const CollideShapeSettings &settings, const LocalManifold &manifold,
+                      const Shape *shape_a, SubShapeId sub_shape_id_a, SubShapeId sub_shape_id_b, const Mat4f &a_in_world, Vec3f scale_a,
+                      const SupportingFace *face_b);
+
 /**
  * a triangle manifold from collide_geometry_and_triangle as a hit of shape a against the triangle, b: the normal reversed
  * to point from a to b, the points into world space by `a_in_world`, the triangle as b's face when the settings collect

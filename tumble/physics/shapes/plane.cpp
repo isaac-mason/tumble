@@ -6,6 +6,7 @@
 #include "tumble/math/quatf.h"
 #include "tumble/math/scalar.h"
 #include "tumble/math/vec3f.h"
+#include "tumble/physics/shapes/convex.h"
 #include "tumble/util/assert.h"
 
 TUMBLE_NAMESPACE_BEGIN
@@ -290,6 +291,24 @@ void collide_convex_vs_plane(CollideShapeCollector &collector, const CollideShap
     const Plane local_plane = transform_plane(scaled_plane, combined_transform);
 
     const Vec3f normal = plane3f::normal(local_plane);
+
+    static thread_local PolytopeScratch scratch;
+    ConvexGeometry geometry;
+    if (convex::get_convex_geometry(geometry, shape_a, transform_a.scale, scratch)) {
+        const Float4 plane = {vec3f::x(normal), vec3f::y(normal), vec3f::z(normal), -plane3f::constant(local_plane)};
+        LocalManifold manifold;
+        convex::collide_geometry_and_plane(manifold, geometry, plane, settings.max_separation_distance);
+        if (manifold.count == 0) {
+            collide_shape::add_miss(collector);
+            return;
+        }
+        SupportingFace face;
+        face.num_vertices = 0;
+        if (settings.collect_faces) get_adaptive_plane_supporting_face(face, shape_a, transform_a.position, scaled_plane, plane_to_world);
+        convex::add_reversed_hit(collector, settings, manifold, shape_a, sub_shape_id_a.value, sub_shape_id_b.value, convex_to_world,
+                                 transform_a.scale, &face);
+        return;
+    }
 
     // support function for the convex shape with its scale applied
     Support support;

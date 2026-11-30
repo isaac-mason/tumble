@@ -319,9 +319,23 @@ void collide_geometry_and_triangle(LocalManifold &out, const ConvexGeometry &geo
     }
 }
 
-void add_triangle_hit(CollideShapeCollector &collector, const CollideShapeSettings &settings, const LocalManifold &manifold,
-                      const Shape *shape_a, SubShapeId sub_shape_id_a, const Float3 *triangle, SubShapeId sub_shape_id_b,
-                      const Mat4f &a_in_world, Vec3f scale_a) {
+void collide_geometry_and_plane(LocalManifold &out, const ConvexGeometry &geometry, Float4 plane, float speculative_distance) {
+    switch (geometry.kind) {
+        case ConvexGeometry::Kind::SPHERE:
+            convex_manifold::collide_plane_and_sphere(out, plane, geometry.sphere, speculative_distance);
+            return;
+        case ConvexGeometry::Kind::CAPSULE:
+            convex_manifold::collide_plane_and_capsule(out, plane, geometry.capsule, speculative_distance);
+            return;
+        case ConvexGeometry::Kind::POLYTOPE:
+            convex_manifold::collide_plane_and_polytope(out, plane, *geometry.polytope, speculative_distance);
+            return;
+    }
+}
+
+void add_reversed_hit(CollideShapeCollector &collector, const CollideShapeSettings &settings, const LocalManifold &manifold,
+                      const Shape *shape_a, SubShapeId sub_shape_id_a, SubShapeId sub_shape_id_b, const Mat4f &a_in_world, Vec3f scale_a,
+                      const SupportingFace *face_b) {
     if (manifold.count == 0) return;
 
     uint32_t deepest = 0;
@@ -353,11 +367,22 @@ void add_triangle_hit(CollideShapeCollector &collector, const CollideShapeSettin
 
     if (settings.collect_faces) {
         shapes::get_shape_supporting_face(hit.face_a, shape_a, sub_shape_id_a, vec3f::negate(local_normal), a_in_world, scale_a);
-        hit.face_b.num_vertices = 3;
-        for (uint32_t i = 0; i < 3; i++) hit.face_b.vertices[i] = vec3f::transform_mat4(vec3f::load(triangle[i]), a_in_world);
+        if (face_b != nullptr) face::copy(hit.face_b, *face_b);
     }
 
     collide_shape::add_hit(collector, hit);
+}
+
+void add_triangle_hit(CollideShapeCollector &collector, const CollideShapeSettings &settings, const LocalManifold &manifold,
+                      const Shape *shape_a, SubShapeId sub_shape_id_a, const Float3 *triangle, SubShapeId sub_shape_id_b,
+                      const Mat4f &a_in_world, Vec3f scale_a) {
+    SupportingFace face;
+    face.num_vertices = 0;
+    if (settings.collect_faces) {
+        face.num_vertices = 3;
+        for (uint32_t i = 0; i < 3; i++) face.vertices[i] = vec3f::transform_mat4(vec3f::load(triangle[i]), a_in_world);
+    }
+    add_reversed_hit(collector, settings, manifold, shape_a, sub_shape_id_a, sub_shape_id_b, a_in_world, scale_a, &face);
 }
 
 static thread_local PolytopeScratch g_pair_scratch[2];
