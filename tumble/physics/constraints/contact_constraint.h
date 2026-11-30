@@ -11,7 +11,6 @@ TUMBLE_NAMESPACE_BEGIN
 // a contact constraint: one manifold's points, the impulses they warm start from, the friction pair's and the twist's
 // with the surface velocities they drive towards
 
-/** eight floats in this order, which prepare reads as two rows */
 struct ContactConstraintPoint {
     /** world oriented, from each body's centre of mass to its point */
     Float3 anchor_a;
@@ -33,7 +32,6 @@ struct ContactConstraint {
     /** the contact record this constraint stores its impulses back into */
     int32_t contact_index = -1;
     ContactConstraintPoint contact_points[manifold::MAX_CONTACT_POINTS];
-    // the scalars by fours, which prepare reads across a batch's constraints at once
     float friction = 0.5f;
     float restitution;
     /** the bodies' inverse masses after the contact's scales */

@@ -387,15 +387,14 @@ bool add_contact_constraint_from_cache(ContactConstraints &contact_constraints, 
         constraint.inv_inertia_scale_a = 1.0f;
         constraint.inv_inertia_scale_b = 1.0f;
         constraint.surface_velocity_1 = constraint.surface_velocity_2 = constraint.surface_twist = 0.0f;
-        const Mat4f rotation_a = mat4f::from_quat(body_a.quaternion);
-        const Mat4f rotation_b = mat4f::from_quat(body_b.quaternion);
         const Vec3f normal = vec3f::load(constraint.normal);
-        const Vec3f centre_offset = vec3f::subtract(body_b.center_of_mass_position, body_a.center_of_mass_position);
+        const Vec3f normal_a = vec3f::transform_quat(normal, quatf::conjugate(body_a.quaternion));
+        const Vec3f normal_b = vec3f::transform_quat(normal, quatf::conjugate(body_b.quaternion));
+        const float centre_separation = vec3f::dot(vec3f::subtract(body_b.center_of_mass_position, body_a.center_of_mass_position), normal);
         for (uint32_t i = 0; i < num_points; i++) {
             const Contacts::CachedContactPoint &cached = read.contact_points[i];
-            const Vec3f r_a = mat4f::multiply3x3_vec(rotation_a, vec3f::load(cached.position_1));
-            const Vec3f r_b = mat4f::multiply3x3_vec(rotation_b, vec3f::load(cached.position_2));
-            constraint.contact_points[i].separation = vec3f::dot(vec3f::add(centre_offset, vec3f::subtract(r_b, r_a)), normal);
+            constraint.contact_points[i].separation =
+                centre_separation + vec3f::dot(normal_b, vec3f::load(cached.position_2)) - vec3f::dot(normal_a, vec3f::load(cached.position_1));
         }
         return true;
     }
