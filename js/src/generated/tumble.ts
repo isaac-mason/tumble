@@ -7,7 +7,7 @@
 import type { Instance } from '../module.js';
 
 /** fnv-1a of the description the manifest produced; the wasm carries the same and the loader refuses a mismatch. */
-export const SCHEMA_HASH = 0x267c6905;
+export const SCHEMA_HASH = 0x5305ce98;
 /** bytes of scratch the loader allocates for value params: the most any one call needs. */
 export const SCRATCH_BYTES = 416;
 
@@ -7124,8 +7124,8 @@ export const RigidBody = {
     get(world: World, id: number): RigidBody | null {
         const mem = wasm.mem;
         const index = id & 0x7fffff;
-        if (index >= mem.u32[(world + 368) >> 2]!) return null;
-        const rigidBody = mem.u32[(mem.u32[(world + 364) >> 2]! >> 2) + index]!;
+        if (index >= mem.u32[(world + 404) >> 2]!) return null;
+        const rigidBody = mem.u32[(mem.u32[(world + 400) >> 2]! >> 2) + index]!;
         return mem.u32[rigidBody >> 2] === id ? (rigidBody as RigidBody) : null;
     },
 

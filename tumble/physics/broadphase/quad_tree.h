@@ -41,6 +41,7 @@ struct QuadTree {
         uint32_t parent_node_index;
         /** this part of the tree changed since the last rebuild; if not, a rebuild grafts it as one unit */
         uint32_t is_changed;
+        uint32_t moved_children;
     };
 
     struct BuildEntry {
@@ -131,6 +132,14 @@ void intersect_sphere(const Bodies &bodies, QuadTree &tree, Vec3f center, float 
 /** the bodies whose box overlaps the oriented box */
 void intersect_oriented_box(const Bodies &bodies, QuadTree &tree, const OrientedBox &box, const Filter &query_filter,
                             BodyVisitor &visitor);
+
+void mark_moved(QuadTree &tree, const RigidBody &body);
+
+void clear_moved(QuadTree &tree);
+
+void find_moved_pairs(const QuadTree &tree, float margin, collections::Array<uint32_t> &out);
+
+void find_moved_pairs(const QuadTree &tree_a, const QuadTree &tree_b, float margin, collections::Array<uint32_t> &out);
 
 /** visit every body in the tree: no filtering, no aabb tests */
 void walk(const Bodies &bodies, QuadTree &tree, BodyVisitor &visitor);

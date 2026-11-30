@@ -7,6 +7,7 @@
 #include "tumble/physics/body/sleep.h"
 #include "tumble/physics/contacts.h"
 #include "tumble/physics/filter.h"
+#include "tumble/util/sort.h"
 
 TUMBLE_NAMESPACE_BEGIN
 
@@ -314,17 +315,6 @@ void purge_body_pairs(Pairs &pairs, Contacts &contacts, Bodies &bodies, RigidBod
     }
 }
 
-/**
- * discovery visitor state: fat-aabb query candidates for a moved body become persistent pair records. no semantics
- * beyond the static object-layer prune: sleeping, kinematic and mask gates are applied at emission in the sweep, so
- * the persistent set stays valid when those flags change later. discovery never emits.
- */
-struct PairDiscovery {
-    const Layers *layers;
-    Pairs *pairs;
-    RigidBody *moved_body;
-};
-
 static void stamp_pair_partners(Pairs &pairs, Bodies &bodies, const RigidBody &body) {
     pairs.pair_discovery_stamp++;
     int32_t edge_key = body.head_pair_key;
@@ -336,24 +326,40 @@ static void stamp_pair_partners(Pairs &pairs, Bodies &bodies, const RigidBody &b
     }
 }
 
-static void visit_pair_discovery(BodyVisitor *visitor, RigidBody *other_body) {
-    PairDiscovery &discovery = *static_cast<PairDiscovery *>(visitor->context);
-    RigidBody &moved_body = *discovery.moved_body;
-
-    if (other_body->index == moved_body.index) return;
-
-    // motion-type gate: two bodies that can't drive a collision (e.g. static-static) never need a persistent record,
-    // emission would only reject it. skipping it here keeps the sweep off dead slots. a later motion type change
-    // re-marks the body moved, so the pair is (re)discovered once a dynamic partner exists.
-    if (!bodies_can_collide(moved_body, *other_body)) return;
-
-    // static prune only: the object-layer pair table (a layer change marks the body moved for rediscovery, and the
-    // sweep re-applies the table at emission, so stale records never emit)
-    if (!layers::object_layer_collides_with_object_layer(*discovery.layers, moved_body.object_layer, other_body->object_layer)) return;
-
-    if (other_body->pair_discovery_stamp == discovery.pairs->pair_discovery_stamp) return;
-
-    add_pair_record(*discovery.pairs, moved_body, *other_body);
+static void add_found_pairs(Pairs &pairs, const Layers &layers, Bodies &bodies) {
+    collections::Array<uint32_t> &found = pairs.found_pairs;
+    collections::Array<uint64_t> &keys = pairs.new_pair_keys;
+    keys.length = 0;
+    uint32_t run_end = 0;
+    bool stamped = false;
+    for (uint32_t i = 0; i < found.length; i += 2) {
+        RigidBody &body = *bodies.pool[found[i]];
+        RigidBody &other = *bodies.pool[found[i + 1]];
+        if (i >= run_end) {
+            run_end = i + 2;
+            while (run_end < found.length && found[run_end] == found[i]) run_end += 2;
+            stamped = run_end - i > 2;
+            if (stamped) stamp_pair_partners(pairs, bodies, body);
+        }
+        if (!bodies_can_collide(body, other)) continue;
+        if (!layers::object_layer_collides_with_object_layer(layers, body.object_layer, other.object_layer)) continue;
+        if (stamped ? other.pair_discovery_stamp == pairs.pair_discovery_stamp : find_pair_record(pairs, body, other) != INVALID_PAIR_KEY) continue;
+        keys.push(body.index < other.index ? ((uint64_t)body.index << 32) | other.index : ((uint64_t)other.index << 32) | body.index);
+    }
+    const uint32_t count = keys.length;
+    if (count == 0) return;
+    uint64_t *sorted = keys.data;
+    if (count <= 32) {
+        sort::insertion_sort(keys.data, keys.data + count, [](uint64_t a, uint64_t b) { return a < b; });
+    } else {
+        collections::Array<uint64_t> &scratch = pairs.new_pair_scratch;
+        scratch.reserve(count);
+        sorted = sort::radix_sort(keys.data, scratch.data, count);
+    }
+    for (uint32_t i = 0; i < count; i++) {
+        if (i > 0 && sorted[i] == sorted[i - 1]) continue;
+        add_pair_record(pairs, *bodies.pool[(uint32_t)(sorted[i] >> 32)], *bodies.pool[(uint32_t)sorted[i]]);
+    }
 }
 
 /** every pair the narrowphase consumes, the more active body first */
@@ -443,34 +449,27 @@ void find_colliding_pairs(Pairs &pairs, Contacts &contacts, Broadphase &broadpha
 
     pairs.colliding_pairs.length = 0;
 
-    // (a) discovery: moved bodies query the trees with their fat leaf aabb (expanded by the speculative distance) and
-    // register new persistent pairs. runs before the sweep so pairs discovered this step emit through the same single
-    // point this same step.
     collections::Array<uint32_t> &moved = pairs.moved;
-    PairDiscovery discovery = {&layers, &pairs, nullptr};
     for (uint32_t i = 0; i < moved.length; i++) {
-        RigidBody *body = bodies.pool[moved[i]];
-
-        // guard against bodies removed (and not reused) after being marked this step
-        if (bodies.sequences[moved[i]] == bodies::SLOT_FREE || body->broadphase_layer == -1) continue;
-
-        const uint32_t object_layer = body->object_layer;
-        const uint32_t body_broadphase_layer = (uint32_t)body->broadphase_layer;
-
-        // fat leaf aabb expanded by the speculative distance: the discovery reach
-        const AABox expanded_fat_aabb = aabox::expand_by_margin(broadphase::read_fat_bounds(broadphase, *body), speculative_contact_distance);
-
-        stamp_pair_partners(pairs, bodies, *body);
-
-        for (uint32_t other_broadphase_layer = 0; other_broadphase_layer < broadphase.trees.length; other_broadphase_layer++) {
-            if (!layers::object_layer_collides_with_broadphase_layer(layers, object_layer, other_broadphase_layer)) continue;
-            if (!layers::broadphase_layer_collides_with_broadphase_layer(layers, body_broadphase_layer, other_broadphase_layer)) continue;
-
-            discovery.moved_body = body;
-            BodyVisitor visitor = body_visitor::create(visit_pair_discovery, &discovery);
-            broadphase::intersect_fat_leaves(broadphase, bodies, other_broadphase_layer, expanded_fat_aabb, visitor);
+        const RigidBody &body = *bodies.pool[moved[i]];
+        if (bodies.sequences[moved[i]] == bodies::SLOT_FREE || body.broadphase_layer == -1) continue;
+        quad_tree::mark_moved(broadphase.trees[(uint32_t)body.broadphase_layer], body);
+    }
+    collections::Array<uint32_t> &found = pairs.found_pairs;
+    found.length = 0;
+    const uint32_t tree_count = broadphase.trees.length;
+    for (uint32_t layer_a = 0; layer_a < tree_count; layer_a++) {
+        for (uint32_t layer_b = layer_a; layer_b < tree_count; layer_b++) {
+            if (!layers::broadphase_layer_collides_with_broadphase_layer(layers, layer_a, layer_b)) continue;
+            if (layer_a == layer_b) {
+                quad_tree::find_moved_pairs(broadphase.trees[layer_a], speculative_contact_distance, found);
+            } else {
+                quad_tree::find_moved_pairs(broadphase.trees[layer_a], broadphase.trees[layer_b], speculative_contact_distance, found);
+            }
         }
     }
+    for (uint32_t i = 0; i < tree_count; i++) quad_tree::clear_moved(broadphase.trees[i]);
+    add_found_pairs(pairs, layers, bodies);
 
     // moved flags stay set through the sweep: the step-invariant skip below reads them. the discovery batch is consumed
     // (flags cleared, entries dequeued) after the sweep.
