@@ -39,6 +39,20 @@ World *create_world(Layers &out, Float3 gravity) {
     return world;
 }
 
+static bool skip_jointed_pair(ContactListener &listener, const PairEvent &pair) {
+    const World &world = *static_cast<const World *>(listener.context);
+    return !rigid_body::bodies_share_constraint(world.bodies.pool[pair.body_index_a], world.bodies.pool[pair.body_index_b]);
+}
+
+void step_without_jointed_pairs(World &world, float delta_time) {
+    ContactListener listener = {};
+    listener.on_body_pair_validate = skip_jointed_pair;
+    listener.context = &world;
+    world::set_contact_listener(world, &listener);
+    world::step(world, delta_time);
+    world::set_contact_listener(world, nullptr);
+}
+
 void clear_world(App &app) {
     if (app.world != nullptr) world::destroy(app.world);
     app.world = nullptr;

@@ -49,7 +49,9 @@ struct World {
     NarrowphaseScratch narrowphase_scratch;
     TempAllocator temp_allocator;
     WorldEvents events;
-    /** the step in flight, set by update::step_begin */
+    /** steps begun, this one included */
+    uint32_t step_index;
+    /** the step in flight */
     float delta_time;
     /** the step before's, for the warm start ratio */
     float previous_time_step;
@@ -68,10 +70,7 @@ void destroy(World *world);
  */
 void set_materials(World &world, const WorldMaterial *materials, uint32_t count);
 
-/**
- * one step that rejects and changes nothing: update.h's phases in order, finding pairs again while the narrowphase wakes
- * bodies. a caller that rejects pairs or changes contacts runs the phases itself
- */
+/** one step: the contact listener, if any, hears its pairs and contacts as it runs */
 void step(World &world, float delta_time);
 
 /** how many bodies are on the active list: the dynamic and kinematic bodies awake, which the next step simulates */
@@ -82,6 +81,9 @@ inline uint32_t get_num_active_bodies(const World &world) { return world.bodies.
  * list next changes, which a step, a body added or removed, or a body woken or put to sleep can do
  */
 inline const uint32_t *get_active_bodies(const World &world) { return world.bodies.active_body_indices.data; }
+
+/** told of the pairs and contacts of every step from now on; null for none. the listener stays the caller's */
+inline void set_contact_listener(World &world, ContactListener *listener) { world.events.listener = listener; }
 
 /** told of every body joining or leaving the active list from now on; null for none. the listener stays the caller's */
 inline void set_body_activation_listener(World &world, BodyActivationListener *listener) {

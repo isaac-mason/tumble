@@ -158,15 +158,11 @@ static void zero_friction_lambdas(Contacts::CachedManifold &write) {
     write.angular_friction_lambda = 0.0f;
 }
 
-/** the listener's onContactAdded / onContactPersisted, as an event with the manifold's world points */
-static void append_contact_event(WorldEvents &events, bool persisted, int32_t contact_index, int32_t constraint_index, const RigidBody &body_a,
-                                 const RigidBody &body_b, SubShapeId sub_shape_id_a, SubShapeId sub_shape_id_b,
-                                 int32_t material_id_a, int32_t material_id_b, Vec3f normal, float penetration,
-                                 uint32_t num_points, const Float3 *points_a, const Float3 *points_b, const ContactSettings &settings) {
+static ContactEvent make_contact_event(int32_t contact_index, int32_t constraint_index, const RigidBody &body_a, const RigidBody &body_b,
+                                       SubShapeId sub_shape_id_a, SubShapeId sub_shape_id_b, int32_t material_id_a,
+                                       int32_t material_id_b, Vec3f normal, float penetration, uint32_t num_points,
+                                       const Float3 *points_a, const Float3 *points_b) {
     ContactEvent event;
-    event.settings = settings;
-    event.rejected = false;
-    event.settings_changed = false;
     event.contact_index = contact_index;
     event.constraint_index = constraint_index;
     event.body_index_a = body_a.index;
@@ -191,7 +187,13 @@ static void append_contact_event(WorldEvents &events, bool persisted, int32_t co
             event.points_b[i] = vec3f::zero();
         }
     }
-    (persisted ? events.contacts_persisted : events.contacts_added).push(event);
+    return event;
+}
+
+static void observe_contact(WorldEvents &events, const RigidBody &body_a, const RigidBody &body_b, SubShapeId sub_shape_id_a,
+                            SubShapeId sub_shape_id_b, const Float3 *points_a, uint32_t num_points, Vec3f normal, float penetration) {
+    events.observed_contacts.push({body_a.index, body_b.index, sub_shape_id_a, sub_shape_id_b,
+                                   num_points > 0 ? vec3f::load(points_a[0]) : vec3f::zero(), normal, penetration});
 }
 
 bool add_contact_constraint(ContactConstraints &contact_constraints, Contacts &contacts, Pairs &pairs, int32_t pair_record,
@@ -264,17 +266,25 @@ bool add_contact_constraint(ContactConstraints &contact_constraints, Contacts &c
     // a contact's materials are its shapes', by sub shape id, as jolt's: what the hits found carries none
     const int32_t material_id_a = shapes::get_shape_material(body_a.shape, contact_manifold.sub_shape_id_a);
     const int32_t material_id_b = shapes::get_shape_material(body_b.shape, contact_manifold.sub_shape_id_b);
-    const ContactSettings contact_settings = make_contact_settings(contact_constraints, body_a, material_id_a, body_b, material_id_b);
+    ContactSettings contact_settings = make_contact_settings(contact_constraints, body_a, material_id_a, body_b, material_id_b);
+
+    if (persisted) write.flags |= Contacts::CachedManifoldFlags::MANIFOLD_FLAG_CONTACT_PERSISTED;
+    bool kept = true;
+    if (events::reports_contacts(events)) {
+        const bool would_constrain = !contact_settings.is_sensor && has_dynamic_mass(body_a, body_b, contact_settings);
+        const ContactEvent event = make_contact_event(
+            contact->contact_index, would_constrain ? (int32_t)contact_constraints.count : -1, body_a, body_b, contact_manifold.sub_shape_id_a,
+            contact_manifold.sub_shape_id_b, material_id_a, material_id_b, contact_manifold.world_space_normal,
+            contact_manifold.penetration_depth, num_points, positions_a, positions_b);
+        kept = events::report_contact(events, persisted, event, contact_settings);
+    }
+    if (kept && (body_a.observes_contacts || body_b.observes_contacts)) {
+        observe_contact(events, body_a, body_b, contact_manifold.sub_shape_id_a, contact_manifold.sub_shape_id_b, positions_a, num_points,
+                        contact_manifold.world_space_normal, contact_manifold.penetration_depth);
+    }
 
     // a sensor makes no constraint, and one of the bodies must be dynamic and have mass
-    const bool constrained = !contact_settings.is_sensor && has_dynamic_mass(body_a, body_b, contact_settings);
-
-    // the event the caller may reject or change before the solve
-    if (persisted) write.flags |= Contacts::CachedManifoldFlags::MANIFOLD_FLAG_CONTACT_PERSISTED;
-    append_contact_event(events, persisted, contact->contact_index, constrained ? (int32_t)contact_constraints.count : -1, body_a, body_b,
-                         contact_manifold.sub_shape_id_a, contact_manifold.sub_shape_id_b, material_id_a, material_id_b,
-                         contact_manifold.world_space_normal, contact_manifold.penetration_depth, num_points, positions_a, positions_b,
-                         contact_settings);
+    const bool constrained = kept && !contact_settings.is_sensor && has_dynamic_mass(body_a, body_b, contact_settings);
 
     ContactConstraints::Constraint *constraint = nullptr;
     if (constrained) {
@@ -390,19 +400,33 @@ bool add_contact_constraint_from_cache(ContactConstraints &contact_constraints, 
     // the cache keeps no materials: look them up through the shapes by sub shape id
     const int32_t material_id_a = shapes::get_shape_material(body_a.shape, contact.sub_shape_id_a);
     const int32_t material_id_b = shapes::get_shape_material(body_b.shape, contact.sub_shape_id_b);
-    const ContactSettings contact_settings = make_contact_settings(contact_constraints, body_a, material_id_a, body_b, material_id_b);
+    ContactSettings contact_settings = make_contact_settings(contact_constraints, body_a, material_id_a, body_b, material_id_b);
 
-    // we don't have the penetration depth anymore: estimate it as the deepest (a - b) . normal of the cached points
-    float max_penetration = -scalar::FLOAT_MAX;
-    for (uint32_t i = 0; i < num_points; i++) {
-        const Vec3f difference = vec3f::subtract(vec3f::load(positions_a[i]), vec3f::load(positions_b[i]));
-        max_penetration = scalar::max(max_penetration, vec3f::dot(difference, world_space_normal));
+    const bool reports = events::reports_contacts(events);
+    const bool observed = body_a.observes_contacts || body_b.observes_contacts;
+    bool kept = true;
+    if (reports || observed) {
+        // we don't have the penetration depth anymore: estimate it as the deepest (a - b) . normal of the cached points
+        float max_penetration = -scalar::FLOAT_MAX;
+        for (uint32_t i = 0; i < num_points; i++) {
+            const Vec3f difference = vec3f::subtract(vec3f::load(positions_a[i]), vec3f::load(positions_b[i]));
+            max_penetration = scalar::max(max_penetration, vec3f::dot(difference, world_space_normal));
+        }
+        const float penetration = num_points == 0 ? 0.0f : max_penetration;
+        if (reports) {
+            const bool would_constrain = !contact_settings.is_sensor && has_dynamic_mass(body_a, body_b, contact_settings);
+            const ContactEvent event = make_contact_event(
+                contact.contact_index, would_constrain ? (int32_t)contact_constraints.count : -1, body_a, body_b, contact.sub_shape_id_a,
+                contact.sub_shape_id_b, material_id_a, material_id_b, world_space_normal, penetration, num_points, positions_a, positions_b);
+            kept = events::report_contact(events, true, event, contact_settings);
+        }
+        if (kept && observed) {
+            observe_contact(events, body_a, body_b, contact.sub_shape_id_a, contact.sub_shape_id_b, positions_a, num_points,
+                            world_space_normal, penetration);
+        }
     }
     // a sensor makes no constraint, and one of the bodies must be dynamic and have mass
-    const bool constrained = !contact_settings.is_sensor && has_dynamic_mass(body_a, body_b, contact_settings);
-    append_contact_event(events, true, contact.contact_index, constrained ? (int32_t)contact_constraints.count : -1, body_a, body_b,
-                         contact.sub_shape_id_a, contact.sub_shape_id_b, material_id_a, material_id_b, world_space_normal,
-                         num_points == 0 ? 0.0f : max_penetration, num_points, positions_a, positions_b, contact_settings);
+    const bool constrained = kept && !contact_settings.is_sensor && has_dynamic_mass(body_a, body_b, contact_settings);
 
     ContactConstraints::Constraint *constraint = nullptr;
     if (constrained) {
@@ -434,78 +458,6 @@ bool add_contact_constraint_from_cache(ContactConstraints &contact_constraints, 
     for (uint32_t i = 0; i < num_points; i++) write.contact_points[i].normal_lambda = 0.0f;
     zero_friction_lambdas(write);
     return false;
-}
-
-void apply_contact_settings(ContactConstraints &contact_constraints, uint32_t constraint_index, Contacts &contacts,
-                            Bodies &bodies, const ContactSettings &settings) {
-    TUMBLE_ASSERT(constraint_index < contact_constraints.count);
-    TUMBLE_ASSERT(!settings.is_sensor);
-    ContactConstraints::Constraint &constraint = contact_constraints.pool[constraint_index];
-    RigidBody &body_a = *bodies.pool[constraint.body_index_a];
-    RigidBody &body_b = *bodies.pool[constraint.body_index_b];
-
-    set_constraint_settings(constraint, body_a, body_b, settings);
-
-    // the impulses stay the warm start the build gave them; friction the build left off (no friction at build time)
-    // starts from the cached impulses instead, as it would have had the settings been there when it was built
-    const Mat4f rotation_a = mat4f::from_quat(body_a.quaternion);
-    Vec3f r_as[manifold::MAX_CONTACT_POINTS];
-    for (uint32_t i = 0; i < constraint.num_contact_points; i++) {
-        r_as[i] = mat4f::multiply3x3_vec(rotation_a, vec3f::load(constraint.contact_points[i].local_position_a));
-    }
-    float friction_1 = constraint.friction_lambda_1;
-    float friction_2 = constraint.friction_lambda_2;
-    float twist = constraint.twist_lambda;
-    if (friction_1 == 0.0f && friction_2 == 0.0f && twist == 0.0f && settings.combined_friction > 0.0f) {
-        const Contacts::CachedManifold &read = contacts::get_read_manifold(contacts.contacts[(uint32_t)constraint.contact_index], contacts);
-        friction_1 = cached_friction_along(read, constraint.tangent_1);
-        friction_2 = cached_friction_along(read, constraint.tangent_2);
-        twist = read.angular_friction_lambda;
-    }
-    set_friction(constraint, settings, r_as, friction_1, friction_2, twist);
-}
-
-void apply_contact_event_changes(ContactConstraints &contact_constraints, Contacts &contacts, Bodies &bodies,
-                                 const WorldEvents &events) {
-    const uint32_t num_added = events.contacts_added.length;
-    const uint32_t num_events = num_added + events.contacts_persisted.length;
-
-    bool any_dropped = false;
-    for (uint32_t i = 0; i < num_events; i++) {
-        const ContactEvent &event = i < num_added ? events.contacts_added[i] : events.contacts_persisted[i - num_added];
-        if (!event.rejected && !event.settings_changed) continue;
-        const int32_t constraint_index = event.constraint_index;
-        if (constraint_index < 0) continue;
-        TUMBLE_ASSERT((uint32_t)constraint_index < contact_constraints.count &&
-                      contact_constraints.pool[(uint32_t)constraint_index].contact_index == event.contact_index);
-
-        ContactConstraints::Constraint &constraint = contact_constraints.pool[(uint32_t)constraint_index];
-        const RigidBody &body_a = *bodies.pool[constraint.body_index_a];
-        const RigidBody &body_b = *bodies.pool[constraint.body_index_b];
-        const ContactSettings &settings = event.settings;
-        const bool keeps = !event.rejected && !settings.is_sensor && has_dynamic_mass(body_a, body_b, settings);
-        if (!keeps) {
-            // nothing solves it, so nothing it caches may warm start the next step
-            Contacts::CachedManifold &write = contacts::get_write_manifold(contacts.contacts[(uint32_t)event.contact_index], contacts);
-            for (uint32_t j = 0; j < write.num_contact_points; j++) write.contact_points[j].normal_lambda = 0.0f;
-            zero_friction_lambdas(write);
-            constraint.contact_index = -1;
-            any_dropped = true;
-            continue;
-        }
-        apply_contact_settings(contact_constraints, (uint32_t)constraint_index, contacts, bodies, settings);
-    }
-
-    if (any_dropped) {
-        uint32_t kept = 0;
-        for (uint32_t k = 0; k < contact_constraints.count; k++) {
-            const bool dropped = contact_constraints.pool[k].contact_index < 0;
-            if (dropped) continue;
-            if (kept != k) contact_constraints.pool[kept] = contact_constraints.pool[k];
-            kept++;
-        }
-        contact_constraints.count = kept;
-    }
 }
 
 void store_applied_impulses(ContactConstraints &contact_constraints, Contacts &contacts) {

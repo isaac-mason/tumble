@@ -12,7 +12,7 @@ void frame(World &world, float frame_time, int steps) {
     contact_pairs::begin(world);
     for (int i = 0; i < steps; i++) {
         world::step(world, frame_time / (float)steps);
-        contact_pairs::record_world_contacts(world, 0, 0);
+        contact_pairs::record_world_contacts(world);
     }
     contact_pairs::end(world);
 }

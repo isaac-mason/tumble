@@ -13,11 +13,7 @@
 
 TUMBLE_NAMESPACE_BEGIN
 
-// instead of listener callbacks: a phase of the step (update.h) appends events, and the caller reads them before the
-// next phase. the caller may reject a pair or a contact, or change a contact's settings, on the event itself, and the
-// next phase reads that. the buffers never drop an entry
-
-/** a pair the broadphase found this step; the caller may reject it before the narrowphase */
+/** two bodies whose bounds overlap, before the narrowphase: a lower motion type first, then a lower id */
 struct PairEvent {
     uint32_t body_index_a;
     uint32_t body_index_b;
@@ -27,14 +23,12 @@ struct PairEvent {
     uint64_t user_data_b;
     /** the persistent pair record, stable for the step */
     int32_t pair_record;
-    /** set it before the narrowphase to skip the pair: it gets no contacts, and the ones it had are gone */
-    bool rejected;
 };
 
-/** a contact the narrowphase added or kept this step, with its manifold */
+/** a contact the narrowphase made or kept, with its manifold */
 struct ContactEvent {
     int32_t contact_index;
-    /** -1 for a contact that made no constraint */
+    /** -1 for a contact that makes no constraint */
     int32_t constraint_index;
     uint32_t body_index_a;
     uint32_t body_index_b;
@@ -53,15 +47,6 @@ struct ContactEvent {
     /** world space */
     Vec3f points_a[manifold::MAX_CONTACT_POINTS];
     Vec3f points_b[manifold::MAX_CONTACT_POINTS];
-    /**
-     * what the constraint was built from: the combined material, no scales, no surface velocity. change it before the solve
-     * through events::change_contact
-     */
-    ContactSettings settings;
-    /** set it before the solve to drop the contact */
-    bool rejected;
-    /** set by events::change_contact: the solve rebuilds the constraint from settings */
-    bool settings_changed;
 };
 
 /** a contact that was there last step and is gone; the bodies may be gone too */
@@ -78,20 +63,49 @@ struct JointEvent {
     uint64_t user_data;
 };
 
+struct ContactListener;
+/** false and the pair does not collide this step: no contacts, and the ones it had are removed */
+typedef bool (*OnBodyPairValidate)(ContactListener &listener, const PairEvent &pair);
+/** false drops the contact from this step's solve; called before on_contact_added or on_contact_persisted */
+typedef bool (*OnContactValidate)(ContactListener &listener, const ContactEvent &contact);
+/** the settings are what its constraint is built from: the combined material, no scales, no surface velocity */
+typedef void (*OnContactAdded)(ContactListener &listener, const ContactEvent &contact, ContactSettings &settings);
+typedef void (*OnContactPersisted)(ContactListener &listener, const ContactEvent &contact, ContactSettings &settings);
+/** the bodies may be gone; a removed body's contacts are reported by the next step */
+typedef void (*OnContactRemoved)(ContactListener &listener, const ContactRemovedEvent &removed);
+
+/**
+ * hears a step's pairs and contacts as it finds them, inside the step: read the world, do not change it. any callback
+ * may be null, and a step with none set builds no events
+ */
+struct ContactListener {
+    OnBodyPairValidate on_body_pair_validate;
+    OnContactValidate on_contact_validate;
+    OnContactAdded on_contact_added;
+    OnContactPersisted on_contact_persisted;
+    OnContactRemoved on_contact_removed;
+    void *context;
+};
+
+/** a contact a body observing contacts was a side of this step */
+struct ObservedContact {
+    uint32_t body_index_a;
+    uint32_t body_index_b;
+    SubShapeId sub_shape_id_a;
+    SubShapeId sub_shape_id_b;
+    /** the first point, on a */
+    Vec3f point;
+    Vec3f normal;
+    float penetration;
+};
+
 struct WorldEvents {
-    /** by find_pairs */
-    collections::Array<PairEvent> pairs;
-    /** by narrowphase */
-    collections::Array<ContactEvent> contacts_added;
-    collections::Array<ContactEvent> contacts_persisted;
-    /** by step_end: this step's removals, and the ones queued by bodies removed since the step before */
-    collections::Array<ContactRemovedEvent> contacts_removed;
-    /** by solve, in the solve's order */
+    ContactListener *listener;
+    /** by the solve, in the solve's order */
     collections::Array<JointEvent> joints;
-    /**
-     * by narrowphase: the bodies its contacts woke, whose pairs are not found yet. while it is above zero the caller runs
-     * find_pairs, may reject the pairs it appended, and runs narrowphase again
-     */
+    /** this step's, for contact_pairs::record_world_contacts */
+    collections::Array<ObservedContact> observed_contacts;
+    /** the bodies the last narrowphase woke, whose pairs are not found yet */
     uint32_t woken;
 };
 
@@ -102,10 +116,19 @@ inline WorldEvents create_events() {
     return e;
 }
 
-/** the contact's settings, to change before the solve, which rebuilds its constraint from them */
-inline ContactSettings &change_contact(ContactEvent &contact) {
-    contact.settings_changed = true;
-    return contact.settings;
+inline bool reports_contacts(const WorldEvents &events) {
+    const ContactListener *listener = events.listener;
+    return listener != nullptr && (listener->on_contact_validate != nullptr || listener->on_contact_added != nullptr ||
+                                   listener->on_contact_persisted != nullptr);
+}
+
+/** false when the listener rejects the contact; the settings as its added or persisted hook left them */
+inline bool report_contact(WorldEvents &events, bool persisted, const ContactEvent &contact, ContactSettings &settings) {
+    ContactListener &listener = *events.listener;
+    if (listener.on_contact_validate != nullptr && !listener.on_contact_validate(listener, contact)) return false;
+    const OnContactAdded hook = persisted ? listener.on_contact_persisted : listener.on_contact_added;
+    if (hook != nullptr) hook(listener, contact, settings);
+    return true;
 }
 
 }  // namespace events

@@ -155,19 +155,7 @@ static void ui(App &app) {
 /** crashcat's listener: bodies held by a constraint between them do not collide */
 static void step_world(App &app, float delta_time) {
     World &world = *app.world;
-    update::step_begin(world, delta_time);
-    do {
-        update::find_pairs(world);
-        for (uint32_t i = 0; i < world.events.pairs.length; i++) {
-            PairEvent &pair = world.events.pairs[i];
-            if (rigid_body::bodies_share_constraint(world.bodies.pool[pair.body_index_a], world.bodies.pool[pair.body_index_b])) {
-                pair.rejected = true;
-            }
-        }
-        update::narrowphase(world);
-    } while (world.events.woken > 0);
-    update::solve(world);
-    update::step_end(world);
+    app::step_without_jointed_pairs(world, delta_time);
 }
 
 static const Example EXAMPLE_HINGE_MOTOR = {"Hinge Motor", init, nullptr, follow_robot, ui, nullptr, step_world};

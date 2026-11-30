@@ -124,19 +124,17 @@ void purge_body_pairs(Pairs &pairs, Contacts &contacts, Bodies &bodies, RigidBod
 
 /**
  * the move set queries the trees with its fat leaves expanded by the speculative distance and registers new records;
- * then every live record whose bodies still overlap is emitted to colliding_pairs and to events.pairs, where the caller
- * may reject it. the records it drops, and the ones it keeps but does not emit, lose their contact chains
+ * then every live record whose bodies still overlap is emitted to colliding_pairs. the records it drops, and the ones it
+ * keeps but does not emit, lose their contact chains
  */
 void find_colliding_pairs(Pairs &pairs, Contacts &contacts, Broadphase &broadphase, const Layers &layers,
                           Bodies &bodies, float speculative_contact_distance, WorldEvents &events);
 
 /**
- * after find_colliding_pairs, the pairs of the bodies a contact woke since, appended to colliding_pairs and
- * events.pairs: each such body's records that pass the sweep's overlap tests and that it reports (the other body
+ * after find_colliding_pairs, the pairs of the bodies a contact woke since, appended to colliding_pairs: each such body's records that pass the sweep's overlap tests and that it reports (the other body
  * asleep, or woken after it). a record that no longer overlaps is left for the next sweep to destroy
  */
-void find_woken_body_pairs(Pairs &pairs, const Layers &layers, Bodies &bodies,
-                           float speculative_contact_distance, WorldEvents &events);
+void find_woken_body_pairs(Pairs &pairs, const Layers &layers, Bodies &bodies, float speculative_contact_distance);
 
 }  // namespace pairs
 

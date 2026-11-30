@@ -303,27 +303,14 @@ static void visit_pair_discovery(BodyVisitor *visitor, RigidBody *other_body) {
     add_pair_record(*discovery.pairs, moved_body, *other_body);
 }
 
-/**
- * the single emission point: every pair the narrowphase consumes is written here, with its event. the event orders
- * the bodies lower motion type first, then lower id, so the caller sees a pair the same way round every step; colliding_pairs
- * keeps the more active body first.
- */
-static void emit_colliding_pair(Pairs &pairs, const RigidBody &more_active, const RigidBody &less_active, int32_t record,
-                                WorldEvents &events) {
-    const RigidBody *sorted_a = &more_active;
-    const RigidBody *sorted_b = &less_active;
-    if (sorted_a->motion_type > sorted_b->motion_type || (sorted_a->motion_type == sorted_b->motion_type && sorted_b->id < sorted_a->id)) {
-        sorted_a = &less_active;
-        sorted_b = &more_active;
-    }
+/** every pair the narrowphase consumes, the more active body first */
+static void emit_colliding_pair(Pairs &pairs, const RigidBody &more_active, const RigidBody &less_active, int32_t record) {
     pairs.colliding_pairs.push({more_active.index, less_active.index, record});
-
-    events.pairs.push({sorted_a->index, sorted_b->index, sorted_a->id, sorted_b->id, sorted_a->user_data, sorted_b->user_data, record, false});
 }
 
 /** the pairs of one body woken after the sweep */
 static void emit_woken_body_pairs(Pairs &pairs, const Layers &layers, Bodies &bodies,
-                                  const RigidBody &body, float speculative_contact_distance, WorldEvents &events) {
+                                  const RigidBody &body, float speculative_contact_distance) {
     if (body.broadphase_layer == -1) return;
 
     int32_t key = body.head_pair_key;
@@ -338,7 +325,7 @@ static void emit_woken_body_pairs(Pairs &pairs, const Layers &layers, Bodies &bo
         // reported the pair then
         if (other.broadphase_layer == -1 || !should_report_pair(layers, body, other)) continue;
         if (overlaps_for_narrowphase(body, other, speculative_contact_distance)) {
-            emit_colliding_pair(pairs, body, other, record, events);
+            emit_colliding_pair(pairs, body, other, record);
         }
     }
 }
@@ -373,7 +360,7 @@ static void emit_woken_body_pairs(Pairs &pairs, const Layers &layers, Bodies &bo
 
     bool emitted = false;
     if (overlapping && should_report_pair(layers, more_active, less_active)) {
-        emit_colliding_pair(pairs, more_active, less_active, record, events);
+        emit_colliding_pair(pairs, more_active, less_active, record);
         emitted = true;
     }
 
@@ -467,11 +454,10 @@ void find_colliding_pairs(Pairs &pairs, Contacts &contacts, Broadphase &broadpha
     pairs.active_read_index = bodies.active_body_count;
 }
 
-void find_woken_body_pairs(Pairs &pairs, const Layers &layers, Bodies &bodies,
-                           float speculative_contact_distance, WorldEvents &events) {
+void find_woken_body_pairs(Pairs &pairs, const Layers &layers, Bodies &bodies, float speculative_contact_distance) {
     while (pairs.active_read_index < bodies.active_body_count) {
         const RigidBody &woken = *bodies.pool[bodies.active_body_indices[pairs.active_read_index++]];
-        emit_woken_body_pairs(pairs, layers, bodies, woken, speculative_contact_distance, events);
+        emit_woken_body_pairs(pairs, layers, bodies, woken, speculative_contact_distance);
     }
 }
 

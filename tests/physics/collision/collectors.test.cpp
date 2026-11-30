@@ -289,11 +289,6 @@ void test_world_tier_types(TestCtx &ctx) {
     contacts::flip_manifold_cache(cs);
     CHECK(ctx, &contacts::get_read_manifold(c, cs) == &c.manifolds[1]);
 
-    // change_contact marks the event changed and hands back its own settings, the combined material it was built from
-    ContactEvent contact = {};
-    contact.settings.combined_friction = 0.7f;
-    ContactSettings &changed = events::change_contact(contact);
-    CHECK(ctx, contact.settings_changed && !contact.rejected && &changed == &contact.settings && changed.combined_friction == 0.7f);
     const ContactSettings defaults = ContactSettings();
     CHECK(ctx, defaults.inv_mass_scale_2 == 1.0f && defaults.combined_friction == 0.0f && !defaults.is_sensor);
 

@@ -1,6 +1,6 @@
-// the wasm module: one instance per js realm, instantiated with a memory this side creates. it imports nothing else,
-// so it never calls back: it reads and writes the memory and returns numbers, and every result bigger than a number
-// comes out through the views. the memory starts small and the wasm grows it as it allocates, which replaces the buffer
+// the wasm module: one instance per js realm, instantiated with a memory this side creates and one function, the
+// listener a step calls back for its pairs and contacts. it reads and writes the memory and returns numbers, and every
+// result bigger than a number comes out through the views. the memory starts small and the wasm grows it as it allocates, which replaces the buffer
 // under every view; `grew()` re-derives them, and the plumbing calls it after any call that can allocate.
 
 import { SCHEMA_HASH, SCRATCH_BYTES, setWasm, WasmError, type WasmExports } from './generated/tumble.js';
@@ -17,6 +17,16 @@ export type Instance = {
     /** throws the wasm's pending error, if any, and clears it. */
     check(): void;
 };
+
+/** a step's pair or contact: the ListenerHook it is for, the event's address, and the settings' for an added or persisted contact */
+export type ListenerDispatch = (hook: number, event: number, settings: number) => number;
+
+let listenerDispatch: ListenerDispatch = () => 1;
+
+/** what the wasm's listener import calls, from now on */
+export function setListenerDispatch(dispatch: ListenerDispatch): void {
+    listenerDispatch = dispatch;
+}
 
 const PAGE_BYTES = 65536;
 /** 32 MiB to start, as emscripten builds commonly do: more than most worlds' heaps, so it seldom grows at all. */
@@ -48,7 +58,9 @@ export function errorName(code: number): string {
 /** the wasm instantiated from its bytes or compiled module, initialised and bound as the realm's wasm. */
 export async function instantiate(source: BufferSource | WebAssembly.Module, maximumMemory?: number): Promise<Instance> {
     const memory = createMemory(maximumMemory);
-    const imports = { env: { memory } };
+    const imports = {
+        env: { memory, tumble_listener: (hook: number, event: number, settings: number) => listenerDispatch(hook, event, settings) },
+    };
     const module = source instanceof WebAssembly.Module ? source : await WebAssembly.compile(source);
     const instance = await WebAssembly.instantiate(module, imports);
     const exports = instance.exports as unknown as WasmExports;

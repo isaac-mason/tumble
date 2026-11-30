@@ -102,7 +102,7 @@ namespace contacts {
 
 Contacts create();
 
-/** physics_step_begin: moves the queued removals into events.contacts_removed */
+/** reports the removals queued since the last step */
 void flush_pending_contact_removed(Contacts &contacts, WorldEvents &events);
 
 inline Contacts::CachedManifold &get_read_manifold(Contacts::Contact &contact, const Contacts &contacts) { return contact.manifolds[contacts.read_index]; }

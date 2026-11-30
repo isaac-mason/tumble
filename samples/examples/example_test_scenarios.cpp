@@ -927,21 +927,11 @@ static void init(App &app) {
 
 static void step_world(App &app, float delta_time) {
     World &world = *app.world;
-    update::step_begin(world, delta_time);
-    do {
-        update::find_pairs(world);
-        if (state.skip_constrained_pairs) {
-            for (uint32_t i = 0; i < world.events.pairs.length; i++) {
-                PairEvent &pair = world.events.pairs[i];
-                if (rigid_body::bodies_share_constraint(world.bodies.pool[pair.body_index_a], world.bodies.pool[pair.body_index_b])) {
-                    pair.rejected = true;
-                }
-            }
-        }
-        update::narrowphase(world);
-    } while (world.events.woken > 0);
-    update::solve(world);
-    update::step_end(world);
+    if (state.skip_constrained_pairs) {
+        app::step_without_jointed_pairs(world, delta_time);
+    } else {
+        world::step(world, delta_time);
+    }
 }
 
 /** true the frame a key goes down */

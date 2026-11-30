@@ -75,9 +75,13 @@ while (pos < bytes.length) {
 }
 
 const KIND = ['function', 'table', 'memory', 'global'];
-const bad = imports.filter((i) => !(i.module === 'env' && i.field === 'memory' && i.kind === 2));
-if (imports.length > 1 || bad.length > 0) {
-    console.error(`${path}: the wasm may import only env.memory, but imports:`);
+const ALLOWED = [
+    { field: 'memory', kind: 2 },
+    { field: 'tumble_listener', kind: 0 },
+];
+const bad = imports.filter((i) => !(i.module === 'env' && ALLOWED.some((a) => a.field === i.field && a.kind === i.kind)));
+if (bad.length > 0) {
+    console.error(`${path}: the wasm may import only env.memory and env.tumble_listener, but imports:`);
     for (const i of imports) console.error(`  ${i.module}.${i.field} (${KIND[i.kind]})`);
     process.exit(1);
 }
@@ -85,4 +89,4 @@ if (exports.some((e) => e.field === '__wasm_call_ctors')) {
     console.error(`${path}: exports __wasm_call_ctors, so something has a global constructor; the wasm has none`);
     process.exit(1);
 }
-console.log(`${path}: imports ${imports.length === 0 ? 'nothing' : 'env.memory only'}; ${exports.length} exports`);
+console.log(`${path}: imports ${imports.map((i) => `${i.module}.${i.field}`).join(', ') || 'nothing'}; ${exports.length} exports`);

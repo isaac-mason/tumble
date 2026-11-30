@@ -29,14 +29,14 @@ WASM_EXPORT void tumble_world_settings_enable_collision(WorldSettings * settings
 WASM_EXPORT World * tumble_world_create(const WorldSettings * settings) { return adapters::world::create(settings); }
 WASM_EXPORT void tumble_world_destroy(World * world) { adapters::world::destroy(world); }
 WASM_EXPORT void tumble_world_step(World * world, float deltaTime) { adapters::world::step(world, deltaTime); }
-WASM_EXPORT void tumble_world_step_begin(World * world, float deltaTime) { adapters::world::step_begin(world, deltaTime); }
-WASM_EXPORT void tumble_world_find_pairs(World * world) { adapters::world::find_pairs(world); }
-WASM_EXPORT void tumble_world_narrowphase(World * world) { adapters::world::narrowphase(world); }
-WASM_EXPORT void tumble_world_solve(World * world) { adapters::world::solve(world); }
-WASM_EXPORT void tumble_world_step_end(World * world) { adapters::world::step_end(world); }
 WASM_EXPORT void tumble_world_set_materials(World * world, const float * frictionRestitution, uint32_t count) { adapters::world::set_materials(world, frictionRestitution, count); }
 WASM_EXPORT void tumble_world_get_gravity(Float3 * out, const World * world) { adapters::world::get_gravity(*out, world); }
 WASM_EXPORT void tumble_world_set_gravity(World * world, const Float3 * gravity) { adapters::world::set_gravity(world, *gravity); }
+WASM_EXPORT void tumble_world_step_with_listener(World * world, float deltaTime, uint32_t hooks) { adapters::world::step_with_listener(world, deltaTime, hooks); }
+WASM_EXPORT uint32_t tumble_world_contacts_removed_count(const World * world) { return adapters::world::contacts_removed_count(world); }
+WASM_EXPORT void tumble_world_read_contact_removed(ContactRemovedEvent * out, const World * world, uint32_t index) { adapters::world::read_contact_removed(*out, world, index); }
+WASM_EXPORT uint32_t tumble_world_joint_events_count(const World * world) { return adapters::world::joint_events_count(world); }
+WASM_EXPORT void tumble_world_read_joint_event(JointEvent * out, const World * world, uint32_t index) { adapters::world::read_joint_event(*out, world, index); }
 WASM_EXPORT uint32_t tumble_activation_events(const World * world) { return adapters::activation::events(world); }
 WASM_EXPORT bool tumble_activation_read_event(adapters::ActivationEvent * out, const World * world, uint32_t index) { return adapters::activation::read_event(*out, world, index); }
 WASM_EXPORT void tumble_activation_clear(World * world) { adapters::activation::clear(world); }
@@ -292,7 +292,7 @@ WASM_EXPORT void tumble_debug_character_contacts(DebugDraw * out, const KCC * ch
 WASM_EXPORT void tumble_debug_contact_constraints(DebugDraw * out, const World * world) { adapters::debug::contact_constraints(out, world); }
 WASM_EXPORT void tumble_debug_joints(DebugDraw * out, const World * world, const DebugDraw::JointsOptions * options) { adapters::debug::joints(out, world, *options); }
 WASM_EXPORT void tumble_contact_pairs_begin(World * world) { adapters::contact_pairs::begin(world); }
-WASM_EXPORT void tumble_contact_pairs_record_world_contacts(World * world, uint32_t firstAdded, uint32_t firstPersisted) { adapters::contact_pairs::record_world_contacts(world, firstAdded, firstPersisted); }
+WASM_EXPORT void tumble_contact_pairs_record_world_contacts(World * world) { adapters::contact_pairs::record_world_contacts(world); }
 WASM_EXPORT void tumble_contact_pairs_record_character_contacts(World * world, const KCC * character) { adapters::contact_pairs::record_character_contacts(world, character); }
 WASM_EXPORT void tumble_contact_pairs_end(World * world) { adapters::contact_pairs::end(world); }
 WASM_EXPORT uint32_t tumble_contact_pairs_active_count(const World * world) { return adapters::contact_pairs::active_count(world); }

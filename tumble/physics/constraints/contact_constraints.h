@@ -89,31 +89,15 @@ void combine_materials(ContactSettings &io_settings, const ContactConstraints &c
 
 /**
  * builds a constraint from a fresh manifold, matching its points against the pair's cached contact for warm
- * starting; appends to events.contacts_added or contacts_persisted. false when the manifold made no constraint
+ * starting; tells the contact listener, which may reject it or change its settings. false when it made no constraint
  * (a sensor, or no points).
  */
 bool add_contact_constraint(ContactConstraints &contact_constraints, Contacts &contacts, Pairs &pairs, int32_t pair_record,
                             RigidBody &body_a, RigidBody &body_b, const ContactManifold &manifold,
                             const WorldSettings &settings, WorldEvents &events);
-/** builds a constraint from last step's cached manifold when the pair barely moved; appends to contacts_persisted */
+/** builds a constraint from last step's cached manifold when the pair barely moved; tells the listener it persisted */
 bool add_contact_constraint_from_cache(ContactConstraints &contact_constraints, Contacts &contacts, RigidBody &body_a,
                                        RigidBody &body_b, Contacts::Contact &contact, WorldEvents &events);
-/**
- * rebuilds a constraint's friction, restitution, masses and surface velocities from changed settings, before the solve,
- * keeping its warm start impulses; friction the build left off starts from the contact's cached friction impulses. the
- * settings must still make a constraint (not a sensor, some dynamic mass).
- */
-void apply_contact_settings(ContactConstraints &contact_constraints, uint32_t constraint_index, Contacts &contacts,
-                            Bodies &bodies, const ContactSettings &settings);
-/**
- * every contact event the caller rejected or changed, before the solve: a rejected contact, or changed settings that make
- * a sensor or leave no dynamic mass (no dynamic body with a nonzero inverse mass scale), drops the contact's constraint and
- * zeroes the impulses its contact caches for the next step. other changed settings go through apply_contact_settings. a
- * contact that made no constraint cannot gain one: a sensor cannot become a body by a change. the dropped constraints are
- * compacted out, keeping order.
- */
-void apply_contact_event_changes(ContactConstraints &contact_constraints, Contacts &contacts, Bodies &bodies,
-                                 const WorldEvents &events);
 
 /** copies every constraint's accumulated impulses into its contact's write manifold */
 void store_applied_impulses(ContactConstraints &contact_constraints, Contacts &contacts);

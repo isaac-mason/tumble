@@ -12,6 +12,7 @@
 #include "tumble/physics/shapes/sphere.h"
 #include "tumble/physics/update.h"
 #include "tumble/physics/world.h"
+#include "physics/event_log.h"
 #include "test.h"
 
 constexpr float WORLD_TEST_DELTA_TIME = 1.0f / 60.0f;
@@ -51,6 +52,7 @@ inline WorldScene make_world_scene(TestCtx &ctx, void (*tune)(WorldSettings &) =
     if (tune != nullptr) tune(settings);
     scene.world = world::create(settings);
     CHECK(ctx, scene.world != nullptr);
+    step_events(*scene.world);
     return scene;
 }
 

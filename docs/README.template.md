@@ -136,8 +136,8 @@ The rest of this guide leaves out the includes, `using namespace tumble;` and th
 
 These headers are tumble's API. The rest are internals. They can change without notice, and you never need them:
 
-- **The world:** `world.h`, `world_settings.h`, `layers.h`, `filter.h`, `update.h`, `events.h`, `contact_pairs.h` and
-  `debug.h`. `update.h` has the phases of a step, which you can run yourself.
+- **The world:** `world.h`, `world_settings.h`, `layers.h`, `filter.h`, `events.h`, `contact_pairs.h` and
+  `debug.h`. `events.h` has the contact listener a step tells of its pairs and contacts.
 - **Bodies:** `body/rigid_body.h`, `body/body_id.h`, `body/motion_type.h`, `body/dof.h`, `body/mass_properties.h` and
   `body/sub_shape.h`. You can read a body's fields. Change them only through `rigid_body` functions, which keep the
   broadphase, the pairs and the sleep state up to date.
@@ -222,31 +222,30 @@ passes) and `num_position_steps_override` (biased passes, which correct penetrat
 
 ### Events
 
-There are no callbacks. A step runs in phases. Between two phases, you read what the last phase found in
-`world.events`. You can reject or change an event on the event itself, and the next phase reads that. `world::step`
-runs all the phases and changes nothing. To reject or change events, run the phases yourself:
+A step tells a `ContactListener` of its pairs and contacts as it finds them, through `world::set_contact_listener`.
+Every callback is optional, and a step with none set builds no events:
 
-<Snippet source="./cpp/world.cpp" select="phases" />
+<Snippet source="./cpp/world.cpp" select="listener" />
 
-- After `find_pairs`, `events.pairs` holds the pairs of bodies whose bounds overlap. Set a pair's `rejected` to drop it
-  before the narrowphase.
-- After `narrowphase`, `events.contacts_added` and `events.contacts_persisted` hold its contacts, each with its manifold
-  and combined material. Set a contact's `rejected` to drop it before the solve. `events::change_contact` returns its
-  settings to change how it is solved.
+- `on_body_pair_validate` hears each pair of bodies whose bounds overlap, before the narrowphase. Return false to drop
+  the pair this step: it gets no contacts, and the ones it had are removed.
+- `on_contact_validate` hears each contact the narrowphase makes or keeps, with its manifold. Return false to drop it
+  from this step's solve.
+- `on_contact_added` and `on_contact_persisted` hear the contacts that pass, new or kept from the last step, with the
+  settings their constraint is built from: change them to solve the contact differently.
+- `on_contact_removed` hears each contact gone since the last step.
 - A rejected contact is not recorded in contact pairs.
-- After `narrowphase`, `events.woken` counts the bodies its contacts woke. While it is above zero, find their pairs and
-  run the narrowphase again.
 
-The conveyor belt sample changes its contacts' surface velocities between the phases:
+The callbacks run inside the step: read the world, but do not change it. The conveyor belt sample changes its contacts'
+surface velocities:
 
 <ExamplesTable ids="example_conveyor_belt" />
 
-After a step, the events describe what it did:
+A listener can keep what it hears for after the step:
 
 <Snippet source="./cpp/world.cpp" select="events" />
 
-`contacts_removed` also holds the contacts of bodies removed since the last step. So a removal's events arrive with the
-next step.
+A body removed between steps has its contacts reported removed by the next step.
 
 ### Active bodies
 

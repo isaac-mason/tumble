@@ -1,6 +1,7 @@
 #pragma once
 
 #include "test.h"
+#include "physics/event_log.h"
 #include "tumble/math/vec3f.h"
 #include "tumble/physics/body/rigid_body.h"
 #include "tumble/physics/body/rigid_body_step.h"
@@ -31,6 +32,7 @@ inline ContactScene make_contact_scene() {
     WorldSettings settings = world_settings::create();
     scene.layer = world_settings::add_object_layer(settings, world_settings::add_broadphase_layer(settings));
     scene.world = world::create(settings);
+    step_events(*scene.world);
     return scene;
 }
 
@@ -77,8 +79,7 @@ inline ContactManifold touching_manifold(const Float3 *points, uint32_t num_poin
 /** a new step: no constraints, no contact events, the stamps advanced */
 inline void begin_contact_step(ContactScene &scene) {
     scene.world->contact_constraints.count = 0;
-    scene.world->events.contacts_added.length = 0;
-    scene.world->events.contacts_persisted.length = 0;
+    scene.world->step_index++;
     scene.world->contacts.frame_stamp++;
     scene.world->bodies.step_stamp++;
 }

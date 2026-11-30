@@ -1,4 +1,5 @@
 #include "tumble/physics/pairs.h"
+#include "physics/event_log.h"
 
 #include "tumble/physics/body/sleep.h"
 #include "tumble/physics/contacts.h"
@@ -16,6 +17,7 @@ constexpr float SPEC = 0.02f;
 /** a world over `settings`, which it releases */
 World &make_world(WorldSettings &settings) {
     World *world = world::create(settings);
+    step_events(*world);
     return *world;
 }
 
@@ -50,7 +52,6 @@ RigidBody *add_body(World &world, Shape *shape, uint32_t layer, const Float3 &po
 
 /** the pair phase alone, with this file's speculative distance */
 void find_pairs(World &world) {
-    world.events.pairs.length = 0;
     pairs::find_colliding_pairs(world.pairs, world.contacts, world.broadphase, world.settings.layers, world.bodies, SPEC, world.events);
 }
 
@@ -177,25 +178,21 @@ void test_pairs_cluster_records_and_events(TestCtx &ctx) {
     CHECK(ctx, pair_list_length(world, far) == 0);
     CHECK(ctx, world.pairs.moved.length == 0 && !a->in_move_set && !far->in_move_set);
 
-    // one event per emitted pair, same order: the record, the bodies (lower id first), their ids and nodes
-    CHECK(ctx, world.events.pairs.length == 3);
+    // each emitted pair names its record and its bodies
     int32_t records[3];
-    for (uint32_t i = 0; i < world.events.pairs.length; i++) {
-        const PairEvent &event = world.events.pairs[i];
-        const RigidBody *body_a = world.bodies.pool[event.body_index_a];
-        const RigidBody *body_b = world.bodies.pool[event.body_index_b];
-        records[i] = event.pair_record;
-        CHECK(ctx, event.pair_record == world.pairs.colliding_pairs[i].pair_record);
-        CHECK(ctx, event.pair_record == pairs::find_pair_record(world.pairs, *body_a, *body_b));
-        CHECK(ctx, event.body_id_a == body_a->id && event.body_id_b == body_b->id && event.body_id_a < event.body_id_b);
-        CHECK(ctx, event.user_data_a == body_a->user_data && event.user_data_b == body_b->user_data);
-        CHECK(ctx, event.user_data_a >= 101 && event.user_data_a <= 103 && event.user_data_b > event.user_data_a && event.user_data_b <= 103);
+    for (uint32_t i = 0; i < world.pairs.colliding_pairs.length; i++) {
+        const Pairs::CollidingPair &pair = world.pairs.colliding_pairs[i];
+        const RigidBody *body_a = world.bodies.pool[pair.body_index_a];
+        const RigidBody *body_b = world.bodies.pool[pair.body_index_b];
+        records[i] = pair.pair_record;
+        CHECK(ctx, pair.pair_record == pairs::find_pair_record(world.pairs, *body_a, *body_b));
+        CHECK(ctx, body_a->user_data >= 101 && body_a->user_data <= 103 && body_b->user_data >= 101 && body_b->user_data <= 103);
     }
 
     // the next step finds the same records, and none new
     find_pairs(world);
-    CHECK(ctx, world.pairs.record_count == 3 && world.events.pairs.length == 3);
-    for (uint32_t i = 0; i < world.events.pairs.length; i++) CHECK(ctx, world.events.pairs[i].pair_record == records[i]);
+    CHECK(ctx, world.pairs.record_count == 3 && world.pairs.colliding_pairs.length == 3);
+    for (uint32_t i = 0; i < world.pairs.colliding_pairs.length; i++) CHECK(ctx, world.pairs.colliding_pairs[i].pair_record == records[i]);
 
     release_world(world);
     shape = nullptr;
@@ -222,7 +219,7 @@ void test_pairs_record_survives_while_overlapping(TestCtx &ctx) {
         find_pairs(world);
         same_record = same_record && world.pairs.record_count == 1 && pairs::find_pair_record(world.pairs, *a, *b) == record &&
                       pairs::find_pair_record(world.pairs, *b, *a) == record && world.pairs.colliding_pairs.length == 1 &&
-                      world.events.pairs.length == 1 && world.events.pairs[0].pair_record == record;
+                      world.pairs.colliding_pairs.length == 1 && world.pairs.colliding_pairs[0].pair_record == record;
     }
     CHECK(ctx, escaped);
     CHECK(ctx, same_record);
@@ -230,7 +227,7 @@ void test_pairs_record_survives_while_overlapping(TestCtx &ctx) {
     // once they part beyond the fat boxes the record goes
     rigid_body::set_position(world, b, vec3f::make(5, 0, 0), false);
     find_pairs(world);
-    CHECK(ctx, world.pairs.record_count == 0 && world.pairs.colliding_pairs.length == 0 && world.events.pairs.length == 0);
+    CHECK(ctx, world.pairs.record_count == 0 && world.pairs.colliding_pairs.length == 0 && world.pairs.colliding_pairs.length == 0);
     CHECK(ctx, a->head_pair_key == pairs::INVALID_PAIR_KEY && b->head_pair_key == pairs::INVALID_PAIR_KEY);
 
     release_world(world);
@@ -254,12 +251,12 @@ void test_pairs_persist_through_sleep(TestCtx &ctx) {
     rigid_body::sleep(world, a);
     rigid_body::sleep(world, b);
     find_pairs(world);
-    CHECK(ctx, world.pairs.colliding_pairs.length == 0 && world.pairs.record_count == 1 && world.events.pairs.length == 0);
+    CHECK(ctx, world.pairs.colliding_pairs.length == 0 && world.pairs.record_count == 1 && world.pairs.colliding_pairs.length == 0);
 
     // waking one (without moving it) re-emits the persisted pair
     rigid_body::wake(world, a);
     find_pairs(world);
-    CHECK(ctx, world.pairs.colliding_pairs.length == 1 && world.events.pairs.length == 1);
+    CHECK(ctx, world.pairs.colliding_pairs.length == 1 && world.pairs.colliding_pairs.length == 1);
 
     release_world(world);
     shape = nullptr;
@@ -335,7 +332,7 @@ void test_pairs_removal_purges(TestCtx &ctx) {
     CHECK(ctx, world.pairs.record_count == 0 && a->head_pair_key == pairs::INVALID_PAIR_KEY);
 
     find_pairs(world);
-    CHECK(ctx, world.pairs.colliding_pairs.length == 0 && world.events.pairs.length == 0);
+    CHECK(ctx, world.pairs.colliding_pairs.length == 0 && world.pairs.colliding_pairs.length == 0);
     CHECK(ctx, world.bodies.sequences[a->index] != bodies::SLOT_FREE);
 
     // a body marked moved and then removed in the same step is skipped by discovery

@@ -7,7 +7,7 @@
 import type { Instance } from '../module.js';
 
 /** fnv-1a of the description the manifest produced; the wasm carries the same and the loader refuses a mismatch. */
-export const SCHEMA_HASH = 0x5661f1f8;
+export const SCHEMA_HASH = 0x975742d3;
 /** bytes of scratch the loader allocates for value params: the most any one call needs. */
 export const SCRATCH_BYTES = 416;
 
@@ -117,6 +117,20 @@ export const WasmError = {
     QUOTA: 3,
 } as const;
 export type WasmError = (typeof WasmError)[keyof typeof WasmError];
+
+export const ListenerHook = {
+    /** onBodyPairValidate. */
+    BODY_PAIR_VALIDATE: 1,
+    /** onContactValidate. */
+    CONTACT_VALIDATE: 2,
+    /** onContactAdded. */
+    CONTACT_ADDED: 4,
+    /** onContactPersisted. */
+    CONTACT_PERSISTED: 8,
+    /** onContactRemoved. */
+    CONTACT_REMOVED: 16,
+} as const;
+export type ListenerHook = (typeof ListenerHook)[keyof typeof ListenerHook];
 
 export const MotionType = {
     /** never moves. */
@@ -1420,11 +1434,11 @@ export const ContactSettings = {
     },
 };
 
-export type PairEvent = { bodyIdA: number; bodyIdB: number; userDataA: number; userDataB: number; rejected: boolean };
+export type PairEvent = { bodyIdA: number; bodyIdB: number; userDataA: number; userDataB: number };
 export const PairEvent = {
     size: 40,
     create(): PairEvent {
-        return { bodyIdA: 0, bodyIdB: 0, userDataA: 0, userDataB: 0, rejected: false };
+        return { bodyIdA: 0, bodyIdB: 0, userDataA: 0, userDataB: 0 };
     },
     /** reads the value at a byte address of the wasm's memory into out, and returns out. */
     read(out: PairEvent, address: number): PairEvent {
@@ -1433,7 +1447,6 @@ export const PairEvent = {
         out.bodyIdB = mem.u32[(address + 12) >> 2]!;
         out.userDataA = mem.u32[(address + 16) >> 2]! + mem.u32[(address + 16 + 4) >> 2]! * 0x100000000;
         out.userDataB = mem.u32[(address + 24) >> 2]! + mem.u32[(address + 24 + 4) >> 2]! * 0x100000000;
-        out.rejected = mem.u8[address + 36]! !== 0;
         return out;
     },
     /** writes the value at a byte address of the wasm's memory. */
@@ -1445,12 +1458,6 @@ export const PairEvent = {
         mem.u32[(address + 16 + 4) >> 2] = Math.floor(value.userDataA / 0x100000000);
         mem.u32[(address + 24) >> 2] = value.userDataB >>> 0;
         mem.u32[(address + 24 + 4) >> 2] = Math.floor(value.userDataB / 0x100000000);
-        mem.u8[address + 36] = value.rejected ? 1 : 0;
-    },
-    /** the field of the value at a byte address of the wasm's memory, set in place. */
-    setRejected(address: number, value: boolean): void {
-        const mem = wasm.mem;
-        mem.u8[address + 36] = value ? 1 : 0;
     },
     /** writes it at a byte offset of any buffer (little-endian), laid out as in the wasm's memory. */
     writeTo(view: DataView, offset: number, value: PairEvent): void {
@@ -1460,7 +1467,6 @@ export const PairEvent = {
         view.setUint32(offset + 20, Math.floor(value.userDataA / 0x100000000), true);
         view.setUint32(offset + 24, value.userDataB >>> 0, true);
         view.setUint32(offset + 28, Math.floor(value.userDataB / 0x100000000), true);
-        view.setUint8(offset + 36, value.rejected ? 1 : 0);
     },
     /** reads it at a byte offset of any buffer (little-endian) into out, and returns out. */
     readFrom(out: PairEvent, view: DataView, offset: number): PairEvent {
@@ -1468,7 +1474,6 @@ export const PairEvent = {
         out.bodyIdB = view.getUint32(offset + 12, true);
         out.userDataA = view.getUint32(offset + 16, true) + view.getUint32(offset + 20, true) * 0x100000000;
         out.userDataB = view.getUint32(offset + 24, true) + view.getUint32(offset + 28, true) * 0x100000000;
-        out.rejected = view.getUint8(offset + 36) !== 0;
         return out;
     },
 };
@@ -1487,12 +1492,9 @@ export type ContactEvent = {
     numPoints: number;
     pointsA: Vec3f[];
     pointsB: Vec3f[];
-    settings: ContactSettings;
-    rejected: boolean;
-    settingsChanged: boolean;
 };
 export const ContactEvent = {
-    size: 304,
+    size: 224,
     create(): ContactEvent {
         return {
             bodyIdA: 0,
@@ -1508,9 +1510,6 @@ export const ContactEvent = {
             numPoints: 0,
             pointsA: Array.from({ length: 4 }, () => Vec3f.create()),
             pointsB: Array.from({ length: 4 }, () => Vec3f.create()),
-            settings: ContactSettings.create(),
-            rejected: false,
-            settingsChanged: false,
         };
     },
     /** reads the value at a byte address of the wasm's memory into out, and returns out. */
@@ -1553,21 +1552,6 @@ export const ContactEvent = {
         out.pointsB[3]![0] = mem.f32[(address + 208) >> 2]!;
         out.pointsB[3]![1] = mem.f32[(address + 212) >> 2]!;
         out.pointsB[3]![2] = mem.f32[(address + 216) >> 2]!;
-        out.settings.combinedFriction = mem.f32[(address + 224) >> 2]!;
-        out.settings.combinedRestitution = mem.f32[(address + 228) >> 2]!;
-        out.settings.isSensor = mem.u8[address + 232]! !== 0;
-        out.settings.invMassScale1 = mem.f32[(address + 236) >> 2]!;
-        out.settings.invMassScale2 = mem.f32[(address + 240) >> 2]!;
-        out.settings.invInertiaScale1 = mem.f32[(address + 244) >> 2]!;
-        out.settings.invInertiaScale2 = mem.f32[(address + 248) >> 2]!;
-        out.settings.relativeLinearSurfaceVelocity[0] = mem.f32[(address + 256) >> 2]!;
-        out.settings.relativeLinearSurfaceVelocity[1] = mem.f32[(address + 260) >> 2]!;
-        out.settings.relativeLinearSurfaceVelocity[2] = mem.f32[(address + 264) >> 2]!;
-        out.settings.relativeAngularSurfaceVelocity[0] = mem.f32[(address + 272) >> 2]!;
-        out.settings.relativeAngularSurfaceVelocity[1] = mem.f32[(address + 276) >> 2]!;
-        out.settings.relativeAngularSurfaceVelocity[2] = mem.f32[(address + 280) >> 2]!;
-        out.rejected = mem.u8[address + 288]! !== 0;
-        out.settingsChanged = mem.u8[address + 289]! !== 0;
         return out;
     },
     /** writes the value at a byte address of the wasm's memory. */
@@ -1621,40 +1605,6 @@ export const ContactEvent = {
         mem.f32[(address + 212) >> 2] = value.pointsB[3]![1];
         mem.f32[(address + 216) >> 2] = value.pointsB[3]![2];
         mem.f32[(address + 220) >> 2] = value.pointsB[3]![2];
-        mem.f32[(address + 224) >> 2] = value.settings.combinedFriction;
-        mem.f32[(address + 228) >> 2] = value.settings.combinedRestitution;
-        mem.u8[address + 232] = value.settings.isSensor ? 1 : 0;
-        mem.f32[(address + 236) >> 2] = value.settings.invMassScale1;
-        mem.f32[(address + 240) >> 2] = value.settings.invMassScale2;
-        mem.f32[(address + 244) >> 2] = value.settings.invInertiaScale1;
-        mem.f32[(address + 248) >> 2] = value.settings.invInertiaScale2;
-        mem.f32[(address + 256) >> 2] = value.settings.relativeLinearSurfaceVelocity[0];
-        mem.f32[(address + 260) >> 2] = value.settings.relativeLinearSurfaceVelocity[1];
-        mem.f32[(address + 264) >> 2] = value.settings.relativeLinearSurfaceVelocity[2];
-        mem.f32[(address + 268) >> 2] = value.settings.relativeLinearSurfaceVelocity[2];
-        mem.f32[(address + 272) >> 2] = value.settings.relativeAngularSurfaceVelocity[0];
-        mem.f32[(address + 276) >> 2] = value.settings.relativeAngularSurfaceVelocity[1];
-        mem.f32[(address + 280) >> 2] = value.settings.relativeAngularSurfaceVelocity[2];
-        mem.f32[(address + 284) >> 2] = value.settings.relativeAngularSurfaceVelocity[2];
-        mem.u8[address + 288] = value.rejected ? 1 : 0;
-        mem.u8[address + 289] = value.settingsChanged ? 1 : 0;
-    },
-    /** the field of the value at a byte address of the wasm's memory, read or written in place. */
-    readSettings(out: ContactSettings, address: number): ContactSettings {
-        return ContactSettings.read(out, address + 224);
-    },
-    writeSettings(address: number, value: ContactSettings): void {
-        ContactSettings.write(address + 224, value);
-    },
-    /** the field of the value at a byte address of the wasm's memory, set in place. */
-    setRejected(address: number, value: boolean): void {
-        const mem = wasm.mem;
-        mem.u8[address + 288] = value ? 1 : 0;
-    },
-    /** the field of the value at a byte address of the wasm's memory, set in place. */
-    setSettingsChanged(address: number, value: boolean): void {
-        const mem = wasm.mem;
-        mem.u8[address + 289] = value ? 1 : 0;
     },
     /** writes it at a byte offset of any buffer (little-endian), laid out as in the wasm's memory. */
     writeTo(view: DataView, offset: number, value: ContactEvent): void {
@@ -1706,23 +1656,6 @@ export const ContactEvent = {
         view.setFloat32(offset + 212, value.pointsB[3]![1], true);
         view.setFloat32(offset + 216, value.pointsB[3]![2], true);
         view.setFloat32(offset + 220, value.pointsB[3]![2], true);
-        view.setFloat32(offset + 224, value.settings.combinedFriction, true);
-        view.setFloat32(offset + 228, value.settings.combinedRestitution, true);
-        view.setUint8(offset + 232, value.settings.isSensor ? 1 : 0);
-        view.setFloat32(offset + 236, value.settings.invMassScale1, true);
-        view.setFloat32(offset + 240, value.settings.invMassScale2, true);
-        view.setFloat32(offset + 244, value.settings.invInertiaScale1, true);
-        view.setFloat32(offset + 248, value.settings.invInertiaScale2, true);
-        view.setFloat32(offset + 256, value.settings.relativeLinearSurfaceVelocity[0], true);
-        view.setFloat32(offset + 260, value.settings.relativeLinearSurfaceVelocity[1], true);
-        view.setFloat32(offset + 264, value.settings.relativeLinearSurfaceVelocity[2], true);
-        view.setFloat32(offset + 268, value.settings.relativeLinearSurfaceVelocity[2], true);
-        view.setFloat32(offset + 272, value.settings.relativeAngularSurfaceVelocity[0], true);
-        view.setFloat32(offset + 276, value.settings.relativeAngularSurfaceVelocity[1], true);
-        view.setFloat32(offset + 280, value.settings.relativeAngularSurfaceVelocity[2], true);
-        view.setFloat32(offset + 284, value.settings.relativeAngularSurfaceVelocity[2], true);
-        view.setUint8(offset + 288, value.rejected ? 1 : 0);
-        view.setUint8(offset + 289, value.settingsChanged ? 1 : 0);
     },
     /** reads it at a byte offset of any buffer (little-endian) into out, and returns out. */
     readFrom(out: ContactEvent, view: DataView, offset: number): ContactEvent {
@@ -1763,21 +1696,6 @@ export const ContactEvent = {
         out.pointsB[3]![0] = view.getFloat32(offset + 208, true);
         out.pointsB[3]![1] = view.getFloat32(offset + 212, true);
         out.pointsB[3]![2] = view.getFloat32(offset + 216, true);
-        out.settings.combinedFriction = view.getFloat32(offset + 224, true);
-        out.settings.combinedRestitution = view.getFloat32(offset + 228, true);
-        out.settings.isSensor = view.getUint8(offset + 232) !== 0;
-        out.settings.invMassScale1 = view.getFloat32(offset + 236, true);
-        out.settings.invMassScale2 = view.getFloat32(offset + 240, true);
-        out.settings.invInertiaScale1 = view.getFloat32(offset + 244, true);
-        out.settings.invInertiaScale2 = view.getFloat32(offset + 248, true);
-        out.settings.relativeLinearSurfaceVelocity[0] = view.getFloat32(offset + 256, true);
-        out.settings.relativeLinearSurfaceVelocity[1] = view.getFloat32(offset + 260, true);
-        out.settings.relativeLinearSurfaceVelocity[2] = view.getFloat32(offset + 264, true);
-        out.settings.relativeAngularSurfaceVelocity[0] = view.getFloat32(offset + 272, true);
-        out.settings.relativeAngularSurfaceVelocity[1] = view.getFloat32(offset + 276, true);
-        out.settings.relativeAngularSurfaceVelocity[2] = view.getFloat32(offset + 280, true);
-        out.rejected = view.getUint8(offset + 288) !== 0;
-        out.settingsChanged = view.getUint8(offset + 289) !== 0;
         return out;
     },
 };
@@ -6856,32 +6774,7 @@ export const WorldSettings = {
 };
 
 export type World = Handle<'World'>;
-/** World's fields as a plain object, for World.writeTo / readFrom over another realm's buffer. */
-export type WorldValue = { events: WorldEventsValue };
 export const World = {
-    size: 146000,
-    align: 16,
-    /** byte offset of each field, for hot paths that read the views directly. */
-    offset: {
-        events: 145924,
-    },
-    createValue(): WorldValue {
-        return { events: WorldEvents.createValue() };
-    },
-    /** writes it at a byte offset of any buffer (little-endian), laid out as in the wasm's memory. */
-    writeTo(view: DataView, offset: number, value: WorldValue): void {
-        view.setUint32(offset + 145984, value.events.woken, true);
-    },
-    /** reads it at a byte offset of any buffer (little-endian) into out, and returns out. */
-    readFrom(out: WorldValue, view: DataView, offset: number): WorldValue {
-        out.events.woken = view.getUint32(offset + 145984, true);
-        return out;
-    },
-
-    events(world: World): WorldEvents {
-        return (world + 145924) as WorldEvents;
-    },
-
     create(settings: WorldSettings): World {
         const r = wasm.exports.tumble_world_create(settings);
         wasm.grew();
@@ -6895,31 +6788,6 @@ export const World = {
 
     step(world: World, deltaTime: number): void {
         wasm.exports.tumble_world_step(world, deltaTime);
-        wasm.grew();
-    },
-
-    stepBegin(world: World, deltaTime: number): void {
-        wasm.exports.tumble_world_step_begin(world, deltaTime);
-        wasm.grew();
-    },
-
-    findPairs(world: World): void {
-        wasm.exports.tumble_world_find_pairs(world);
-        wasm.grew();
-    },
-
-    narrowphase(world: World): void {
-        wasm.exports.tumble_world_narrowphase(world);
-        wasm.grew();
-    },
-
-    solve(world: World): void {
-        wasm.exports.tumble_world_solve(world);
-        wasm.grew();
-    },
-
-    stepEnd(world: World): void {
-        wasm.exports.tumble_world_step_end(world);
         wasm.grew();
     },
 
@@ -6939,6 +6807,35 @@ export const World = {
         const scratch = wasm.scratch;
         Vec3.write(scratch + 0, gravity);
         wasm.exports.tumble_world_set_gravity(world, scratch + 0);
+    },
+
+    stepWithListener(world: World, deltaTime: number, hooks: number): void {
+        wasm.exports.tumble_world_step_with_listener(world, deltaTime, hooks);
+        wasm.grew();
+    },
+
+    contactsRemovedCount(world: World): number {
+        const r = wasm.exports.tumble_world_contacts_removed_count(world);
+        return r >>> 0;
+    },
+
+    readContactRemoved(out: ContactRemovedEvent, world: World, index: number): ContactRemovedEvent {
+        const scratch = wasm.scratch;
+        wasm.exports.tumble_world_read_contact_removed(scratch + 0, world, index);
+        ContactRemovedEvent.read(out, scratch + 0);
+        return out;
+    },
+
+    jointEventsCount(world: World): number {
+        const r = wasm.exports.tumble_world_joint_events_count(world);
+        return r >>> 0;
+    },
+
+    readJointEvent(out: JointEvent, world: World, index: number): JointEvent {
+        const scratch = wasm.scratch;
+        wasm.exports.tumble_world_read_joint_event(scratch + 0, world, index);
+        JointEvent.read(out, scratch + 0);
+        return out;
     },
 };
 
@@ -7008,111 +6905,6 @@ export const Shape = {
 
     release(shape: Shape): void {
         wasm.exports.tumble_shape_release(shape);
-    },
-};
-
-export type WorldEvents = Handle<'WorldEvents'>;
-/** WorldEvents's fields as a plain object, for WorldEvents.writeTo / readFrom over another realm's buffer. */
-export type WorldEventsValue = { woken: number };
-export const WorldEvents = {
-    size: 64,
-    align: 4,
-    /** byte offset of each field, for hot paths that read the views directly. */
-    offset: {
-        pairs: 0,
-        contactsAdded: 12,
-        contactsPersisted: 24,
-        contactsRemoved: 36,
-        joints: 48,
-        woken: 60,
-    },
-    createValue(): WorldEventsValue {
-        return { woken: 0 };
-    },
-    /** writes it at a byte offset of any buffer (little-endian), laid out as in the wasm's memory. */
-    writeTo(view: DataView, offset: number, value: WorldEventsValue): void {
-        view.setUint32(offset + 60, value.woken, true);
-    },
-    /** reads it at a byte offset of any buffer (little-endian) into out, and returns out. */
-    readFrom(out: WorldEventsValue, view: DataView, offset: number): WorldEventsValue {
-        out.woken = view.getUint32(offset + 60, true);
-        return out;
-    },
-
-    pairsLength(worldEvents: WorldEvents): number {
-        const mem = wasm.mem;
-        return mem.u32[(worldEvents + 4) >> 2]!;
-    },
-    /** the address of the element at index, to read or write its fields in place. */
-    pairsAddress(worldEvents: WorldEvents, index: number): number {
-        const mem = wasm.mem;
-        return mem.u32[(worldEvents + 0) >> 2]! + index * 40;
-    },
-    readPairs(out: PairEvent, worldEvents: WorldEvents, index: number): PairEvent {
-        const mem = wasm.mem;
-        return PairEvent.read(out, mem.u32[(worldEvents + 0) >> 2]! + index * 40);
-    },
-
-    contactsAddedLength(worldEvents: WorldEvents): number {
-        const mem = wasm.mem;
-        return mem.u32[(worldEvents + 16) >> 2]!;
-    },
-    /** the address of the element at index, to read or write its fields in place. */
-    contactsAddedAddress(worldEvents: WorldEvents, index: number): number {
-        const mem = wasm.mem;
-        return mem.u32[(worldEvents + 12) >> 2]! + index * 304;
-    },
-    readContactsAdded(out: ContactEvent, worldEvents: WorldEvents, index: number): ContactEvent {
-        const mem = wasm.mem;
-        return ContactEvent.read(out, mem.u32[(worldEvents + 12) >> 2]! + index * 304);
-    },
-
-    contactsPersistedLength(worldEvents: WorldEvents): number {
-        const mem = wasm.mem;
-        return mem.u32[(worldEvents + 28) >> 2]!;
-    },
-    /** the address of the element at index, to read or write its fields in place. */
-    contactsPersistedAddress(worldEvents: WorldEvents, index: number): number {
-        const mem = wasm.mem;
-        return mem.u32[(worldEvents + 24) >> 2]! + index * 304;
-    },
-    readContactsPersisted(out: ContactEvent, worldEvents: WorldEvents, index: number): ContactEvent {
-        const mem = wasm.mem;
-        return ContactEvent.read(out, mem.u32[(worldEvents + 24) >> 2]! + index * 304);
-    },
-
-    contactsRemovedLength(worldEvents: WorldEvents): number {
-        const mem = wasm.mem;
-        return mem.u32[(worldEvents + 40) >> 2]!;
-    },
-    /** the address of the element at index, to read or write its fields in place. */
-    contactsRemovedAddress(worldEvents: WorldEvents, index: number): number {
-        const mem = wasm.mem;
-        return mem.u32[(worldEvents + 36) >> 2]! + index * 16;
-    },
-    readContactsRemoved(out: ContactRemovedEvent, worldEvents: WorldEvents, index: number): ContactRemovedEvent {
-        const mem = wasm.mem;
-        return ContactRemovedEvent.read(out, mem.u32[(worldEvents + 36) >> 2]! + index * 16);
-    },
-
-    jointsLength(worldEvents: WorldEvents): number {
-        const mem = wasm.mem;
-        return mem.u32[(worldEvents + 52) >> 2]!;
-    },
-    /** the address of the element at index, to read or write its fields in place. */
-    jointsAddress(worldEvents: WorldEvents, index: number): number {
-        const mem = wasm.mem;
-        return mem.u32[(worldEvents + 48) >> 2]! + index * 16;
-    },
-    readJoints(out: JointEvent, worldEvents: WorldEvents, index: number): JointEvent {
-        const mem = wasm.mem;
-        return JointEvent.read(out, mem.u32[(worldEvents + 48) >> 2]! + index * 16);
-    },
-
-    /** the bodies the last narrowphase woke, whose pairs are not found yet. */
-    woken(worldEvents: WorldEvents): number {
-        const mem = wasm.mem;
-        return mem.u32[(worldEvents + 60) >> 2]!;
     },
 };
 
@@ -9910,8 +9702,8 @@ export const ContactPairs = {
         wasm.grew();
     },
 
-    recordWorldContacts(world: World, firstAdded: number, firstPersisted: number): void {
-        wasm.exports.tumble_contact_pairs_record_world_contacts(world, firstAdded, firstPersisted);
+    recordWorldContacts(world: World): void {
+        wasm.exports.tumble_contact_pairs_record_world_contacts(world);
         wasm.grew();
     },
 
@@ -9974,14 +9766,14 @@ export type WasmExports = {
     tumble_world_create(settings: number): number;
     tumble_world_destroy(world: number): void;
     tumble_world_step(world: number, deltaTime: number): void;
-    tumble_world_step_begin(world: number, deltaTime: number): void;
-    tumble_world_find_pairs(world: number): void;
-    tumble_world_narrowphase(world: number): void;
-    tumble_world_solve(world: number): void;
-    tumble_world_step_end(world: number): void;
     tumble_world_set_materials(world: number, frictionRestitution: number, count: number): void;
     tumble_world_get_gravity(out: number, world: number): void;
     tumble_world_set_gravity(world: number, gravity: number): void;
+    tumble_world_step_with_listener(world: number, deltaTime: number, hooks: number): void;
+    tumble_world_contacts_removed_count(world: number): number;
+    tumble_world_read_contact_removed(out: number, world: number, index: number): void;
+    tumble_world_joint_events_count(world: number): number;
+    tumble_world_read_joint_event(out: number, world: number, index: number): void;
     tumble_activation_events(world: number): number;
     tumble_activation_read_event(out: number, world: number, index: number): number;
     tumble_activation_clear(world: number): void;
@@ -10368,7 +10160,7 @@ export type WasmExports = {
     tumble_debug_contact_constraints(out: number, world: number): void;
     tumble_debug_joints(out: number, world: number, options: number): void;
     tumble_contact_pairs_begin(world: number): void;
-    tumble_contact_pairs_record_world_contacts(world: number, firstAdded: number, firstPersisted: number): void;
+    tumble_contact_pairs_record_world_contacts(world: number): void;
     tumble_contact_pairs_record_character_contacts(world: number, character: number): void;
     tumble_contact_pairs_end(world: number): void;
     tumble_contact_pairs_active_count(world: number): number;

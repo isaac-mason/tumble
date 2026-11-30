@@ -284,12 +284,15 @@ int main() {
         tagged->user_data = 43;
         /* SNIPPET_END: user-data */
         /* HIDE_START */
-        steps(*world, 2);
         bool seen = false;
-        for (uint32_t i = 0; i < world->events.contacts_persisted.length; i++) {
-            const ContactEvent &event = world->events.contacts_persisted[i];
-            seen = seen || event.user_data_a == 43 || event.user_data_b == 43;
-        }
+        ContactListener seen_43 = {};
+        seen_43.on_contact_persisted = [](ContactListener &l, const ContactEvent &event, ContactSettings &) {
+            *static_cast<bool *>(l.context) |= event.user_data_a == 43 || event.user_data_b == 43;
+        };
+        seen_43.context = &seen;
+        world::set_contact_listener(*world, &seen_43);
+        steps(*world, 2);
+        world::set_contact_listener(*world, nullptr);
         if (!seen) return 1;
         rigid_body::remove(*world, tagged);
         /* HIDE_END */
@@ -377,14 +380,20 @@ int main() {
             .motion_type = MotionType::DYNAMIC,
             .position = vec3f::make(14.0f, 3.0f, 0.0f),
         });
-        bool reported = false;
-        for (int i = 0; i < 90; i++) {
-            world::step(*world, 1.0f / 60.0f);
-            for (uint32_t c = 0; c < world->events.contacts_added.length; c++) {
-                const ContactEvent &event = world->events.contacts_added[c];
-                reported = reported || event.body_id_a == trigger->id || event.body_id_b == trigger->id;
-            }
-        }
+        struct Seen {
+            BodyId trigger;
+            bool reported;
+        } seen_trigger = {trigger->id, false};
+        ContactListener sensor_listener = {};
+        sensor_listener.on_contact_added = [](ContactListener &l, const ContactEvent &event, ContactSettings &) {
+            Seen &seen = *static_cast<Seen *>(l.context);
+            seen.reported |= event.body_id_a == seen.trigger || event.body_id_b == seen.trigger;
+        };
+        sensor_listener.context = &seen_trigger;
+        world::set_contact_listener(*world, &sensor_listener);
+        for (int i = 0; i < 90; i++) world::step(*world, 1.0f / 60.0f);
+        world::set_contact_listener(*world, nullptr);
+        const bool reported = seen_trigger.reported;
         // it fell through the sensor to the ground, and the sensor saw it
         if (!reported || !near(vec3f::y(visitor->position), 0.5f, 0.05f)) return 1;
         rigid_body::remove(*world, visitor);

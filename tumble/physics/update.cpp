@@ -90,15 +90,12 @@ static void acceleration_integration_update(uint32_t count, const BodyMotion *mo
     }
 }
 
-void step_begin(World &world, float delta_time) {
+static void step_begin(World &world, float delta_time) {
+    world.step_index++;
     world.delta_time = delta_time;
 
-    // every event buffer starts the step empty
-    world.events.pairs.length = 0;
-    world.events.contacts_added.length = 0;
-    world.events.contacts_persisted.length = 0;
-    world.events.contacts_removed.length = 0;
     world.events.joints.length = 0;
+    world.events.observed_contacts.length = 0;
     world.events.woken = 0;
 
     // a step of no time only brings the broadphase up to date, as jolt's: no collision, no events, the contacts and the
@@ -132,7 +129,7 @@ void step_begin(World &world, float delta_time) {
     broadphase::optimize(world.broadphase, world.bodies);
 }
 
-void find_pairs(World &world) {
+static void find_pairs(World &world) {
     if (world.delta_time <= 0.0f) return;
     const float speculative_contact_distance = world.settings.narrowphase.speculative_contact_distance;
     if (!world.pairs.swept) {
@@ -140,8 +137,7 @@ void find_pairs(World &world) {
                                     speculative_contact_distance, world.events);
     } else {
         // a later call this step: the bodies the narrowphase's contacts woke bring their own pairs
-        pairs::find_woken_body_pairs(world.pairs, world.settings.layers, world.bodies, speculative_contact_distance,
-                                     world.events);
+        pairs::find_woken_body_pairs(world.pairs, world.settings.layers, world.bodies, speculative_contact_distance);
     }
 }
 
@@ -430,26 +426,34 @@ static bool get_contacts_from_cache(World &world, Vec3f current_delta_position, 
     return true;
 }
 
-void narrowphase(World &world) {
+static PairEvent make_pair_event(const RigidBody &more_active, const RigidBody &less_active, int32_t pair_record) {
+    const bool swap = more_active.motion_type > less_active.motion_type ||
+                      (more_active.motion_type == less_active.motion_type && less_active.id < more_active.id);
+    const RigidBody &a = swap ? less_active : more_active;
+    const RigidBody &b = swap ? more_active : less_active;
+    return {a.index, b.index, a.id, b.id, a.user_data, b.user_data, pair_record};
+}
+
+static void narrowphase(World &world) {
     if (world.delta_time <= 0.0f) return;
     const bool use_body_pair_cache = world.settings.narrowphase.use_body_pair_contact_cache;
     const collections::Array<Pairs::CollidingPair> &colliding_pairs = world.pairs.colliding_pairs;
     const uint32_t colliding_pair_count = colliding_pairs.length;
+    ContactListener *listener = world.events.listener;
+    const OnBodyPairValidate validate_pair = listener != nullptr ? listener->on_body_pair_validate : nullptr;
 
     // a later call this step picks up where the last stopped, at the pairs find_pairs added since
     for (uint32_t i = world.pairs.narrowphase_index; i < colliding_pair_count; i++) {
         const int32_t pair_record = colliding_pairs[i].pair_record;
+        RigidBody *body_a = world.bodies.pool[colliding_pairs[i].body_index_a];
+        RigidBody *body_b = world.bodies.pool[colliding_pairs[i].body_index_b];
 
-        // the caller rejected the pair: no contacts, and the ones it had are gone
-        if (world.events.pairs[i].rejected) {
+        if (validate_pair != nullptr && !validate_pair(*listener, make_pair_event(*body_a, *body_b, pair_record))) {
             if (world.pairs.first_contact[(uint32_t)pair_record] != contacts::INVALID_CONTACT_KEY) {
                 contacts::destroy_pair_chain(world.contacts, world.pairs, pair_record, world.events, false);
             }
             continue;
         }
-
-        RigidBody *body_a = world.bodies.pool[colliding_pairs[i].body_index_a];
-        RigidBody *body_b = world.bodies.pool[colliding_pairs[i].body_index_b];
 
         // body a has the higher motion type (dynamic trumps kinematic), so the collision runs in the space of a moving body,
         // which avoids accuracy problems testing a very large static object against a small dynamic one; the lower id
@@ -704,8 +708,11 @@ static void visit_ccd_body(BodyVisitor *visitor, RigidBody *body_b) {
     visitor->early_out_fraction = scalar::min(visitor->early_out_fraction, collector.early_out_fraction);
 }
 
-/** the contact of a ccd hit: the combined material, and the contact and its event under the pair (made when the broadphase never found it) */
-static void on_ccd_contact_added(World &world, RigidBody &body_a, RigidBody &body_b, const ContactManifold &contact_manifold,
+/**
+ * the contact of a ccd hit: the combined material, and the contact under the pair (made when the broadphase never found
+ * it), told to the contact listener. false when the listener rejects it
+ */
+static bool on_ccd_contact_added(World &world, RigidBody &body_a, RigidBody &body_b, const ContactManifold &contact_manifold,
                                  ContactSettings &contact_settings) {
     contact_constraints::combine_materials(contact_settings, world.contact_constraints, body_a,
                                            shapes::get_shape_material(body_a.shape, contact_manifold.sub_shape_id_a), body_b,
@@ -729,7 +736,7 @@ static void on_ccd_contact_added(World &world, RigidBody &body_a, RigidBody &bod
     // keeps the record if the fat bounds overlap or destroys it through the usual cascade
     int32_t record = pairs::find_pair_record(world.pairs, *ordered_a, *ordered_b);
     if (record == pairs::INVALID_PAIR_KEY) record = pairs::add_pair_record(world.pairs, *ordered_a, *ordered_b);
-    if (record == pairs::INVALID_PAIR_KEY) return;
+    if (record == pairs::INVALID_PAIR_KEY) return true;
 
     Contacts::Contact *contact = contacts::find_contact_in_pair(world.contacts, world.pairs, record, ordered_manifold->sub_shape_id_a,
                                                                 ordered_manifold->sub_shape_id_b);
@@ -744,38 +751,38 @@ static void on_ccd_contact_added(World &world, RigidBody &body_a, RigidBody &bod
     }
     contact->last_processed_frame = world.contacts.frame_stamp;
 
-    // the ccd contact as an added or persisted event, found after the caller's say over this step's contacts
-    ContactEvent event;
-    event.contact_index = contact->contact_index;
-    event.constraint_index = -1;
-    event.body_index_a = ordered_a->index;
-    event.body_index_b = ordered_b->index;
-    event.body_id_a = ordered_a->id;
-    event.body_id_b = ordered_b->id;
-    event.user_data_a = ordered_a->user_data;
-    event.user_data_b = ordered_b->user_data;
-    event.sub_shape_id_a = ordered_manifold->sub_shape_id_a;
-    event.sub_shape_id_b = ordered_manifold->sub_shape_id_b;
-    event.material_id_a = shapes::get_shape_material(ordered_a->shape, ordered_manifold->sub_shape_id_a);
-    event.material_id_b = shapes::get_shape_material(ordered_b->shape, ordered_manifold->sub_shape_id_b);
-    event.normal = ordered_manifold->world_space_normal;
-    event.penetration = ordered_manifold->penetration_depth;
-    // an unpruned ccd manifold reports its first MAX_CONTACT_POINTS
-    event.num_points = ordered_manifold->num_contact_points < manifold::MAX_CONTACT_POINTS ? ordered_manifold->num_contact_points
-                                                                                    : manifold::MAX_CONTACT_POINTS;
-    for (uint32_t i = 0; i < manifold::MAX_CONTACT_POINTS; i++) {
-        if (i < event.num_points) {
-            event.points_a[i] = manifold::get_world_space_contact_point_on_a(*ordered_manifold, i);
-            event.points_b[i] = manifold::get_world_space_contact_point_on_b(*ordered_manifold, i);
-        } else {
-            event.points_a[i] = vec3f::zero();
-            event.points_b[i] = vec3f::zero();
+    const Vec3f first_point_a =
+        ordered_manifold->num_contact_points > 0 ? manifold::get_world_space_contact_point_on_a(*ordered_manifold, 0) : vec3f::zero();
+    if (events::reports_contacts(world.events)) {
+        ContactEvent event;
+        event.contact_index = contact->contact_index;
+        event.constraint_index = -1;
+        event.body_index_a = ordered_a->index;
+        event.body_index_b = ordered_b->index;
+        event.body_id_a = ordered_a->id;
+        event.body_id_b = ordered_b->id;
+        event.user_data_a = ordered_a->user_data;
+        event.user_data_b = ordered_b->user_data;
+        event.sub_shape_id_a = ordered_manifold->sub_shape_id_a;
+        event.sub_shape_id_b = ordered_manifold->sub_shape_id_b;
+        event.material_id_a = shapes::get_shape_material(ordered_a->shape, ordered_manifold->sub_shape_id_a);
+        event.material_id_b = shapes::get_shape_material(ordered_b->shape, ordered_manifold->sub_shape_id_b);
+        event.normal = ordered_manifold->world_space_normal;
+        event.penetration = ordered_manifold->penetration_depth;
+        event.num_points = ordered_manifold->num_contact_points < manifold::MAX_CONTACT_POINTS ? ordered_manifold->num_contact_points : manifold::MAX_CONTACT_POINTS;
+        for (uint32_t i = 0; i < manifold::MAX_CONTACT_POINTS; i++) {
+            event.points_a[i] = i < event.num_points ? manifold::get_world_space_contact_point_on_a(*ordered_manifold, i) : vec3f::zero();
+            event.points_b[i] = i < event.num_points ? manifold::get_world_space_contact_point_on_b(*ordered_manifold, i) : vec3f::zero();
         }
+        if (!events::report_contact(world.events, persisted, event, contact_settings)) return false;
     }
-    event.settings = contact_settings;
-    event.rejected = false;
-    event.settings_changed = false;
-    (persisted ? world.events.contacts_persisted : world.events.contacts_added).push(event);
+
+    if (ordered_a->observes_contacts || ordered_b->observes_contacts) {
+        world.events.observed_contacts.push({ordered_a->index, ordered_b->index, ordered_manifold->sub_shape_id_a,
+                                             ordered_manifold->sub_shape_id_b, first_point_a, ordered_manifold->world_space_normal,
+                                             ordered_manifold->penetration_depth});
+    }
+    return true;
 }
 
 /** each ccd body's earliest hit along its displacement, after velocity integration */
@@ -820,9 +827,9 @@ static void find_ccd_contacts(World &world, float delta_time) {
             contact_manifold.world_space_normal = ccd_body.contact_normal;
 
             // not pruned: every clipped point counts towards the mean below
-            on_ccd_contact_added(world, body_a, body_b, contact_manifold, ccd_body.contact_settings);
+            const bool kept = on_ccd_contact_added(world, body_a, body_b, contact_manifold, ccd_body.contact_settings);
 
-            if (ccd_body.contact_settings.is_sensor) {
+            if (!kept || ccd_body.contact_settings.is_sensor) {
                 ccd_body.fraction_plus_slop = 1.0f;
                 ccd_body.hit_body_index = ~0u;
             } else if (contact_manifold.num_contact_points > 1) {
@@ -1031,11 +1038,9 @@ static void colour_joints(World &world, SolveSet &set, collections::Span<Constra
     for (uint32_t i = set.first_joint; i < set.first_joint + set.num_joints; i++) joints_by_group[fill[joint_groups[i]]++] = joints_in_set_order[i];
 }
 
-void solve(World &world) {
+static void solve(World &world) {
     const float delta_time = world.delta_time;
     if (delta_time <= 0.0f) return;
-
-    contact_constraints::apply_contact_event_changes(world.contact_constraints, world.contacts, world.bodies, world.events);
 
     wake_bodies_in_user_constraints(world);
 
@@ -1192,11 +1197,21 @@ void solve(World &world) {
     }
 }
 
-void step_end(World &world) {
+static void step_end(World &world) {
     if (world.delta_time <= 0.0f) return;
 
     // this step's cache writes become the next step's reads
     contacts::flip_manifold_cache(world.contacts);
+}
+
+void step(World &world, float delta_time) {
+    step_begin(world, delta_time);
+    do {
+        find_pairs(world);
+        narrowphase(world);
+    } while (world.events.woken > 0);
+    solve(world);
+    step_end(world);
 }
 
 }  // namespace update

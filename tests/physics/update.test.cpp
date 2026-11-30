@@ -1,4 +1,5 @@
 #include "tumble/physics/update.h"
+#include "physics/event_log.h"
 
 #include "tumble/physics/body/sleep.h"
 #include "tumble/physics/constraints/distance_constraint.h"
@@ -51,25 +52,30 @@ Shape *make_mesh(const float *positions, uint32_t num_positions, const uint32_t 
     return triangle_mesh::create(settings);
 }
 
-/** the step with the caller rejecting every pair between find_pairs and the narrowphase */
+bool reject_every_pair(EventLog &, const PairEvent &) { return true; }
+
+/** the step with the listener rejecting every pair */
 void step_rejecting_pairs(World &world) {
-    update::step_begin(world, WORLD_TEST_DELTA_TIME);
-    update::find_pairs(world);
-    for (uint32_t i = 0; i < world.events.pairs.length; i++) world.events.pairs[i].rejected = true;
-    update::narrowphase(world);
-    update::solve(world);
-    update::step_end(world);
+    EventLog &log = step_events(world);
+    log.reject_pair = reject_every_pair;
+    step_world(world);
+    log.reject_pair = nullptr;
 }
 
-/** the step with the caller passing every contact to `change` between the narrowphase and the solve */
-void step_changing_contacts(World &world, void (*change)(ContactEvent &contact)) {
-    update::step_begin(world, WORLD_TEST_DELTA_TIME);
-    update::find_pairs(world);
-    update::narrowphase(world);
-    for (uint32_t i = 0; i < world.events.contacts_added.length; i++) change(world.events.contacts_added[i]);
-    for (uint32_t i = 0; i < world.events.contacts_persisted.length; i++) change(world.events.contacts_persisted[i]);
-    update::solve(world);
-    update::step_end(world);
+/** the step with the listener rejecting the contacts `reject` picks */
+void step_rejecting_contacts(World &world, bool (*reject)(EventLog &, const ContactEvent &)) {
+    EventLog &log = step_events(world);
+    log.reject_contact = reject;
+    step_world(world);
+    log.reject_contact = nullptr;
+}
+
+/** the step with the listener passing every contact's settings to `change` */
+void step_changing_contacts(World &world, void (*change)(EventLog &, const ContactEvent &, ContactSettings &)) {
+    EventLog &log = step_events(world);
+    log.change_contact = change;
+    step_world(world);
+    log.change_contact = nullptr;
 }
 
 }  // namespace
@@ -121,14 +127,14 @@ void test_update_step_of_no_time_reports_no_contacts_and_keeps_them(TestCtx &ctx
     add_floor(scene);
     add_unit_box(scene, {0.0f, 0.5f, 0.0f});
     for (uint32_t i = 0; i < 10; i++) step_world(*scene.world);
-    CHECK(ctx, scene.world->events.contacts_persisted.length == 1);
+    CHECK(ctx, step_events(*scene.world).contacts_persisted.length == 1);
 
     // no collision runs, so nothing is reported, and the contact is still there for the next step
     step_world(*scene.world, 0.0f);
-    CHECK(ctx, scene.world->events.contacts_added.length == 0 && scene.world->events.contacts_persisted.length == 0);
-    CHECK(ctx, scene.world->events.contacts_removed.length == 0);
+    CHECK(ctx, step_events(*scene.world).contacts_added.length == 0 && step_events(*scene.world).contacts_persisted.length == 0);
+    CHECK(ctx, step_events(*scene.world).contacts_removed.length == 0);
     step_world(*scene.world);
-    CHECK(ctx, scene.world->events.contacts_added.length == 0 && scene.world->events.contacts_persisted.length == 1);
+    CHECK(ctx, step_events(*scene.world).contacts_added.length == 0 && step_events(*scene.world).contacts_persisted.length == 1);
     release_world_scene(scene);
 }
 
@@ -430,7 +436,7 @@ void test_update_contacts_removed_once_on_sleep_and_added_on_wake(TestCtx &ctx) 
 
     // the first sleeping step: both bodies inactive, so the chain goes, each contact reported once
     step_world(*scene.world);
-    CHECK(ctx, scene.world->events.contacts_removed.length == contacts_at_sleep);
+    CHECK(ctx, step_events(*scene.world).contacts_removed.length == contacts_at_sleep);
     CHECK(ctx, rigid_body::is_sleeping(*box_body));
     CHECK(ctx, pair_contact_count(*scene.world, *box_body, *floor) == 0);
 
@@ -439,8 +445,8 @@ void test_update_contacts_removed_once_on_sleep_and_added_on_wake(TestCtx &ctx) 
     uint32_t removed = 0;
     for (uint32_t i = 0; i < 15; i++) {
         step_world(*scene.world);
-        added += scene.world->events.contacts_added.length;
-        removed += scene.world->events.contacts_removed.length;
+        added += step_events(*scene.world).contacts_added.length;
+        removed += step_events(*scene.world).contacts_removed.length;
     }
     CHECK(ctx, added == 0 && removed == 0);
 
@@ -449,7 +455,7 @@ void test_update_contacts_removed_once_on_sleep_and_added_on_wake(TestCtx &ctx) 
     rigid_body::wake(*scene.world, box_body);
     step_world(*scene.world);
     CHECK(ctx, !rigid_body::is_sleeping(*box_body));
-    CHECK(ctx, scene.world->events.contacts_added.length > 0);
+    CHECK(ctx, step_events(*scene.world).contacts_added.length > 0);
     CHECK(ctx, pair_contact_count(*scene.world, *box_body, *floor) > 0);
     CHECK_NEAR(ctx, vec3f::y(box_body->position), y_before, 0.05f);
     release_world_scene(scene);
@@ -459,10 +465,10 @@ void test_update_contacts_removed_once_on_sleep_and_added_on_wake(TestCtx &ctx) 
 namespace {
 
 /** the points of this step's added contacts, on the given body and on the other one */
-uint32_t added_contact_points(const World &world, const RigidBody &body, Float3 *out_on_body, Float3 *out_on_other, uint32_t max_points) {
+uint32_t added_contact_points(World &world, const RigidBody &body, Float3 *out_on_body, Float3 *out_on_other, uint32_t max_points) {
     uint32_t count = 0;
-    for (uint32_t i = 0; i < world.events.contacts_added.length; i++) {
-        const ContactEvent &event = world.events.contacts_added[i];
+    for (uint32_t i = 0; i < step_events(world).contacts_added.length; i++) {
+        const ContactEvent &event = step_events(world).contacts_added[i];
         const bool body_is_a = event.body_index_a == body.index;
         for (uint32_t j = 0; j < event.num_points && count < max_points; j++, count++) {
             vec3f::store(out_on_body[count], body_is_a ? event.points_a[j] : event.points_b[j]);
@@ -560,8 +566,8 @@ void test_update_box_on_tessellated_mesh_prunes_to_quad(TestCtx &ctx) {
     uint32_t max_points = 0;
     for (uint32_t i = 0; i < 30; i++) {
         step_world(*scene.world);
-        for (uint32_t j = 0; j < scene.world->events.contacts_added.length; j++) {
-            if (scene.world->events.contacts_added[j].num_points > max_points) max_points = scene.world->events.contacts_added[j].num_points;
+        for (uint32_t j = 0; j < step_events(*scene.world).contacts_added.length; j++) {
+            if (step_events(*scene.world).contacts_added[j].num_points > max_points) max_points = step_events(*scene.world).contacts_added[j].num_points;
         }
     }
     CHECK(ctx, max_points == 4);
@@ -589,22 +595,16 @@ void check_rejected_pair_never_contacts(TestCtx &ctx, WorldScene &scene) {
     RigidBody *ball = add_sunk_sphere_over_floor(scene);
 
     // the pair is found, rejected, and never reaches the narrowphase
-    update::step_begin(*scene.world, WORLD_TEST_DELTA_TIME);
-    update::find_pairs(*scene.world);
-    CHECK(ctx, scene.world->events.pairs.length == 1);
-    CHECK(ctx, !scene.world->events.pairs[0].rejected);
-    scene.world->events.pairs[0].rejected = true;
-    update::narrowphase(*scene.world);
-    CHECK(ctx, scene.world->events.contacts_added.length == 0);
+    step_rejecting_pairs(*scene.world);
+    CHECK(ctx, step_events(*scene.world).pairs.length == 1);
+    CHECK(ctx, step_events(*scene.world).contacts_added.length == 0);
     CHECK(ctx, scene.world->contact_constraints.count == 0);
-    update::solve(*scene.world);
-    update::step_end(*scene.world);
 
     // rejected every step, the ball falls through the floor as if it were not there
     float previous_y = vec3f::y(ball->position);
     for (uint32_t i = 0; i < 60; i++) {
         step_rejecting_pairs(*scene.world);
-        CHECK(ctx, scene.world->events.contacts_added.length == 0 && scene.world->events.contacts_persisted.length == 0);
+        CHECK(ctx, step_events(*scene.world).contacts_added.length == 0 && step_events(*scene.world).contacts_persisted.length == 0);
         CHECK(ctx, vec3f::y(ball->position) < previous_y);
         previous_y = vec3f::y(ball->position);
     }
@@ -636,19 +636,18 @@ void test_update_pair_reject_drops_existing_contacts(TestCtx &ctx) {
 
     // rejecting a pair with contacts reports them removed in the narrowphase
     step_rejecting_pairs(*scene.world);
-    CHECK(ctx, scene.world->events.contacts_removed.length == contacts);
+    CHECK(ctx, step_events(*scene.world).contacts_removed.length == contacts);
     CHECK(ctx, pair_contact_count(*scene.world, *floor, *box_body) == 0);
 
     // accepted again, the contacts come back as added
     step_world(*scene.world);
-    CHECK(ctx, scene.world->events.contacts_added.length == contacts);
+    CHECK(ctx, step_events(*scene.world).contacts_added.length == contacts);
     release_world_scene(scene);
 }
 
 namespace {
 
-void conveyor_contact(ContactEvent &contact) {
-    ContactSettings &settings = events::change_contact(contact);
+void conveyor_contact(EventLog &, const ContactEvent &, ContactSettings &settings) {
     settings.combined_friction = 1.0f;
     // body 2's surface relative to body 1's: the floor (made first, so body a) moving +x at 2 m/s gives -2
     settings.relative_linear_surface_velocity = vec3f::make(-2.0f, 0.0f, 0.0f);
@@ -662,14 +661,14 @@ void test_update_contact_reject_falls_through_floor(TestCtx &ctx) {
     RigidBody *box_body = add_unit_box(scene, {0.0f, 0.5f, 0.0f});
     RigidBody *control = add_unit_box(scene, {5.0f, 0.5f, 0.0f});
 
-    // the boxes rest on the floor until the caller rejects the first one's contacts
+    // the boxes rest on the floor until the listener rejects the first one's contacts
     step_world(*scene.world);
     CHECK_NEAR(ctx, vec3f::y(box_body->position), 0.5f, 0.01f);
 
     for (uint32_t i = 0; i < 60; i++) {
-        step_changing_contacts(*scene.world, [](ContactEvent &contact) {
+        step_rejecting_contacts(*scene.world, [](EventLog &, const ContactEvent &contact) {
             // only the first box's contacts (body index 1; the floor is 0, the control 2)
-            if (contact.body_index_a == 1 || contact.body_index_b == 1) contact.rejected = true;
+            return contact.body_index_a == 1 || contact.body_index_b == 1;
         });
     }
     // fell freely through the floor, while the control box still rests on it
@@ -696,7 +695,7 @@ void test_update_contact_change_conveyor_moves_resting_box(TestCtx &ctx) {
     release_world_scene(scene);
 }
 
-void test_update_events_start_unrejected_and_cleared_at_begin(TestCtx &ctx) {
+void test_update_events_name_the_step_bodies(TestCtx &ctx) {
     WorldScene scene = make_world_scene(ctx);
     add_floor(scene);
     add_unit_box(scene, {0.0f, 0.5f, 0.0f});
@@ -704,24 +703,16 @@ void test_update_events_start_unrejected_and_cleared_at_begin(TestCtx &ctx) {
     step_world(*scene.world);
 
     World &world = *scene.world;
-    update::step_begin(world, WORLD_TEST_DELTA_TIME);
-    CHECK(ctx, world.events.pairs.length == 0 && world.events.contacts_added.length == 0 && world.events.contacts_persisted.length == 0);
-    update::find_pairs(world);
-    CHECK(ctx, world.events.pairs.length == 2);
-    CHECK(ctx, !world.events.pairs[0].rejected && !world.events.pairs[1].rejected);
-    update::narrowphase(world);
-    CHECK(ctx, world.events.contacts_persisted.length == 2);
-    for (uint32_t i = 0; i < world.events.contacts_persisted.length; i++) {
-        CHECK(ctx, !world.events.contacts_persisted[i].rejected && !world.events.contacts_persisted[i].settings_changed);
-    }
+    step_world(world);
+    CHECK(ctx, step_events(world).pairs.length == 2);
+    CHECK(ctx, step_events(world).contacts_added.length == 0 && step_events(world).contacts_persisted.length == 2);
     // each event names the step's bodies, lower id first
-    for (uint32_t i = 0; i < world.events.contacts_persisted.length; i++) {
-        const ContactEvent &event = world.events.contacts_persisted[i];
+    for (uint32_t i = 0; i < step_events(world).pairs.length; i++) CHECK(ctx, step_events(world).pairs[i].body_id_a < step_events(world).pairs[i].body_id_b);
+    for (uint32_t i = 0; i < step_events(world).contacts_persisted.length; i++) {
+        const ContactEvent &event = step_events(world).contacts_persisted[i];
         CHECK(ctx, event.body_id_a < event.body_id_b);
         CHECK_NEAR(ctx, vec3f::y(event.normal), 1.0f, 1e-4f);
     }
-    update::solve(world);
-    update::step_end(world);
     release_world_scene(scene);
 }
 
@@ -845,44 +836,22 @@ void test_update_speculative_friction_acts_at_each_bodys_point(TestCtx &ctx) {
 
 namespace {
 
-/**
- * one step as step_world makes it, counting the find_pairs and narrowphase rounds and checking no round repeats the
- * last's work: every pair record and every contact appears once in the step's events
- */
-uint32_t step_world_counting_rounds(TestCtx &ctx, World &world) {
-    update::step_begin(world, WORLD_TEST_DELTA_TIME);
-    uint32_t rounds = 0;
-    do {
-        const uint32_t first_pair = world.events.pairs.length;
-        update::find_pairs(world);
-        // a later round adds only the woken bodies' pairs
-        CHECK(ctx, rounds == 0 || world.events.pairs.length > first_pair);
-        update::narrowphase(world);
-        rounds++;
-    } while (world.events.woken > 0);
-
-    for (uint32_t i = 0; i < world.events.pairs.length; i++) {
-        for (uint32_t j = i + 1; j < world.events.pairs.length; j++) CHECK(ctx, world.events.pairs[i].pair_record != world.events.pairs[j].pair_record);
+/** one step, checking it repeats no work: every pair record and every contact appears once in the step's events */
+void step_world_checking_events(TestCtx &ctx, World &world) {
+    step_world(world);
+    const EventLog &log = step_events(world);
+    for (uint32_t i = 0; i < log.pairs.length; i++) {
+        for (uint32_t j = i + 1; j < log.pairs.length; j++) CHECK(ctx, log.pairs[i].pair_record != log.pairs[j].pair_record);
     }
-    const uint32_t added = world.events.contacts_added.length;
-    const uint32_t total = added + world.events.contacts_persisted.length;
+    const uint32_t added = log.contacts_added.length;
+    const uint32_t total = added + log.contacts_persisted.length;
     for (uint32_t i = 0; i < total; i++) {
-        const int32_t contact_i = i < added ? world.events.contacts_added[i].contact_index : world.events.contacts_persisted[i - added].contact_index;
+        const int32_t contact_i = i < added ? log.contacts_added[i].contact_index : log.contacts_persisted[i - added].contact_index;
         for (uint32_t j = i + 1; j < total; j++) {
-            const int32_t contact_j = j < added ? world.events.contacts_added[j].contact_index : world.events.contacts_persisted[j - added].contact_index;
+            const int32_t contact_j = j < added ? log.contacts_added[j].contact_index : log.contacts_persisted[j - added].contact_index;
             CHECK(ctx, contact_i != contact_j);
         }
     }
-    // the events every round appended start with nothing rejected or changed
-    for (uint32_t i = 0; i < world.events.pairs.length; i++) CHECK(ctx, !world.events.pairs[i].rejected);
-    for (uint32_t i = 0; i < total; i++) {
-        const ContactEvent &event = i < added ? world.events.contacts_added[i] : world.events.contacts_persisted[i - added];
-        CHECK(ctx, !event.rejected && !event.settings_changed);
-    }
-
-    update::solve(world);
-    update::step_end(world);
-    return rounds;
 }
 
 }  // namespace
@@ -897,16 +866,13 @@ void test_update_body_hitting_sleeping_stack_wakes_it_whole(TestCtx &ctx) {
     }
     CHECK(ctx, rigid_body::is_sleeping(*stack[0]) && rigid_body::is_sleeping(*stack[1]) && rigid_body::is_sleeping(*stack[2]) && rigid_body::is_sleeping(*stack[3]));
 
-    // a quiet step: the narrowphase wakes nothing, so the caller makes one round
-    CHECK(ctx, step_world_counting_rounds(ctx, *scene.world) == 1);
+    step_world_checking_events(ctx, *scene.world);
     CHECK(ctx, scene.world->events.woken == 0);
 
-    // the sphere's contact wakes the top box; each later round finds the pairs of the box woken last, whose contact wakes
+    // the sphere's contact wakes the top box; the step then finds the pairs of the box woken last, whose contact wakes
     // the box below, until the bottom box's floor contact wakes nothing
     add_body(scene, sphere::create({.radius = 0.4f}), MotionType::DYNAMIC, {0.0f, 5.0f, 0.0f});
-    uint32_t rounds = 1;
-    for (uint32_t i = 0; i < 120 && rigid_body::is_sleeping(*stack[3]); i++) rounds = step_world_counting_rounds(ctx, *scene.world);
-    CHECK(ctx, rounds == 5);
+    for (uint32_t i = 0; i < 120 && rigid_body::is_sleeping(*stack[3]); i++) step_world_checking_events(ctx, *scene.world);
 
     // the contact that woke the top box found the pairs below it in the same step, down to the floor
     CHECK(ctx, !rigid_body::is_sleeping(*stack[3]));
@@ -945,6 +911,7 @@ void test_update_determinism_two_worlds_bit_identical(TestCtx &ctx) {
     {
         WorldSettings settings = make_world_test_settings(scene_b.moving, scene_b.not_moving);
         scene_b.world = world::create(settings);
+        step_events(*scene_b.world);
         WorldScene &scene = scene_b;
         add_floor(scene);
         for (uint32_t i = 0; i < 12; i++) {
@@ -1056,6 +1023,7 @@ WorldScene make_single_layer_world() {
     world_settings::enable_collision(settings, layer, layer);
     WorldScene scene = {};
     scene.world = world::create(settings);
+    step_events(*scene.world);
     scene.moving = layer;
     scene.not_moving = layer;
     return scene;
@@ -1081,7 +1049,7 @@ void test_update_removal_purge_then_steps(TestCtx &ctx) {
     CHECK(ctx, scene.world->pairs.record_count == 0);
     for (uint32_t i = 0; i < 5; i++) {
         step_world(*scene.world);
-        CHECK(ctx, scene.world->events.pairs.length == 0);
+        CHECK(ctx, step_events(*scene.world).pairs.length == 0);
     }
     CHECK(ctx, bodies::is_valid(scene.world->bodies, a->id));
     release_world_scene(scene);
@@ -1100,7 +1068,7 @@ void test_update_hub_with_spokes_then_steps(TestCtx &ctx) {
     }
     step_world(*scene.world);
     CHECK(ctx, scene.world->pairs.record_count == 4);
-    CHECK(ctx, scene.world->events.pairs.length == 4);
+    CHECK(ctx, step_events(*scene.world).pairs.length == 4);
 
     CHECK(ctx, rigid_body::remove(*scene.world, spokes[0]));
     CHECK(ctx, rigid_body::remove(*scene.world, spokes[1]));
@@ -1164,6 +1132,7 @@ float chain_stretch(uint32_t joint_position_steps, uint32_t joint_velocity_steps
     without_sleeping(settings);
     world_settings::disable_collision(settings, scene.moving, scene.moving);
     scene.world = world::create(settings);
+    step_events(*scene.world);
     RigidBody *links[13];
     links[0] = add_body(scene, box::create({.half_extents = vec3f::splat(0.1f)}), MotionType::STATIC, {0.0f, 10.0f, 0.0f});
     for (uint32_t i = 1; i < 13; i++) {

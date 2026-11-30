@@ -1,4 +1,5 @@
 #include "tumble/physics/contacts.h"
+#include "physics/event_log.h"
 
 #include "tumble/physics/shapes/box.h"
 #include "tumble/physics/shapes/dispatch.h"
@@ -30,6 +31,7 @@ Scene make_scene() {
     world_settings::enable_collision(settings, scene.moving, scene.moving);
     world_settings::enable_collision(settings, scene.moving, scene.not_moving);
     scene.world = world::create(settings);
+    step_events(*scene.world);
     scene.sphere = sphere::create({.radius = 1});
     return scene;
 }
@@ -90,7 +92,7 @@ bool removed_event_is(const ContactRemovedEvent &event, const RigidBody *a, cons
 
 /** the pair phase alone */
 void find_pairs(World &world) {
-    world.events.pairs.length = 0;
+    world.pairs.colliding_pairs.length = 0;
     pairs::find_colliding_pairs(world.pairs, world.contacts, world.broadphase, world.settings.layers, world.bodies, 0.02f, world.events);
 }
 
@@ -138,7 +140,7 @@ void test_contacts_destroy_reports_and_empties_chain(TestCtx &ctx) {
     CHECK(ctx, world.pairs.first_contact[(uint32_t)record] == INVALID_CONTACT_KEY);
     CHECK(ctx, contact->contact_index == INVALID_CONTACT_KEY && contact->pair_record == pairs::INVALID_PAIR_KEY);
     CHECK(ctx, active_contact_count(world.contacts) == 0);
-    CHECK(ctx, world.events.contacts_removed.length == 1 && removed_event_is(world.events.contacts_removed[0], a, b, 3, 7));
+    CHECK(ctx, step_events(world).contacts_removed.length == 1 && removed_event_is(step_events(world).contacts_removed[0], a, b, 3, 7));
 
     release_scene(scene);
 }
@@ -250,7 +252,7 @@ void test_contacts_destroy_stale_in_pair(TestCtx &ctx) {
     int32_t links[2];
     CHECK(ctx, chain(world, record, links, 2) == 1 && links[0] == fresh_index);
     CHECK(ctx, world.contacts.contacts[(uint32_t)stale_index].contact_index == INVALID_CONTACT_KEY);
-    CHECK(ctx, world.events.contacts_removed.length == 1 && removed_event_is(world.events.contacts_removed[0], a, b, 1, 1));
+    CHECK(ctx, step_events(world).contacts_removed.length == 1 && removed_event_is(step_events(world).contacts_removed[0], a, b, 1, 1));
 
     release_scene(scene);
 }
@@ -267,16 +269,16 @@ void test_contacts_destroy_pair_chain_immediate_and_queued(TestCtx &ctx) {
     contacts::create_contact(world.contacts, world.pairs, record, *a, *b, 1, 1);
     contacts::destroy_pair_chain(world.contacts, world.pairs, record, world.events, false);
     CHECK(ctx, world.pairs.first_contact[(uint32_t)record] == INVALID_CONTACT_KEY && active_contact_count(world.contacts) == 0);
-    CHECK(ctx, world.events.contacts_removed.length == 2 && world.contacts.pending_contact_removed.length == 0);
+    CHECK(ctx, step_events(world).contacts_removed.length == 2 && world.contacts.pending_contact_removed.length == 0);
 
     // queued: nothing reported, one entry pending, reported by the next flush
-    world.events.contacts_removed.length = 0;
+    step_events(world).contacts_removed.length = 0;
     contacts::create_contact(world.contacts, world.pairs, record, *a, *b, 2, 3);
     contacts::destroy_pair_chain(world.contacts, world.pairs, record, world.events, true);
-    CHECK(ctx, world.events.contacts_removed.length == 0 && world.contacts.pending_contact_removed.length == 4);
+    CHECK(ctx, step_events(world).contacts_removed.length == 0 && world.contacts.pending_contact_removed.length == 4);
     contacts::flush_pending_contact_removed(world.contacts, world.events);
     CHECK(ctx, world.contacts.pending_contact_removed.length == 0);
-    CHECK(ctx, world.events.contacts_removed.length == 1 && removed_event_is(world.events.contacts_removed[0], a, b, 2, 3));
+    CHECK(ctx, step_events(world).contacts_removed.length == 1 && removed_event_is(step_events(world).contacts_removed[0], a, b, 2, 3));
 
     release_scene(scene);
 }
@@ -327,8 +329,8 @@ void test_contacts_lifecycle_under_found_pair(TestCtx &ctx) {
     // the broadphase finds the pair; the narrowphase's part is played by hand: a contact per sub shape pair, ids in body
     // id order
     find_pairs(world);
-    CHECK(ctx, world.pairs.colliding_pairs.length == 1 && world.events.pairs.length == 1);
-    const int32_t record = world.events.pairs[0].pair_record;
+    CHECK(ctx, world.pairs.colliding_pairs.length == 1 && world.pairs.colliding_pairs.length == 1);
+    const int32_t record = world.pairs.colliding_pairs[0].pair_record;
     const RigidBody *a = floor->id < ball->id ? floor : ball;
     const RigidBody *b = a == floor ? ball : floor;
 
@@ -338,11 +340,11 @@ void test_contacts_lifecycle_under_found_pair(TestCtx &ctx) {
     contact = contacts::create_contact(world.contacts, world.pairs, record, *a, *b, 1, 0);
     contact->last_processed_frame = world.contacts.frame_stamp;
     contacts::destroy_stale_contacts_in_pair(world.contacts, world.pairs, record, world.events);
-    CHECK(ctx, active_contact_count(world.contacts) == 2 && world.events.contacts_removed.length == 0);
+    CHECK(ctx, active_contact_count(world.contacts) == 2 && step_events(world).contacts_removed.length == 0);
 
     // next step: the pair is found again and only one contact is touched; the other is swept as stale, reported now
     find_pairs(world);
-    CHECK(ctx, world.events.pairs.length == 1 && world.events.pairs[0].pair_record == record);
+    CHECK(ctx, world.pairs.colliding_pairs.length == 1 && world.pairs.colliding_pairs[0].pair_record == record);
     world.contacts.frame_stamp++;
     contact = contacts::find_contact_in_pair(world.contacts, world.pairs, record, 0, 0);
     CHECK(ctx, contact != nullptr);
@@ -351,22 +353,22 @@ void test_contacts_lifecycle_under_found_pair(TestCtx &ctx) {
     contacts::destroy_stale_contacts_in_pair(world.contacts, world.pairs, record, world.events);
     CHECK(ctx, active_contact_count(world.contacts) == 1);
     CHECK(ctx, contacts::find_contact_in_pair(world.contacts, world.pairs, record, 1, 0) == nullptr);
-    CHECK(ctx, world.events.contacts_removed.length == 1 && removed_event_is(world.events.contacts_removed[0], a, b, 1, 0));
+    CHECK(ctx, step_events(world).contacts_removed.length == 1 && removed_event_is(step_events(world).contacts_removed[0], a, b, 1, 0));
 
     // the ball falls asleep: the record is kept but not emitted, so the sweep destroys its chain, reported now
-    world.events.contacts_removed.length = 0;
+    step_events(world).contacts_removed.length = 0;
     rigid_body::sleep(world, ball);
     find_pairs(world);
-    CHECK(ctx, world.pairs.record_count == 1 && world.pairs.colliding_pairs.length == 0 && world.events.pairs.length == 0);
+    CHECK(ctx, world.pairs.record_count == 1 && world.pairs.colliding_pairs.length == 0 && world.pairs.colliding_pairs.length == 0);
     CHECK(ctx, world.pairs.first_contact[(uint32_t)record] == INVALID_CONTACT_KEY && active_contact_count(world.contacts) == 0);
-    CHECK(ctx, world.events.contacts_removed.length == 1 && removed_event_is(world.events.contacts_removed[0], a, b, 0, 0));
+    CHECK(ctx, step_events(world).contacts_removed.length == 1 && removed_event_is(step_events(world).contacts_removed[0], a, b, 0, 0));
     CHECK(ctx, world.contacts.pending_contact_removed.length == 0);
 
     // woken, with a contact again; then the ball is removed: the purge queues the removal for the next step
-    world.events.contacts_removed.length = 0;
+    step_events(world).contacts_removed.length = 0;
     rigid_body::wake(world, ball);
     find_pairs(world);
-    CHECK(ctx, world.pairs.colliding_pairs.length == 1 && world.events.pairs[0].pair_record == record);
+    CHECK(ctx, world.pairs.colliding_pairs.length == 1 && world.pairs.colliding_pairs[0].pair_record == record);
     contacts::create_contact(world.contacts, world.pairs, record, *a, *b, 0, 0);
     pairs::purge_body_pairs(world.pairs, world.contacts, world.bodies, *ball, world.events);
     broadphase::remove_body(world.broadphase, ball);
@@ -375,16 +377,16 @@ void test_contacts_lifecycle_under_found_pair(TestCtx &ctx) {
     const BodyId id_b = b->id;
     rigid_body::remove(world, ball);
     CHECK(ctx, world.pairs.record_count == 0 && active_contact_count(world.contacts) == 0);
-    CHECK(ctx, world.events.contacts_removed.length == 0 && world.contacts.pending_contact_removed.length == 4);
+    CHECK(ctx, step_events(world).contacts_removed.length == 0 && world.contacts.pending_contact_removed.length == 4);
 
     // the next step's flush reports it, with the removed body's id
     contacts::flush_pending_contact_removed(world.contacts, world.events);
-    CHECK(ctx, world.events.contacts_removed.length == 1 && removed_event_is(world.events.contacts_removed[0], id_a, id_b, 0, 0));
+    CHECK(ctx, step_events(world).contacts_removed.length == 1 && removed_event_is(step_events(world).contacts_removed[0], id_a, id_b, 0, 0));
     CHECK(ctx, world.contacts.pending_contact_removed.length == 0);
 
     // a flush with nothing queued reports nothing
     contacts::flush_pending_contact_removed(world.contacts, world.events);
-    CHECK(ctx, world.events.contacts_removed.length == 1);
+    CHECK(ctx, step_events(world).contacts_removed.length == 1);
 
     release_scene(scene);
 }

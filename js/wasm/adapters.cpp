@@ -15,7 +15,6 @@
 #include "tumble/physics/shapes/dispatch.h"
 #include "tumble/physics/shapes/empty.h"
 #include "tumble/physics/shapes/utils/triangle_mesh_data.h"
-#include "tumble/physics/update.h"
 #include "tumble/util/alloc.h"
 #include "tumble/util/error.h"
 #include "tumble/util/object.h"
@@ -99,13 +98,53 @@ void destroy(tumble::World *world) {
     tumble::world::destroy(world);
     util::destroy(state);
 }
-void step(tumble::World *world, float delta_time) { tumble::world::step(*world, delta_time); }
+void step(tumble::World *world, float delta_time) {
+    tumble::world::set_contact_listener(*world, nullptr);
+    tumble::world::step(*world, delta_time);
+}
 
-void step_begin(tumble::World *world, float delta_time) { update::step_begin(*world, delta_time); }
-void find_pairs(tumble::World *world) { update::find_pairs(*world); }
-void narrowphase(tumble::World *world) { update::narrowphase(*world); }
-void solve(tumble::World *world) { update::solve(*world); }
-void step_end(tumble::World *world) { update::step_end(*world); }
+extern "C" __attribute__((import_module("env"), import_name("tumble_listener"))) uint32_t tumble_listener(uint32_t hook, const void *event,
+                                                                                                             void *settings);
+
+static bool listener_validate_body_pair(ContactListener &, const PairEvent &pair) {
+    return tumble_listener(LISTENER_BODY_PAIR_VALIDATE, &pair, nullptr) != 0;
+}
+static bool listener_validate_contact(ContactListener &, const ContactEvent &contact) {
+    return tumble_listener(LISTENER_CONTACT_VALIDATE, &contact, nullptr) != 0;
+}
+static void listener_contact_added(ContactListener &, const ContactEvent &contact, ContactSettings &settings) {
+    tumble_listener(LISTENER_CONTACT_ADDED, &contact, &settings);
+}
+static void listener_contact_persisted(ContactListener &, const ContactEvent &contact, ContactSettings &settings) {
+    tumble_listener(LISTENER_CONTACT_PERSISTED, &contact, &settings);
+}
+static void listener_contact_removed(ContactListener &listener, const ContactRemovedEvent &removed) {
+    static_cast<WorldState *>(listener.context)->removed.push(removed);
+}
+
+void step_with_listener(tumble::World *world, float delta_time, uint32_t hooks) {
+    WorldState *state = state_of(world);
+    ContactListener &listener = state->listener;
+    listener.on_body_pair_validate = hooks & LISTENER_BODY_PAIR_VALIDATE ? listener_validate_body_pair : nullptr;
+    listener.on_contact_validate = hooks & LISTENER_CONTACT_VALIDATE ? listener_validate_contact : nullptr;
+    listener.on_contact_added = hooks & LISTENER_CONTACT_ADDED ? listener_contact_added : nullptr;
+    listener.on_contact_persisted = hooks & LISTENER_CONTACT_PERSISTED ? listener_contact_persisted : nullptr;
+    listener.on_contact_removed = hooks & LISTENER_CONTACT_REMOVED ? listener_contact_removed : nullptr;
+    listener.context = state;
+    state->removed.length = 0;
+    tumble::world::set_contact_listener(*world, hooks != 0 ? &listener : nullptr);
+    tumble::world::step(*world, delta_time);
+}
+
+uint32_t contacts_removed_count(const tumble::World *world) { return state_of(world)->removed.length; }
+
+void read_contact_removed(tumble::ContactRemovedEvent &out, const tumble::World *world, uint32_t index) {
+    out = state_of(world)->removed[index];
+}
+
+uint32_t joint_events_count(const tumble::World *world) { return world->events.joints.length; }
+
+void read_joint_event(tumble::JointEvent &out, const tumble::World *world, uint32_t index) { out = world->events.joints[index]; }
 
 void set_materials(tumble::World *world, const float *friction_restitution, uint32_t count) {
     collections::Array<WorldMaterial> materials;
@@ -1783,8 +1822,8 @@ namespace contact_pairs {
 
 void begin(tumble::World *world) { tumble::contact_pairs::begin(*world); }
 
-void record_world_contacts(tumble::World *world, uint32_t first_added, uint32_t first_persisted) {
-    tumble::contact_pairs::record_world_contacts(*world, first_added, first_persisted);
+void record_world_contacts(tumble::World *world) {
+    tumble::contact_pairs::record_world_contacts(*world);
 }
 
 void record_character_contacts(tumble::World *world, const tumble::KCC *character) {

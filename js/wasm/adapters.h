@@ -77,12 +77,20 @@ tumble::World *create(const tumble::WorldSettings *settings);
 void destroy(tumble::World *world);
 void step(tumble::World *world, float delta_time);
 
-// the step's phases, as update.h has them
-void step_begin(tumble::World *world, float delta_time);
-void find_pairs(tumble::World *world);
-void narrowphase(tumble::World *world);
-void solve(tumble::World *world);
-void step_end(tumble::World *world);
+/** the hooks js has, as ListenerHook bits */
+enum ListenerHook : uint32_t {
+    LISTENER_BODY_PAIR_VALIDATE = 1,
+    LISTENER_CONTACT_VALIDATE = 2,
+    LISTENER_CONTACT_ADDED = 4,
+    LISTENER_CONTACT_PERSISTED = 8,
+    LISTENER_CONTACT_REMOVED = 16,
+};
+/** a step whose pairs and contacts call the js listener import for each hook in `hooks`; its removals kept to read after */
+void step_with_listener(tumble::World *world, float delta_time, uint32_t hooks);
+uint32_t contacts_removed_count(const tumble::World *world);
+void read_contact_removed(tumble::ContactRemovedEvent &out, const tumble::World *world, uint32_t index);
+uint32_t joint_events_count(const tumble::World *world);
+void read_joint_event(tumble::JointEvent &out, const tumble::World *world, uint32_t index);
 
 /** the surfaces material ids name, as friction and restitution pairs */
 void set_materials(tumble::World *world, const float *friction_restitution, uint32_t count);
@@ -122,6 +130,9 @@ struct WorldState {
     tumble::collections::Array<uint32_t> marks;
     /** in body index order, which keeps whatever js copies them into visited in the order it was made */
     tumble::collections::Array<ActiveBodyRow> rows;
+    /** the step's pairs and contacts to js through one import, but the removals, kept for js to read after the step */
+    tumble::ContactListener listener;
+    tumble::collections::Array<tumble::ContactRemovedEvent> removed;
 };
 
 namespace activation {
@@ -888,7 +899,7 @@ namespace contact_pairs {
 
 void begin(tumble::World *world);
 /** the last step's contact events from these indices of its added and persisted contacts on */
-void record_world_contacts(tumble::World *world, uint32_t first_added, uint32_t first_persisted);
+void record_world_contacts(tumble::World *world);
 void record_character_contacts(tumble::World *world, const tumble::KCC *character);
 void end(tumble::World *world);
 /** this frame's pairs, in the order first recorded */

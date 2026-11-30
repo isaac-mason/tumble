@@ -673,9 +673,9 @@ destroyWorld(world);
 
 ## Events
 
-A listener receives a step's events during the step, and can reject or change them. The wasm never calls into JS.
-Instead, `updateWorld` runs the step in phases and calls your hooks between them. A step with no hooks is a single call
-into the wasm.
+A listener receives a step's events during the step, and can reject or change them. The wasm calls back into JS
+through one import as it finds pairs and contacts, and only for the hooks you set. A step with no hooks never calls
+back.
 
 ```ts
 // the listener hears the step's events, and can reject or change them, while it runs

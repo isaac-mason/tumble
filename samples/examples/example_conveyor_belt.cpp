@@ -87,27 +87,26 @@ static void move_surfaces(ContactSettings &settings, const RigidBody *a, const R
 }
 
 /** a contact with a belt on either side, given the belt's surface velocity */
-static void move_belt_contact(World &world, ContactEvent &contact) {
+static void move_belt_contact(ContactListener &listener, const ContactEvent &contact, ContactSettings &settings) {
+    const World &world = *static_cast<const World *>(listener.context);
     const Belt *belt_a = belt_of(contact.body_id_a);
     const Belt *belt_b = belt_of(contact.body_id_b);
     if (belt_a == nullptr && belt_b == nullptr) return;
     const RigidBody *a = rigid_body::get(world, contact.body_id_a);
     const RigidBody *b = rigid_body::get(world, contact.body_id_b);
-    move_surfaces(events::change_contact(contact), a, b, belt_a, belt_b);
+    move_surfaces(settings, a, b, belt_a, belt_b);
 }
 
-/** the step's phases, the belts' contacts given their surface velocities between the narrowphase and the solve */
+/** the belts' contacts given their surface velocities as the step finds them */
 static void step_world(App &app, float delta_time) {
     World &world = *app.world;
-    update::step_begin(world, delta_time);
-    do {
-        update::find_pairs(world);
-        update::narrowphase(world);
-    } while (world.events.woken > 0);
-    for (uint32_t i = 0; i < world.events.contacts_added.length; i++) move_belt_contact(world, world.events.contacts_added[i]);
-    for (uint32_t i = 0; i < world.events.contacts_persisted.length; i++) move_belt_contact(world, world.events.contacts_persisted[i]);
-    update::solve(world);
-    update::step_end(world);
+    ContactListener listener = {};
+    listener.on_contact_added = move_belt_contact;
+    listener.on_contact_persisted = move_belt_contact;
+    listener.context = &world;
+    world::set_contact_listener(world, &listener);
+    world::step(world, delta_time);
+    world::set_contact_listener(world, nullptr);
 }
 
 static void init(App &app) {

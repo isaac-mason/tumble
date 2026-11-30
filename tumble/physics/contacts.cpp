@@ -19,7 +19,9 @@ Contacts create() {
 
 static void push_removed_event(WorldEvents &events, BodyId body_id_a, BodyId body_id_b,
                                SubShapeId sub_shape_id_a, SubShapeId sub_shape_id_b) {
-    events.contacts_removed.push({body_id_a, body_id_b, sub_shape_id_a, sub_shape_id_b});
+    ContactListener *listener = events.listener;
+    if (listener == nullptr || listener->on_contact_removed == nullptr) return;
+    listener->on_contact_removed(*listener, {body_id_a, body_id_b, sub_shape_id_a, sub_shape_id_b});
 }
 
 static void queue_removed_event(Contacts &contacts, const Contacts::Contact &contact) {

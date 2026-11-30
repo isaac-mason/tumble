@@ -1,4 +1,5 @@
 #include "physics/world_test_scene.h"
+#include "physics/event_log.h"
 #include "test.h"
 #include "tumble/math/scalar.h"
 #include "tumble/math/vec3f.h"
@@ -86,6 +87,7 @@ WorldScene make_floor_scene() {
     WorldScene scene = {};
     WorldSettings settings = make_world_test_settings(scene.moving, scene.not_moving);
     scene.world = world::create(settings);
+    step_events(*scene.world);
     add_body(scene, box::create({.half_extents = vec3f::make(10.0f, 0.5f, 10.0f)}), MotionType::STATIC, {0.0f, -0.5f, 0.0f});
     return scene;
 }
@@ -107,9 +109,9 @@ void test_user_shape_rests_through_the_generic_rows(TestCtx &ctx) {
     RigidBody *alone = add_awake_body(scene, shape, {0.0f, 2.0f, 0.0f});
     for (uint32_t i = 0; i < 120; i++) step_world(*scene.world);
     CHECK_NEAR(ctx, vec3f::y(alone->position), 0.5f, 0.02f);
-    bool material_reported = scene.world->events.contacts_persisted.length > 0;
-    for (uint32_t i = 0; i < scene.world->events.contacts_persisted.length; i++) {
-        const ContactEvent &event = scene.world->events.contacts_persisted[i];
+    bool material_reported = step_events(*scene.world).contacts_persisted.length > 0;
+    for (uint32_t i = 0; i < step_events(*scene.world).contacts_persisted.length; i++) {
+        const ContactEvent &event = step_events(*scene.world).contacts_persisted[i];
         const int32_t material = event.body_id_a == alone->id ? event.material_id_a : event.material_id_b;
         material_reported = material_reported && material == 7;
     }

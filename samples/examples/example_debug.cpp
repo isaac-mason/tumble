@@ -240,22 +240,10 @@ static void update(App &app, float) {
     for (int i = 0; i < state.label_count; i++) app::label(app, state.labels[i].position, state.labels[i].text, {4.0f, 1.0f, 0.375f});
 }
 
-/** a step by its phases, joined bodies' pairs rejected so the links of a chain pass through each other */
+/** joined bodies' pairs rejected, so the links of a chain pass through each other */
 static void step_world(App &app, float delta_time) {
     World &world = *app.world;
-    tumble::update::step_begin(world, delta_time);
-    do {
-        tumble::update::find_pairs(world);
-        for (uint32_t i = 0; i < world.events.pairs.length; i++) {
-            PairEvent &pair = world.events.pairs[i];
-            if (rigid_body::bodies_share_constraint(world.bodies.pool[pair.body_index_a], world.bodies.pool[pair.body_index_b])) {
-                pair.rejected = true;
-            }
-        }
-        tumble::update::narrowphase(world);
-    } while (world.events.woken > 0);
-    tumble::update::solve(world);
-    tumble::update::step_end(world);
+    app::step_without_jointed_pairs(world, delta_time);
 }
 
 static const Example EXAMPLE_DEBUG = {"Debug Renderer", init, nullptr, ::update, nullptr, nullptr, step_world};

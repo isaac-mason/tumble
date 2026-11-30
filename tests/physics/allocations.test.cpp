@@ -1,4 +1,5 @@
 #include "tumble/math/quatf.h"
+#include "physics/event_log.h"
 #include "tumble/physics/character/kcc.h"
 #include "tumble/physics/constraints/distance_constraint.h"
 #include "tumble/physics/query.h"
@@ -71,25 +72,17 @@ size_t allocations_over_steps(World &world, uint32_t steps) {
     return util::allocation_count() - before;
 }
 
-void conveyor_and_reject(ContactEvent &contact) {
-    if (contact.contact_index % 3 == 0) {
-        contact.rejected = true;
-        return;
-    }
-    if (contact.contact_index % 2 == 0) {
-        ContactSettings &settings = events::change_contact(contact);
-        settings.relative_linear_surface_velocity = vec3f::make(-1.0f, 0.0f, 0.0f);
-    }
+bool reject_every_third(EventLog &, const ContactEvent &contact) { return contact.contact_index % 3 == 0; }
+
+void conveyor_every_other(EventLog &, const ContactEvent &contact, ContactSettings &settings) {
+    if (contact.contact_index % 2 == 0) settings.relative_linear_surface_velocity = vec3f::make(-1.0f, 0.0f, 0.0f);
 }
 
 void step_changing_contacts(World &world) {
-    update::step_begin(world, WORLD_TEST_DELTA_TIME);
-    update::find_pairs(world);
-    update::narrowphase(world);
-    for (uint32_t i = 0; i < world.events.contacts_added.length; i++) conveyor_and_reject(world.events.contacts_added[i]);
-    for (uint32_t i = 0; i < world.events.contacts_persisted.length; i++) conveyor_and_reject(world.events.contacts_persisted[i]);
-    update::solve(world);
-    update::step_end(world);
+    EventLog &log = step_events(world);
+    log.reject_contact = reject_every_third;
+    log.change_contact = conveyor_every_other;
+    step_world(world);
 }
 
 }  // namespace

@@ -26,6 +26,7 @@ World *create(const WorldSettings &settings) {
     world->islands = islands::create();
     world->ccd = ccd::create();
     world->events = events::create_events();
+    world->step_index = 0;
     world->delta_time = 0.0f;
     world->previous_time_step = 0.0f;
     return world;
@@ -45,15 +46,7 @@ void set_materials(World &world, const WorldMaterial *materials, uint32_t count)
     table.length = count;
 }
 
-void step(World &world, float delta_time) {
-    update::step_begin(world, delta_time);
-    do {
-        update::find_pairs(world);
-        update::narrowphase(world);
-    } while (world.events.woken > 0);
-    update::solve(world);
-    update::step_end(world);
-}
+void step(World &world, float delta_time) { update::step(world, delta_time); }
 
 }  // namespace world
 

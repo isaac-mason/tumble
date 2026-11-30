@@ -121,24 +121,19 @@ static ContactPair::Side side_of(const RigidBody &body, SubShapeId sub_shape_id)
     return side;
 }
 
-static void record_world_contact(World &world, const ContactEvent &event) {
-    // the caller rejected it, so nothing touched
-    if (event.rejected) return;
-    const RigidBody &body_a = *world.bodies.pool[event.body_index_a];
-    const RigidBody &body_b = *world.bodies.pool[event.body_index_b];
-    if (!body_a.observes_contacts && !body_b.observes_contacts) return;
-    ContactPair *pair = record(world.contact_pairs, side_of(body_a, event.sub_shape_id_a), side_of(body_b, event.sub_shape_id_b));
-    if (pair == nullptr) return;
-    pair->point = event.points_a[0];
-    pair->normal = event.normal;
-    pair->penetration_depth = event.penetration;
-    pair->relative_velocity = vec3f::subtract(body_b.motion_properties.linear_velocity, body_a.motion_properties.linear_velocity);
-}
-
-void record_world_contacts(World &world, uint32_t first_added, uint32_t first_persisted) {
-    const WorldEvents &events = world.events;
-    for (uint32_t i = first_added; i < events.contacts_added.length; i++) record_world_contact(world, events.contacts_added[i]);
-    for (uint32_t i = first_persisted; i < events.contacts_persisted.length; i++) record_world_contact(world, events.contacts_persisted[i]);
+void record_world_contacts(World &world) {
+    const collections::Array<ObservedContact> &observed = world.events.observed_contacts;
+    for (uint32_t i = 0; i < observed.length; i++) {
+        const ObservedContact &contact = observed[i];
+        const RigidBody &body_a = *world.bodies.pool[contact.body_index_a];
+        const RigidBody &body_b = *world.bodies.pool[contact.body_index_b];
+        ContactPair *pair = record(world.contact_pairs, side_of(body_a, contact.sub_shape_id_a), side_of(body_b, contact.sub_shape_id_b));
+        if (pair == nullptr) continue;
+        pair->point = contact.point;
+        pair->normal = contact.normal;
+        pair->penetration_depth = contact.penetration;
+        pair->relative_velocity = vec3f::subtract(body_b.motion_properties.linear_velocity, body_a.motion_properties.linear_velocity);
+    }
 }
 
 void record_character_contacts(World &world, const KCC &character) {

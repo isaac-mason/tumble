@@ -99,8 +99,8 @@ ContactPairs create();
 
 /** a step's bookkeeping begins: last step's removed pairs freed, their handles reusable */
 void begin(World &world);
-/** the world's contact events from these indices of contacts_added and contacts_persisted on, but the rejected */
-void record_world_contacts(World &world, uint32_t first_added, uint32_t first_persisted);
+/** the last step's contacts a body observing contacts was a side of, but the ones the contact listener rejected */
+void record_world_contacts(World &world);
 /**
  * the character's collisions from its last move or refresh, its inner body as side a (sub shape empty), the normal from
  * the character into the body. a character without an inner body has no id in the world and records nothing

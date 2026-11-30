@@ -101,7 +101,7 @@ TUMBLE_BINDINGS {
         .field(FIELD(WorldSettings, solver), bind::WRITABLE)
         .field(FIELD(WorldSettings, sleeping), bind::WRITABLE)
         .field(FIELD(WorldSettings, ccd), bind::WRITABLE);
-    RECORD(World).field(FIELD(World, events));
+    RECORD(World);
     RECORD_AS(Shape, "Shape").field(FIELD(Shape, material_id));
 
     bind::fn(b, BIND(adapters::world_settings::create), GROWS);
@@ -113,11 +113,6 @@ TUMBLE_BINDINGS {
     bind::fn(b, BIND(adapters::world::create), names("settings"), GROWS);
     bind::fn(b, BIND(adapters::world::destroy));
     bind::fn(b, BIND(adapters::world::step), names("world", "deltaTime"), GROWS);
-    bind::fn(b, BIND(adapters::world::step_begin), names("world", "deltaTime"), GROWS);
-    bind::fn(b, BIND(adapters::world::find_pairs), names("world"), GROWS);
-    bind::fn(b, BIND(adapters::world::narrowphase), names("world"), GROWS);
-    bind::fn(b, BIND(adapters::world::solve), names("world"), GROWS);
-    bind::fn(b, BIND(adapters::world::step_end), names("world"), GROWS);
     bind::fn(b, BIND(adapters::world::set_materials), names("world", "frictionRestitution", "count"), GROWS);
     bind::fn(b, BIND(adapters::world::get_gravity), names("out", "world"));
     bind::fn(b, BIND(adapters::world::set_gravity), names("world", "gravity"));
@@ -132,13 +127,12 @@ TUMBLE_BINDINGS {
         .field(FIELD(ContactSettings, inv_inertia_scale_2))
         .field(FIELD(ContactSettings, relative_linear_surface_velocity))
         .field(FIELD(ContactSettings, relative_angular_surface_velocity));
-    // a step's events, read and rejected or changed where they lie, in the world's own buffers
+    // a step's pairs and contacts, read where they lie while the listener import runs
     VALUE(PairEvent)
         .field(FIELD(PairEvent, body_id_a))
         .field(FIELD(PairEvent, body_id_b))
         .field(FIELD(PairEvent, user_data_a))
-        .field(FIELD(PairEvent, user_data_b))
-        .field(FIELD(PairEvent, rejected), bind::WRITABLE);
+        .field(FIELD(PairEvent, user_data_b));
     VALUE(ContactEvent)
         .field(FIELD(ContactEvent, body_id_a))
         .field(FIELD(ContactEvent, body_id_b))
@@ -152,10 +146,7 @@ TUMBLE_BINDINGS {
         .field(FIELD(ContactEvent, penetration))
         .field(FIELD(ContactEvent, num_points))
         .field(FIELD(ContactEvent, points_a))
-        .field(FIELD(ContactEvent, points_b))
-        .field(FIELD(ContactEvent, settings), bind::WRITABLE)
-        .field(FIELD(ContactEvent, rejected), bind::WRITABLE)
-        .field(FIELD(ContactEvent, settings_changed), bind::WRITABLE);
+        .field(FIELD(ContactEvent, points_b));
     VALUE(ContactRemovedEvent)
         .field(FIELD(ContactRemovedEvent, body_id_a))
         .field(FIELD(ContactRemovedEvent, body_id_b))
@@ -164,13 +155,17 @@ TUMBLE_BINDINGS {
     VALUE(JointEvent)
         .field(FIELD(JointEvent, constraint_id))
         .field(FIELD(JointEvent, user_data));
-    RECORD(WorldEvents)
-        .field(FIELD(WorldEvents, pairs))
-        .field(FIELD(WorldEvents, contacts_added))
-        .field(FIELD(WorldEvents, contacts_persisted))
-        .field(FIELD(WorldEvents, contacts_removed))
-        .field(FIELD(WorldEvents, joints))
-        .field(FIELD(WorldEvents, woken), "the bodies the last narrowphase woke, whose pairs are not found yet.");
+    bind::fn(b, BIND(adapters::world::step_with_listener), names("world", "deltaTime", "hooks"), GROWS);
+    bind::fn(b, BIND(adapters::world::contacts_removed_count), names("world"));
+    bind::fn(b, BIND(adapters::world::read_contact_removed), names("out", "world", "index"));
+    bind::fn(b, BIND(adapters::world::joint_events_count), names("world"));
+    bind::fn(b, BIND(adapters::world::read_joint_event), names("out", "world", "index"));
+    bind::enumeration<uint32_t>(b, "ListenerHook")
+        .value("BODY_PAIR_VALIDATE", adapters::world::LISTENER_BODY_PAIR_VALIDATE, "onBodyPairValidate.")
+        .value("CONTACT_VALIDATE", adapters::world::LISTENER_CONTACT_VALIDATE, "onContactValidate.")
+        .value("CONTACT_ADDED", adapters::world::LISTENER_CONTACT_ADDED, "onContactAdded.")
+        .value("CONTACT_PERSISTED", adapters::world::LISTENER_CONTACT_PERSISTED, "onContactPersisted.")
+        .value("CONTACT_REMOVED", adapters::world::LISTENER_CONTACT_REMOVED, "onContactRemoved.");
 
     VALUE_AS(adapters::ActivationEvent, "ActivationEvent")
         .field(FIELD(adapters::ActivationEvent, body))
@@ -1123,7 +1118,7 @@ TUMBLE_BINDINGS {
         .field(FIELD(adapters::ContactPair, relative_velocity))
         .field(FIELD(adapters::ContactPair, added));
     bind::fn(b, BIND(adapters::contact_pairs::begin), names("world"), GROWS);
-    bind::fn(b, BIND(adapters::contact_pairs::record_world_contacts), names("world", "firstAdded", "firstPersisted"), GROWS);
+    bind::fn(b, BIND(adapters::contact_pairs::record_world_contacts), names("world"), GROWS);
     bind::fn(b, BIND(adapters::contact_pairs::record_character_contacts), names("world", "character"), GROWS);
     bind::fn(b, BIND(adapters::contact_pairs::end), names("world"), GROWS);
     bind::fn(b, BIND(adapters::contact_pairs::active_count), names("world"));

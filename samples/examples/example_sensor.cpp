@@ -65,20 +65,27 @@ static void step(App &app, float) {
     rigid_body::set_position(*app.world, state.sensor, vec3f::make(sinf(time * FREQUENCY) * AMPLITUDE, 1.0f, 0.0f), false);
 }
 
-static bool touches_sensor(const ContactEvent &contact) { return contact.body_id_a == state.sensor->id || contact.body_id_b == state.sensor->id; }
+static void note_sensor_contact(ContactListener &, const ContactEvent &contact, ContactSettings &) {
+    if (contact.body_id_a == state.sensor->id || contact.body_id_b == state.sensor->id) state.intersecting = true;
+}
+
+/** the step's contacts, added or kept, tell whether anything touches the sensor */
+static void step_world(App &app, float delta_time) {
+    ContactListener listener = {};
+    listener.on_contact_added = note_sensor_contact;
+    listener.on_contact_persisted = note_sensor_contact;
+    state.intersecting = false;
+    world::set_contact_listener(*app.world, &listener);
+    world::step(*app.world, delta_time);
+    world::set_contact_listener(*app.world, nullptr);
+}
 
 static void update(App &app, float) {
-    // the last step's contacts, added or kept
-    const WorldEvents &events = app.world->events;
-    state.intersecting = false;
-    for (uint32_t i = 0; i < events.contacts_added.length; i++) state.intersecting = state.intersecting || touches_sensor(events.contacts_added[i]);
-    for (uint32_t i = 0; i < events.contacts_persisted.length; i++) state.intersecting = state.intersecting || touches_sensor(events.contacts_persisted[i]);
-
     app::label(app, {vec3f::x(state.sensor->position), 3.5f, 0.0f}, state.intersecting ? "hit" : "no hit", {4.0f, 1.0f, 0.5f, hex(0x5f5f5f),
           state.intersecting ? hex(0x4caf50) : hex(0xf44336)});
 }
 
 static void ui(App &) { ImGui::Checkbox("Collide with Non-Dynamic", &state.sensor->collide_kinematic_vs_non_dynamic); }
 
-static const Example EXAMPLE_SENSOR = {"Sensor", init, step, update, ui, nullptr};
+static const Example EXAMPLE_SENSOR = {"Sensor", init, step, update, ui, nullptr, step_world};
 static const examples::Registration REGISTERED(EXAMPLE_SENSOR);

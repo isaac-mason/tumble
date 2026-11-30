@@ -1,4 +1,5 @@
 #include "tumble/physics/ccd.h"
+#include "physics/event_log.h"
 #include "tumble/math/aabox.h"
 
 #include "world_test_scene.h"
@@ -82,9 +83,9 @@ void test_ccd_contact_reported_on_impact_step(TestCtx &ctx) {
     step_world(*scene.world);
 
     // no discrete contact can exist at the start of the step: the sweep reported it
-    CHECK(ctx, scene.world->events.contacts_added.length == 1);
-    if (scene.world->events.contacts_added.length == 1) {
-        const ContactEvent &event = scene.world->events.contacts_added[0];
+    CHECK(ctx, step_events(*scene.world).contacts_added.length == 1);
+    if (step_events(*scene.world).contacts_added.length == 1) {
+        const ContactEvent &event = step_events(*scene.world).contacts_added[0];
         CHECK(ctx, (event.body_id_a == wall->id && event.body_id_b == bullet->id) || (event.body_id_a == bullet->id && event.body_id_b == wall->id));
         CHECK(ctx, event.body_id_a < event.body_id_b);
         // along the travel axis, from a to b: the wall (a) to the bullet (b) points back along -x
@@ -120,8 +121,8 @@ void test_ccd_contact_creates_pair_record(TestCtx &ctx) {
 
     step_world(*scene.world);
 
-    CHECK(ctx, scene.world->events.pairs.length == 0);
-    CHECK(ctx, scene.world->events.contacts_added.length == 1);
+    CHECK(ctx, step_events(*scene.world).pairs.length == 0);
+    CHECK(ctx, step_events(*scene.world).contacts_added.length == 1);
     CHECK(ctx, pairs::find_pair_record(scene.world->pairs, *wall, *bullet) != pairs::INVALID_PAIR_KEY);
     CHECK(ctx, pair_contact_count(*scene.world, *wall, *bullet) == 1);
     CHECK(ctx, vec3f::x(bullet->position) < 0.0f);
@@ -262,9 +263,9 @@ void test_ccd_kinematic_linear_cast_target_does_not_shift_the_contact(TestCtx &c
     step_world(*scene.world);
 
     // the sphere meets the wall's face on its own line of travel, y = 0, not 0.34 units up the wall
-    CHECK(ctx, scene.world->events.contacts_added.length == 1);
-    if (scene.world->events.contacts_added.length == 1) {
-        const ContactEvent &event = scene.world->events.contacts_added[0];
+    CHECK(ctx, step_events(*scene.world).contacts_added.length == 1);
+    if (step_events(*scene.world).contacts_added.length == 1) {
+        const ContactEvent &event = step_events(*scene.world).contacts_added[0];
         CHECK(ctx, event.body_id_a == wall->id);
         CHECK(ctx, event.num_points == 1);
         CHECK_NEAR(ctx, vec3f::y(event.points_a[0]), 0.0f, 0.005f);
@@ -280,9 +281,9 @@ void test_ccd_contact_with_bodies_swapped_negates_normal_and_swaps_materials(Tes
 
     step_world(*scene.world);
 
-    CHECK(ctx, scene.world->events.contacts_added.length == 1);
-    if (scene.world->events.contacts_added.length == 1) {
-        const ContactEvent &event = scene.world->events.contacts_added[0];
+    CHECK(ctx, step_events(*scene.world).contacts_added.length == 1);
+    if (step_events(*scene.world).contacts_added.length == 1) {
+        const ContactEvent &event = step_events(*scene.world).contacts_added[0];
         CHECK(ctx, event.body_id_a == wall->id && event.body_id_b == bullet->id);
         // from a (the wall) to b (the bullet): back along -x
         CHECK(ctx, vec3f::x(event.normal) < -0.9f);

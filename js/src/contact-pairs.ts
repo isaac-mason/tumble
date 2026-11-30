@@ -28,7 +28,7 @@ export function begin(world: World): void {
 /** the last step's contacts */
 export function recordWorldContacts(world: World): void {
     Low.errorClear();
-    Low.ContactPairs.recordWorldContacts(world, 0, 0);
+    Low.ContactPairs.recordWorldContacts(world);
     Low.getWasm().check();
 }
 

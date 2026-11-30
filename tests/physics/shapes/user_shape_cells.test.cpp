@@ -1,4 +1,5 @@
 #include "physics/world_test_scene.h"
+#include "physics/event_log.h"
 #include "test.h"
 #include "test_math.h"
 #include "tumble/math/mat4f.h"
@@ -361,7 +362,7 @@ void test_user_shape_cells_hold_a_box_flat_and_their_contacts_name_cells(TestCtx
 
     // every contact names a top cell under the crate, and reports that cell's material; skipping the pair cache, the
     // pair collides anew each step and persists
-    const WorldEvents &events = scene.world->events;
+    const EventLog &events = step_events(*scene.world);
     CHECK(ctx, events.contacts_persisted.length > 0);
     for (uint32_t i = 0; i < events.contacts_persisted.length; i++) {
         const ContactEvent &event = events.contacts_persisted[i];

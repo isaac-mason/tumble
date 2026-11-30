@@ -1,4 +1,5 @@
 #include "tumble/physics/contact_pairs.h"
+#include "physics/event_log.h"
 
 #include "tumble/physics/character/kcc.h"
 #include "tumble/physics/shapes/box.h"
@@ -43,22 +44,15 @@ uint32_t count_pairs(const ContactPairs &pairs, const RigidBody &first, const Ri
     return count;
 }
 
-/** a step with the pairs recorded after the phases that append contact events */
+/** a step with its contacts recorded as pairs */
 void step(World &world) {
     contact_pairs::begin(world);
-    update::step_begin(world, WORLD_TEST_DELTA_TIME);
-    do {
-        update::find_pairs(world);
-        update::narrowphase(world);
-    } while (world.events.woken > 0);
-    const uint32_t added = world.events.contacts_added.length;
-    const uint32_t persisted = world.events.contacts_persisted.length;
-    contact_pairs::record_world_contacts(world, 0, 0);
-    update::solve(world);
-    update::step_end(world);
-    contact_pairs::record_world_contacts(world, added, persisted);
+    world::step(world, WORLD_TEST_DELTA_TIME);
+    contact_pairs::record_world_contacts(world);
     contact_pairs::end(world);
 }
+
+bool reject_all(EventLog &, const ContactEvent &) { return true; }
 
 const ContactPair &active_pair(const ContactPairs &pairs, uint32_t i) { return pairs.pairs[pairs.active[i]]; }
 
@@ -134,8 +128,8 @@ void test_contact_pairs_a_pair_recorded_twice_in_a_step_is_one(TestCtx &ctx) {
     add_box(s, 0.4f, {0.5f, 1.39f, 0.5f}, 7);
     step(*s.scene.world);
     contact_pairs::begin(*s.scene.world);
-    contact_pairs::record_world_contacts(*s.scene.world, 0, 0);
-    contact_pairs::record_world_contacts(*s.scene.world, 0, 0);
+    contact_pairs::record_world_contacts(*s.scene.world);
+    contact_pairs::record_world_contacts(*s.scene.world);
     contact_pairs::end(*s.scene.world);
     const ContactPairs &pairs = s.scene.world->contact_pairs;
     CHECK(ctx, pairs.active.length == 1 && pairs.removed.length == 0 && pairs.live == 1);
@@ -168,20 +162,14 @@ void test_contact_pairs_only_a_pair_a_side_observes_is_recorded(TestCtx &ctx) {
 }
 
 void test_contact_pairs_a_rejected_contact_is_not_recorded(TestCtx &ctx) {
-    // a box on the ground whose contacts the caller rejects: no pair. not rejected the next step: the pair, added
+    // a box on the ground whose contacts the listener rejects: no pair. not rejected the next step: the pair, added
     GroundScene s = make_scene(ctx);
     RigidBody *box = add_box(s, 0.4f, {0.5f, 1.39f, 0.5f}, 7);
     World &world = *s.scene.world;
-    contact_pairs::begin(world);
-    update::step_begin(world, WORLD_TEST_DELTA_TIME);
-    update::find_pairs(world);
-    update::narrowphase(world);
-    CHECK(ctx, world.events.contacts_added.length > 0);
-    for (uint32_t i = 0; i < world.events.contacts_added.length; i++) world.events.contacts_added[i].rejected = true;
-    contact_pairs::record_world_contacts(world, 0, 0);
-    update::solve(world);
-    update::step_end(world);
-    contact_pairs::end(world);
+    step_events(world).reject_contact = reject_all;
+    step(world);
+    CHECK(ctx, step_events(world).contacts_added.length == 0);
+    step_events(world).reject_contact = nullptr;
     CHECK(ctx, world.contact_pairs.active.length == 0);
 
     step(world);

@@ -1,4 +1,5 @@
 #include "tumble/physics/world.h"
+#include "physics/event_log.h"
 
 #include "tumble/util/alloc.h"
 #include "tumble/util/error.h"
@@ -37,7 +38,7 @@ void test_world_create_copies_settings_and_destroy_frees(TestCtx &ctx) {
     rigid_body::create(*world, body_settings(floor_shape, not_moving, MotionType::STATIC, {0.0f, -0.5f, 0.0f}));
     rigid_body::create(*world, body_settings(box_shape, moving, MotionType::DYNAMIC, {0.0f, 0.5f, 0.0f}));
     for (uint32_t i = 0; i < 5; i++) step_world(*world);
-    CHECK(ctx, world->contacts.contacts.length > 0 && world->events.contacts_persisted.length > 0);
+    CHECK(ctx, world->contacts.contacts.length > 0);
     world::destroy(world);
     floor_shape = nullptr;
     box_shape = nullptr;
@@ -56,30 +57,30 @@ void test_world_stale_contacts_removed_when_bodies_move_apart(TestCtx &ctx) {
     RigidBody *body_b = add_body(scene, shape, MotionType::DYNAMIC, {0.5f, 0.0f, 0.0f});
 
     step_world(world);
-    CHECK(ctx, world.events.contacts_added.length > 0);
-    if (world.events.contacts_added.length > 0) {
-        CHECK(ctx, world.events.contacts_added[0].body_id_a == body_a->id);
-        CHECK(ctx, world.events.contacts_added[0].body_id_b == body_b->id);
+    CHECK(ctx, step_events(world).contacts_added.length > 0);
+    if (step_events(world).contacts_added.length > 0) {
+        CHECK(ctx, step_events(world).contacts_added[0].body_id_a == body_a->id);
+        CHECK(ctx, step_events(world).contacts_added[0].body_id_b == body_b->id);
     }
     CHECK(ctx, body_contact_count(world, *body_a) > 0 && body_contact_count(world, *body_b) > 0);
 
     // still touching: persisted
     step_world(world);
-    CHECK(ctx, world.events.contacts_added.length == 0);
-    CHECK(ctx, world.events.contacts_persisted.length > 0);
-    if (world.events.contacts_persisted.length > 0) {
-        CHECK(ctx, world.events.contacts_persisted[0].body_id_a == body_a->id);
-        CHECK(ctx, world.events.contacts_persisted[0].body_id_b == body_b->id);
+    CHECK(ctx, step_events(world).contacts_added.length == 0);
+    CHECK(ctx, step_events(world).contacts_persisted.length > 0);
+    if (step_events(world).contacts_persisted.length > 0) {
+        CHECK(ctx, step_events(world).contacts_persisted[0].body_id_a == body_a->id);
+        CHECK(ctx, step_events(world).contacts_persisted[0].body_id_b == body_b->id);
     }
 
     // far apart, beyond the broadphase: removed
     rigid_body::set_transform(world, body_a, vec3f::make(0.0f, 0.0f, 0.0f), quatf::identity(), false);
     rigid_body::set_transform(world, body_b, vec3f::make(100.0f, 0.0f, 0.0f), quatf::identity(), false);
     step_world(world);
-    CHECK(ctx, world.events.contacts_removed.length > 0);
-    if (world.events.contacts_removed.length > 0) {
-        CHECK(ctx, world.events.contacts_removed[0].body_id_a == body_a->id);
-        CHECK(ctx, world.events.contacts_removed[0].body_id_b == body_b->id);
+    CHECK(ctx, step_events(world).contacts_removed.length > 0);
+    if (step_events(world).contacts_removed.length > 0) {
+        CHECK(ctx, step_events(world).contacts_removed[0].body_id_a == body_a->id);
+        CHECK(ctx, step_events(world).contacts_removed[0].body_id_b == body_b->id);
     }
     CHECK(ctx, body_contact_count(world, *body_a) == 0 && body_contact_count(world, *body_b) == 0);
     release_world_scene(scene);
@@ -97,7 +98,7 @@ void test_world_stale_contacts_removed_when_shapes_stop_colliding(TestCtx &ctx) 
     // in broadphase reach, no longer colliding
     rigid_body::set_transform(world, body_a, vec3f::make(5.0f, 0.0f, 0.0f), quatf::identity(), false);
     step_world(world);
-    CHECK(ctx, world.events.contacts_removed.length > 0);
+    CHECK(ctx, step_events(world).contacts_removed.length > 0);
     CHECK(ctx, body_contact_count(world, *body_a) == 0);
     release_world_scene(scene);
 }
@@ -111,30 +112,25 @@ void test_world_contacts_removed_the_step_after_body_removal(TestCtx &ctx) {
 
     step_world(world);
     CHECK(ctx, body_contact_count(world, *body_a) > 0);
-    CHECK(ctx, world.events.contacts_removed.length == 0);
+    CHECK(ctx, step_events(world).contacts_removed.length == 0);
 
     // the removal queues the report; the buffers the caller reads after this step are untouched
     const BodyId body_b_id = body_b->id;
     CHECK(ctx, rigid_body::remove(world, body_b));
-    CHECK(ctx, world.events.contacts_removed.length == 0);
+    CHECK(ctx, step_events(world).contacts_removed.length == 0);
     CHECK(ctx, body_contact_count(world, *body_a) == 0);
 
-    // the next step reports it, with the dead body's id, from step_begin on
-    update::step_begin(world, WORLD_TEST_DELTA_TIME);
-    CHECK(ctx, world.events.contacts_removed.length == 1);
-    if (world.events.contacts_removed.length == 1) {
-        CHECK(ctx, world.events.contacts_removed[0].body_id_a == body_a->id);
-        CHECK(ctx, world.events.contacts_removed[0].body_id_b == body_b_id);
+    // the next step reports it, with the dead body's id
+    step_world(world);
+    CHECK(ctx, step_events(world).contacts_removed.length == 1);
+    if (step_events(world).contacts_removed.length == 1) {
+        CHECK(ctx, step_events(world).contacts_removed[0].body_id_a == body_a->id);
+        CHECK(ctx, step_events(world).contacts_removed[0].body_id_b == body_b_id);
     }
-    update::find_pairs(world);
-    update::narrowphase(world);
-    update::solve(world);
-    update::step_end(world);
-    CHECK(ctx, world.events.contacts_removed.length == 1);
 
     // exactly once
     step_world(world);
-    CHECK(ctx, world.events.contacts_removed.length == 0);
+    CHECK(ctx, step_events(world).contacts_removed.length == 0);
     release_world_scene(scene);
 }
 
@@ -167,7 +163,7 @@ static float first_contact_friction(TestCtx &ctx, const WorldMaterial *materials
     box.friction = 0.25f;
     rigid_body::create(*scene.world, box);
     step_world(*scene.world);
-    const float friction = scene.world->events.contacts_added.length > 0 ? scene.world->events.contacts_added[0].settings.combined_friction : -1.0f;
+    const float friction = step_events(*scene.world).settings_added.length > 0 ? step_events(*scene.world).settings_added[0].combined_friction : -1.0f;
     release_world_scene(scene);
     box_shape = nullptr;
     floor_shape = nullptr;

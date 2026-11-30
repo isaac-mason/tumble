@@ -1,7 +1,7 @@
 import type { BodyId } from './body.js';
 import type { ConstraintId } from './constraints/common.js';
 import * as Low from './generated/tumble.js';
-import type { Vec3 } from './math.js';
+import { setListenerDispatch } from './module.js';
 import type { World } from './world.js';
 
 /** how a contact is solved: its combined material, and the scales and surface velocities a hook may change */
@@ -11,7 +11,7 @@ export type ContactSettings = Low.ContactSettings;
  * a contact the narrowphase made or kept, with its manifold: up to four points on each body (numPoints of them), the
  * normal from a to b. materialIdA and materialIdB are -1 for none
  */
-export type ContactEvent = Omit<Low.ContactEvent, 'settings' | 'rejected' | 'settingsChanged'>;
+export type ContactEvent = Low.ContactEvent;
 
 /** a contact that was there last step and is gone; its bodies may be gone too */
 export type ContactRemovedEvent = Low.ContactRemovedEvent;
@@ -46,30 +46,10 @@ export type Listener = {
 
 const activation = Low.ActivationEvent.create();
 const pair = Low.PairEvent.create();
-/** read from the world's buffers where they lie; its settings are what a hook is given to change */
 const contact = Low.ContactEvent.create();
+const settings = Low.ContactSettings.create();
 const removed = Low.ContactRemovedEvent.create();
 const joint = Low.JointEvent.create();
-/** a contact's settings as the step has them, to tell whether a hook changed them */
-const settingsBefore = Low.ContactSettings.create();
-
-function sameVec3(a: Vec3, b: Vec3): boolean {
-    return a[0] === b[0] && a[1] === b[1] && a[2] === b[2];
-}
-
-function sameSettings(a: ContactSettings, b: ContactSettings): boolean {
-    return (
-        a.combinedFriction === b.combinedFriction &&
-        a.combinedRestitution === b.combinedRestitution &&
-        a.isSensor === b.isSensor &&
-        a.invMassScale1 === b.invMassScale1 &&
-        a.invMassScale2 === b.invMassScale2 &&
-        a.invInertiaScale1 === b.invInertiaScale1 &&
-        a.invInertiaScale2 === b.invInertiaScale2 &&
-        sameVec3(a.relativeLinearSurfaceVelocity, b.relativeLinearSurfaceVelocity) &&
-        sameVec3(a.relativeAngularSurfaceVelocity, b.relativeAngularSurfaceVelocity)
-    );
-}
 
 let failed = false;
 let failure: unknown;
@@ -80,100 +60,62 @@ function fail(error: unknown): void {
     failure = error;
 }
 
-/** the contact just read from `address` through a settings hook, its settings written back when the hook changed them */
-function changeSettings(address: number, hook: (contact: ContactEvent, settings: ContactSettings) => void): void {
-    try {
-        hook(contact, contact.settings);
-    } catch (error) {
-        fail(error);
-        return;
-    }
-    if (sameSettings(contact.settings, Low.ContactEvent.readSettings(settingsBefore, address))) return;
-    Low.ContactEvent.writeSettings(address, contact.settings);
-    Low.ContactEvent.setSettingsChanged(address, true);
-}
+let hooks: Listener = {};
+/** the contact the validate hook just read, so its added or persisted hook does not read it again */
+let validated = 0;
 
-/** the step's added or persisted contacts, each read where it lies, through the validate hook and a settings hook */
-function handleContacts(
-    events: Low.WorldEvents,
-    persisted: boolean,
-    validate: Listener['onContactValidate'],
-    hook: ((contact: ContactEvent, settings: ContactSettings) => void) | undefined,
-): void {
-    const count = persisted ? Low.WorldEvents.contactsPersistedLength(events) : Low.WorldEvents.contactsAddedLength(events);
-    for (let i = 0; i < count && !failed; i++) {
-        const address = persisted
-            ? Low.WorldEvents.contactsPersistedAddress(events, i)
-            : Low.WorldEvents.contactsAddedAddress(events, i);
-        Low.ContactEvent.read(contact, address);
-        if (validate !== undefined) {
-            let keep = true;
-            try {
-                keep = validate(contact);
-            } catch (error) {
-                fail(error);
-            }
-            if (!keep) {
-                Low.ContactEvent.setRejected(address, true);
-                continue;
+function dispatch(hook: number, event: number, settingsAddress: number): number {
+    if (failed) return 1;
+    const wasm = Low.getWasm();
+    if (wasm.mem.u8.length === 0) wasm.grew();
+    try {
+        switch (hook) {
+            case Low.ListenerHook.BODY_PAIR_VALIDATE:
+                Low.PairEvent.read(pair, event);
+                return hooks.onBodyPairValidate!(pair.bodyIdA, pair.bodyIdB) ? 1 : 0;
+            case Low.ListenerHook.CONTACT_VALIDATE:
+                Low.ContactEvent.read(contact, event);
+                validated = event;
+                return hooks.onContactValidate!(contact) ? 1 : 0;
+            default: {
+                if (validated !== event) Low.ContactEvent.read(contact, event);
+                validated = 0;
+                Low.ContactSettings.read(settings, settingsAddress);
+                const settingsHook = hook === Low.ListenerHook.CONTACT_ADDED ? hooks.onContactAdded! : hooks.onContactPersisted!;
+                settingsHook(contact, settings);
+                Low.ContactSettings.write(settingsAddress, settings);
+                return 1;
             }
         }
-        if (hook !== undefined && !failed) changeSettings(address, hook);
+    } catch (error) {
+        fail(error);
+        return 1;
     }
 }
+
+setListenerDispatch(dispatch);
 
 const NO_LISTENER: Listener = Object.freeze({});
 
-/** a step, its hooks run between its phases */
+/** a step, its hooks called by the wasm as it finds pairs and contacts */
 export function stepWith(world: World, listener: Listener | undefined, deltaTime: number): void {
-    const hooks = listener ?? NO_LISTENER;
+    hooks = listener ?? NO_LISTENER;
     const { onBodyPairValidate, onContactValidate, onContactAdded, onContactPersisted, onContactRemoved } = hooks;
     failed = false;
     failure = undefined;
-    if (
-        onBodyPairValidate === undefined &&
-        onContactValidate === undefined &&
-        onContactAdded === undefined &&
-        onContactPersisted === undefined
-    ) {
-        Low.World.step(world, deltaTime);
-    } else {
-        Low.World.stepBegin(world, deltaTime);
-        const events = Low.World.events(world);
-        // each find appends the pairs of the bodies the last narrowphase woke
-        let pairsRead = 0;
-        do {
-            Low.World.findPairs(world);
-            if (onBodyPairValidate !== undefined) {
-                for (const count = Low.WorldEvents.pairsLength(events); pairsRead < count && !failed; pairsRead++) {
-                    const address = Low.WorldEvents.pairsAddress(events, pairsRead);
-                    Low.PairEvent.read(pair, address);
-                    let collide = true;
-                    try {
-                        collide = onBodyPairValidate(pair.bodyIdA, pair.bodyIdB);
-                    } catch (error) {
-                        fail(error);
-                    }
-                    if (!collide) Low.PairEvent.setRejected(address, true);
-                }
-            }
-            Low.World.narrowphase(world);
-        } while (Low.WorldEvents.woken(events) > 0);
-
-        if (onContactValidate !== undefined || onContactAdded !== undefined) {
-            handleContacts(events, false, onContactValidate, onContactAdded);
-        }
-        if (onContactValidate !== undefined || onContactPersisted !== undefined) {
-            handleContacts(events, true, onContactValidate, onContactPersisted);
-        }
-        Low.World.solve(world);
-        Low.World.stepEnd(world);
-    }
+    validated = 0;
+    const mask =
+        (onBodyPairValidate !== undefined ? Low.ListenerHook.BODY_PAIR_VALIDATE : 0) |
+        (onContactValidate !== undefined ? Low.ListenerHook.CONTACT_VALIDATE : 0) |
+        (onContactAdded !== undefined ? Low.ListenerHook.CONTACT_ADDED : 0) |
+        (onContactPersisted !== undefined ? Low.ListenerHook.CONTACT_PERSISTED : 0) |
+        (onContactRemoved !== undefined ? Low.ListenerHook.CONTACT_REMOVED : 0);
+    if (mask === 0) Low.World.step(world, deltaTime);
+    else Low.World.stepWithListener(world, deltaTime, mask);
     if (onContactRemoved !== undefined) {
-        const events = Low.World.events(world);
-        const count = Low.WorldEvents.contactsRemovedLength(events);
+        const count = Low.World.contactsRemovedCount(world);
         for (let i = 0; i < count && !failed; i++) {
-            Low.WorldEvents.readContactsRemoved(removed, events, i);
+            Low.World.readContactRemoved(removed, world, i);
             try {
                 onContactRemoved(removed);
             } catch (error) {
@@ -183,10 +125,9 @@ export function stepWith(world: World, listener: Listener | undefined, deltaTime
     }
     const { onJointThreshold } = hooks;
     if (onJointThreshold !== undefined) {
-        const events = Low.World.events(world);
-        const count = Low.WorldEvents.jointsLength(events);
+        const count = Low.World.jointEventsCount(world);
         for (let i = 0; i < count && !failed; i++) {
-            Low.WorldEvents.readJoints(joint, events, i);
+            Low.World.readJointEvent(joint, world, i);
             try {
                 onJointThreshold(joint.constraintId, joint.userData);
             } catch (error) {
