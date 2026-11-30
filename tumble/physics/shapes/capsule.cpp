@@ -55,7 +55,7 @@ void update(Shape *shape) {
     shape->volume = compute_capsule_volume(capsule.half_height_of_cylinder, capsule.radius);
 }
 
-void set_support(Support &out, const Shape *shape, SupportFunctionMode mode, Vec3f scale) {
+void set_support(Support &out, const Shape *shape, Vec3f scale) {
     const CapsuleShape &capsule = shapes::as<CapsuleShape>(shape);
     const float abs_scale = scalar::abs(vec3f::x(scale));  // uniform scale only
     const float scaled_half_height = abs_scale * capsule.half_height_of_cylinder;
@@ -65,14 +65,7 @@ void set_support(Support &out, const Shape *shape, SupportFunctionMode mode, Vec
     out.has_transform = false;
     out.add_radius = 0.0f;
     out.capsule.half_height = scaled_half_height;
-
-    if (mode == SupportFunctionMode::INCLUDE_CONVEX_RADIUS) {
-        out.capsule.radius = scaled_radius;  // a capsule is a rounded segment
-        out.convex_radius = 0.0f;
-    } else {
-        out.capsule.radius = 0.0f;  // segment only, the radius is reported instead
-        out.convex_radius = scaled_radius;
-    }
+    out.radius = scaled_radius;
 }
 
 void compute_mass_properties(MassProperties &out, const Shape *shape) {
@@ -186,6 +179,7 @@ ShapeDef def() {
     shape_def.type = ShapeType::CAPSULE;
     shape_def.destroy = destroy;
     shape_def.set_support = set_support;
+    shape_def.get_convex_geometry = convex::capsule_geometry;
     shape_def.compute_mass_properties = compute_mass_properties;
     shape_def.get_surface_normal = get_surface_normal;
     shape_def.get_supporting_face = get_supporting_face;

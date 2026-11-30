@@ -81,23 +81,19 @@ struct CastShapeSettings {
     bool collect_faces;
     /** closer than this is colliding (gjk), meters */
     float collision_tolerance;
-    /** the penetration depth search stops when the squared distance changes by less than this fraction of the depth squared */
-    float penetration_tolerance;
     /** when intersecting at the start (fraction 0), find the deepest point too */
     bool return_deepest_point;
-    /** shrink by the convex radius and expand again: faster, a more accurate normal, a rounder shape */
-    bool use_shrunken_shape_and_convex_radius;
     /** only edges a moving object should bump into count */
     bool collide_only_with_active_edges;
     /** with active edges only: the movement, so an inactive edge's triangle normal is used when it impedes the movement less */
     Vec3f active_edge_movement_direction;
-    /** above 0, the cast shape is inflated by this much on every side, as an extra convex radius, meters */
-    float extra_convex_radius;
+    /** above 0, the cast shape is inflated by this much on every side, meters */
+    float extra_radius;
 };
 
 namespace cast_shape {
 
-inline CastShapeSettings default_settings() { return {false, false, false, 1e-4f, 1e-4f, false, false, true, vec3f::zero(), 0.0f}; }
+inline CastShapeSettings default_settings() { return {false, false, false, 1e-4f, false, true, vec3f::zero(), 0.0f}; }
 
 }  // namespace cast_shape
 

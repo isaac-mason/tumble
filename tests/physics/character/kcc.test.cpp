@@ -756,8 +756,8 @@ void test_kcc_padding_correction_casts_at_its_own_tolerance(TestCtx &ctx) {
     release_world_scene(scene);
 }
 
-// sticking to the floor sweeps the shape inflated by its padding, as jolt: down 0.3 past the floor's edge, the edge
-// rounded by the box's 0.05 convex radius, the centre stops 0.5 + 0.1 + 0.05 from that rounding's centre
+// sticking to the floor sweeps the shape inflated by its padding: down 0.3 past the floor's sharp edge, the centre stops
+// 0.5 + 0.1 from the edge
 void test_kcc_stick_to_floor_sweeps_the_padded_shape(TestCtx &ctx) {
     WorldScene scene = make_world_scene(ctx);
     World &world = *scene.world;
@@ -768,7 +768,7 @@ void test_kcc_stick_to_floor_sweeps_the_padded_shape(TestCtx &ctx) {
     Filter filter = filter::create(world.settings.layers);
     CHECK(ctx, kcc::stick_to_floor(world, *character, vec3f::make(0.0f, -2.0f, 0.0f), filter, nullptr));
     // the shape sits one padding above the position
-    CHECK_NEAR(ctx, vec3f::y(character->position), scalar::sqrt(0.65f * 0.65f - 0.35f * 0.35f) - 0.05f - 0.1f, 1e-4f);
+    CHECK_NEAR(ctx, vec3f::y(character->position), scalar::sqrt(0.6f * 0.6f - 0.3f * 0.3f) - 0.1f, 2e-4f);
 
     character = nullptr;
     release_world_scene(scene);

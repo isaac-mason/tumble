@@ -283,7 +283,7 @@ Distance polytope_distance(const Polytope &a, const V3 *core_b, int count_b, con
     support_a.get_support = polytope_support;
     support_a.has_transform = false;
     support_a.add_radius = 0.0f;
-    support_a.convex_radius = 0.0f;
+    support_a.radius = 0.0f;
     support_a.user.data = &a;
 
     Support support_b;
@@ -291,7 +291,7 @@ Distance polytope_distance(const Polytope &a, const V3 *core_b, int count_b, con
         support::set_point_support(support_b, vec3f::make(core_b[0].x, core_b[0].y, core_b[0].z));
     } else {
         const Vec3f segment[2] = {vec3f::make(core_b[0].x, core_b[0].y, core_b[0].z), vec3f::make(core_b[1].x, core_b[1].y, core_b[1].z)};
-        support::set_polygon_support(support_b, segment, 2, 0.0f);
+        support::set_polygon_support(support_b, segment, 2);
     }
     support_b.has_transform = true;
     support_b.transform = b_in_a;
@@ -1788,12 +1788,12 @@ void collide_triangle_and_polytope_edges(LocalManifold &manifold, V3 triangle_po
 TriangleDistance triangle_polytope_distance(const TriangleData &t, const Polytope &p) {
     Support support_a;
     support::set_triangle_support(support_a, vec3f::make(t.v[0].x, t.v[0].y, t.v[0].z), vec3f::make(t.v[1].x, t.v[1].y, t.v[1].z),
-                                  vec3f::make(t.v[2].x, t.v[2].y, t.v[2].z), 0.0f);
+                                  vec3f::make(t.v[2].x, t.v[2].y, t.v[2].z));
     Support support_b;
     support_b.get_support = polytope_support;
     support_b.has_transform = false;
     support_b.add_radius = 0.0f;
-    support_b.convex_radius = 0.0f;
+    support_b.radius = 0.0f;
     support_b.user.data = &p;
 
     GjkClosestPoints closest = gjk::create_gjk_closest_points();

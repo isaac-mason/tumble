@@ -518,15 +518,15 @@ void cast_ray(GjkCastRayResult &out, Vec3f ray_origin, Vec3f ray_direction, floa
 }
 
 void cast_shape(GjkCastShapeResult &out, const Mat4f &transform_a_to_b, Support &shape_a_support,
-                Support &shape_b_support, Vec3f displacement, float tolerance, float convex_radius_a,
-                float convex_radius_b, float max_lambda) {
-    // calculate how close a and b (without their convex radius) need to be to each other in order for us to consider this a collision
+                Support &shape_b_support, Vec3f displacement, float tolerance, float radius_a,
+                float radius_b, float max_lambda) {
+    // calculate how close a and b (without their radii) need to be to each other in order for us to consider this a collision
     float squared_tolerance = tolerance * tolerance;
-    const float sum_convex_radius = convex_radius_a + convex_radius_b;
+    const float sum_radius = radius_a + radius_b;
 
     // apply the a->b transform to shape a's support.
     // clear any add_radius left on a from a prior epa fold (a is reused across a cast loop, e.g. mesh
-    // triangles), so the gjk pass sees a's bare core: its radius enters via `sum_convex_radius` below.
+    // triangles), so the gjk pass sees a's bare core: its radius enters via `sum_radius` below.
     // b keeps its add_radius: callers may pass a genuinely inflated b (e.g. the kcc padded polygon).
     shape_a_support.has_transform = true;
     shape_a_support.transform = transform_a_to_b;
@@ -567,14 +567,14 @@ void cast_shape(GjkCastShapeResult &out, const Mat4f &transform_a_to_b, Support 
 
         // difference from article to this code:
         //
-        // we did not include the convex radius in p and q in order to be able to calculate a good separating axis at the end of the algorithm.
-        // however when moving forward along displacement we do need to take this into account so that we keep a and b separated by the sum of their convex radii.
+        // we did not include the radii in p and q in order to be able to calculate a good separating axis at the end of the algorithm.
+        // however when moving forward along displacement we do need to take this into account so that we keep a and b separated by the sum of their radii.
         //
-        // from p we have to subtract: convex_radius_a * v / |v|
-        // to q we have to add: convex_radius_b * v / |v|
-        // this means that to w we have to add: -(convex_radius_a + convex_radius_b) * v / |v|
-        // so to v . w we have to add: v . (-(convex_radius_a + convex_radius_b) * v / |v|) = -(convex_radius_a + convex_radius_b) * |v|
-        const float v_dot_w = vec3f::dot(v, w) - sum_convex_radius * scalar::sqrt(vec3f::squared_length(v));
+        // from p we have to subtract: radius_a * v / |v|
+        // to q we have to add: radius_b * v / |v|
+        // this means that to w we have to add: -(radius_a + radius_b) * v / |v|
+        // so to v . w we have to add: v . (-(radius_a + radius_b) * v / |v|) = -(radius_a + radius_b) * |v|
+        const float v_dot_w = vec3f::dot(v, w) - sum_radius * scalar::sqrt(vec3f::squared_length(v));
 
         if (v_dot_w > 0.0f) {
             // if ray and normal are in the same direction, we've passed a and there's no collision
@@ -607,8 +607,8 @@ void cast_shape(GjkCastShapeResult &out, const Mat4f &transform_a_to_b, Support 
             v_len_sq = scalar::FLOAT_MAX;
 
             // now that we've moved, we know that a and b are not intersecting at lambda = 0, so we can update our tolerance to stop iterating
-            // as soon as a and b are convex_radius_a + convex_radius_b apart
-            squared_tolerance = tolerance + sum_convex_radius;
+            // as soon as a and b are radius_a + radius_b apart
+            squared_tolerance = tolerance + sum_radius;
             squared_tolerance = squared_tolerance * squared_tolerance;
 
             // we allow rebuilding the simplex once after x changes because the simplex was built for another x and numerical round off builds
@@ -678,8 +678,8 @@ void cast_shape(GjkCastShapeResult &out, const Mat4f &transform_a_to_b, Support 
     out.point_a = vec3f::zero();
     out.point_b = vec3f::zero();
 
-    const Vec3f radius_b_offset = vec3f::scale(normalized_v, convex_radius_b);
-    const Vec3f radius_a_offset = vec3f::scale(normalized_v, -convex_radius_a);
+    const Vec3f radius_b_offset = vec3f::scale(normalized_v, radius_b);
+    const Vec3f radius_a_offset = vec3f::scale(normalized_v, -radius_a);
 
     switch (simplex.size) {
         case 1: {
@@ -711,9 +711,9 @@ void cast_shape(GjkCastShapeResult &out, const Mat4f &transform_a_to_b, Support 
     out.lambda = lambda;
     out.hit = true;
 
-    // use current v if we have convex radius, otherwise use previous v as approximation
-    // (when there's no convex radius, the current v might be inaccurate due to numerical rounding)
-    out.separating_axis = vec3f::negate(sum_convex_radius > 0.0f ? v : prev_v);
+    // use current v if we have a radius, otherwise use previous v as approximation
+    // (when there is no radius, the current v might be inaccurate due to numerical rounding)
+    out.separating_axis = vec3f::negate(sum_radius > 0.0f ? v : prev_v);
 }
 
 void closest_points(GjkClosestPoints &out, Support &support_a, Support &support_b, float tolerance,

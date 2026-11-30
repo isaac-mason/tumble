@@ -8,7 +8,7 @@
 #include "tumble/physics/shapes/scaled.h"
 
 // a sphere of the caller's own, in user slot 1: its functions hand the built-in sphere's an inner shape, and count the
-// supports the narrowphase asks for
+// geometries the narrowphase asks for
 
 namespace {
 
@@ -18,7 +18,7 @@ struct BallShape : Shape {
 };
 
 struct Counters {
-    uint32_t supports;
+    uint32_t geometries;
     uint32_t own_collides;
 };
 
@@ -26,9 +26,10 @@ Counters counters;
 
 const Shape *inner_of(const Shape *shape) { return shapes::as<BallShape>(shape).inner; }
 
-void ball_set_support(Support &out, const Shape *shape, SupportFunctionMode mode, Vec3f scale) {
-    counters.supports++;
-    sphere::set_support(out, inner_of(shape), mode, scale);
+void ball_set_support(Support &out, const Shape *shape, Vec3f scale) { sphere::set_support(out, inner_of(shape), scale); }
+bool ball_get_convex_geometry(ConvexGeometry &out, const Shape *shape, Vec3f scale, PolytopeScratch &scratch) {
+    counters.geometries++;
+    return convex::sphere_geometry(out, inner_of(shape), scale, scratch);
 }
 void ball_compute_mass_properties(MassProperties &out, const Shape *shape) {
     sphere::compute_mass_properties(out, inner_of(shape));
@@ -52,6 +53,7 @@ ShapeDef ball_def(bool skips_pair_cache) {
     def.type = ShapeType::USER_1;
     def.destroy = destroy_ball;
     def.set_support = ball_set_support;
+    def.get_convex_geometry = ball_get_convex_geometry;
     def.compute_mass_properties = ball_compute_mass_properties;
     def.get_surface_normal = ball_get_surface_normal;
     def.get_supporting_face = ball_get_supporting_face;
@@ -131,7 +133,7 @@ void test_user_shape_rests_through_the_generic_rows(TestCtx &ctx) {
     shape = nullptr;
 }
 
-/** steps a ball resting on the floor and counts the steps whose narrowphase asked it for no support: the cached ones */
+/** steps a ball resting on the floor and counts the steps whose narrowphase asked it for no geometry: the cached ones */
 uint32_t cached_steps_of_a_resting_ball(bool skips_pair_cache) {
     init_with_ball(skips_pair_cache);
     Ref<Shape> shape = create_ball(0.5f);
@@ -140,9 +142,9 @@ uint32_t cached_steps_of_a_resting_ball(bool skips_pair_cache) {
     for (uint32_t i = 0; i < 60; i++) step_world(*scene.world);
     uint32_t cached = 0;
     for (uint32_t i = 0; i < 30; i++) {
-        const uint32_t before = counters.supports;
+        const uint32_t before = counters.geometries;
         step_world(*scene.world);
-        if (counters.supports == before) cached++;
+        if (counters.geometries == before) cached++;
     }
     release_world_scene(scene);
     shape = nullptr;

@@ -294,70 +294,19 @@ void collide_convex_vs_plane(CollideShapeCollector &collector, const CollideShap
 
     static thread_local PolytopeScratch scratch;
     ConvexGeometry geometry;
-    if (convex::get_convex_geometry(geometry, shape_a, transform_a.scale, scratch)) {
-        const Float4 plane = {vec3f::x(normal), vec3f::y(normal), vec3f::z(normal), -plane3f::constant(local_plane)};
-        LocalManifold manifold;
-        convex::collide_geometry_and_plane(manifold, geometry, plane, settings.max_separation_distance);
-        if (manifold.count == 0) {
-            collide_shape::add_miss(collector);
-            return;
-        }
-        SupportingFace face;
-        face.num_vertices = 0;
-        if (settings.collect_faces) get_adaptive_plane_supporting_face(face, shape_a, transform_a.position, scaled_plane, plane_to_world);
-        convex::add_reversed_hit(collector, settings, manifold, shape_a, sub_shape_id_a.value, sub_shape_id_b.value, convex_to_world,
-                                 transform_a.scale, &face);
+    if (!convex::get_convex_geometry(geometry, shape_a, transform_a.scale, scratch)) return;
+    const Float4 plane = {vec3f::x(normal), vec3f::y(normal), vec3f::z(normal), -plane3f::constant(local_plane)};
+    LocalManifold manifold;
+    convex::collide_geometry_and_plane(manifold, geometry, plane, settings.max_separation_distance);
+    if (manifold.count == 0) {
+        collide_shape::add_miss(collector);
         return;
     }
-
-    // support function for the convex shape with its scale applied
-    Support support;
-    shapes::set_shape_support(support, shape_a, SupportFunctionMode::DEFAULT, transform_a.scale);
-
-    // support point in the direction opposite the plane normal
-    const Vec3f negated_normal = vec3f::negate(normal);
-    const Vec3f support_point = support.get_support(support, negated_normal);
-
-    // penetration
-    const float signed_distance = plane3f::distance_to_point(local_plane, support_point);
-    const float convex_radius = support.convex_radius;
-    const float penetration = -signed_distance + convex_radius;
-
-    // within tolerance?
-    if (penetration > -settings.max_separation_distance) {
-        // contact points in convex local space
-        Vec3f point1 = vec3f::scale_and_add(support_point, normal, -convex_radius);
-        Vec3f point2 = vec3f::scale_and_add(support_point, normal, -signed_distance);
-
-        CollideShapeHit hit = collide_shape::create_hit();
-
-        // contact points to world space
-        hit.point_a = vec3f::transform_mat4(point1, convex_to_world);
-        hit.point_b = vec3f::transform_mat4(point2, convex_to_world);
-
-        // penetration axis to world space (rotation only)
-        hit.penetration_axis = mat4f::multiply3x3_vec(convex_to_world, negated_normal);
-
-        hit.penetration = penetration;
-        hit.sub_shape_id_a = sub_shape_id_a.value;
-        hit.sub_shape_id_b = sub_shape_id_b.value;
-        hit.body_id_b = collector.body_id_b;
-
-        // gather supporting faces if requested
-        if (settings.collect_faces) {
-            // supporting face of the convex shape in world space; the direction is local
-            shapes::get_shape_supporting_face(hit.face_a, shape_a, sub_shape_id_a.value, normal, convex_to_world, transform_a.scale);
-
-            // adaptive supporting face for the plane
-            if (hit.face_a.num_vertices > 0) {
-                get_adaptive_plane_supporting_face(hit.face_b, shape_a, transform_a.position, scaled_plane, plane_to_world);
-            }
-        }
-
-        collide_shape::add_hit(collector, hit);
-    } else {
-        collide_shape::add_miss(collector);
-    }
+    SupportingFace face;
+    face.num_vertices = 0;
+    if (settings.collect_faces) get_adaptive_plane_supporting_face(face, shape_a, transform_a.position, scaled_plane, plane_to_world);
+    convex::add_reversed_hit(collector, settings, manifold, shape_a, sub_shape_id_a.value, sub_shape_id_b.value, convex_to_world,
+                             transform_a.scale, &face);
 }
 
 /* cast convex vs plane */
@@ -381,7 +330,7 @@ void cast_convex_vs_plane(CastShapeCollector &collector, const CastShapeSettings
 
     // support function
     Support support;
-    shapes::set_shape_support(support, shape_a, SupportFunctionMode::DEFAULT, transform_a.scale);
+    shapes::set_shape_support(support, shape_a, transform_a.scale);
 
     // support point of the convex shape opposite the plane normal, in the plane's space
     const Vec3f normal_in_convex_space = mat4f::multiply3x3_transposed_vec(a_to_b, normal);
@@ -390,8 +339,8 @@ void cast_convex_vs_plane(CastShapeCollector &collector, const CastShapeSettings
     const Vec3f support_point = vec3f::transform_mat4(support_point_local, a_to_b);
 
     const float signed_distance = plane3f::distance_to_point(plane, support_point);
-    const float convex_radius = support.convex_radius + settings.extra_convex_radius;
-    const float penetration_depth = -signed_distance + convex_radius;
+    const float radius = support.radius + settings.extra_radius;
+    const float penetration_depth = -signed_distance + radius;
     const float dot = vec3f::dot(direction_in_b, normal);
 
     Mat4f com_hit;
@@ -411,7 +360,7 @@ void cast_convex_vs_plane(CastShapeCollector &collector, const CastShapeSettings
 
         com_hit = b_to_world;
 
-        Vec3f contact_local = vec3f::scale_and_add(support_point, normal, -convex_radius);
+        Vec3f contact_local = vec3f::scale_and_add(support_point, normal, -radius);
         point1 = vec3f::transform_mat4(contact_local, com_hit);
 
         contact_local = vec3f::scale_and_add(support_point, normal, -signed_distance);
@@ -427,7 +376,7 @@ void cast_convex_vs_plane(CastShapeCollector &collector, const CastShapeSettings
         Vec3f offset = vec3f::scale(direction_in_b, fraction);
         com_hit = mat4f::translate(b_to_world, offset);
 
-        Vec3f contact_local = vec3f::scale_and_add(support_point, normal, -convex_radius);
+        Vec3f contact_local = vec3f::scale_and_add(support_point, normal, -radius);
         point1 = vec3f::transform_mat4(contact_local, com_hit);
         point2 = point1;
     } else {

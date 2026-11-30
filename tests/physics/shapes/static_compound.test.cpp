@@ -312,8 +312,7 @@ static Shape *make_grid(Shape *box_shape) {
 
 void test_static_compound_dispatch_wiring(TestCtx &ctx) {
     dispatch::init();
-    const ShapeType others[] = {ShapeType::SPHERE, ShapeType::BOX, ShapeType::CAPSULE, ShapeType::CONVEX_HULL,
-                                        ShapeType::CYLINDER, ShapeType::STATIC_COMPOUND};
+    const ShapeType others[] = {ShapeType::SPHERE, ShapeType::BOX, ShapeType::CAPSULE, ShapeType::CONVEX_HULL, ShapeType::STATIC_COMPOUND};
     for (ShapeType t : others) {
         if (t != ShapeType::STATIC_COMPOUND) {
             CHECK(ctx, shapes::collide_fn(ShapeType::STATIC_COMPOUND, t) == static_compound::collide_static_compound_vs_shape);
@@ -335,7 +334,7 @@ void test_static_compound_dispatch_wiring(TestCtx &ctx) {
 
 void test_static_compound_grid_cast_sphere(TestCtx &ctx) {
     dispatch::init();
-    Ref<Shape> b = box::create({.half_extents = vec3f::splat(0.5f), .convex_radius = 0.0f});
+    Ref<Shape> b = box::create({.half_extents = vec3f::splat(0.5f)});
     Ref<Shape> grid = make_grid(b);
     Ref<Shape> s = sphere::create({.radius = 0.25f});
     const CastShapeSettings settings = cast_shape::default_settings();
@@ -717,7 +716,7 @@ static bool box_contains(const Box3f &outer, const Box3f &inner) {
 
 void test_static_compound_bvh_bounds_exact(TestCtx &ctx) {
     dispatch::init();
-    Ref<Shape> b = box::create({.half_extents = vec3f::make(0.21f, 0.07f, 0.13f), .convex_radius = 0.0f});
+    Ref<Shape> b = box::create({.half_extents = vec3f::make(0.21f, 0.07f, 0.13f)});
     CompoundShapeSettings::Child children[64];
     for (uint32_t i = 0; i < 64; i++) {
         children[i] = {vec3f::make((float)i * 0.1f + 0.37f, (float)(i % 7) * 0.13f - 0.3f, (float)(i % 5) * 0.29f + 0.01f), quatf::identity(), b};

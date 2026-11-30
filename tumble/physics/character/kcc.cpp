@@ -590,14 +590,15 @@ static bool correct_fraction_for_character_padding(Support &character_support, c
 
     if (!shapes::is_convex(shape)) return false;
 
-    // at the convex level, cast the shape (its convex radius included) against the polygon (its padding added by its
-    // support), so neither has a radius left for the cast to keep apart
-    shapes::set_shape_support(character_support, shape, SupportFunctionMode::INCLUDE_CONVEX_RADIUS, transform.scale);
+    // at the convex level, cast the shape's core, its radius kept apart, against the polygon (its padding added by its
+    // support)
+    shapes::set_shape_support(character_support, shape, transform.scale);
 
     const Mat4f matrix = mat4f::from_rotation_translation(transform.quaternion, transform.position);
 
     GjkCastShapeResult result = gjk::create_gjk_cast_shape_result();
-    gjk::cast_shape(result, matrix, character_support, polygon, displacement, PADDING_CORRECTION_TOLERANCE, 0.0f, 0.0f, io_fraction);
+    gjk::cast_shape(result, matrix, character_support, polygon, displacement, PADDING_CORRECTION_TOLERANCE, character_support.radius, 0.0f,
+                    io_fraction);
 
     if (result.hit) {
         io_fraction = result.lambda;
@@ -628,7 +629,6 @@ static bool validate_movement(KCC::Contact &out, KCC &character, World &world, V
     settings.collide_with_backfaces_triangles = character.back_face_mode == KCC::BackFaceMode::COLLIDE;
     settings.collide_with_backfaces_convex = false;
     settings.collide_only_with_active_edges = true;
-    settings.use_shrunken_shape_and_convex_radius = true;
     settings.return_deepest_point = false;
 
     CastCollectorContext context = {&world, &character, listener, ignored_contacts, displacement, &out, false, true};
@@ -664,7 +664,7 @@ static bool validate_movement(KCC::Contact &out, KCC &character, World &world, V
         if (hit_face.num_vertices >= 2) {
             // the face inflated by the character padding
             Support polygon = support::create();
-            support::set_polygon_support(polygon, hit_face.vertices, hit_face.num_vertices, 0.0f);
+            support::set_polygon_support(polygon, hit_face.vertices, hit_face.num_vertices);
             polygon.add_radius = character.character_padding;
 
             Support character_support = support::create();
@@ -694,11 +694,10 @@ static bool get_first_contact_for_sweep(KCC::Contact &out, KCC &character, World
     const Transform transform = shape_transform_at(character, position);
 
     CastShapeSettings settings = cast_shape::default_settings();
-    settings.extra_convex_radius = character.character_padding;
+    settings.extra_radius = character.character_padding;
     settings.collide_with_backfaces_triangles = character.back_face_mode == KCC::BackFaceMode::COLLIDE;
     settings.collide_with_backfaces_convex = false;
     settings.collide_only_with_active_edges = true;
-    settings.use_shrunken_shape_and_convex_radius = true;
     settings.return_deepest_point = false;
 
     CastCollectorContext context = {&world, &character, listener, ignored_contacts, displacement, &out, false, false};

@@ -282,7 +282,7 @@ void test_plane_collide_sphere_and_box(TestCtx &ctx) {
     CHECK(ctx, collector.hits.length == 0);
 
     // a turned box resting on its corner: a sharp unit box turned 45 degrees about z reaches sqrt 2 below its centre
-    Ref<Shape> sharp = box::create({.half_extents = vec3f::splat(1.0f), .convex_radius = 0.0f});
+    Ref<Shape> sharp = box::create({.half_extents = vec3f::splat(1.0f)});
     collide_shape::reset(collector);
     collide(collector, settings, sharp, pose({0, 1.3f, 0}, {0, 0, 0.38268343f, 0.92387953f}), ground, pose({0, 0, 0}));
     CHECK(ctx, collector.hits.length == 1);
@@ -465,7 +465,7 @@ void test_plane_dispatch_rows(TestCtx &ctx) {
     CHECK(ctx, shapes::collide_fn(ShapeType::PLANE, ShapeType::BOX) ==
                    collide_shape::reversed_collide_shape_vs_shape<plane::collide_convex_vs_plane>);
     CHECK(ctx, shapes::cast_fn(ShapeType::CONVEX_HULL, ShapeType::PLANE) == plane::cast_convex_vs_plane);
-    CHECK(ctx, shapes::cast_fn(ShapeType::PLANE, ShapeType::CYLINDER) ==
+    CHECK(ctx, shapes::cast_fn(ShapeType::PLANE, ShapeType::CAPSULE) ==
                    cast_shape::reversed_cast_shape_vs_shape<plane::cast_convex_vs_plane>);
     // two planes, and a plane against a mesh, have nothing
     CHECK(ctx, shapes::collide_fn(ShapeType::PLANE, ShapeType::PLANE) == nullptr);

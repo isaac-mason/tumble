@@ -45,7 +45,7 @@ static uint32_t hit_count_at(const Shape *a, const Shape *b, const Float3 &posit
 }
 
 static Shape *hull(const Vec3f *positions, uint32_t count, float convex_radius) {
-    return convex_hull::create({.positions = positions, .num_positions = count, .convex_radius = convex_radius});
+    return convex_hull::create({.positions = positions, .num_positions = count});
 }
 
 void test_collide_shape_vs_shape_default_settings(TestCtx &ctx) {
@@ -216,7 +216,9 @@ void test_collide_shape_vs_shape_cylinders(TestCtx &ctx) {
 
     CHECK_NEAR(ctx, penetration_at(ball, tall, {1.5f, 0, 0}), 0.5f, 1e-3f);
     CHECK_NEAR(ctx, penetration_at(unit, tall, {1.5f, 0, 0}), 0.5f, 1e-3f);
-    CHECK_NEAR(ctx, penetration_at(thin, thin, {0.8f, 0, 0}), 0.2f, 1e-3f);
+    // the prisms' nearest faces lean 1/32 of a turn off the line between them
+    const float lean = scalar::cos(scalar::PI / 16.0f);
+    CHECK_NEAR(ctx, penetration_at(thin, thin, {0.8f, 0, 0}), 0.2f * lean, 1e-3f);
     CHECK(ctx, hit_count_at(thin, thin, {5, 0, 0}) == 0);
 
     ball = nullptr;
@@ -314,20 +316,21 @@ void test_collide_shape_vs_shape_any_collector_early_out(TestCtx &ctx) {
     Ref<Shape> thin = cylinder::create({.half_height = 1.0f, .radius = 0.5f});
     CountingCollector counting;
     init_counting(counting, CollectorKind::ANY);
-    // two upright cylinders of radius 0.5 whose axes are `distance` apart overlap by 1 - distance
+    // two upright 16 sided prisms of radius 0.5 whose axes are `distance` apart overlap by (1 - distance) cos(pi / 16)
+    const float lean = scalar::cos(scalar::PI / 16.0f);
     const auto collide_at = [&](float distance) {
         collide(counting.collector, collide_shape::default_settings(), thin, pose({0, 0, 0}), thin, pose({distance, 0, 0}));
     };
 
     collide_at(0.9f);
     CHECK(ctx, counting.hit_count == 1);
-    CHECK_NEAR(ctx, collide_shape::hit(counting.inner)->penetration, 0.1f, 1e-3f);
+    CHECK_NEAR(ctx, collide_shape::hit(counting.inner)->penetration, 0.1f * lean, 1e-3f);
     CHECK(ctx, collide_shape::should_early_out(counting.collector));
 
     // after the first hit, a deeper candidate is pruned before it reaches the collector
     collide_at(0.5f);
     CHECK(ctx, counting.hit_count == 1);
-    CHECK_NEAR(ctx, collide_shape::hit(counting.inner)->penetration, 0.1f, 1e-3f);
+    CHECK_NEAR(ctx, collide_shape::hit(counting.inner)->penetration, 0.1f * lean, 1e-3f);
 
     thin = nullptr;
 }

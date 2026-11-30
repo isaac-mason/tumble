@@ -650,7 +650,8 @@ This example is an ellipsoid:
 
 <Snippet source="./cpp/custom_shapes.cpp" select="data" />
 
-A convex type only needs a support function. With it, gjk and epa collide the type with every other convex shape.
+A convex type gives a support function, which rays and shape casts use, and the geometry it collides as: a sphere, a capsule
+or a polytope. With them it collides with every other convex shape, mesh and plane.
 
 <Snippet source="./cpp/custom_shapes.cpp" select="support" />
 

@@ -19,7 +19,6 @@ Shape *create(const BoxShapeSettings &settings) {
     // always at origin
     shape->center_of_mass = vec3f::zero();
     shape->half_extents = settings.half_extents;
-    shape->convex_radius = settings.convex_radius;
     shape->density = settings.density;
     shape->material_id = settings.material_id;
     shape->polytope.block = nullptr;
@@ -47,10 +46,6 @@ void update(Shape *shape) {
     const float x = vec3f::x(half_extents), y = vec3f::y(half_extents), z = vec3f::z(half_extents);
     // dimensions must be non-negative
     TUMBLE_ASSERT(x >= 0.0f && y >= 0.0f && z >= 0.0f);
-    TUMBLE_ASSERT(box.convex_radius >= 0.0f);
-
-    // the convex radius fits the smallest half extent
-    box.convex_radius = scalar::min(box.convex_radius, scalar::min(x, scalar::min(y, z)));
     shape->aabb = compute_box_local_bounds(half_extents);
     shape->volume = compute_box_volume(half_extents);
     polytope::destroy(box.polytope);
@@ -147,24 +142,12 @@ float get_inner_radius(const Shape *shape) {
     return scalar::min(vec3f::x(half_extents), scalar::min(vec3f::y(half_extents), vec3f::z(half_extents)));
 }
 
-void set_support(Support &out, const Shape *shape, SupportFunctionMode mode, Vec3f scale) {
-    const BoxShape &box = shapes::as<BoxShape>(shape);
-    const Vec3f scaled = vec3f::multiply(vec3f::abs(scale), box.half_extents);
-
+void set_support(Support &out, const Shape *shape, Vec3f scale) {
     out.get_support = support::box_support;
     out.has_transform = false;
     out.add_radius = 0.0f;
-
-    if (mode == SupportFunctionMode::EXCLUDE_CONVEX_RADIUS) {
-        const float min_scale = scalar::min(scalar::abs(vec3f::x(scale)), scalar::min(scalar::abs(vec3f::y(scale)), scalar::abs(vec3f::z(scale))));
-        const float scaled_convex_radius = scalar::min(box.convex_radius * min_scale, support::DEFAULT_CONVEX_RADIUS);
-        out.box.half_extents = vec3f::make(scalar::max(0.0f, vec3f::x(scaled) - scaled_convex_radius), scalar::max(0.0f, vec3f::y(scaled) - scaled_convex_radius),
-                                           scalar::max(0.0f, vec3f::z(scaled) - scaled_convex_radius));
-        out.convex_radius = scaled_convex_radius;
-    } else {
-        out.box.half_extents = scaled;
-        out.convex_radius = 0.0f;
-    }
+    out.radius = 0.0f;
+    out.box.half_extents = vec3f::multiply(vec3f::abs(scale), shapes::as<BoxShape>(shape).half_extents);
 }
 
 ShapeDef def() {
@@ -172,6 +155,7 @@ ShapeDef def() {
     shape_def.type = ShapeType::BOX;
     shape_def.destroy = destroy;
     shape_def.set_support = set_support;
+    shape_def.get_convex_geometry = convex::box_geometry;
     shape_def.compute_mass_properties = compute_mass_properties;
     shape_def.get_surface_normal = get_surface_normal;
     shape_def.get_supporting_face = get_supporting_face;
@@ -180,170 +164,6 @@ ShapeDef def() {
     shape_def.cast_ray = cast_ray_vs_box;
     shape_def.collide_point = collide_point_vs_box;
     return shapes::define_shape(shape_def);
-}
-
-/* collide sphere vs box (analytical, a = sphere, b = box) */
-
-void collide_sphere_vs_box(CollideShapeCollector &collector, const CollideShapeSettings &settings,
-                           const Shape *shape_a, const SubShapeIdBuilder &sub_shape_id_a, const Transform &transform_a,
-                           const Shape *shape_b, const SubShapeIdBuilder &sub_shape_id_b, const Transform &transform_b) {
-    const BoxShape &box = shapes::as<BoxShape>(shape_b);
-    const Vec3f scale_b = transform_b.scale;
-    const Vec3f pos_a = transform_a.position;
-    const Vec3f pos_b = transform_b.position;
-
-    const float sphere_radius = shapes::as<SphereShape>(shape_a).radius * scalar::abs(vec3f::x(transform_a.scale));
-
-    // scaled half extents and shrunk core (mirror set_support EXCLUDE_CONVEX_RADIUS)
-    const Vec3f scaled_half = vec3f::multiply(vec3f::abs(scale_b), box.half_extents);
-    const float scaled_half_x = vec3f::x(scaled_half);
-    const float scaled_half_y = vec3f::y(scaled_half);
-    const float scaled_half_z = vec3f::z(scaled_half);
-    const float min_box_scale = scalar::min(scalar::abs(vec3f::x(scale_b)), scalar::min(scalar::abs(vec3f::y(scale_b)), scalar::abs(vec3f::z(scale_b))));
-    const float scaled_convex_radius = scalar::min(box.convex_radius * min_box_scale, support::DEFAULT_CONVEX_RADIUS);
-    const float core_half_x = scalar::max(0.0f, scaled_half_x - scaled_convex_radius);
-    const float core_half_y = scalar::max(0.0f, scaled_half_y - scaled_convex_radius);
-    const float core_half_z = scalar::max(0.0f, scaled_half_z - scaled_convex_radius);
-    const float combined_radius = sphere_radius + scaled_convex_radius;
-
-    // box rotation as a basis; isometric, so the inverse is the transpose
-    const Quatf q = transform_b.quaternion;
-    const float x2 = quatf::x(q) + quatf::x(q);
-    const float y2 = quatf::y(q) + quatf::y(q);
-    const float z2 = quatf::z(q) + quatf::z(q);
-    const float xx = quatf::x(q) * x2;
-    const float yx = quatf::y(q) * x2;
-    const float yy = quatf::y(q) * y2;
-    const float zx = quatf::z(q) * x2;
-    const float zy = quatf::z(q) * y2;
-    const float zz = quatf::z(q) * z2;
-    const float wx = quatf::w(q) * x2;
-    const float wy = quatf::w(q) * y2;
-    const float wz = quatf::w(q) * z2;
-    const float m0 = 1.0f - yy - zz;
-    const float m1 = yx + wz;
-    const float m2 = zx - wy;
-    const float m4 = yx - wz;
-    const float m5 = 1.0f - xx - zz;
-    const float m6 = zy + wx;
-    const float m8 = zx + wy;
-    const float m9 = zy - wx;
-    const float m10 = 1.0f - xx - yy;
-
-    // sphere centre into box-local: (pos_a - pos_b) through the transposed basis
-    const float offset_x = vec3f::x(pos_a) - vec3f::x(pos_b);
-    const float offset_y = vec3f::y(pos_a) - vec3f::y(pos_b);
-    const float offset_z = vec3f::z(pos_a) - vec3f::z(pos_b);
-    const float local_x = m0 * offset_x + m1 * offset_y + m2 * offset_z;
-    const float local_y = m4 * offset_x + m5 * offset_y + m6 * offset_z;
-    const float local_z = m8 * offset_x + m9 * offset_y + m10 * offset_z;
-
-    // closest point on the core box: clamp the centre to [-core_half, +core_half]
-    const float closest_x = scalar::max(scalar::min(local_x, core_half_x), -core_half_x);
-    const float closest_y = scalar::max(scalar::min(local_y, core_half_y), -core_half_y);
-    const float closest_z = scalar::max(scalar::min(local_z, core_half_z), -core_half_z);
-
-    // delta = centre - closest; distance squared is its squared length
-    const float delta_x = local_x - closest_x;
-    const float delta_y = local_y - closest_y;
-    const float delta_z = local_z - closest_z;
-    const float distance_sq = delta_x * delta_x + delta_y * delta_y + delta_z * delta_z;
-    const float contact_distance = combined_radius + settings.max_separation_distance;
-    if (distance_sq > contact_distance * contact_distance) {
-        return;  // separated beyond radius (+ speculative margin)
-    }
-
-    // outward normal (box surface -> sphere centre) and the core-face contact point, in box-local
-    float normal_x, normal_y, normal_z;
-    float face_x, face_y, face_z;
-    float penetration;
-
-    if (distance_sq > 1e-12f) {
-        // shallow: sphere centre outside the core box, normal is the normalised delta
-        const float distance = scalar::sqrt(distance_sq);
-        const float inv = 1.0f / distance;
-        normal_x = delta_x * inv;
-        normal_y = delta_y * inv;
-        normal_z = delta_z * inv;
-        face_x = closest_x;
-        face_y = closest_y;
-        face_z = closest_z;
-        penetration = combined_radius - distance;
-    } else {
-        // deep: sphere centre inside the core box -> nearest face per axis (sat, no epa). per axis the nearest-face
-        // depth is core_half - |centre|, its outward normal is sign(centre); pick the smallest-depth axis (ties x > y > z,
-        // +face over -face, a straight six-face scan).
-        const float depth_x = core_half_x - scalar::abs(local_x);
-        const float depth_y = core_half_y - scalar::abs(local_y);
-        const float depth_z = core_half_z - scalar::abs(local_z);
-        normal_x = 0.0f;
-        normal_y = 0.0f;
-        normal_z = 0.0f;
-        face_x = local_x;
-        face_y = local_y;
-        face_z = local_z;
-        float depth;
-        if (depth_x <= depth_y && depth_x <= depth_z) {
-            depth = depth_x;
-            normal_x = local_x < 0.0f ? -1.0f : 1.0f;
-            face_x = normal_x * core_half_x;
-        } else if (depth_y <= depth_z) {
-            depth = depth_y;
-            normal_y = local_y < 0.0f ? -1.0f : 1.0f;
-            face_y = normal_y * core_half_y;
-        } else {
-            depth = depth_z;
-            normal_z = local_z < 0.0f ? -1.0f : 1.0f;
-            face_z = normal_z * core_half_z;
-        }
-        penetration = combined_radius + depth;
-    }
-
-    // early-out on penetration vs the collector budget (matches the convex path)
-    if (-penetration >= collector.early_out_fraction) {
-        return;
-    }
-
-    CollideShapeHit hit = collide_shape::create_hit();
-
-    // contact points, box-local -> world through the same basis:
-    //   box surface  = core face + convex radius along the normal
-    //   sphere point = centre - sphere radius along the (box -> sphere) normal
-    const float surface_x = face_x + normal_x * scaled_convex_radius;
-    const float surface_y = face_y + normal_y * scaled_convex_radius;
-    const float surface_z = face_z + normal_z * scaled_convex_radius;
-    hit.point_b = vec3f::make(m0 * surface_x + m4 * surface_y + m8 * surface_z + vec3f::x(pos_b), m1 * surface_x + m5 * surface_y + m9 * surface_z + vec3f::y(pos_b),
-                              m2 * surface_x + m6 * surface_y + m10 * surface_z + vec3f::z(pos_b));
-
-    const float sphere_point_x = local_x - normal_x * sphere_radius;
-    const float sphere_point_y = local_y - normal_y * sphere_radius;
-    const float sphere_point_z = local_z - normal_z * sphere_radius;
-    hit.point_a = vec3f::make(m0 * sphere_point_x + m4 * sphere_point_y + m8 * sphere_point_z + vec3f::x(pos_b),
-                              m1 * sphere_point_x + m5 * sphere_point_y + m9 * sphere_point_z + vec3f::y(pos_b),
-                              m2 * sphere_point_x + m6 * sphere_point_y + m10 * sphere_point_z + vec3f::z(pos_b));
-
-    // penetration axis: a -> b = -(box-local normal, which points box -> sphere = b -> a) in world
-    hit.penetration_axis = vec3f::make(-(m0 * normal_x + m4 * normal_y + m8 * normal_z), -(m1 * normal_x + m5 * normal_y + m9 * normal_z),
-                                       -(m2 * normal_x + m6 * normal_y + m10 * normal_z));
-
-    hit.penetration = penetration;
-    hit.sub_shape_id_a = sub_shape_id_a.value;
-    hit.sub_shape_id_b = sub_shape_id_b.value;
-    hit.body_id_b = collector.body_id_b;
-
-    if (settings.collect_faces) {
-        // box supporting face: get_supporting_face picks the face by dominant axis + sign of the passed direction;
-        // -normal selects the face whose outward normal is +normal
-        const Vec3f face_direction = vec3f::make(-normal_x, -normal_y, -normal_z);
-        const Mat4f box_to_world = mat4f::make_columns(vec4f::make(m0, m1, m2, 0.0f), vec4f::make(m4, m5, m6, 0.0f), vec4f::make(m8, m9, m10, 0.0f),
-                                                       vec4f::make(vec3f::x(pos_b), vec3f::y(pos_b), vec3f::z(pos_b), 1.0f));
-        shapes::get_shape_supporting_face(hit.face_b, shape_b, sub_shape_id_b.value, face_direction, box_to_world, scale_b);
-
-        // sphere has no supporting face (single point contact)
-        hit.face_a.num_vertices = 0;
-    }
-
-    collide_shape::add_hit(collector, hit);
 }
 
 /* cast ray */

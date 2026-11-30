@@ -22,7 +22,6 @@ namespace {
 /** what create works in, freed with it */
 struct CreateScratch {
     collections::Array<int32_t> vertex_map;
-    collections::Array<int32_t> neighboring_faces;
     collections::Array<collections::Array<uint32_t>> neighbor_sets;
 };
 
@@ -44,12 +43,8 @@ static bool contains(const collections::Array<uint32_t> &values, uint32_t value)
 /** the hull of the settings' points into `data`; false, with the reason, when they make none */
 static bool build(ConvexHullShape::Data &data, const ConvexHullShapeSettings &settings, ConvexHullShape::BuildResult *out_result) {
     const float hull_tolerance = settings.hull_tolerance;
-    const float convex_radius = settings.convex_radius;
 
     CreateScratch scratch;
-
-    // validate convex radius
-    if (convex_radius < 0.0f) return refuse(out_result, ConvexHullShape::BuildResult::INVALID_CONVEX_RADIUS);
 
     const uint32_t num_input_points = settings.num_positions;
     const Vec3f *input_points = settings.positions;
@@ -151,8 +146,6 @@ static bool build(ConvexHullShape::Data &data, const ConvexHullShapeSettings &se
     const uint32_t max_points = total_face_vertices < num_input_points ? total_face_vertices : num_input_points;
     scratch.vertex_map.reserve(num_input_points);
     data.points.reserve(max_points);
-    data.point_num_faces.reserve(max_points);
-    data.point_faces.reserve(max_points * 3);
     data.faces.reserve(faces.length);
     data.planes.reserve(faces.length);
     data.vertex_indices.reserve(total_face_vertices);
@@ -179,13 +172,8 @@ static bool build(ConvexHullShape::Data &data, const ConvexHullShapeSettings &se
                 // update local bounds
                 local_bounds = aabox::expand_by_point(local_bounds, src);
 
-                // append vertex to the packed arrays (num faces / faces filled in below)
                 new_idx = (int32_t)num_points++;
                 data.points.push(src);
-                data.point_num_faces.push(0);
-                data.point_faces.push(-1);
-                data.point_faces.push(-1);
-                data.point_faces.push(-1);
                 scratch.vertex_map[(uint32_t)original_idx] = new_idx;
             }
 
@@ -214,167 +202,10 @@ static bool build(ConvexHullShape::Data &data, const ConvexHullShapeSettings &se
     const Plane *planes = data.planes.data;
     const uint32_t *vertex_indices = data.vertex_indices.data;
     const Vec3f *points = data.points.data;
-    uint32_t *point_num_faces = data.point_num_faces.data;
-    int32_t *point_faces = data.point_faces.data;
-    collections::Array<int32_t> &neighboring_faces = scratch.neighboring_faces;
-
-    // for each point, find neighboring faces for convex radius support
-    const float cos_one_degree = scalar::cos(1.0f * scalar::DEGREES_TO_RADIANS);
-    for (uint32_t p = 0; p < num_points; p++) {
-        neighboring_faces.length = 0;
-
-        for (uint32_t f = 0; f < num_faces; f++) {
-            const ConvexHullShape::Face &face = hull_faces[f];
-            for (uint32_t v = 0; v < face.num_vertices; v++) {
-                if (vertex_indices[face.first_vertex + v] == p) {
-                    neighboring_faces.push((int32_t)f);
-                    break;
-                }
-            }
-        }
-
-        if (neighboring_faces.length < 2) return refuse(out_result, ConvexHullShape::BuildResult::POINT_WITH_TOO_FEW_FACES);
-
-        // find the 3 normals that form the largest tetrahedron
-        // if volume < 5% of max possible (1.0), fall back to 2 normals
-        // if 2 normals are too close (angle < 1 degree), fall back to 1 normal
-        float biggest_volume = 0.05f;
-        int32_t best3[3] = {-1, -1, -1};
-        float smallest_dot = cos_one_degree;
-        int32_t best2[2] = {-1, -1};
-
-        for (uint32_t face1 = 0; face1 < neighboring_faces.length; face1++) {
-            const Vec3f normal1 = plane3f::normal(planes[neighboring_faces[face1]]);
-            for (uint32_t face2 = face1 + 1; face2 < neighboring_faces.length; face2++) {
-                const Vec3f normal2 = plane3f::normal(planes[neighboring_faces[face2]]);
-                const Vec3f face_normal_cross = vec3f::cross(normal1, normal2);
-                const float dot = vec3f::dot(normal1, normal2);
-
-                if (dot < smallest_dot) {
-                    smallest_dot = dot;
-                    best2[0] = neighboring_faces[face1];
-                    best2[1] = neighboring_faces[face2];
-                }
-
-                for (uint32_t face3 = face2 + 1; face3 < neighboring_faces.length; face3++) {
-                    const Vec3f normal3 = plane3f::normal(planes[neighboring_faces[face3]]);
-                    const float tetrahedron_volume = scalar::abs(vec3f::dot(face_normal_cross, normal3));
-                    if (tetrahedron_volume > biggest_volume) {
-                        biggest_volume = tetrahedron_volume;
-                        best3[0] = neighboring_faces[face1];
-                        best3[1] = neighboring_faces[face2];
-                        best3[2] = neighboring_faces[face3];
-                    }
-                }
-            }
-        }
-
-        // select best faces
-        const uint32_t fb = p * 3;
-        if (best3[0] != -1) {
-            point_num_faces[p] = 3;
-            point_faces[fb] = best3[0];
-            point_faces[fb + 1] = best3[1];
-            point_faces[fb + 2] = best3[2];
-        } else if (best2[0] != -1) {
-            point_num_faces[p] = 2;
-            point_faces[fb] = best2[0];
-            point_faces[fb + 1] = best2[1];
-            point_faces[fb + 2] = -1;
-        } else {
-            point_num_faces[p] = 1;
-            point_faces[fb] = neighboring_faces[0];
-            point_faces[fb + 1] = -1;
-            point_faces[fb + 2] = -1;
-        }
-    }
-
-    // reduce convex radius if hull is too thin or has sharp edges
-    float final_convex_radius = convex_radius;
-
-    // pass 1: check hull thickness - ensure convex radius fits
-    if (final_convex_radius > 0.0f) {
-        float min_size = scalar::FLOAT_MAX;
-
-        // for each plane, find the furthest point behind it (hull thickness in that direction)
-        for (uint32_t f = 0; f < num_faces; f++) {
-            float max_dist = 0.0f;
-            for (uint32_t i = 0; i < num_points; i++) {
-                // point is always behind plane (hull is convex), so negate signed distance
-                const float dist = -plane3f::distance_to_point(planes[f], points[i]);
-                if (dist > max_dist) max_dist = dist;
-            }
-            min_size = scalar::min(min_size, max_dist);
-        }
-
-        // we need to fit 2x convex radius in min_size
-        final_convex_radius = scalar::min(final_convex_radius, 0.5f * min_size);
-    }
-
-    // pass 2: check sharp edges - ensure vertices don't shift too far when planes are offset
-    if (final_convex_radius > 0.0f) {
-        const float max_error_convex_radius = settings.max_error_convex_radius;
-
-        for (uint32_t p = 0; p < num_points; p++) {
-            const uint32_t point_face_count = point_num_faces[p];
-            // skip if only 1 face (no sharp edge, shifting back is simple)
-            if (point_face_count == 1) continue;
-
-            const uint32_t fb = p * 3;
-            // get the 3 planes that define this vertex
-            const Vec3f n1 = plane3f::normal(planes[point_faces[fb]]);
-            const Vec3f n2 = plane3f::normal(planes[point_faces[fb + 1]]);
-            Vec3f n3, offset_mask;
-
-            if (point_face_count == 3) {
-                // all 3 neighboring planes are offset by convex radius
-                n3 = plane3f::normal(planes[point_faces[fb + 2]]);
-                offset_mask = vec3f::make(1.0f, 1.0f, 1.0f);
-            } else {
-                // only 2 planes, create perpendicular plane through vertex (its constant does not enter the shift)
-                n3 = vec3f::normalize(vec3f::cross(n1, n2));
-                // third plane not offset
-                offset_mask = vec3f::make(1.0f, 1.0f, 0.0f);
-            }
-
-            // build matrix n with plane normals as rows (transposed from column form)
-            const Mat4f n = mat4f::make_columns(vec4f::make(vec3f::x(n1), vec3f::x(n2), vec3f::x(n3), 0.0f), vec4f::make(vec3f::y(n1), vec3f::y(n2), vec3f::y(n3), 0.0f),
-                                                vec4f::make(vec3f::z(n1), vec3f::z(n2), vec3f::z(n3), 0.0f), vec4f::make(0.0f, 0.0f, 0.0f, 1.0f));
-
-            const float det_n = mat4f::determinant(n);
-            if (det_n == 0.0f) {
-                // n is not invertible: no way to move the vertex back, so no convex radius
-                final_convex_radius = 0.0f;
-                break;
-            }
-
-            // calculate shift direction: adjoint(n) x offset_mask / det(n)
-            // the adjoint's w row is (0, 0, 0, det(n)), so transform_mat4's divide by w is the divide by det(n)
-            const Mat4f normal_matrix_adjoint = mat4f::adjoint(n);
-            const Vec3f vertex_shift_direction = vec3f::transform_mat4(offset_mask, normal_matrix_adjoint);
-            const float offset = vec3f::length(vertex_shift_direction);
-
-            // max radius: error = r * (offset - 1)  =>  r = error / (offset - 1)
-            if (offset > 1.0f) {
-                const float max_radius = max_error_convex_radius / (offset - 1.0f);
-                final_convex_radius = scalar::min(final_convex_radius, max_radius);
-            }
-            // if offset <= 1, vertex moves inward, no constraint needed
-        }
-    }
-
-    // compute the convex-radius-shrunk vertex set once; the exclude-mode support fill borrows it per pair.
-    // with no convex radius the shrink is the identity and the fill reads points instead.
-    if (final_convex_radius != 0.0f) {
-        data.shrunk_points.reserve(num_points);
-        support::compute_shrunk_hull_points(data.shrunk_points, num_points, points, point_num_faces, point_faces, planes, final_convex_radius);
-    }
-
     support::compute_vertex_blocks(data.point_blocks, num_points, points);
-    if (final_convex_radius != 0.0f) support::compute_vertex_blocks(data.shrunk_point_blocks, num_points, data.shrunk_points.data);
 
     // bake the vertex 1-ring adjacency (csr) for support hill climbing. one table serves every scale
-    // path (affine transforms preserve hull vertex adjacency) and the shrunk point set (same count/order).
+    // path (affine transforms preserve hull vertex adjacency)
     const ConvexHullShape::BakeSupportAdjacency bake = settings.bake_support_adjacency;
     const bool bake_adjacency = bake == ConvexHullShape::BakeSupportAdjacency::AUTO ? num_points > SUPPORT_HILL_CLIMB_MIN_POINTS
                                                                     : bake == ConvexHullShape::BakeSupportAdjacency::ALWAYS;
@@ -405,7 +236,6 @@ static bool build(ConvexHullShape::Data &data, const ConvexHullShapeSettings &se
         }
     }
 
-    data.convex_radius = final_convex_radius;
     data.aabb = local_bounds;
     data.center_of_mass = center_of_mass;
     data.volume = volume;
@@ -456,8 +286,6 @@ static void destroy(Shape *shape) {
 
 void update(Shape *shape) {
     const ConvexHullShape::Data &data = *shapes::as<ConvexHullShape>(shape).data;
-    TUMBLE_ASSERT(data.convex_radius >= 0.0f);
-
     AABox bounds = aabox::empty();
     for (uint32_t p = 0; p < data.points.length; p++) bounds = aabox::expand_by_point(bounds, data.points[p]);
     shape->aabb = bounds;
@@ -577,23 +405,22 @@ float get_inner_radius(const Shape *shape) {
     return scalar::max(0.0f, inner_radius);
 }
 
-void set_support(Support &out, const Shape *shape, SupportFunctionMode mode, Vec3f scale) {
+void set_support(Support &out, const Shape *shape, Vec3f scale) {
     const ConvexHullShape::Data &data = *shapes::as<ConvexHullShape>(shape).data;
     out.get_support = support::hull_support;
     out.has_transform = false;
     out.add_radius = 0.0f;
+    out.radius = 0.0f;
 
     auto &hull = out.hull;
     hull.vertex_count = data.points.length;
 
-    // borrow the shape's csr adjacency (empty means not baked: brute scan). valid for the shrunk set (same
-    // count/order) and every scale path (affine transforms preserve hull vertex adjacency). reset the
-    // warm-start hint so this pair-fill starts cold (first evaluation brute-seeds it).
+    // borrow the shape's csr adjacency (empty means not baked: brute scan), valid for every scale path (affine
+    // transforms preserve hull vertex adjacency). reset the warm-start hint so this pair-fill starts cold (first
+    // evaluation brute-seeds it).
     hull.neighbors_start = data.point_neighbors_start.length > 0 ? data.point_neighbors_start.data : nullptr;
     hull.neighbors = data.point_neighbors.data;
     hull.last_vertex = -1;
-
-    const bool raw_vertices = mode == SupportFunctionMode::INCLUDE_CONVEX_RADIUS || data.convex_radius == 0.0f;
 
     // uniform positive scale (identity is just s = 1): borrow the shape-owned vertex arrays and scale the
     // winning support point in the evaluator; exact, and no per-pair bake. non-uniform / mirrored scale:
@@ -603,15 +430,8 @@ void set_support(Support &out, const Shape *shape, SupportFunctionMode mode, Vec
     if (uniform) {
         const float s = vec3f::x(scale);
         hull.output_scale = s;
-        if (raw_vertices) {
-            out.convex_radius = 0.0f;
-            hull.vertices = data.points.data;
-            hull.vertex_blocks = data.point_blocks.data;
-        } else {
-            out.convex_radius = data.convex_radius * s;
-            hull.vertices = data.shrunk_points.data;
-            hull.vertex_blocks = data.shrunk_point_blocks.data;
-        }
+        hull.vertices = data.points.data;
+        hull.vertex_blocks = data.point_blocks.data;
         return;
     }
 
@@ -620,18 +440,8 @@ void set_support(Support &out, const Shape *shape, SupportFunctionMode mode, Vec
     hull.vertex_blocks = nullptr;
     TUMBLE_ASSERT(data.points.length <= support::MAX_HULL_POINTS);
 
-    if (raw_vertices) {
-        out.convex_radius = 0.0f;
-        // bake scaled raw vertices into scratch
-        for (uint32_t i = 0; i < data.points.length; i++) hull.scratch[i] = vec3f::multiply(data.points[i], scale);
-        hull.vertices = hull.scratch;
-    } else {
-        // exclude convex radius (nonzero): scaled shrunk vertices
-        support::compute_scaled_shrunk_hull_points(hull.scratch, data.points.length, data.points.data, data.point_num_faces.data,
-                                                   data.point_faces.data, data.planes.data, data.convex_radius, scale);
-        out.convex_radius = support::scale_convex_radius(data.convex_radius, scale);
-        hull.vertices = hull.scratch;
-    }
+    for (uint32_t i = 0; i < data.points.length; i++) hull.scratch[i] = vec3f::multiply(data.points[i], scale);
+    hull.vertices = hull.scratch;
 }
 
 ShapeDef def() {
@@ -639,6 +449,7 @@ ShapeDef def() {
     shape_def.type = ShapeType::CONVEX_HULL;
     shape_def.destroy = destroy;
     shape_def.set_support = set_support;
+    shape_def.get_convex_geometry = convex::hull_geometry;
     shape_def.compute_mass_properties = compute_mass_properties;
     shape_def.get_surface_normal = get_surface_normal;
     shape_def.get_supporting_face = get_supporting_face;

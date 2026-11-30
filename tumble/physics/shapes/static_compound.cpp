@@ -403,7 +403,7 @@ void cast_shape_vs_static_compound(CastShapeCollector &collector, const CastShap
 
     // half extents of the base aabb and the extra convex radius, which every bound the ray is tested against grows by
     const Vec3f half_extents =
-        vec3f::add(aabox::extents(swept_aabb), vec3f::divide(vec3f::splat(settings.extra_convex_radius), vec3f::abs(transform_b.scale)));
+        vec3f::add(aabox::extents(swept_aabb), vec3f::divide(vec3f::splat(settings.extra_radius), vec3f::abs(transform_b.scale)));
 
     int32_t stack_nodes[STACK_SIZE];
     float stack_dist[STACK_SIZE];

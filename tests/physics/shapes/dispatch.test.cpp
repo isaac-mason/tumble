@@ -14,9 +14,9 @@
 
 using namespace shapes;
 
-static const ShapeType CONVEX_TYPES[] = {ShapeType::SPHERE, ShapeType::BOX, ShapeType::CAPSULE, ShapeType::CYLINDER};
+static const ShapeType CONVEX_TYPES[] = {ShapeType::SPHERE, ShapeType::BOX, ShapeType::CAPSULE};
 static const ShapeType ALL_TYPES[] = {ShapeType::SPHERE,     ShapeType::BOX,       ShapeType::CAPSULE,    ShapeType::CONVEX_HULL,   ShapeType::TRIANGLE_MESH,
-                                      ShapeType::COMPOUND,   ShapeType::TRANSFORMED, ShapeType::SCALED,   ShapeType::EMPTY,         ShapeType::CYLINDER,
+                                      ShapeType::COMPOUND,   ShapeType::TRANSFORMED, ShapeType::SCALED,   ShapeType::EMPTY,
                                       ShapeType::OFFSET_CENTER_OF_MASS, ShapeType::PLANE, ShapeType::STATIC_COMPOUND};
 
 static const SubShapeIdBuilder NO_SUB_SHAPE = {sub_shape::EMPTY_SUB_SHAPE_ID, 0};
@@ -60,9 +60,9 @@ void test_dispatch_specialised_handlers_win(TestCtx &ctx) {
     CHECK(ctx, collide_fn(ShapeType::SPHERE, ShapeType::BOX) == convex::collide_convex_vs_convex);
     CHECK(ctx, collide_fn(ShapeType::BOX, ShapeType::SPHERE) == convex::collide_convex_vs_convex);
     CHECK(ctx, collide_fn(ShapeType::BOX, ShapeType::BOX) == convex::collide_convex_vs_convex);
-    CHECK(ctx, collide_fn(ShapeType::CAPSULE, ShapeType::CYLINDER) == convex::collide_convex_vs_convex);
+    CHECK(ctx, collide_fn(ShapeType::CAPSULE, ShapeType::CONVEX_HULL) == convex::collide_convex_vs_convex);
     CHECK(ctx, collide_fn(ShapeType::SPHERE, ShapeType::CAPSULE) == convex::collide_convex_vs_convex);
-    CHECK(ctx, collide_fn(ShapeType::CYLINDER, ShapeType::SPHERE) == convex::collide_convex_vs_convex);
+    CHECK(ctx, collide_fn(ShapeType::CONVEX_HULL, ShapeType::SPHERE) == convex::collide_convex_vs_convex);
 }
 
 void test_dispatch_empty_has_no_pairs(TestCtx &ctx) {

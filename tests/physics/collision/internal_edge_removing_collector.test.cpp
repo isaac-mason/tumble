@@ -175,7 +175,7 @@ static float normal_y(const CollideShapeHit &hit) {
 void test_internal_edge_removing_sphere_across_coplanar_boxes(TestCtx &ctx) {
     dispatch::init();
     Ref<Shape> ball = sphere::create({.radius = 0.5f});
-    Ref<Shape> slab = box::create({.half_extents = vec3f::make(1, 0.5f, 1), .convex_radius = 0.0f});
+    Ref<Shape> slab = box::create({.half_extents = vec3f::make(1, 0.5f, 1)});
     CollideShapeSettings settings = collide_shape::default_settings();
     settings.collect_faces = true;
     settings.collide_only_with_active_edges = false;

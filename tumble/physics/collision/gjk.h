@@ -60,12 +60,12 @@ inline GjkCastShapeResult create_gjk_cast_shape_result() {
 
 /**
  * casts convex a along `displacement` against stationary convex b, in b's space. a's support gets
- * `transform_a_to_b` installed and its add_radius cleared; the convex radii are the supports'
+ * `transform_a_to_b` installed and its add_radius cleared; the radii are the supports'
  * reported ones, kept apart so the separating axis stays good.
  */
 void cast_shape(GjkCastShapeResult &out, const Mat4f &transform_a_to_b, Support &shape_a_support,
-                Support &shape_b_support, Vec3f displacement, float tolerance, float convex_radius_a,
-                float convex_radius_b, float max_lambda);
+                Support &shape_b_support, Vec3f displacement, float tolerance, float radius_a,
+                float radius_b, float max_lambda);
 
 }  // namespace gjk
 

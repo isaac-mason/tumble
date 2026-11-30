@@ -437,7 +437,7 @@ void test_transformed_scaled_compound_rotated_child(TestCtx &ctx) {
     // (2, 1, 1) scale, the whole moved to (10, 0, 0). the box's frame sees the scale as (1, 2, 1): half extents
     // (1, 4, 0.5), turned to (4, 1, 0.5) about its centre at (10 + 2, 0, 0), so it spans x over [8, 16], y over [-1, 1].
     // passing the parent's scale through unrotated would give (2, 2, 0.5) about 12, x over [10, 14]
-    Ref<Shape> b = box::create({.half_extents = vec3f::make(1, 2, 0.5f), .convex_radius = 0.0f});
+    Ref<Shape> b = box::create({.half_extents = vec3f::make(1, 2, 0.5f)});
     Ref<Shape> turned = transformed::create({.shape = b, .position = vec3f::zero(), .quaternion = axis_angle(vec3f::axis_z(), scalar::PI * 0.5f)});
     Ref<Shape> other = sphere::create({.radius = 0.25f});
     const CompoundShapeSettings::Child children[] = {{vec3f::make(-20, 0, 0), quatf::identity(), other}, {vec3f::make(1, 0, 0), quatf::identity(), turned}};

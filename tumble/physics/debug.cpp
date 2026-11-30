@@ -21,7 +21,6 @@
 #include "tumble/physics/shapes/capsule.h"
 #include "tumble/physics/shapes/compound.h"
 #include "tumble/physics/shapes/convex_hull.h"
-#include "tumble/physics/shapes/cylinder.h"
 #include "tumble/physics/shapes/offset_center_of_mass.h"
 #include "tumble/physics/shapes/plane.h"
 #include "tumble/physics/shapes/scaled.h"
@@ -248,30 +247,6 @@ static void draw_capsule(DebugDraw &out, const Shape *shape, const Transform &tr
     }
 }
 
-static void draw_cylinder(DebugDraw &out, const Shape *shape, const Transform &transform, Color color) {
-    // cylinder scales radius by x/z (uniform) and half-height by y
-    const CylinderShape &cylinder = shapes::as<CylinderShape>(shape);
-    const float radius = cylinder.radius * vec3f::x(transform.scale);
-    const float half_height = cylinder.half_height * vec3f::y(transform.scale);
-    Vec3f axis = vec3f::transform_quat(vec3f::make(0.0f, 1.0f, 0.0f), transform.quaternion);
-    Vec3f u, v;
-    perpendicular_axes(u, v, axis);
-    Vec3f top = vec3f::scale_and_add(transform.position, axis, half_height);
-    Vec3f bottom = vec3f::scale_and_add(transform.position, axis, -half_height);
-    push_circle(out, top, u, v, radius, 32, color);
-    push_circle(out, bottom, u, v, radius, 32, color);
-    Vec3f sides[4];
-    sides[0] = u;
-    sides[1] = vec3f::negate(u);
-    sides[2] = v;
-    sides[3] = vec3f::negate(v);
-    for (uint32_t i = 0; i < 4; i++) {
-        Vec3f from = vec3f::scale_and_add(top, sides[i], radius);
-        Vec3f to = vec3f::scale_and_add(bottom, sides[i], radius);
-        push_line(out, from, to, color);
-    }
-}
-
 static void draw_plane(DebugDraw &out, const Shape *shape, const Transform &transform, Color color) {
     // infinite plane: draw a grid (sized by half_extent) in the plane's local frame, then transform every point into
     // world space by the node transform
@@ -339,9 +314,6 @@ static void draw_shape(DebugDraw &out, const Shape *shape, const Transform &tran
             break;
         case ShapeType::CAPSULE:
             draw_capsule(out, shape, transform, color);
-            break;
-        case ShapeType::CYLINDER:
-            draw_cylinder(out, shape, transform, color);
             break;
         case ShapeType::PLANE:
             draw_plane(out, shape, transform, color);

@@ -24,7 +24,7 @@ WorldScene make_grid_scene(TestCtx &ctx) {
         for (uint32_t y = 0; y < 3; y++) {
             for (uint32_t z = 0; z < GRID; z++) {
                 const Vec3f half = vec3f::make(0.3f + 0.1f * (float)((x + y) % 4), 0.4f + 0.1f * (float)(z % 3), 0.3f + 0.1f * (float)((x * z) % 3));
-                Shape *shape = box::create({.half_extents = half, .convex_radius = 0.0f});
+                Shape *shape = box::create({.half_extents = half});
                 add_body(scene, shape, MotionType::STATIC, {2.5f * (float)x, 2.5f * (float)y, 2.5f * (float)z});
             }
         }
@@ -86,8 +86,8 @@ void test_broadphase_query_oriented_box_meets_the_bodies_its_shape_does(TestCtx 
         broadphase_query::reset(found);
         broadphase_query::collide_oriented_box(*scene.world, found, {mat4f::from_rotation_translation(rotation, position), half}, filter);
 
-        Ref<Shape> inner_box = box::create({.half_extents = vec3f::subtract(half, vec3f::splat(1e-3f)), .convex_radius = 0.0f});
-        Ref<Shape> outer_box = box::create({.half_extents = vec3f::add(half, vec3f::splat(1e-3f)), .convex_radius = 0.0f});
+        Ref<Shape> inner_box = box::create({.half_extents = vec3f::subtract(half, vec3f::splat(1e-3f))});
+        Ref<Shape> outer_box = box::create({.half_extents = vec3f::add(half, vec3f::splat(1e-3f))});
         overlapped(inner, *scene.world, inner_box, pose(position, rotation), filter);
         overlapped(outer, *scene.world, outer_box, pose(position, rotation), filter);
         check_between(ctx, found.hits, inner, outer);
@@ -142,8 +142,8 @@ void test_broadphase_query_box_and_point_meet_the_bodies_their_shapes_do(TestCtx
         const Vec3f half = vec3f::make(random.next(0.1f, 2.0f), random.next(0.1f, 2.0f), random.next(0.1f, 2.0f));
         broadphase_query::reset(found);
         broadphase_query::collide_aabb(*scene.world, found, aabox::make(vec3f::subtract(center, half), vec3f::add(center, half)), filter);
-        Ref<Shape> inner_box = box::create({.half_extents = vec3f::subtract(half, vec3f::splat(1e-3f)), .convex_radius = 0.0f});
-        Ref<Shape> outer_box = box::create({.half_extents = vec3f::add(half, vec3f::splat(1e-3f)), .convex_radius = 0.0f});
+        Ref<Shape> inner_box = box::create({.half_extents = vec3f::subtract(half, vec3f::splat(1e-3f))});
+        Ref<Shape> outer_box = box::create({.half_extents = vec3f::add(half, vec3f::splat(1e-3f))});
         overlapped(inner, *scene.world, inner_box, pose(center), filter);
         overlapped(outer, *scene.world, outer_box, pose(center), filter);
         check_between(ctx, found.hits, inner, outer);
@@ -200,7 +200,7 @@ void test_broadphase_query_casts_find_the_nearest_body_where_the_shape_casts_do(
         const Vec3f displacement = vec3f::scale(direction, ray.length);
         broadphase_query::reset(nearest);
         broadphase_query::cast_aabb(*scene.world, nearest, aabox::make(vec3f::subtract(origin, half), vec3f::add(origin, half)), displacement, filter);
-        Ref<Shape> swept = box::create({.half_extents = half, .convex_radius = 0.0f});
+        Ref<Shape> swept = box::create({.half_extents = half});
         // back faces on: a cast's first touch can give a contact axis against the motion, which jolt and tumble both drop
         // as a back face, and a start inside a box is a hit at 0 only with them
         CastShapeSettings cast_settings = cast_shape::default_settings();

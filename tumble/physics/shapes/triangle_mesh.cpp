@@ -11,7 +11,6 @@
 #include "tumble/physics/collision/cast_utils.h"
 #include "tumble/physics/collision/closest_points.h"
 #include "tumble/physics/collision/gjk.h"
-#include "tumble/physics/collision/penetration.h"
 #include "tumble/physics/collision/simplex.h"
 #include "tumble/physics/collision/sphere_triangle.h"
 #include "tumble/physics/collision/support.h"
@@ -315,7 +314,48 @@ static void set_face_triangle(SupportingFace &face, Vec3f a, Vec3f b, Vec3f c) {
     face.vertices[2] = c;
 }
 
-static void set_triangle_support(Support &out, Vec3f a, Vec3f b, Vec3f c) { support::set_triangle_support(out, a, b, c, 0.0f); }
+static void set_triangle_support(Support &out, Vec3f a, Vec3f b, Vec3f c) { support::set_triangle_support(out, a, b, c); }
+
+/**
+ * a cast that starts overlapping the triangle (b's space), its separating axis and points from the triangle's manifold
+ * against the shape at the start when the deepest point is asked for and the gjk cast has none; the cast direction as the
+ * axis when the axis is degenerate otherwise
+ */
+static void resolve_starting_overlap(GjkCastShapeResult &result, const CastShapeSettings &settings, const Shape *shape_a, Vec3f scale_a,
+                                     const Mat4f &b_to_a, const Mat4f &a_to_b, Vec3f a, Vec3f b, Vec3f c, Vec3f displacement, float radius) {
+    const float squared_tolerance = settings.collision_tolerance * settings.collision_tolerance;
+    const bool axis_invalid = vec3f::dot(result.separating_axis, result.separating_axis) < squared_tolerance;
+    static thread_local PolytopeScratch scratch;
+    ConvexGeometry geometry;
+    if (settings.return_deepest_point && result.lambda == 0.0f && (radius == 0.0f || axis_invalid) &&
+        convex::get_convex_geometry(geometry, shape_a, scale_a, scratch)) {
+        Vec3f vertices[3] = {vec3f::transform_mat4(a, b_to_a), vec3f::transform_mat4(b, b_to_a), vec3f::transform_mat4(c, b_to_a)};
+        const Vec3f normal = vec3f::cross(vec3f::subtract(vertices[1], vertices[0]), vec3f::subtract(vertices[2], vertices[0]));
+        Float3 triangle[3];
+        const bool behind = vec3f::dot(normal, vertices[0]) > 0.0f;
+        vec3f::store(triangle[0], vertices[0]);
+        vec3f::store(triangle[1], vertices[behind ? 2 : 1]);
+        vec3f::store(triangle[2], vertices[behind ? 1 : 2]);
+        LocalManifold manifold;
+        convex::collide_geometry_and_triangle(manifold, geometry, triangle, 0b111, settings.extra_radius, nullptr);
+        if (manifold.count == 0) {
+            result.hit = false;
+            return;
+        }
+        uint32_t deepest = 0;
+        for (uint32_t i = 1; i < manifold.count; i++) {
+            if (manifold.points[i].separation < manifold.points[deepest].separation) deepest = i;
+        }
+        const Vec3f n = vec3f::load(manifold.normal);
+        const Vec3f middle = vec3f::load(manifold.points[deepest].point);
+        const float half = 0.5f * manifold.points[deepest].separation;
+        result.separating_axis = mat4f::multiply3x3_vec(a_to_b, vec3f::negate(n));
+        result.point_b = vec3f::transform_mat4(vec3f::scale_and_add(middle, n, -half), a_to_b);
+        result.point_a = vec3f::transform_mat4(vec3f::scale_and_add(middle, n, half), a_to_b);
+        return;
+    }
+    if (axis_invalid) result.separating_axis = displacement;
+}
 
 /* cast shape */
 
@@ -351,12 +391,12 @@ void cast_convex_vs_triangle_mesh(CastShapeCollector &collector, const CastShape
     const AABox swept_aabb = divide_box_by_scale(aabox::transform_mat4(aabox::scale(shape_a->aabb, scale_a), cast_transform), scale_b);
     const Vec3f walk_displacement = vec3f::divide(displacement_in_b, scale_b);
 
-    // determine if we want to use the actual shape or a shrunken shape with convex radius
-    const SupportFunctionMode support_mode =
-        settings.use_shrunken_shape_and_convex_radius ? SupportFunctionMode::EXCLUDE_CONVEX_RADIUS : SupportFunctionMode::DEFAULT;
     Support support_a;
     Support cast_triangle_support;
-    shapes::set_shape_support(support_a, shape_a, support_mode, scale_a);
+    shapes::set_shape_support(support_a, shape_a, scale_a);
+    const float radius_a = support_a.radius + settings.extra_radius;
+    Mat4f mesh_to_a = mat4f::identity();
+    mat4f::invert(mesh_to_a, cast_transform);
 
     // determine if shape is inside out or not
     const float scale_sign = vec3f::is_scale_inside_out(scale_b) ? -1.0f : 1.0f;
@@ -369,7 +409,7 @@ void cast_convex_vs_triangle_mesh(CastShapeCollector &collector, const CastShape
     walk_ray.direction = vec3f::scale(walk_displacement, inv_ray_length);
 
     // half-extents of the base aabb
-    const Vec3f half_extents = vec3f::add(aabox::extents(swept_aabb), vec3f::divide(vec3f::splat(settings.extra_convex_radius), vec3f::abs(scale_b)));
+    const Vec3f half_extents = vec3f::add(aabox::extents(swept_aabb), vec3f::divide(vec3f::splat(settings.extra_radius), vec3f::abs(scale_b)));
 
     // the active edge movement hint in the mesh's local space
     Vec3f active_edge_movement_direction = mat4f::multiply3x3_transposed_vec(target_transform, settings.active_edge_movement_direction);
@@ -427,14 +467,11 @@ void cast_convex_vs_triangle_mesh(CastShapeCollector &collector, const CastShape
 
                 set_triangle_support(cast_triangle_support, a, b, c);
 
-                // gjk shapecast with epa fallback for deep penetration, a folded into b's space by cast_transform
+                // a folded into b's space by cast_transform
                 GjkCastShapeResult gjk_result = gjk::create_gjk_cast_shape_result();
-                penetration::cast_shape(gjk_result, cast_transform, support_a, cast_triangle_support, displacement_in_b,
-                                        settings.collision_tolerance, settings.penetration_tolerance,
-                                        support_a.convex_radius + settings.extra_convex_radius,
-                                        0.0f,  // triangle has no convex radius
-                                        collector.early_out_fraction, settings.return_deepest_point);
-
+                gjk::cast_shape(gjk_result, cast_transform, support_a, cast_triangle_support, displacement_in_b, settings.collision_tolerance,
+                                radius_a, 0.0f, collector.early_out_fraction);
+                if (gjk_result.hit) resolve_starting_overlap(gjk_result, settings, shape_a, scale_a, mesh_to_a, cast_transform, a, b, c, displacement_in_b, radius_a);
                 if (!gjk_result.hit) continue;
 
                 const float penetration_depth = vec3f::distance(gjk_result.point_a, gjk_result.point_b);
@@ -891,7 +928,7 @@ void cast_sphere_vs_triangle_mesh(CastShapeCollector &collector, const CastShape
     if (data.node_count == 0) return;
 
     // scaled sphere radius (assuming uniform scale)
-    const float sphere_radius = scalar::abs(vec3f::x(transform_a.scale)) * shapes::as<SphereShape>(shape_a).radius + settings.extra_convex_radius;
+    const float sphere_radius = scalar::abs(vec3f::x(transform_a.scale)) * shapes::as<SphereShape>(shape_a).radius + settings.extra_radius;
 
     const Vec3f scale_b = transform_b.scale;
 

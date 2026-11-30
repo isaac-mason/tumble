@@ -6,7 +6,6 @@
 #include "tumble/math/scalar.h"
 #include "tumble/math/vec3f.h"
 #include "tumble/physics/collision/gjk.h"
-#include "tumble/physics/collision/penetration.h"
 #include "tumble/physics/collision/simplex.h"
 #include "tumble/physics/collision/support.h"
 #include "tumble/physics/shapes/box.h"
@@ -31,7 +30,8 @@ int32_t get_convex_material(const Shape *shape, SubShapeId sub_shape_id) {
 void cast_ray_vs_convex(CastRayCollector &collector, const CastRaySettings &settings, const Rayf &ray,
                         const Shape *shape, const SubShapeIdBuilder &sub_shape_id, const Transform &transform) {
     Support cast_ray_support;
-    shapes::set_shape_support(cast_ray_support, shape, SupportFunctionMode::INCLUDE_CONVEX_RADIUS, transform.scale);
+    shapes::set_shape_support(cast_ray_support, shape, transform.scale);
+    support::include_radius(cast_ray_support);
 
     // transform ray from world space to shape local space
     // first, compute inverse quaternion
@@ -113,7 +113,8 @@ void collide_point_vs_convex(CollidePointCollector &collector, const CollidePoin
     support::set_point_support(collide_point_point_support, local_point);
 
     // get shape support function with scale applied
-    shapes::set_shape_support(collide_point_shape_support, shape_b, SupportFunctionMode::INCLUDE_CONVEX_RADIUS, transform_b.scale);
+    shapes::set_shape_support(collide_point_shape_support, shape_b, transform_b.scale);
+    support::include_radius(collide_point_shape_support);
 
     // use point position as initial separating axis guess
     Vec3f initial_direction = local_point;
@@ -141,50 +142,53 @@ void collide_point_vs_convex(CollidePointCollector &collector, const CollidePoin
 /* collide convex vs convex */
 
 bool get_convex_geometry(ConvexGeometry &out, const Shape *shape, Vec3f scale, PolytopeScratch &scratch) {
-    const bool unscaled = vec3f::x(scale) == 1.0f && vec3f::y(scale) == 1.0f && vec3f::z(scale) == 1.0f;
-    switch (shape->type) {
-        case ShapeType::SPHERE: {
-            out.kind = ConvexGeometry::Kind::SPHERE;
-            out.sphere = {{0.0f, 0.0f, 0.0f}, shapes::as<SphereShape>(shape).radius * scalar::abs(vec3f::x(scale))};
-            return true;
-        }
-        case ShapeType::CAPSULE: {
-            const CapsuleShape &capsule = shapes::as<CapsuleShape>(shape);
-            const float s = scalar::abs(vec3f::x(scale));
-            const float h = capsule.half_height_of_cylinder * s;
-            out.kind = ConvexGeometry::Kind::CAPSULE;
-            out.capsule = {{0.0f, -h, 0.0f}, {0.0f, h, 0.0f}, capsule.radius * s};
-            return true;
-        }
-        case ShapeType::BOX: {
-            const BoxShape &box = shapes::as<BoxShape>(shape);
-            out.kind = ConvexGeometry::Kind::POLYTOPE;
-            if (unscaled) {
-                out.polytope = &box.polytope;
-            } else {
-                Float3 half_extents;
-                vec3f::store(half_extents, vec3f::multiply(vec3f::abs(scale), box.half_extents));
-                polytope::make_box(scratch.polytope, half_extents, scratch.bytes);
-                out.polytope = &scratch.polytope;
-            }
-            return true;
-        }
-        case ShapeType::CONVEX_HULL: {
-            const Polytope &hull = shapes::as<ConvexHullShape>(shape).data->polytope;
-            out.kind = ConvexGeometry::Kind::POLYTOPE;
-            if (unscaled) {
-                out.polytope = &hull;
-            } else {
-                Float3 s;
-                vec3f::store(s, scale);
-                polytope::scale(scratch.polytope, hull, s, scratch.bytes);
-                out.polytope = &scratch.polytope;
-            }
-            return true;
-        }
-        default:
-            return false;
+    const GetConvexGeometryFn get = shapes::def_of(shape).get_convex_geometry;
+    return get != nullptr && get(out, shape, scale, scratch);
+}
+
+static bool is_unit(Vec3f scale) { return vec3f::x(scale) == 1.0f && vec3f::y(scale) == 1.0f && vec3f::z(scale) == 1.0f; }
+
+bool sphere_geometry(ConvexGeometry &out, const Shape *shape, Vec3f scale, PolytopeScratch &) {
+    out.kind = ConvexGeometry::Kind::SPHERE;
+    out.sphere = {{0.0f, 0.0f, 0.0f}, shapes::as<SphereShape>(shape).radius * scalar::abs(vec3f::x(scale))};
+    return true;
+}
+
+bool capsule_geometry(ConvexGeometry &out, const Shape *shape, Vec3f scale, PolytopeScratch &) {
+    const CapsuleShape &capsule = shapes::as<CapsuleShape>(shape);
+    const float s = scalar::abs(vec3f::x(scale));
+    const float h = capsule.half_height_of_cylinder * s;
+    out.kind = ConvexGeometry::Kind::CAPSULE;
+    out.capsule = {{0.0f, -h, 0.0f}, {0.0f, h, 0.0f}, capsule.radius * s};
+    return true;
+}
+
+bool box_geometry(ConvexGeometry &out, const Shape *shape, Vec3f scale, PolytopeScratch &scratch) {
+    const BoxShape &box = shapes::as<BoxShape>(shape);
+    out.kind = ConvexGeometry::Kind::POLYTOPE;
+    if (is_unit(scale)) {
+        out.polytope = &box.polytope;
+        return true;
     }
+    Float3 half_extents;
+    vec3f::store(half_extents, vec3f::multiply(vec3f::abs(scale), box.half_extents));
+    polytope::make_box(scratch.polytope, half_extents, scratch.bytes);
+    out.polytope = &scratch.polytope;
+    return true;
+}
+
+bool hull_geometry(ConvexGeometry &out, const Shape *shape, Vec3f scale, PolytopeScratch &scratch) {
+    const Polytope &hull = shapes::as<ConvexHullShape>(shape).data->polytope;
+    out.kind = ConvexGeometry::Kind::POLYTOPE;
+    if (is_unit(scale)) {
+        out.polytope = &hull;
+        return true;
+    }
+    Float3 s;
+    vec3f::store(s, scale);
+    polytope::scale(scratch.polytope, hull, s, scratch.bytes);
+    out.polytope = &scratch.polytope;
+    return true;
 }
 
 void collide_geometries(LocalManifold &out, const ConvexGeometry &a, const ConvexGeometry &b, const Mat4f &b_in_a, float speculative_distance,
@@ -413,10 +417,6 @@ void collide_convex_vs_convex_cached(CollideShapeCollector &collector, const Col
     collide_convex_vs_convex_with_cache(collector, settings, shape_a, sub_shape_id_a, transform_a, shape_b, sub_shape_id_b, transform_b, &cache);
 }
 
-static void collide_supports(CollideShapeCollector &collector, const CollideShapeSettings &settings, const Shape *shape_a,
-                             SubShapeId sub_shape_id_a, const Shape *shape_b, SubShapeId sub_shape_id_b, const Mat4f &transform_b_in_a,
-                             const Mat4f &transform_a_in_world, Vec3f scale_a, Vec3f scale_b);
-
 void collide_convex_vs_convex_local(CollideShapeCollector &collector, const CollideShapeSettings &settings,
                                     const Shape *shape_a, SubShapeId sub_shape_id_a, const Shape *shape_b,
                                     SubShapeId sub_shape_id_b, const Mat4f &transform_b_in_a, const Mat4f &transform_a_in_world,
@@ -424,8 +424,6 @@ void collide_convex_vs_convex_local(CollideShapeCollector &collector, const Coll
     ConvexGeometry geometry_a, geometry_b;
     if (!get_convex_geometry(geometry_a, shape_a, scale_a, g_pair_scratch[0]) ||
         !get_convex_geometry(geometry_b, shape_b, scale_b, g_pair_scratch[1])) {
-        collide_supports(collector, settings, shape_a, sub_shape_id_a, shape_b, sub_shape_id_b, transform_b_in_a, transform_a_in_world, scale_a,
-                         scale_b);
         return;
     }
     LocalManifold manifold;
@@ -434,136 +432,41 @@ void collide_convex_vs_convex_local(CollideShapeCollector &collector, const Coll
                      scale_a, scale_b);
 }
 
-static void collide_supports(CollideShapeCollector &collector, const CollideShapeSettings &settings, const Shape *shape_a,
-                             SubShapeId sub_shape_id_a, const Shape *shape_b, SubShapeId sub_shape_id_b, const Mat4f &transform_b_in_a,
-                             const Mat4f &transform_a_in_world, Vec3f scale_a, Vec3f scale_b) {
-    GjkCache *cache = nullptr;
-    // TODO: OBB3 early out?
+/* cast convex vs convex */
 
-    // get supports (shrunk cores; convex radius reported and applied by gjk)
-    Support support_a;
-    Support support_b;
-    shapes::set_shape_support(support_a, shape_a, SupportFunctionMode::EXCLUDE_CONVEX_RADIUS, scale_a);
-    shapes::set_shape_support(support_b, shape_b, SupportFunctionMode::EXCLUDE_CONVEX_RADIUS, scale_b);
-
-    // fold shape b's transform into a's local space onto its support struct
-    support_b.has_transform = true;
-    support_b.transform = transform_b_in_a;
-
-    // initial search direction (vector from a to b in a's local space)
-    // note: As we don't remember the penetration axis from the last iteration, and it is likely that shape2 is pushed out of
-    // collision relative to shape1 by comparing their COM's, we use that as an initial penetration axis: shape2.com - shape1.com
-    // This has been seen to improve performance by approx. 1% over using a fixed axis like (1, 0, 0).
-    Vec3f penetration_axis = mat4f::get_translation(transform_b_in_a);
-
-    // ensure that we do not pass in a near zero penetration axis
-    if (vec3f::squared_length(penetration_axis) <= 1e-12f) {
-        penetration_axis = vec3f::make(1.0f, 0.0f, 0.0f);
-    }
-
-    PenetrationDepth penetration_depth;
-    Simplex simplex;
-    simplex.size = 0;
-    Simplex start;
-    start.size = 0;
-    if (cache != nullptr) gjk::restore_cache(start, *cache, transform_b_in_a);
-
-    float max_separation_distance_to_use = settings.max_separation_distance;
-
-    penetration::penetration_depth_step_gjk(penetration_depth, simplex, support_a, support_b,
-                                            support_a.convex_radius + max_separation_distance_to_use, support_b.convex_radius,
-                                            penetration_axis, settings.collision_tolerance, start.size > 0 ? &start : nullptr);
-    if (cache != nullptr) gjk::store_cache(*cache, simplex, transform_b_in_a);
-
-    // check result of collision detection
-    switch (penetration_depth.status) {
-        case PenetrationDepthStatus::NOT_COLLIDING: {
-            // definitive no collision
-            return;
-        }
-
-        case PenetrationDepthStatus::COLLIDING: {
-            // gjk found shallow penetration - use those results
-            break;
-        }
-
-        case PenetrationDepthStatus::INDETERMINATE: {
-            // need to run expensive epa algorithm
-
-            // we know we're overlapping at this point, so we can set the max separation distance to 0.
-            // numerically it is possible that gjk finds that the shapes are overlapping but epa finds that they're separated.
-            // in order to avoid this, we clamp the max separation distance to 1 so that we don't excessively inflate the shape,
-            // but we still inflate it enough to avoid the case where epa misses the collision.
-            max_separation_distance_to_use = scalar::min(max_separation_distance_to_use, 1.0f);
-
-            // re-fill supports to include convex radius for epa (resets transform/add_radius)
-            shapes::set_shape_support(support_a, shape_a, SupportFunctionMode::INCLUDE_CONVEX_RADIUS, scale_a);
-            shapes::set_shape_support(support_b, shape_b, SupportFunctionMode::INCLUDE_CONVEX_RADIUS, scale_b);
-
-            // add separation distance along a's direction
-            support_a.add_radius = max_separation_distance_to_use;
-
-            // shape b in a's local space
-            support_b.has_transform = true;
-            support_b.transform = transform_b_in_a;
-
-            // perform epa step
-            if (!penetration::penetration_depth_step_epa(penetration_depth, support_a, support_b, settings.penetration_tolerance,
-                                                         simplex)) {
+/**
+ * a cast that starts overlapping, its separating axis and points from the shapes' manifold at the start when the deepest
+ * point is asked for and the gjk cast has none (no radius to measure it by, or a degenerate axis); the cast direction
+ * as the axis when the axis is degenerate otherwise
+ */
+static void resolve_starting_overlap(GjkCastShapeResult &result, const CastShapeSettings &settings, const Shape *shape_a, Vec3f scale_a,
+                                     const Shape *shape_b, Vec3f scale_b, const Mat4f &a_in_b, Vec3f displacement, float radii) {
+    const float squared_tolerance = settings.collision_tolerance * settings.collision_tolerance;
+    const bool axis_invalid = vec3f::dot(result.separating_axis, result.separating_axis) < squared_tolerance;
+    if (settings.return_deepest_point && result.lambda == 0.0f && (radii == 0.0f || axis_invalid)) {
+        ConvexGeometry geometry_a, geometry_b;
+        if (get_convex_geometry(geometry_a, shape_a, scale_a, g_pair_scratch[0]) && get_convex_geometry(geometry_b, shape_b, scale_b, g_pair_scratch[1])) {
+            LocalManifold manifold;
+            collide_geometries(manifold, geometry_b, geometry_a, a_in_b, settings.extra_radius, nullptr);
+            if (manifold.count == 0) {
+                result.hit = false;
                 return;
             }
-            break;
+            uint32_t deepest = 0;
+            for (uint32_t i = 1; i < manifold.count; i++) {
+                if (manifold.points[i].separation < manifold.points[deepest].separation) deepest = i;
+            }
+            const Vec3f normal = vec3f::load(manifold.normal);
+            const Vec3f middle = vec3f::load(manifold.points[deepest].point);
+            const float half = 0.5f * manifold.points[deepest].separation;
+            result.separating_axis = vec3f::negate(normal);
+            result.point_b = vec3f::scale_and_add(middle, normal, -half);
+            result.point_a = vec3f::scale_and_add(middle, normal, half);
+            return;
         }
     }
-
-    // check if the penetration is bigger than the early out fraction
-    const Vec3f delta = vec3f::subtract(penetration_depth.point_a, penetration_depth.point_b);
-    const float penetration = vec3f::length(delta) - max_separation_distance_to_use;
-    if (-penetration >= collector.early_out_fraction) {
-        return;
-    }
-
-    // correct point_a for the added separation distance
-    const float penetration_axis_len = vec3f::length(penetration_depth.penetration_axis);
-    if (penetration_axis_len > 0.0f) {
-        const float correction = max_separation_distance_to_use / penetration_axis_len;
-        penetration_depth.point_a = vec3f::scale_and_add(penetration_depth.point_a, penetration_depth.penetration_axis, -correction);
-    }
-
-    // convert to world space using transform_a_in_world
-    CollideShapeHit hit = collide_shape::create_hit();
-    hit.point_a = vec3f::transform_mat4(penetration_depth.point_a, transform_a_in_world);
-    hit.point_b = vec3f::transform_mat4(penetration_depth.point_b, transform_a_in_world);
-    hit.penetration_axis = mat4f::multiply3x3_vec(transform_a_in_world, penetration_depth.penetration_axis);
-
-    // populate hit info
-    hit.penetration = penetration;
-    hit.sub_shape_id_a = sub_shape_id_a;
-    hit.sub_shape_id_b = sub_shape_id_b;
-    hit.body_id_b = collector.body_id_b;
-
-    // gather faces
-    if (settings.collect_faces) {
-        // get supporting face of shape a (negate penetration axis)
-        const Vec3f face_dir_a = vec3f::negate(penetration_depth.penetration_axis);
-        shapes::get_shape_supporting_face(hit.face_a, shape_a, sub_shape_id_a, face_dir_a, transform_a_in_world, scale_a);
-
-        // get supporting face of shape b
-        // transform penetration axis from a's local to b's local using inverse rotation of transform_b_in_a
-        // (transposed 3x3 portion = inverse rotation for orthonormal matrices)
-        const Vec3f face_dir_b = mat4f::multiply3x3_transposed_vec(transform_b_in_a, penetration_depth.penetration_axis);
-
-        // compute b's world transform: b_to_world = transform_a_in_world * transform_b_in_a
-        Mat4f b_to_world = mat4f::multiply(transform_a_in_world, transform_b_in_a);
-
-        shapes::get_shape_supporting_face(hit.face_b, shape_b, sub_shape_id_b, face_dir_b, b_to_world, scale_b);
-    }
-
-    // notify the collector
-    collide_shape::add_hit(collector, hit);
+    if (axis_invalid) result.separating_axis = displacement;
 }
-
-/* cast convex vs convex */
 
 void cast_convex_vs_convex(CastShapeCollector &collector, const CastShapeSettings &settings, const Shape *shape_a,
                            const SubShapeIdBuilder &sub_shape_id_a, const Transform &transform_a, Vec3f displacement_a,
@@ -593,20 +496,19 @@ void cast_convex_vs_convex_local(CastShapeCollector &collector, const CastShapeS
                                  const Shape *shape_a, SubShapeId sub_shape_id_a, const Shape *shape_b,
                                  SubShapeId sub_shape_id_b, const Mat4f &cast_transform, Vec3f scale_a,
                                  Vec3f displacement_in_b, Vec3f scale_b, const Mat4f &target_transform) {
-    // the actual shapes, or the shapes shrunk by their convex radius with the radius added back by the cast
-    const SupportFunctionMode support_mode =
-        settings.use_shrunken_shape_and_convex_radius ? SupportFunctionMode::EXCLUDE_CONVEX_RADIUS : SupportFunctionMode::DEFAULT;
     Support support_a;
     Support support_b;
-    shapes::set_shape_support(support_a, shape_a, support_mode, scale_a);
-    shapes::set_shape_support(support_b, shape_b, support_mode, scale_b);
+    shapes::set_shape_support(support_a, shape_a, scale_a);
+    shapes::set_shape_support(support_b, shape_b, scale_b);
+    const float radius_a = support_a.radius + settings.extra_radius;
+    const float radius_b = support_b.radius;
 
-    // run gjk casting with epa fallback for deep penetration in b's local space
     GjkCastShapeResult gjk_result = gjk::create_gjk_cast_shape_result();
     gjk_result.lambda = collector.early_out_fraction;
-    penetration::cast_shape(gjk_result, cast_transform, support_a, support_b, displacement_in_b, settings.collision_tolerance,
-                            settings.penetration_tolerance, support_a.convex_radius + settings.extra_convex_radius, support_b.convex_radius,
-                            collector.early_out_fraction, settings.return_deepest_point);
+    gjk::cast_shape(gjk_result, cast_transform, support_a, support_b, displacement_in_b, settings.collision_tolerance, radius_a, radius_b,
+                    collector.early_out_fraction);
+    if (gjk_result.hit) resolve_starting_overlap(gjk_result, settings, shape_a, scale_a, shape_b, scale_b, cast_transform, displacement_in_b,
+                                                 radius_a + radius_b);
 
     // check if hit found
     if (!gjk_result.hit) {

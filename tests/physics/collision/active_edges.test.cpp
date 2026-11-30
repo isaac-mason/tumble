@@ -167,14 +167,14 @@ void test_active_edges_fix_normal_sphere_on_quad(TestCtx &ctx) {
 
     Support sphere = support::create();
     sphere.get_support = support::sphere_support;
-    sphere.convex_radius = 0.2f;
+    sphere.radius = 0.2f;
     Support triangle = support::create();
-    support::set_triangle_support(triangle, vec3f::load(a), vec3f::load(b), vec3f::load(c), 0.0f);
+    support::set_triangle_support(triangle, vec3f::load(a), vec3f::load(b), vec3f::load(c));
 
     GjkClosestPoints result = gjk::create_gjk_closest_points();
     gjk::closest_points(result, sphere, triangle, 1e-4f, vec3f::make(0, -1, 0), __FLT_MAX__);
     // the core is within the sphere's radius of the diagonal's midpoint
-    CHECK(ctx, scalar::sqrt(result.squared_distance) < sphere.convex_radius);
+    CHECK(ctx, scalar::sqrt(result.squared_distance) < sphere.radius);
     CHECK(ctx, scalar::abs(vec3f::x(result.point_b) - (0.5f - centre.x)) < 1e-5f && scalar::abs(vec3f::z(result.point_b) - (0.5f - centre.z)) < 1e-5f);
     const Vec3f axis = unit(result.penetration_axis);
     CHECK(ctx, vec3f::x(axis) > 0.1f && vec3f::z(axis) < -0.1f);

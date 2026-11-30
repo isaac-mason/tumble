@@ -279,7 +279,6 @@ static bool narrowphase_pair(World &world, RigidBody &body_a, RigidBody &body_b,
     settings.collect_faces = true;
     settings.collide_with_backfaces = narrowphase_settings.collide_with_backfaces;
     settings.collision_tolerance = narrowphase_settings.collision_tolerance;
-    settings.penetration_tolerance = narrowphase_settings.penetration_tolerance;
     settings.collide_only_with_active_edges = narrowphase_settings.collide_only_with_active_edges;
     settings.internal_edge_removal_vertex_tolerance_sq = narrowphase_settings.internal_edge_removal_vertex_tolerance_sq;
     // the active edges direction from the relative linear velocity
@@ -631,11 +630,10 @@ static void visit_ccd_body(BodyVisitor *visitor, RigidBody *body_b) {
     // starts from the visitor's best so far
     collector.early_out_fraction = visitor->early_out_fraction;
 
-    // faces for the manifold, the deepest point of a start overlap, the shrunken shape and convex radius, back faces
-    // ignored, active edges by the world setting along the relative displacement
+    // faces for the manifold, the deepest point of a start overlap, back faces ignored, active edges by the world
+    // setting along the relative displacement
     sweep.cast_settings.collect_faces = true;
     sweep.cast_settings.return_deepest_point = true;
-    sweep.cast_settings.use_shrunken_shape_and_convex_radius = true;
     sweep.cast_settings.collide_with_backfaces_triangles = world.settings.narrowphase.collide_with_backfaces;
     sweep.cast_settings.collide_with_backfaces_convex = false;
     sweep.cast_settings.collide_only_with_active_edges = world.settings.narrowphase.collide_only_with_active_edges;

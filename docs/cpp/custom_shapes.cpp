@@ -13,11 +13,13 @@ struct EllipsoidShape : Shape {
     static constexpr ShapeType TYPE = SHAPE_ELLIPSOID;
     Vec3f radii;
     float density;
+    // what it collides as: a hull of points on its surface
+    Ref<Shape> hull;
 };
 /* SNIPPET_END: data */
 
 /* SNIPPET_START: support */
-// gjk and epa see a convex shape only through its support, which is the farthest point in a
+// rays and shape casts see a convex shape through its support, which is the farthest point in a
 // direction. for radii r and a local direction d, it is r^2 d / |r d|, per component
 Vec3f ellipsoid_support(Support &support, Vec3f direction) {
     const Vec3f local = support::to_local_direction(support, direction);
@@ -34,14 +36,21 @@ Vec3f ellipsoid_support(Support &support, Vec3f direction) {
     return support::to_caller_space(support, rounded);
 }
 
-// the shape has no rounding, so both modes give the whole shape
-void ellipsoid_set_support(Support &out, const Shape *shape, SupportFunctionMode, Vec3f scale) {
+// the shape has no core to round, so its radius is 0
+void ellipsoid_set_support(Support &out, const Shape *shape, Vec3f scale) {
     out.get_support = ellipsoid_support;
     out.has_transform = false;
     out.add_radius = 0.0f;
-    out.convex_radius = 0.0f;
+    out.radius = 0.0f;
     out.user.data = shape;
     out.user.scale = scale;
+}
+
+// contacts are made between spheres, capsules and polytopes. the ellipsoid collides as its hull
+bool ellipsoid_geometry(
+        ConvexGeometry &out, const Shape *shape, Vec3f scale, PolytopeScratch &scratch) {
+    const Shape *hull = shapes::as<EllipsoidShape>(shape).hull;
+    return convex::hull_geometry(out, hull, scale, scratch);
 }
 /* SNIPPET_END: support */
 
@@ -129,13 +138,17 @@ void ellipsoid_draw(DebugDraw &out, const Shape *shape, const Transform &transfo
 
 /* SNIPPET_START: def */
 /** frees a shape of the type when the last Ref to it lets go */
-void destroy_ellipsoid(Shape *shape) { shapes::release<EllipsoidShape>(shape); }
+void destroy_ellipsoid(Shape *shape) {
+    shapes::as<EllipsoidShape>(shape).hull = nullptr;
+    shapes::release<EllipsoidShape>(shape);
+}
 
 ShapeDef ellipsoid_def() {
     ShapeDef def = {};
     def.type = SHAPE_ELLIPSOID;
     def.destroy = destroy_ellipsoid;
     def.set_support = ellipsoid_set_support;
+    def.get_convex_geometry = ellipsoid_geometry;
     def.compute_mass_properties = ellipsoid_mass_properties;
     def.get_surface_normal = ellipsoid_surface_normal;
     def.get_supporting_face = ellipsoid_supporting_face;
@@ -155,6 +168,22 @@ Shape *create_ellipsoid(Vec3f radii, float density) {
     if (shape == nullptr) return nullptr;
     shape->radii = radii;
     shape->density = density;
+    // 8 rings of 12 points and the two poles
+    Vec3f points[98];
+    uint32_t count = 0;
+    points[count++] = vec3f::make(0.0f, vec3f::y(radii), 0.0f);
+    points[count++] = vec3f::make(0.0f, -vec3f::y(radii), 0.0f);
+    for (int ring = 1; ring <= 8; ring++) {
+        const float polar = scalar::PI * (float)ring / 9.0f;
+        for (int i = 0; i < 12; i++) {
+            const float azimuth = 2.0f * scalar::PI * (float)i / 12.0f;
+            const float ring_radius = scalar::sin(polar);
+            const Vec3f unit = vec3f::make(ring_radius * scalar::cos(azimuth), scalar::cos(polar),
+                                           ring_radius * scalar::sin(azimuth));
+            points[count++] = vec3f::multiply(unit, radii);
+        }
+    }
+    shape->hull = convex_hull::create({.positions = points, .num_positions = count});
     shape->aabb = aabox::make(vec3f::negate(radii), radii);
     shape->center_of_mass = vec3f::zero();
     shape->volume = 4.0f / 3.0f * scalar::PI * vec3f::x(radii) * vec3f::y(radii) * vec3f::z(radii);

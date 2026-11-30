@@ -6,7 +6,6 @@
 #include "tumble/physics/shapes/compound.h"
 #include "tumble/physics/shapes/convex.h"
 #include "tumble/physics/shapes/convex_hull.h"
-#include "tumble/physics/shapes/cylinder.h"
 #include "tumble/physics/shapes/empty.h"
 #include "tumble/physics/shapes/offset_center_of_mass.h"
 #include "tumble/physics/shapes/plane.h"
@@ -34,7 +33,6 @@ void init(const ShapeDef *user_defs, uint32_t user_def_count) {
     shapes::set_shape_def(capsule::def());
     shapes::set_shape_def(compound::def());
     shapes::set_shape_def(convex_hull::def());
-    shapes::set_shape_def(cylinder::def());
     shapes::set_shape_def(empty::def());
     shapes::set_shape_def(offset_center_of_mass::def());
     shapes::set_shape_def(plane::def());

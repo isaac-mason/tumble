@@ -449,7 +449,7 @@ void cast_shape_vs_compound(CastShapeCollector &collector, const CastShapeSettin
     const AABox query_bounds = bounds_in_compound_space(shape_a, transform_a, transform_b, 0.0f);
     const Vec3f center = aabox::center(query_bounds);
     const Vec3f extent =
-        vec3f::add(aabox::extents(query_bounds), vec3f::divide(vec3f::splat(settings.extra_convex_radius), vec3f::abs(transform_b.scale)));
+        vec3f::add(aabox::extents(query_bounds), vec3f::divide(vec3f::splat(settings.extra_radius), vec3f::abs(transform_b.scale)));
     const Quatf inv_quat = quatf::conjugate(transform_b.quaternion);
     const Vec3f local_displacement = vec3f::divide(vec3f::transform_quat(displacement_a, inv_quat), transform_b.scale);
     const Vec3f inv_displacement = vec3f::make(cast_utils::safe_reciprocal(vec3f::x(local_displacement)), cast_utils::safe_reciprocal(vec3f::y(local_displacement)),

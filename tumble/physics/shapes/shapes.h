@@ -20,6 +20,8 @@ TUMBLE_NAMESPACE_BEGIN
 
 struct World;
 struct DebugDraw;
+struct ConvexGeometry;
+struct PolytopeScratch;
 // a shape is the fields every shape has, and each type's own struct derives from it: small shapes keep their payload
 // inline, the heavy ones (hull, mesh, compound) point at data many shapes can share, the wrappers hold the shape they
 // wrap. shapes::as<T> reads a shape as its type's struct once `type` says which. each type's struct and functions live in
@@ -37,7 +39,6 @@ enum class ShapeType : uint32_t {
     TRANSFORMED = 6,
     SCALED = 7,
     EMPTY = 8,
-    CYLINDER = 9,
     OFFSET_CENTER_OF_MASS = 10,
     PLANE = 11,
     STATIC_COMPOUND = 12,
@@ -182,8 +183,10 @@ typedef int32_t (*GetMaterialFn)(const Shape *shape, SubShapeId sub_shape_id);
 typedef float (*GetInnerRadiusFn)(const Shape *shape);
 typedef void (*GetLeafShapeFn)(GetLeafShapeResult &out, const Shape *shape, SubShapeId sub_shape_id);
 typedef void (*GetSubShapeTransformedShapeFn)(GetSubShapeTransformedShapeResult &out, const Shape *shape, SubShapeId sub_shape_id);
-/** fills a support for a convex shape in `mode` at `scale`; the convex narrowphase's one view of a shape */
-typedef void (*SetSupportFn)(Support &out, const Shape *shape, SupportFunctionMode mode, Vec3f scale);
+/** fills a support for a convex shape at `scale`: its core, and the radius that rounds it */
+typedef void (*SetSupportFn)(Support &out, const Shape *shape, Vec3f scale);
+/** the shape at `scale` as what it collides as, a scaled polytope made in `scratch`; false when it has none */
+typedef bool (*GetConvexGeometryFn)(ConvexGeometry &out, const Shape *shape, Vec3f scale, PolytopeScratch &scratch);
 typedef void (*CastRayFn)(CastRayCollector &collector, const CastRaySettings &settings, const Rayf &ray,
                           const Shape *shape, const SubShapeIdBuilder &sub_shape_id, const Transform &transform);
 typedef void (*CollidePointFn)(CollidePointCollector &collector, const CollidePointSettings &settings,
@@ -211,6 +214,8 @@ struct ShapeDef {
     ShapeDestroyFn destroy;
     /** present for convex types only; null otherwise */
     SetSupportFn set_support;
+    /** present for convex types that collide by the convex manifolds: a sphere, a capsule or a polytope; null otherwise */
+    GetConvexGeometryFn get_convex_geometry;
     ComputeMassPropertiesFn compute_mass_properties;
     GetSurfaceNormalFn get_surface_normal;
     GetSupportingFaceFn get_supporting_face;
@@ -263,9 +268,7 @@ inline CastShapeVsShapeFn cast_fn(ShapeType a, ShapeType b) { return cast_table[
 // the calls every shape answers, through its def
 
 /** fills a support for a convex shape; only reached through a dispatch entry that exists for convex types */
-inline void set_shape_support(Support &out, const Shape *shape, SupportFunctionMode mode, Vec3f scale) {
-    def_of(shape).set_support(out, shape, mode, scale);
-}
+inline void set_shape_support(Support &out, const Shape *shape, Vec3f scale) { def_of(shape).set_support(out, shape, scale); }
 /** the surface normal at `position` on the sub-shape, local space */
 Vec3f get_shape_surface_normal(const Shape *shape, Vec3f position, SubShapeId sub_shape_id);
 MassProperties &compute_mass_properties(MassProperties &out, const Shape *shape);

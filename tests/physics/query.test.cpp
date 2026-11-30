@@ -99,7 +99,7 @@ void check_closest_reports_deeper_start_overlap(TestCtx &ctx, bool right_first) 
         slabs[1] = first;
     }
     for (uint32_t i = 0; i < 2; i++) {
-        add_body(scene, box::create({.half_extents = vec3f::make(1.0f, 0.5f, 1.0f), .convex_radius = 0.0f}), MotionType::STATIC, slabs[i]);
+        add_body(scene, box::create({.half_extents = vec3f::make(1.0f, 0.5f, 1.0f)}), MotionType::STATIC, slabs[i]);
     }
     Filter query_filter = filter::create(scene.world->settings.layers);
     CastShapeCollector collector = cast_shape::create_collector(CollectorKind::CLOSEST);

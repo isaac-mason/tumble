@@ -74,12 +74,10 @@ inline void copy_hit(CollideShapeHit &out, const CollideShapeHit &h) {
 }  // namespace collide_shape
 
 struct CollideShapeSettings {
-    /** contacts are found up to this separation; 0 for touching only. clamped to [0, 1] for epa */
+    /** contacts are found up to this separation; 0 for touching only */
     float max_separation_distance;
     /** closer than this is colliding (gjk), meters */
     float collision_tolerance;
-    /** the penetration depth search stops when the squared distance changes by less than this fraction of the depth squared */
-    float penetration_tolerance;
     /** back facing triangles (triangle meshes) are collided with, otherwise they are ignored */
     bool collide_with_backfaces;
     /** only edges a moving object should bump into count */
@@ -98,7 +96,7 @@ constexpr float DEFAULT_INTERNAL_EDGE_REMOVAL_VERTEX_TOLERANCE_SQ = 1e-8f;
 
 /** back faces off */
 inline CollideShapeSettings default_settings() {
-    return {0.0f, 1e-4f, 1e-4f, false, true, vec3f::zero(), false, DEFAULT_INTERNAL_EDGE_REMOVAL_VERTEX_TOLERANCE_SQ};
+    return {0.0f, 1e-4f, false, true, vec3f::zero(), false, DEFAULT_INTERNAL_EDGE_REMOVAL_VERTEX_TOLERANCE_SQ};
 }
 
 }  // namespace collide_shape

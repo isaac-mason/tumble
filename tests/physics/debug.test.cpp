@@ -25,11 +25,11 @@ namespace {
 constexpr Float4 IDENTITY = {0.0f, 0.0f, 0.0f, 1.0f};
 
 // the ts's tessellation: a sphere is 5 circles of 32 segments; a capsule 2 circles, 8 sides and 12 arcs of 16; a
-// cylinder 2 circles and 4 sides; a plane 11 lines each way
+// cylinder a 16 sided prism's face rings; a plane 11 lines each way
 constexpr uint32_t SPHERE_LINES = 5 * 32;
 constexpr uint32_t BOX_LINES = 12;
 constexpr uint32_t CAPSULE_LINES = 2 * 32 + 8 + 12 * 16;
-constexpr uint32_t CYLINDER_LINES = 2 * 32 + 4;
+constexpr uint32_t CYLINDER_LINES = 16 * 4 + 2 * 16;
 constexpr uint32_t PLANE_LINES = 2 * 11;
 // a cube hull's 6 quads
 constexpr uint32_t CUBE_HULL_LINES = 6 * 4;

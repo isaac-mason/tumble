@@ -30,8 +30,14 @@ struct PolytopeScratch {
 
 namespace convex {
 
-/** the shape's geometry at `scale`, a scaled polytope made in `scratch`; false for a shape that is no sphere, capsule or polytope */
+/** the shape's geometry at `scale` through its def, a scaled polytope made in `scratch`; false for a shape that has none */
 bool get_convex_geometry(ConvexGeometry &out, const Shape *shape, Vec3f scale, PolytopeScratch &scratch);
+
+// the built-ins' geometries, for their defs and for a user type that collides as one of them
+bool sphere_geometry(ConvexGeometry &out, const Shape *shape, Vec3f scale, PolytopeScratch &scratch);
+bool capsule_geometry(ConvexGeometry &out, const Shape *shape, Vec3f scale, PolytopeScratch &scratch);
+bool box_geometry(ConvexGeometry &out, const Shape *shape, Vec3f scale, PolytopeScratch &scratch);
+bool hull_geometry(ConvexGeometry &out, const Shape *shape, Vec3f scale, PolytopeScratch &scratch);
 
 /** the manifold of b against a in a's frame, `b_in_a` placing b; `cache` the pair's, null for none */
 void collide_geometries(LocalManifold &out, const ConvexGeometry &a, const ConvexGeometry &b, const Mat4f &b_in_a, float speculative_distance,

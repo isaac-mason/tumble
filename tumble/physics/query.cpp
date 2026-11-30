@@ -76,7 +76,7 @@ static void visit_cast_shape(BodyVisitor *visitor, RigidBody *body) {
 void cast_shape(World &world, CastShapeCollector &collector, const CastShapeSettings &settings,
                 const Shape *shape, const Transform &transform, Vec3f displacement, const Filter &filter) {
     // the shape's bounds grown by the extra convex radius it is cast with
-    const AABox bounds = aabox::expand_by_margin(shape_world_bounds(shape, transform), settings.extra_convex_radius);
+    const AABox bounds = aabox::expand_by_margin(shape_world_bounds(shape, transform), settings.extra_radius);
 
     CastShapeVisit visit = {&collector, &settings, shape, transform, displacement};
     BodyVisitor visitor = body_visitor::create(visit_cast_shape, &visit);

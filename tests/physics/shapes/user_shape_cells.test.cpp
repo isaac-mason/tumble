@@ -190,8 +190,9 @@ struct BallShape : Shape {
     Ref<Shape> inner;
 };
 const Shape *inner_of(const Shape *shape) { return shapes::as<BallShape>(shape).inner; }
-void ball_set_support(Support &out, const Shape *shape, SupportFunctionMode mode, Vec3f scale) {
-    sphere::set_support(out, inner_of(shape), mode, scale);
+void ball_set_support(Support &out, const Shape *shape, Vec3f scale) { sphere::set_support(out, inner_of(shape), scale); }
+bool ball_get_convex_geometry(ConvexGeometry &out, const Shape *shape, Vec3f scale, PolytopeScratch &scratch) {
+    return convex::sphere_geometry(out, inner_of(shape), scale, scratch);
 }
 void ball_compute_mass_properties(MassProperties &out, const Shape *shape) {
     sphere::compute_mass_properties(out, inner_of(shape));
@@ -211,6 +212,7 @@ void init_cells() {
     defs[0].type = ShapeType::USER_1;
     defs[0].destroy = [](Shape *shape) { shapes::release<BallShape>(shape); };
     defs[0].set_support = ball_set_support;
+    defs[0].get_convex_geometry = ball_get_convex_geometry;
     defs[0].compute_mass_properties = ball_compute_mass_properties;
     defs[0].get_surface_normal = ball_get_surface_normal;
     defs[0].get_supporting_face = ball_get_supporting_face;
