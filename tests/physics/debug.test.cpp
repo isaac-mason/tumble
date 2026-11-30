@@ -359,7 +359,9 @@ void test_debug_contacts_of_a_resting_box(TestCtx &ctx) {
         const Float3 from = vertex_position(buffers, normal_line * 2);
         const Float3 to = vertex_position(buffers, normal_line * 2 + 1);
         // from point a on the box's bottom face corner, 0.15 along the normal, magenta
-        CHECK(ctx, near3(from, constraint.contact_points[j].position_a, 0.0f));
+        Float3 point_a;
+        vec3f::store(point_a, contact_constraints::world_point_a(constraint, constraint.contact_points[j], scene.world->bodies));
+        CHECK(ctx, near3(from, point_a, 0.0f));
         CHECK_NEAR(ctx, scalar::abs(from.x), 0.5f, 1e-2f);
         CHECK_NEAR(ctx, scalar::abs(from.z), 0.5f, 1e-2f);
         CHECK_NEAR(ctx, to.y - from.y, 0.15f * constraint.normal.y, 1e-5f);

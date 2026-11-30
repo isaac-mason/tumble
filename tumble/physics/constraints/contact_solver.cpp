@@ -284,8 +284,6 @@ void fill_batch(ContactBatch &batch, ContactPointBlock *points, const LaneInput 
     const W3 normal = gather3(vec3f::load(c[0]->normal), vec3f::load(c[1]->normal), vec3f::load(c[2]->normal), vec3f::load(c[3]->normal));
     const W3 tangent_1 = gather3(vec3f::load(c[0]->tangent_1), vec3f::load(c[1]->tangent_1), vec3f::load(c[2]->tangent_1), vec3f::load(c[3]->tangent_1));
     const W3 tangent_2 = gather3(vec3f::load(c[0]->tangent_2), vec3f::load(c[1]->tangent_2), vec3f::load(c[2]->tangent_2), vec3f::load(c[3]->tangent_2));
-    const W3 body_centre_a = gather3(body_a[0]->centre, body_a[1]->centre, body_a[2]->centre, body_a[3]->centre);
-    const W3 body_centre_b = gather3(body_b[0]->centre, body_b[1]->centre, body_b[2]->centre, body_b[3]->centre);
     const W3 still = {zero, zero, zero};
 
     batch.inv_mass_a = v4f::bit_and(im_a, mask);
@@ -314,15 +312,16 @@ void fill_batch(ContactBatch &batch, ContactPointBlock *points, const LaneInput 
     V128 total_weight = zero;
     for (uint32_t i = 0; i < batch.num_points; i++) {
         ContactPointBlock &block = points[i];
-        const W3 position_a = gather3(vec3f::load(c[0]->contact_points[i].position_a), vec3f::load(c[1]->contact_points[i].position_a),
-                                      vec3f::load(c[2]->contact_points[i].position_a), vec3f::load(c[3]->contact_points[i].position_a));
-        const W3 position_b = gather3(vec3f::load(c[0]->contact_points[i].position_b), vec3f::load(c[1]->contact_points[i].position_b),
-                                      vec3f::load(c[2]->contact_points[i].position_b), vec3f::load(c[3]->contact_points[i].position_b));
-        float lambda[4];
-        for (uint32_t lane = 0; lane < 4; lane++) lambda[lane] = c[lane]->contact_points[i].normal_lambda;
-        const W3 anchor_a = sub(position_a, body_centre_a);
-        const W3 anchor_b = sub(position_b, body_centre_b);
-        const V128 separation = dot(sub(position_b, position_a), normal);
+        const W3 anchor_a = gather3(vec3f::load(c[0]->contact_points[i].anchor_a), vec3f::load(c[1]->contact_points[i].anchor_a),
+                                    vec3f::load(c[2]->contact_points[i].anchor_a), vec3f::load(c[3]->contact_points[i].anchor_a));
+        const W3 anchor_b = gather3(vec3f::load(c[0]->contact_points[i].anchor_b), vec3f::load(c[1]->contact_points[i].anchor_b),
+                                    vec3f::load(c[2]->contact_points[i].anchor_b), vec3f::load(c[3]->contact_points[i].anchor_b));
+        float lambda[4], separations[4];
+        for (uint32_t lane = 0; lane < 4; lane++) {
+            lambda[lane] = c[lane]->contact_points[i].normal_lambda;
+            separations[lane] = c[lane]->contact_points[i].separation;
+        }
+        const V128 separation = lanes(separations);
 
         const W3 r1_x_normal = cross(anchor_a, normal);
         const W3 r2_x_normal = cross(anchor_b, normal);

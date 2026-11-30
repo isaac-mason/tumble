@@ -827,8 +827,8 @@ void test_update_speculative_friction_acts_at_each_bodys_point(TestCtx &ctx) {
     // the ball's friction acts at its own point at the bottom of the ball, the floor's at the floor, not halfway across
     // the gap
     CHECK(ctx, constraint.num_contact_points == 1);
-    CHECK_NEAR(ctx, constraint.contact_points[0].position_a.y, gap, 1e-5f);
-    CHECK_NEAR(ctx, constraint.contact_points[0].position_b.y, 0.0f, 1e-5f);
+    CHECK_NEAR(ctx, vec3f::y(contact_constraints::world_point_a(constraint, constraint.contact_points[0], scene.world->bodies)), gap, 1e-5f);
+    CHECK_NEAR(ctx, vec3f::y(contact_constraints::world_point_b(constraint, constraint.contact_points[0], scene.world->bodies)), 0.0f, 1e-5f);
     release_world_scene(scene);
 }
 

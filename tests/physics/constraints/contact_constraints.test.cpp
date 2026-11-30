@@ -123,8 +123,9 @@ void test_contact_constraints_box_resting_removes_approach_and_warm_starts(TestC
     for (uint32_t i = 0; i < 4; i++) {
         const ContactConstraints::WorldContactPoint &point = constraint.contact_points[i];
         CHECK(ctx, point.normal_lambda >= 0.0f);
-        moment_x += point.normal_lambda * point.position_b.z;
-        moment_z += point.normal_lambda * point.position_b.x;
+        const Vec3f position_b = contact_constraints::world_point_b(constraint, point, scene.world->bodies);
+        moment_x += point.normal_lambda * vec3f::z(position_b);
+        moment_z += point.normal_lambda * vec3f::x(position_b);
     }
     CHECK_NEAR(ctx, moment_x, 0.0f, 1.0f);
     CHECK_NEAR(ctx, moment_z, 0.0f, 1.0f);

@@ -29,9 +29,11 @@ struct WorldMaterial {
 
 struct ContactConstraints {
     struct WorldContactPoint {
-        /** world space */
-        Float3 position_a;
-        Float3 position_b;
+        /** world oriented, from each body's centre of mass to its point */
+        Float3 anchor_a;
+        Float3 anchor_b;
+        /** of b's point from a's along the normal */
+        float separation;
         /** the non-penetration impulse, the warm start until the solve and the applied impulse after */
         float normal_lambda;
     };
@@ -93,6 +95,10 @@ bool add_contact_constraint(ContactConstraints &contact_constraints, Contacts &c
 /** builds a constraint from last step's cached manifold when the pair barely moved; tells the listener it persisted */
 bool add_contact_constraint_from_cache(ContactConstraints &contact_constraints, Contacts &contacts, RigidBody &body_a,
                                        RigidBody &body_b, Contacts::Contact &contact, WorldEvents &events);
+
+/** the point on body a, or on b, in world space */
+Vec3f world_point_a(const ContactConstraints::Constraint &constraint, const ContactConstraints::WorldContactPoint &point, const Bodies &bodies);
+Vec3f world_point_b(const ContactConstraints::Constraint &constraint, const ContactConstraints::WorldContactPoint &point, const Bodies &bodies);
 
 /** copies every constraint's accumulated impulses into its contact's write manifold */
 void store_applied_impulses(ContactConstraints &contact_constraints, Contacts &contacts);
