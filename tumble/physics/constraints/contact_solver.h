@@ -116,7 +116,7 @@ void read_bodies(SolverBodies &out, TempAllocator &temp, Bodies &bodies, const C
 /** read_bodies without the active bodies, whose slots are their active indices, each read by read_solver_body */
 void read_inactive_bodies(SolverBodies &out, TempAllocator &temp, Bodies &bodies, const ContactConstraints &contact_constraints, const Contacts &contacts);
 /** a body's solver state into a slot */
-void read_solver_body(SolverBodies &out, uint32_t slot, RigidBody &body, uint32_t step_stamp);
+void read_solver_body(SolverBodies &out, uint32_t slot, const RigidBody &body);
 /** the solved velocities back to every body that is not static */
 void write_velocities(const SolverBodies &solver_bodies, Bodies &bodies);
 /** write_velocities without the active bodies */

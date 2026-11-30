@@ -47,7 +47,7 @@ static void read_motions(World &world, SolverBodies &solver_bodies, BodyMotion *
     const Vec3f gravity = world.settings.gravity;
     for (uint32_t i = 0; i < world.bodies.active_body_count; i++) {
         RigidBody *body = world.bodies.pool[world.bodies.active_body_indices[i]];
-        contact_solver::read_solver_body(solver_bodies, i, *body, world.bodies.step_stamp);
+        contact_solver::read_solver_body(solver_bodies, i, *body);
         const MotionProperties &mp = body->motion_properties;
         BodyMotion &motion = motions[i];
         const bool dynamic = body->motion_type == MotionType::DYNAMIC;
