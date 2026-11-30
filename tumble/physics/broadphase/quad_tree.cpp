@@ -430,6 +430,7 @@ static QuadTree::NodeId build_tree(QuadTree &tree, const Bodies &bodies, int32_t
 static QuadTree::NodeId update_prepare(QuadTree &tree, const Bodies &bodies, bool full_rebuild) {
     TUMBLE_ASSERT(tree.free_node_batch.length == 0);
     tree.dirty = false;
+    tree.num_bodies_at_rebuild = tree.num_bodies;
 
     // collect the bodies and the unchanged subtrees, freeing the changed nodes into the batch
     collections::Array<QuadTree::NodeId> &ids = tree.build_ids;

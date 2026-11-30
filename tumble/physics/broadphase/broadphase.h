@@ -28,7 +28,7 @@ namespace broadphase {
 /** a tree per broadphase layer */
 void init(Broadphase &out, const Layers &layers);
 
-void add_body(Broadphase &broadphase, RigidBody *body, const Layers &layers);
+void add_body(Broadphase &broadphase, const Bodies &bodies, RigidBody *body, const Layers &layers);
 void remove_body(Broadphase &broadphase, RigidBody *body);
 
 /** rebuilds the first dirty tree from the cursor on, at most one a step; a clean tree costs one check */
@@ -38,7 +38,7 @@ void optimize(Broadphase &broadphase, const Bodies &bodies);
 bool update_body(Broadphase &broadphase, const RigidBody *body);
 
 /** removes and re-adds a body in the broadphase when its layer changes */
-void reinsert_body(Broadphase &broadphase, RigidBody *body, const Layers &layers);
+void reinsert_body(Broadphase &broadphase, const Bodies &bodies, RigidBody *body, const Layers &layers);
 
 /** the body's fat box: the box its leaf holds, which the persistent pairs key on */
 AABox read_fat_bounds(const Broadphase &broadphase, const RigidBody &body);

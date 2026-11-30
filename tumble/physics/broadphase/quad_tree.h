@@ -60,6 +60,7 @@ struct QuadTree {
     collections::Array<uint32_t> free_node_batch;
     uint32_t root_node;
     uint32_t num_bodies;
+    uint32_t num_bodies_at_rebuild;
     /** any add, remove or escape since the last rebuild */
     bool dirty;
     /** the fat-leaf margin, world units */

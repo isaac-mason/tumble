@@ -140,6 +140,7 @@ void test_broadphase_optimize_round_robin(TestCtx &ctx) {
     make_body(world, 0, 0, 0, 1, 1, 1, scene.moving);
     make_body(world, 2, 0, 0, 3, 1, 1, scene.moving);
     make_body(world, 4, 0, 0, 5, 1, 1, scene.not_moving);
+    make_body(world, 4, 2, 0, 5, 3, 1, scene.not_moving);
     QuadTree &moving_tree = world.broadphase.trees[scene.broadphase_moving];
     QuadTree &not_moving_tree = world.broadphase.trees[scene.broadphase_not_moving];
     CHECK(ctx, moving_tree.dirty && not_moving_tree.dirty);
@@ -157,10 +158,25 @@ void test_broadphase_optimize_round_robin(TestCtx &ctx) {
     // the cursor goes first: with it at the not-moving tree, a dirty moving tree waits its turn
     world.broadphase.next_tree_to_optimize = 1;
     make_body(world, 6, 0, 0, 7, 1, 1, scene.moving);
+    make_body(world, 6, 2, 0, 7, 3, 1, scene.moving);
     make_body(world, 8, 0, 0, 9, 1, 1, scene.not_moving);
+    make_body(world, 8, 2, 0, 9, 3, 1, scene.not_moving);
     broadphase::optimize(world.broadphase, world.bodies);
     CHECK(ctx, moving_tree.dirty && !not_moving_tree.dirty && world.broadphase.next_tree_to_optimize == 0);
 
+    release_scene(scene);
+}
+
+void test_broadphase_add_rebuilds_a_tree_it_doubles(TestCtx &ctx) {
+    Scene scene = make_scene();
+    World &world = *scene.world;
+    QuadTree &tree = world.broadphase.trees[scene.broadphase_not_moving];
+    for (uint32_t i = 0; i < 100; i++) {
+        make_body(world, 2.0f * (float)i, 0, 0, 2.0f * (float)i + 1.0f, 1, 1, scene.not_moving);
+        CHECK(ctx, tree.dirty == (tree.num_bodies <= 2 * tree.num_bodies_at_rebuild && tree.num_bodies != tree.num_bodies_at_rebuild));
+        CHECK(ctx, tree.num_bodies <= 2 * tree.num_bodies_at_rebuild);
+    }
+    CHECK(ctx, tree.num_bodies_at_rebuild == 63);
     release_scene(scene);
 }
 

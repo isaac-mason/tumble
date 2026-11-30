@@ -14,7 +14,7 @@ void init(Broadphase &out, const Layers &layers) {
     for (uint32_t i = 0; i < layers.broadphase_layers; i++) out.trees.push(quad_tree::create());
 }
 
-void add_body(Broadphase &broadphase, RigidBody *body, const Layers &layers) {
+void add_body(Broadphase &broadphase, const Bodies &bodies, RigidBody *body, const Layers &layers) {
     const uint32_t object_layer = body->object_layer;
 
     if (object_layer >= layers.object_layers) {
@@ -24,8 +24,10 @@ void add_body(Broadphase &broadphase, RigidBody *body, const Layers &layers) {
     const uint32_t broadphase_layer = layers.object_layer_to_broadphase_layer[object_layer];
 
     // sets the body's broadphase_node
-    quad_tree::add(broadphase.trees[broadphase_layer], body);
+    QuadTree &tree = broadphase.trees[broadphase_layer];
+    quad_tree::add(tree, body);
     body->broadphase_layer = (int32_t)broadphase_layer;
+    if (tree.num_bodies > 2 * tree.num_bodies_at_rebuild) quad_tree::rebuild(tree, bodies);
 }
 
 void remove_body(Broadphase &broadphase, RigidBody *body) {
@@ -57,9 +59,9 @@ bool update_body(Broadphase &broadphase, const RigidBody *body) {
     return quad_tree::update(broadphase.trees[body->broadphase_layer], body);
 }
 
-void reinsert_body(Broadphase &broadphase, RigidBody *body, const Layers &layers) {
+void reinsert_body(Broadphase &broadphase, const Bodies &bodies, RigidBody *body, const Layers &layers) {
     remove_body(broadphase, body);
-    add_body(broadphase, body, layers);
+    add_body(broadphase, bodies, body, layers);
 }
 
 AABox read_fat_bounds(const Broadphase &broadphase, const RigidBody &body) {
