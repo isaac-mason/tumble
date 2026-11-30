@@ -149,6 +149,19 @@ static void start_manifold(ContactManifold &m, Vec3f base_offset, Vec3f world_sp
     m.sub_shape_id_b = hit.sub_shape_id_b;
 }
 
+/** the hit's contact points, or its faces clipped against each other when it made none */
+static void add_hit_points(ContactManifold &m, const CollideShapeHit &hit, float max_contact_distance) {
+    if (hit.num_points == 0) {
+        manifold::manifold_between_two_faces(m, hit.point_a, hit.point_b, hit.penetration_axis, max_contact_distance, hit.face_a, hit.face_b);
+        return;
+    }
+    for (uint32_t i = 0; i < hit.num_points && m.num_contact_points < manifold::MAX_CLIPPING_CONTACT_POINTS; i++) {
+        m.relative_contact_points_on_a[m.num_contact_points] = vec3f::subtract(hit.points_a[i], m.base_offset);
+        m.relative_contact_points_on_b[m.num_contact_points] = vec3f::subtract(hit.points_b[i], m.base_offset);
+        m.num_contact_points++;
+    }
+}
+
 /** with manifold reduction: the hit's points join the manifold whose first normal it is within the max delta rotation of */
 static void reduction_add_hit(CollideShapeCollector &collector, const CollideShapeHit &hit) {
     NarrowphaseContext &context = *static_cast<NarrowphaseContext *>(collector.context);
@@ -194,8 +207,7 @@ static void reduction_add_hit(CollideShapeCollector &collector, const CollideSha
     ContactManifold &temp = scratch.temp_manifold;
     manifold::reset(temp);
     temp.base_offset = base_offset;
-    manifold::manifold_between_two_faces(temp, hit.point_a, hit.point_b, hit.penetration_axis, max_contact_distance(world), hit.face_a,
-                                         hit.face_b);
+    add_hit_points(temp, hit, max_contact_distance(world));
     for (uint32_t i = 0; i < temp.num_contact_points; i++) {
         if (found.num_contact_points >= manifold::MAX_CLIPPING_CONTACT_POINTS) break;
         found.relative_contact_points_on_a[found.num_contact_points] = temp.relative_contact_points_on_a[i];
@@ -240,8 +252,7 @@ static void non_reduction_add_hit(CollideShapeCollector &collector, const Collid
     ContactManifold &m = world.narrowphase_scratch.temp_manifold;
     Vec3f world_space_normal = vec3f::normalize(hit.penetration_axis);
     start_manifold(m, context.body_a->position, world_space_normal, hit);
-    manifold::manifold_between_two_faces(m, hit.point_a, hit.point_b, hit.penetration_axis, max_contact_distance(world), hit.face_a,
-                                         hit.face_b);
+    add_hit_points(m, hit, max_contact_distance(world));
 
     if (m.num_contact_points > manifold::MAX_CONTACT_POINTS) manifold::prune_contact_points(m, m.world_space_normal);
 
@@ -291,7 +302,7 @@ static bool narrowphase_pair(World &world, RigidBody &body_a, RigidBody &body_b,
                                                                        body_b.shape, sub_shape::builder(), transform_b);
     } else if (shapes::collide_fn(body_a.shape->type, body_b.shape->type) == convex::collide_convex_vs_convex) {
         convex::collide_convex_vs_convex_cached(collector, settings, body_a.shape, sub_shape::builder(), transform_a, body_b.shape,
-                                                sub_shape::builder(), transform_b, pairs::get_gjk_cache(world.pairs, pair_record, body_a, body_b));
+                                                sub_shape::builder(), transform_b, pairs::get_convex_cache(world.pairs, pair_record, body_a, body_b));
     } else {
         narrowphase::collide_shape_vs_shape(collector, settings, body_a.shape, sub_shape::builder(), transform_a, body_b.shape,
                                             sub_shape::builder(), transform_b);

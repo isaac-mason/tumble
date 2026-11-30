@@ -4,14 +4,47 @@
 
 #include "tumble/config.h"
 #include "tumble/math/types.h"
+#include "tumble/physics/collision/convex_manifold.h"
 #include "tumble/physics/collision/gjk.h"
 #include "tumble/physics/shapes/shapes.h"
 
 TUMBLE_NAMESPACE_BEGIN
 
-// the narrowphase entry points every convex shape uses: gjk and epa over the shapes' supports
+// the narrowphase entry points every convex shape uses: spheres, capsules and sharp polytopes by their contact manifolds
+
+/** a convex shape as what it collides as, its scale applied */
+struct ConvexGeometry {
+    /** in the order pairs are collided in: the later kind is shape a */
+    enum class Kind : uint8_t { SPHERE = 0, CAPSULE = 1, POLYTOPE = 2 };
+    Kind kind;
+    SphereGeometry sphere;
+    CapsuleGeometry capsule;
+    const Polytope *polytope;
+};
+
+/** room for a scaled polytope */
+struct PolytopeScratch {
+    Polytope polytope;
+    alignas(16) uint8_t bytes[polytope::MAX_BYTES];
+};
 
 namespace convex {
+
+/** the shape's geometry at `scale`, a scaled polytope made in `scratch`; false for a shape that is no sphere, capsule or polytope */
+bool get_convex_geometry(ConvexGeometry &out, const Shape *shape, Vec3f scale, PolytopeScratch &scratch);
+
+/** the manifold of b against a in a's frame, `b_in_a` placing b; `cache` the pair's, null for none */
+void collide_geometries(LocalManifold &out, const ConvexGeometry &a, const ConvexGeometry &b, const Mat4f &b_in_a, float speculative_distance,
+                        ConvexPairCache *cache);
+
+/**
+ * a manifold in a's frame as one hit: its points into world space by `a_in_world`, the deepest as the hit's point and
+ * penetration, the shapes' supporting faces when the settings collect them. no hit for an empty manifold or one no deeper
+ * than the collector's bound
+ */
+void add_manifold_hit(CollideShapeCollector &collector, const CollideShapeSettings &settings, const LocalManifold &manifold,
+                      const Shape *shape_a, SubShapeId sub_shape_id_a, const Shape *shape_b, SubShapeId sub_shape_id_b,
+                      const Mat4f &b_in_a, const Mat4f &a_in_world, Vec3f scale_a, Vec3f scale_b);
 
 /** a convex shape is a single leaf with a single material */
 int32_t get_convex_material(const Shape *shape, SubShapeId sub_shape_id);
@@ -30,19 +63,19 @@ void collide_convex_vs_convex(CollideShapeCollector &collector, const CollideSha
                               const Shape *shape_a, const SubShapeIdBuilder &sub_shape_id_a, const Transform &transform_a,
                               const Shape *shape_b, const SubShapeIdBuilder &sub_shape_id_b, const Transform &transform_b);
 
-/** collide_convex_vs_convex with gjk starting from `cache`, the pair's last query, and leaving this one in it */
+/** collide_convex_vs_convex starting from `cache`, the pair's last query, and leaving this one in it */
 void collide_convex_vs_convex_cached(CollideShapeCollector &collector, const CollideShapeSettings &settings, const Shape *shape_a,
                                      const SubShapeIdBuilder &sub_shape_id_a, const Transform &transform_a, const Shape *shape_b,
-                                     const SubShapeIdBuilder &sub_shape_id_b, const Transform &transform_b, GjkCache &cache);
+                                     const SubShapeIdBuilder &sub_shape_id_b, const Transform &transform_b, ConvexPairCache &cache);
 
 /**
- * convex vs convex in a's local space: `transform_b_in_a` places b relative to a, both rotation + translation only. gjk
- * starts from `cache` and leaves its simplex there when it is given.
+ * convex vs convex in a's local space: `transform_b_in_a` places b relative to a, both rotation + translation only. the
+ * query starts from `cache` and leaves itself there when it is given.
  */
 void collide_convex_vs_convex_local(CollideShapeCollector &collector, const CollideShapeSettings &settings,
                                     const Shape *shape_a, SubShapeId sub_shape_id_a, const Shape *shape_b,
                                     SubShapeId sub_shape_id_b, const Mat4f &transform_b_in_a, const Mat4f &transform_a_in_world,
-                                    Vec3f scale_a, Vec3f scale_b, GjkCache *cache = nullptr);
+                                    Vec3f scale_a, Vec3f scale_b, ConvexPairCache *cache = nullptr);
 
 /** world-space entry point for sweeping convex a by `displacement_a` against convex b: moves a into b's local space. */
 void cast_convex_vs_convex(CastShapeCollector &collector, const CastShapeSettings &settings, const Shape *shape_a,

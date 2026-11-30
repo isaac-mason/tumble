@@ -410,6 +410,25 @@ static bool build(ConvexHullShape::Data &data, const ConvexHullShapeSettings &se
     data.center_of_mass = center_of_mass;
     data.volume = volume;
 
+    collections::Array<Float3> polytope_points;
+    polytope_points.resize(num_points);
+    for (uint32_t i = 0; i < num_points; i++) vec3f::store(polytope_points[i], points[i]);
+    collections::Array<Float4> polytope_planes;
+    collections::Array<uint32_t> face_counts;
+    polytope_planes.resize(num_faces);
+    face_counts.resize(num_faces);
+    for (uint32_t f = 0; f < num_faces; f++) {
+        const Vec3f n = plane3f::normal(planes[f]);
+        polytope_planes[f] = {vec3f::x(n), vec3f::y(n), vec3f::z(n), -plane3f::constant(planes[f])};
+        face_counts[f] = hull_faces[f].num_vertices;
+    }
+    Float3 polytope_center;
+    vec3f::store(polytope_center, center_of_mass);
+    if (!polytope::create(data.polytope, polytope_points.data, num_points, face_counts.data, vertex_indices, num_faces, polytope_planes.data,
+                          polytope_center)) {
+        return refuse(out_result, ConvexHullShape::BuildResult::NOT_A_POLYTOPE);
+    }
+
     if (out_result != nullptr) *out_result = ConvexHullShape::BuildResult::SUCCESS;
     return true;
 }
@@ -430,6 +449,7 @@ Shape *create(const ConvexHullShapeSettings &settings, ConvexHullShape::BuildRes
 }
 
 static void destroy(Shape *shape) {
+    polytope::destroy(shapes::as<ConvexHullShape>(shape).data->polytope);
     util::destroy(shapes::as<ConvexHullShape>(shape).data);
     shapes::release<ConvexHullShape>(shape);
 }

@@ -3,6 +3,7 @@
 #include <stdint.h>
 
 #include "tumble/config.h"
+#include "tumble/physics/collision/convex_manifold.h"
 #include "tumble/math/types.h"
 #include "tumble/physics/body/bodies.h"
 #include "tumble/physics/body/rigid_body.h"
@@ -52,7 +53,7 @@ struct Pairs {
         const Shape *shape_a;
         const Shape *shape_b;
         uint32_t body_index_a;
-        GjkCache gjk;
+        ConvexPairCache convex;
     };
 
     /** this step's narrowphase input: the more active body first, and the record */
@@ -106,8 +107,8 @@ void set_cache(Pairs &pairs, int32_t record, Vec3f delta_position, Quatf delta_r
 int32_t find_pair_record(const Pairs &pairs, const RigidBody &body_a, const RigidBody &body_b);
 /** every pair of the body runs the narrowphase next step instead of reusing its cached manifolds, and gjk from scratch: its shape changed */
 void invalidate_body_cache(Pairs &pairs, const RigidBody &body);
-/** the record's gjk cache for body a's and b's shapes in that order, emptied when it was made for others */
-GjkCache &get_gjk_cache(Pairs &pairs, int32_t record, const RigidBody &body_a, const RigidBody &body_b);
+/** the record's convex cache for body a's and b's shapes in that order, emptied when it was made for others */
+ConvexPairCache &get_convex_cache(Pairs &pairs, int32_t record, const RigidBody &body_a, const RigidBody &body_b);
 /** unlinks and frees every record of the body, destroying their contact chains */
 void purge_body_pairs(Pairs &pairs, Contacts &contacts, Bodies &bodies, RigidBody &body,
                       WorldEvents &events);

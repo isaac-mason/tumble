@@ -189,15 +189,15 @@ void set_cache(Pairs &pairs, int32_t record, Vec3f delta_position, Quatf delta_r
     quatf::store(cache.delta_rotation, delta_rotation);
 }
 
-GjkCache &get_gjk_cache(Pairs &pairs, int32_t record, const RigidBody &body_a, const RigidBody &body_b) {
+ConvexPairCache &get_convex_cache(Pairs &pairs, int32_t record, const RigidBody &body_a, const RigidBody &body_b) {
     Pairs::SimplexCache &cache = pairs.simplex_cache[(uint32_t)record];
     if (cache.shape_a != body_a.shape || cache.shape_b != body_b.shape || cache.body_index_a != body_a.index) {
         cache.shape_a = body_a.shape;
         cache.shape_b = body_b.shape;
         cache.body_index_a = body_a.index;
-        cache.gjk = gjk::create_cache();
+        cache.convex = convex_manifold::create_pair_cache();
     }
-    return cache.gjk;
+    return cache.convex;
 }
 
 int32_t find_pair_record(const Pairs &pairs, const RigidBody &body_a, const RigidBody &body_b) {

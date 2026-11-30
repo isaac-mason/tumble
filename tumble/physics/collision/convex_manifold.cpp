@@ -580,8 +580,8 @@ bool build_face_a_contact(LocalManifold &manifold, const Polytope &a, const Poly
 
     cache.separation = min_separation;
     cache.type = Axis::FACE_A;
-    cache.index_a = (uint8_t)query.index_a;
-    cache.index_b = (uint8_t)query.index_b;
+    cache.index_a = (uint16_t)query.index_a;
+    cache.index_b = (uint16_t)query.index_b;
     return true;
 }
 
@@ -602,8 +602,8 @@ bool build_face_b_contact(LocalManifold &manifold, const Polytope &a, const Poly
     }
 
     cache.type = Axis::FACE_B;
-    cache.index_a = (uint8_t)query.index_a;
-    cache.index_b = (uint8_t)query.index_b;
+    cache.index_a = (uint16_t)query.index_a;
+    cache.index_b = (uint16_t)query.index_b;
     return true;
 }
 
@@ -631,8 +631,8 @@ bool build_edge_contact(LocalManifold &manifold, const Polytope &a, const Polyto
 
     cache.separation = separation;
     cache.type = Axis::EDGE_PAIR;
-    cache.index_a = (uint8_t)query.index_a;
-    cache.index_b = (uint8_t)query.index_b;
+    cache.index_a = (uint16_t)query.index_a;
+    cache.index_b = (uint16_t)query.index_b;
     return true;
 }
 
@@ -1249,8 +1249,8 @@ void collide_polytopes_xf(LocalManifold &manifold, const Polytope &a, const Poly
                                                                                : query.edge;
         cache.type = query.separated_feature;
         cache.separation = axis.separation;
-        cache.index_a = (uint8_t)axis.index_a;
-        cache.index_b = (uint8_t)axis.index_b;
+        cache.index_a = (uint16_t)axis.index_a;
+        cache.index_b = (uint16_t)axis.index_b;
         return;
     }
 
@@ -1697,8 +1697,8 @@ float collide_polytope_face(LocalManifold &manifold, const TriangleData &t, cons
     manifold.triangle_feature = TriangleFeature::POLYTOPE_FACE;
     cache.separation = min_separation;
     cache.type = Axis::FACE_B;
-    cache.index_a = (uint8_t)query.index_a;
-    cache.index_b = (uint8_t)query.index_b;
+    cache.index_a = (uint16_t)query.index_a;
+    cache.index_b = (uint16_t)query.index_b;
     return min_separation;
 }
 
@@ -1753,8 +1753,8 @@ float collide_triangle_face(LocalManifold &manifold, const TriangleData &t, cons
     manifold.triangle_feature = TriangleFeature::FACE;
     cache.separation = min_separation;
     cache.type = Axis::FACE_A;
-    cache.index_a = (uint8_t)query.index_a;
-    cache.index_b = (uint8_t)query.index_b;
+    cache.index_a = (uint16_t)query.index_a;
+    cache.index_b = (uint16_t)query.index_b;
     return min_separation;
 }
 
@@ -1777,8 +1777,8 @@ void collide_triangle_and_polytope_edges(LocalManifold &manifold, V3 triangle_po
               feature_id(make_pair(OWNER_A, query.index_a, OWNER_B, query.index_b)));
     cache.separation = separation;
     cache.type = Axis::EDGE_PAIR;
-    cache.index_a = (uint8_t)query.index_a;
-    cache.index_b = (uint8_t)query.index_b;
+    cache.index_a = (uint16_t)query.index_a;
+    cache.index_b = (uint16_t)query.index_b;
     manifold.normal = f3(query.normal);
     manifold.count = 1;
     manifold.triangle_feature = EDGE_FEATURES[query.index_a];
@@ -1947,7 +1947,7 @@ void collide_polytope_and_sphere(LocalManifold &out, const Polytope &a, const Sp
         }
     }
     const V3 normal = plane_at(a, best_index).normal;
-    const V3 ca = mul_add(center, -dot(sub(center, d.point_a), normal), normal);
+    const V3 ca = mul_sub(center, best_distance, normal);
     const V3 cb = mul_sub(center, radius, normal);
     out.normal = f3(normal);
     out.count = 1;
@@ -2164,17 +2164,17 @@ void collide_triangle_and_polytope(LocalManifold &out, const Float3 *triangle, c
     cache.hit = 0;
     const SeparatingAxis face_query_a = query_triangle_face(t, polytope);
     if (face_query_a.separation > speculative_distance) {
-        cache = {face_query_a.separation, Axis::FACE_A, 0, (uint8_t)face_query_a.index_a, (uint8_t)face_query_a.index_b};
+        cache = {face_query_a.separation, Axis::FACE_A, 0, (uint16_t)face_query_a.index_a, (uint16_t)face_query_a.index_b};
         return;
     }
     const SeparatingAxis face_query_b = query_polytope_face(t, polytope);
     if (face_query_b.separation > speculative_distance) {
-        cache = {face_query_b.separation, Axis::FACE_B, 0, (uint8_t)face_query_b.index_a, (uint8_t)face_query_b.index_b};
+        cache = {face_query_b.separation, Axis::FACE_B, 0, (uint16_t)face_query_b.index_a, (uint16_t)face_query_b.index_b};
         return;
     }
     const SeparatingAxis edge_query = query_triangle_and_polytope_edges(t, polytope);
     if (edge_query.separation > speculative_distance) {
-        cache = {edge_query.separation, Axis::EDGE_PAIR, 0, (uint8_t)edge_query.index_a, (uint8_t)edge_query.index_b};
+        cache = {edge_query.separation, Axis::EDGE_PAIR, 0, (uint16_t)edge_query.index_a, (uint16_t)edge_query.index_b};
         return;
     }
 

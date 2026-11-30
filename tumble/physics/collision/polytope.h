@@ -12,20 +12,20 @@ TUMBLE_NAMESPACE_BEGIN
 
 namespace polytope {
 
-constexpr uint32_t MAX_VERTICES = 128;
-constexpr uint32_t MAX_FACES = 128;
-/** full edges; twice as many half edges */
-constexpr uint32_t MAX_EDGES = 128;
+constexpr uint32_t MAX_VERTICES = 256;
+constexpr uint32_t MAX_FACES = 2 * MAX_VERTICES - 4;
+/** full edges, as many as a hull of MAX_VERTICES triangles has; twice as many half edges */
+constexpr uint32_t MAX_EDGES = 3 * MAX_VERTICES - 6;
 constexpr uint32_t MAX_HALF_EDGES = 2 * MAX_EDGES;
 
 }  // namespace polytope
 
 struct Polytope {
     struct HalfEdge {
-        uint8_t next;
-        uint8_t twin;
-        uint8_t origin;
-        uint8_t face;
+        uint16_t next;
+        uint16_t twin;
+        uint16_t origin;
+        uint16_t face;
     };
 
     Float3 *points;
@@ -33,9 +33,9 @@ struct Polytope {
     Float4 *planes;
     HalfEdge *edges;
     /** a half edge leaving each vertex */
-    uint8_t *vertex_edge;
+    uint16_t *vertex_edge;
     /** a half edge of each face's ring */
-    uint8_t *face_edge;
+    uint16_t *face_edge;
     /** per full edge, the cosine between its two faces' normals */
     float *edge_cosines;
     /** x, y and z blocks of point_stride floats each, padded with point 0 */
@@ -60,8 +60,17 @@ struct Polytope {
 
 namespace polytope {
 
+constexpr uint32_t align_16(uint32_t n) { return (n + 15u) & ~15u; }
+constexpr uint32_t round_up_4(uint32_t n) { return (n + 3u) & ~3u; }
+
 /** the bytes a polytope of these counts takes */
-uint32_t required_bytes(uint32_t vertex_count, uint32_t face_count, uint32_t half_edge_count);
+constexpr uint32_t required_bytes(uint32_t vertex_count, uint32_t face_count, uint32_t half_edge_count) {
+    return align_16(3 * round_up_4(vertex_count) * 4) + align_16(3 * round_up_4(face_count) * 4) + align_16(face_count * 16) +
+           align_16(vertex_count * 12) + align_16(half_edge_count / 2 * 4) + align_16(half_edge_count * 8) + align_16(vertex_count * 2) +
+           align_16(face_count * 2);
+}
+
+constexpr uint32_t MAX_BYTES = required_bytes(MAX_VERTICES, MAX_FACES, MAX_HALF_EDGES);
 
 /**
  * the polytope of `points` from its face rings (`face_vertex_counts` per face, `face_vertex_indices` concatenated, counter

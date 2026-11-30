@@ -1086,9 +1086,6 @@ void test_convex_hull_dispatch_wiring(TestCtx &ctx) {
         CHECK(ctx, shapes::cast_fn(ShapeType::CONVEX_HULL, t) == convex::cast_convex_vs_convex);
         CHECK(ctx, shapes::cast_fn(t, ShapeType::CONVEX_HULL) == convex::cast_convex_vs_convex);
     }
-    // registering the hull leaves the specialised pairs alone
-    CHECK(ctx, shapes::collide_fn(ShapeType::SPHERE, ShapeType::BOX) == box::collide_sphere_vs_box);
-    CHECK(ctx, shapes::collide_fn(ShapeType::SPHERE, ShapeType::SPHERE) == sphere::collide_sphere_vs_sphere);
     CHECK(ctx, shapes::collide_fn(ShapeType::CONVEX_HULL, ShapeType::EMPTY) == nullptr);
 
     const ShapeDef &hull_def = shapes::shape_defs[shapes::shape_type_index(ShapeType::CONVEX_HULL)];

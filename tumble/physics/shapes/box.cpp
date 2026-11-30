@@ -22,11 +22,14 @@ Shape *create(const BoxShapeSettings &settings) {
     shape->convex_radius = settings.convex_radius;
     shape->density = settings.density;
     shape->material_id = settings.material_id;
+    shape->polytope.block = nullptr;
+    shape->polytope.bytes = 0;
     update(shape);
     return shape;
 }
 
 static void destroy(Shape *shape) {
+    polytope::destroy(shapes::as<BoxShape>(shape).polytope);
     shapes::release<BoxShape>(shape);
 }
 
@@ -50,6 +53,8 @@ void update(Shape *shape) {
     box.convex_radius = scalar::min(box.convex_radius, scalar::min(x, scalar::min(y, z)));
     shape->aabb = compute_box_local_bounds(half_extents);
     shape->volume = compute_box_volume(half_extents);
+    polytope::destroy(box.polytope);
+    polytope::create_box(box.polytope, {x, y, z});
 }
 
 void compute_mass_properties(MassProperties &out, const Shape *shape) {

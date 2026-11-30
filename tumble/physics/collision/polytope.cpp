@@ -13,23 +13,10 @@ namespace polytope {
 
 static constexpr size_t ALIGNMENT = 16;
 
-static inline uint32_t round_up_4(uint32_t n) { return (n + 3u) & ~3u; }
 
 static inline float dot3(const Float3 &a, const Float3 &b) { return a.x * b.x + a.y * b.y + a.z * b.z; }
 static inline float dot3(const Float4 &a, const Float3 &b) { return a.x * b.x + a.y * b.y + a.z * b.z; }
 
-uint32_t required_bytes(uint32_t vertex_count, uint32_t face_count, uint32_t half_edge_count) {
-    size_t bytes = 0;
-    bytes += util::align_up(3 * round_up_4(vertex_count) * sizeof(float), ALIGNMENT);
-    bytes += util::align_up(3 * round_up_4(face_count) * sizeof(float), ALIGNMENT);
-    bytes += util::align_up(face_count * sizeof(Float4), ALIGNMENT);
-    bytes += util::align_up(vertex_count * sizeof(Float3), ALIGNMENT);
-    bytes += util::align_up(half_edge_count / 2 * sizeof(float), ALIGNMENT);
-    bytes += util::align_up(half_edge_count * sizeof(Polytope::HalfEdge), ALIGNMENT);
-    bytes += util::align_up(vertex_count, ALIGNMENT);
-    bytes += util::align_up(face_count, ALIGNMENT);
-    return (uint32_t)bytes;
-}
 
 /** points the arrays into `block` for the counts */
 static void lay_out(Polytope &out, void *block, uint32_t vertex_count, uint32_t face_count, uint32_t half_edge_count) {
@@ -51,9 +38,9 @@ static void lay_out(Polytope &out, void *block, uint32_t vertex_count, uint32_t 
     cursor += util::align_up(half_edge_count / 2 * sizeof(float), ALIGNMENT);
     out.edges = (Polytope::HalfEdge *)cursor;
     cursor += util::align_up(half_edge_count * sizeof(Polytope::HalfEdge), ALIGNMENT);
-    out.vertex_edge = cursor;
-    cursor += util::align_up(vertex_count, ALIGNMENT);
-    out.face_edge = cursor;
+    out.vertex_edge = (uint16_t *)cursor;
+    cursor += util::align_up(vertex_count * sizeof(uint16_t), ALIGNMENT);
+    out.face_edge = (uint16_t *)cursor;
     out.block = block;
     out.bytes = 0;
 }
@@ -94,14 +81,15 @@ static void finish(Polytope &out) {
 
 bool create(Polytope &out, const Float3 *points, uint32_t vertex_count, const uint32_t *face_vertex_counts,
             const uint32_t *face_vertex_indices, uint32_t face_count, const Float4 *planes, Float3 center) {
-    if (vertex_count > MAX_VERTICES || face_count > MAX_FACES || vertex_count < 4 || face_count < 4) return false;
+    if (vertex_count > MAX_VERTICES || face_count > MAX_FACES || vertex_count < 3 || face_count < 2) return false;
     uint32_t half_edge_count = 0;
     for (uint32_t f = 0; f < face_count; f++) half_edge_count += face_vertex_counts[f];
     if (half_edge_count > MAX_HALF_EDGES || (half_edge_count & 1u) != 0) return false;
 
     // each ring edge's slot: a new pair for the first direction seen, the twin of the reverse for the second
+    constexpr uint16_t UNSET = 0xffff;
     uint16_t slot_of[MAX_HALF_EDGES];
-    uint8_t slot_from[MAX_HALF_EDGES], slot_to[MAX_HALF_EDGES];
+    uint16_t slot_from[MAX_HALF_EDGES], slot_to[MAX_HALF_EDGES];
     uint32_t pairs = 0;
     uint32_t cursor = 0;
     for (uint32_t f = 0; f < face_count; f++) {
@@ -113,7 +101,7 @@ bool create(Polytope &out, const Float3 *points, uint32_t vertex_count, const ui
             int32_t slot = -1;
             for (uint32_t s = 0; s < 2 * pairs; s++) {
                 if (slot_from[s] == to && slot_to[s] == from) {
-                    if (slot_from[s ^ 1u] != 0xff) return false;
+                    if (slot_from[s ^ 1u] != UNSET) return false;
                     slot = (int32_t)(s ^ 1u);
                     break;
                 }
@@ -122,19 +110,19 @@ bool create(Polytope &out, const Float3 *points, uint32_t vertex_count, const ui
             if (slot < 0) {
                 if (2 * pairs + 2 > half_edge_count) return false;
                 slot = (int32_t)(2 * pairs);
-                slot_from[2 * pairs + 1] = 0xff;
-                slot_to[2 * pairs + 1] = 0xff;
+                slot_from[2 * pairs + 1] = UNSET;
+                slot_to[2 * pairs + 1] = UNSET;
                 pairs++;
             }
-            slot_from[slot] = (uint8_t)from;
-            slot_to[slot] = (uint8_t)to;
+            slot_from[slot] = (uint16_t)from;
+            slot_to[slot] = (uint16_t)to;
             slot_of[cursor + k] = (uint16_t)slot;
         }
         cursor += count;
     }
     if (2 * pairs != half_edge_count) return false;
     for (uint32_t s = 0; s < half_edge_count; s++) {
-        if (slot_from[s] == 0xff) return false;
+        if (slot_from[s] == UNSET) return false;
     }
 
     const uint32_t bytes = required_bytes(vertex_count, face_count, half_edge_count);
@@ -144,7 +132,7 @@ bool create(Polytope &out, const Float3 *points, uint32_t vertex_count, const ui
 
     for (uint32_t i = 0; i < vertex_count; i++) {
         out.points[i] = points[i];
-        out.vertex_edge[i] = 0xff;
+        out.vertex_edge[i] = UNSET;
     }
     for (uint32_t f = 0; f < face_count; f++) out.planes[f] = planes[f];
 
@@ -154,17 +142,17 @@ bool create(Polytope &out, const Float3 *points, uint32_t vertex_count, const ui
         for (uint32_t k = 0; k < count; k++) {
             const uint32_t slot = slot_of[cursor + k];
             Polytope::HalfEdge &edge = out.edges[slot];
-            edge.origin = (uint8_t)face_vertex_indices[cursor + k];
-            edge.face = (uint8_t)f;
-            edge.next = (uint8_t)slot_of[cursor + (k + 1) % count];
-            edge.twin = (uint8_t)(slot ^ 1u);
-            if (out.vertex_edge[edge.origin] == 0xff) out.vertex_edge[edge.origin] = (uint8_t)slot;
+            edge.origin = (uint16_t)face_vertex_indices[cursor + k];
+            edge.face = (uint16_t)f;
+            edge.next = slot_of[cursor + (k + 1) % count];
+            edge.twin = (uint16_t)(slot ^ 1u);
+            if (out.vertex_edge[edge.origin] == UNSET) out.vertex_edge[edge.origin] = (uint16_t)slot;
         }
-        out.face_edge[f] = (uint8_t)slot_of[cursor];
+        out.face_edge[f] = slot_of[cursor];
         cursor += count;
     }
     for (uint32_t i = 0; i < vertex_count; i++) {
-        if (out.vertex_edge[i] == 0xff) {
+        if (out.vertex_edge[i] == UNSET) {
             destroy(out);
             return false;
         }
@@ -219,14 +207,14 @@ void scale(Polytope &out, const Polytope &source, Float3 s, void *block) {
     const bool inside_out = s.x * s.y * s.z < 0.0f;
     if (!inside_out) {
         util::copy(out.edges, source.edges, source.half_edge_count * sizeof(Polytope::HalfEdge));
-        util::copy(out.face_edge, source.face_edge, source.face_count);
+        util::copy(out.face_edge, source.face_edge, source.face_count * sizeof(uint16_t));
     } else {
         // mirrored, each face's ring runs the other way: an edge takes its twin's face, and follows its twin's predecessor
-        uint8_t previous[MAX_HALF_EDGES];
+        uint16_t previous[MAX_HALF_EDGES];
         for (uint32_t f = 0; f < source.face_count; f++) {
             uint32_t edge = source.face_edge[f];
             do {
-                previous[source.edges[edge].next] = (uint8_t)edge;
+                previous[source.edges[edge].next] = (uint16_t)edge;
                 edge = source.edges[edge].next;
             } while (edge != source.face_edge[f]);
         }
@@ -235,11 +223,11 @@ void scale(Polytope &out, const Polytope &source, Float3 s, void *block) {
             edge.origin = source.edges[e].origin;
             edge.twin = source.edges[e].twin;
             edge.face = source.edges[e ^ 1u].face;
-            edge.next = (uint8_t)(previous[e ^ 1u] ^ 1u);
+            edge.next = (uint16_t)(previous[e ^ 1u] ^ 1u);
         }
-        for (uint32_t f = 0; f < source.face_count; f++) out.face_edge[f] = (uint8_t)(source.face_edge[f] ^ 1u);
+        for (uint32_t f = 0; f < source.face_count; f++) out.face_edge[f] = (uint16_t)(source.face_edge[f] ^ 1u);
     }
-    util::copy(out.vertex_edge, source.vertex_edge, source.vertex_count);
+    util::copy(out.vertex_edge, source.vertex_edge, source.vertex_count * sizeof(uint16_t));
     for (uint32_t f = 0; f < source.face_count; f++) {
         const Float4 &plane = source.planes[f];
         Float3 n = {plane.x / s.x, plane.y / s.y, plane.z / s.z};
@@ -257,10 +245,9 @@ void make_box(Polytope &out, Float3 half_extents, void *block) {
     Float4 planes[6];
     box_geometry(out.points, planes, half_extents);
     for (uint32_t f = 0; f < 6; f++) out.planes[f] = planes[f];
-    // the rings' edges in the order create pairs them
     static Polytope::HalfEdge edges[24];
-    static uint8_t vertex_edge[8];
-    static uint8_t face_edge[6];
+    static uint16_t vertex_edge[8];
+    static uint16_t face_edge[6];
     static bool made = false;
     if (!made) {
         Polytope unit;

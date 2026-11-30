@@ -9,6 +9,10 @@
 #include "tumble/physics/collision/penetration.h"
 #include "tumble/physics/collision/simplex.h"
 #include "tumble/physics/collision/support.h"
+#include "tumble/physics/shapes/box.h"
+#include "tumble/physics/shapes/capsule.h"
+#include "tumble/physics/shapes/convex_hull.h"
+#include "tumble/physics/shapes/sphere.h"
 #include "tumble/util/assert.h"
 
 TUMBLE_NAMESPACE_BEGIN
@@ -136,32 +140,143 @@ void collide_point_vs_convex(CollidePointCollector &collector, const CollidePoin
 
 /* collide convex vs convex */
 
+bool get_convex_geometry(ConvexGeometry &out, const Shape *shape, Vec3f scale, PolytopeScratch &scratch) {
+    const bool unscaled = vec3f::x(scale) == 1.0f && vec3f::y(scale) == 1.0f && vec3f::z(scale) == 1.0f;
+    switch (shape->type) {
+        case ShapeType::SPHERE: {
+            out.kind = ConvexGeometry::Kind::SPHERE;
+            out.sphere = {{0.0f, 0.0f, 0.0f}, shapes::as<SphereShape>(shape).radius * scalar::abs(vec3f::x(scale))};
+            return true;
+        }
+        case ShapeType::CAPSULE: {
+            const CapsuleShape &capsule = shapes::as<CapsuleShape>(shape);
+            const float s = scalar::abs(vec3f::x(scale));
+            const float h = capsule.half_height_of_cylinder * s;
+            out.kind = ConvexGeometry::Kind::CAPSULE;
+            out.capsule = {{0.0f, -h, 0.0f}, {0.0f, h, 0.0f}, capsule.radius * s};
+            return true;
+        }
+        case ShapeType::BOX: {
+            const BoxShape &box = shapes::as<BoxShape>(shape);
+            out.kind = ConvexGeometry::Kind::POLYTOPE;
+            if (unscaled) {
+                out.polytope = &box.polytope;
+            } else {
+                Float3 half_extents;
+                vec3f::store(half_extents, vec3f::multiply(vec3f::abs(scale), box.half_extents));
+                polytope::make_box(scratch.polytope, half_extents, scratch.bytes);
+                out.polytope = &scratch.polytope;
+            }
+            return true;
+        }
+        case ShapeType::CONVEX_HULL: {
+            const Polytope &hull = shapes::as<ConvexHullShape>(shape).data->polytope;
+            out.kind = ConvexGeometry::Kind::POLYTOPE;
+            if (unscaled) {
+                out.polytope = &hull;
+            } else {
+                Float3 s;
+                vec3f::store(s, scale);
+                polytope::scale(scratch.polytope, hull, s, scratch.bytes);
+                out.polytope = &scratch.polytope;
+            }
+            return true;
+        }
+        default:
+            return false;
+    }
+}
+
+void collide_geometries(LocalManifold &out, const ConvexGeometry &a, const ConvexGeometry &b, const Mat4f &b_in_a, float speculative_distance,
+                        ConvexPairCache *cache) {
+    using Kind = ConvexGeometry::Kind;
+    if (b.kind > a.kind) {
+        Mat4f a_in_b = mat4f::identity();
+        mat4f::invert(a_in_b, b_in_a);
+        collide_geometries(out, b, a, a_in_b, speculative_distance, cache);
+        convex_manifold::flip(out, b_in_a);
+        return;
+    }
+    switch (a.kind) {
+        case Kind::SPHERE:
+            convex_manifold::collide_spheres(out, a.sphere, b.sphere, b_in_a, speculative_distance);
+            return;
+        case Kind::CAPSULE:
+            if (b.kind == Kind::SPHERE) {
+                convex_manifold::collide_capsule_and_sphere(out, a.capsule, b.sphere, b_in_a, speculative_distance);
+            } else {
+                convex_manifold::collide_capsules(out, a.capsule, b.capsule, b_in_a, speculative_distance);
+            }
+            return;
+        case Kind::POLYTOPE: {
+            GjkCache *gjk = cache != nullptr ? &cache->gjk : nullptr;
+            if (b.kind == Kind::SPHERE) {
+                convex_manifold::collide_polytope_and_sphere(out, *a.polytope, b.sphere, b_in_a, speculative_distance, gjk);
+            } else if (b.kind == Kind::CAPSULE) {
+                convex_manifold::collide_polytope_and_capsule(out, *a.polytope, b.capsule, b_in_a, speculative_distance, gjk);
+            } else {
+                SatCache local = convex_manifold::create_sat_cache();
+                convex_manifold::collide_polytopes(out, *a.polytope, *b.polytope, b_in_a, speculative_distance,
+                                                   cache != nullptr ? cache->sat : local);
+            }
+            return;
+        }
+    }
+}
+
+void add_manifold_hit(CollideShapeCollector &collector, const CollideShapeSettings &settings, const LocalManifold &manifold,
+                      const Shape *shape_a, SubShapeId sub_shape_id_a, const Shape *shape_b, SubShapeId sub_shape_id_b,
+                      const Mat4f &b_in_a, const Mat4f &a_in_world, Vec3f scale_a, Vec3f scale_b) {
+    if (manifold.count == 0) return;
+
+    uint32_t deepest = 0;
+    for (uint32_t i = 1; i < manifold.count; i++) {
+        if (manifold.points[i].separation < manifold.points[deepest].separation) deepest = i;
+    }
+    const float penetration = -manifold.points[deepest].separation;
+    if (-penetration >= collector.early_out_fraction) return;
+
+    const Vec3f local_normal = vec3f::load(manifold.normal);
+    const Vec3f normal = mat4f::multiply3x3_vec(a_in_world, local_normal);
+
+    CollideShapeHit hit = collide_shape::create_hit();
+    const uint32_t count = manifold.count < collide_shape::MAX_HIT_POINTS ? manifold.count : collide_shape::MAX_HIT_POINTS;
+    for (uint32_t i = 0; i < count; i++) {
+        const Vec3f middle = vec3f::transform_mat4(vec3f::load(manifold.points[i].point), a_in_world);
+        const float half = 0.5f * manifold.points[i].separation;
+        hit.points_a[i] = vec3f::scale_and_add(middle, normal, -half);
+        hit.points_b[i] = vec3f::scale_and_add(middle, normal, half);
+    }
+    hit.num_points = count;
+    hit.point_a = hit.points_a[deepest < count ? deepest : 0];
+    hit.point_b = hit.points_b[deepest < count ? deepest : 0];
+    hit.penetration_axis = normal;
+    hit.penetration = penetration;
+    hit.sub_shape_id_a = sub_shape_id_a;
+    hit.sub_shape_id_b = sub_shape_id_b;
+    hit.body_id_b = collector.body_id_b;
+
+    if (settings.collect_faces) {
+        shapes::get_shape_supporting_face(hit.face_a, shape_a, sub_shape_id_a, vec3f::negate(local_normal), a_in_world, scale_a);
+        const Vec3f face_direction_b = mat4f::multiply3x3_transposed_vec(b_in_a, local_normal);
+        shapes::get_shape_supporting_face(hit.face_b, shape_b, sub_shape_id_b, face_direction_b, mat4f::multiply(a_in_world, b_in_a), scale_b);
+    }
+
+    collide_shape::add_hit(collector, hit);
+}
+
+static thread_local PolytopeScratch g_pair_scratch[2];
+
 static void collide_convex_vs_convex_with_cache(CollideShapeCollector &collector, const CollideShapeSettings &settings,
                                                 const Shape *shape_a, const SubShapeIdBuilder &sub_shape_id_a,
                                                 const Transform &transform_a, const Shape *shape_b,
                                                 const SubShapeIdBuilder &sub_shape_id_b, const Transform &transform_b,
-                                                GjkCache *cache) {
-    // to transform shape b into a's local space, we need to compute:
-    // 1. the relative rotation: inv(quat_a) * quat_b
-    // 2. the relative position: inv(quat_a) * (pos_b - pos_a)
-
-    // compute the conjugate (inverse) of quat_a
+                                                ConvexPairCache *cache) {
     const Quatf inv_quat_a = quatf::conjugate(transform_a.quaternion);
-
-    // compute relative rotation: inv(quat_a) * quat_b
     const Quatf relative_rot = quatf::multiply(inv_quat_a, transform_b.quaternion);
-
-    // compute the relative position vector: pos_b - pos_a, rotated by inv(quat_a) to bring it into a's local space
-    const Vec3f relative_pos = vec3f::subtract(transform_b.position, transform_a.position);
-    const Vec3f rotated_relative_pos = vec3f::transform_quat(relative_pos, inv_quat_a);
-
-    // the transformation matrix for a in world space (rotation + translation only, no scale)
-    Mat4f transform_a_in_world = mat4f::from_rotation_translation(transform_a.quaternion, transform_a.position);
-
-    // the transformation matrix for b relative to a's local space
-    Mat4f transform_b_in_a = mat4f::from_rotation_translation(relative_rot, rotated_relative_pos);
-
-    // delegate to local-space collision function
+    const Vec3f relative_pos = vec3f::transform_quat(vec3f::subtract(transform_b.position, transform_a.position), inv_quat_a);
+    const Mat4f transform_a_in_world = mat4f::from_rotation_translation(transform_a.quaternion, transform_a.position);
+    const Mat4f transform_b_in_a = mat4f::from_rotation_translation(relative_rot, relative_pos);
     collide_convex_vs_convex_local(collector, settings, shape_a, sub_shape_id_a.value, shape_b, sub_shape_id_b.value, transform_b_in_a,
                                    transform_a_in_world, transform_a.scale, transform_b.scale, cache);
 }
@@ -174,14 +289,35 @@ void collide_convex_vs_convex(CollideShapeCollector &collector, const CollideSha
 
 void collide_convex_vs_convex_cached(CollideShapeCollector &collector, const CollideShapeSettings &settings, const Shape *shape_a,
                                      const SubShapeIdBuilder &sub_shape_id_a, const Transform &transform_a, const Shape *shape_b,
-                                     const SubShapeIdBuilder &sub_shape_id_b, const Transform &transform_b, GjkCache &cache) {
+                                     const SubShapeIdBuilder &sub_shape_id_b, const Transform &transform_b, ConvexPairCache &cache) {
     collide_convex_vs_convex_with_cache(collector, settings, shape_a, sub_shape_id_a, transform_a, shape_b, sub_shape_id_b, transform_b, &cache);
 }
+
+static void collide_supports(CollideShapeCollector &collector, const CollideShapeSettings &settings, const Shape *shape_a,
+                             SubShapeId sub_shape_id_a, const Shape *shape_b, SubShapeId sub_shape_id_b, const Mat4f &transform_b_in_a,
+                             const Mat4f &transform_a_in_world, Vec3f scale_a, Vec3f scale_b);
 
 void collide_convex_vs_convex_local(CollideShapeCollector &collector, const CollideShapeSettings &settings,
                                     const Shape *shape_a, SubShapeId sub_shape_id_a, const Shape *shape_b,
                                     SubShapeId sub_shape_id_b, const Mat4f &transform_b_in_a, const Mat4f &transform_a_in_world,
-                                    Vec3f scale_a, Vec3f scale_b, GjkCache *cache) {
+                                    Vec3f scale_a, Vec3f scale_b, ConvexPairCache *cache) {
+    ConvexGeometry geometry_a, geometry_b;
+    if (!get_convex_geometry(geometry_a, shape_a, scale_a, g_pair_scratch[0]) ||
+        !get_convex_geometry(geometry_b, shape_b, scale_b, g_pair_scratch[1])) {
+        collide_supports(collector, settings, shape_a, sub_shape_id_a, shape_b, sub_shape_id_b, transform_b_in_a, transform_a_in_world, scale_a,
+                         scale_b);
+        return;
+    }
+    LocalManifold manifold;
+    collide_geometries(manifold, geometry_a, geometry_b, transform_b_in_a, settings.max_separation_distance, cache);
+    add_manifold_hit(collector, settings, manifold, shape_a, sub_shape_id_a, shape_b, sub_shape_id_b, transform_b_in_a, transform_a_in_world,
+                     scale_a, scale_b);
+}
+
+static void collide_supports(CollideShapeCollector &collector, const CollideShapeSettings &settings, const Shape *shape_a,
+                             SubShapeId sub_shape_id_a, const Shape *shape_b, SubShapeId sub_shape_id_b, const Mat4f &transform_b_in_a,
+                             const Mat4f &transform_a_in_world, Vec3f scale_a, Vec3f scale_b) {
+    GjkCache *cache = nullptr;
     // TODO: OBB3 early out?
 
     // get supports (shrunk cores; convex radius reported and applied by gjk)

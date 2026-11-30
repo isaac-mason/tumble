@@ -3,6 +3,7 @@
 #include <stdint.h>
 
 #include "tumble/config.h"
+#include "tumble/physics/collision/polytope.h"
 #include "tumble/physics/shapes/shapes.h"
 #include "tumble/physics/shapes/utils/convex_hull_builder.h"
 #include "tumble/util/collections.h"
@@ -45,6 +46,8 @@ struct ConvexHullShape : Shape {
         TOO_MANY_POINTS = 7,
         /** a hull vertex on fewer than 2 faces */
         POINT_WITH_TOO_FEW_FACES = 8,
+        /** more than polytope::MAX_FACES faces or polytope::MAX_EDGES edges, or a face edge with no twin */
+        NOT_A_POLYTOPE = 9,
     };
 
     struct Face {
@@ -88,6 +91,8 @@ struct ConvexHullShape : Shape {
         AABox aabb;
         Vec3f center_of_mass;
         float volume;
+        /** the hull as half edges, owned */
+        Polytope polytope;
     };
 
     static constexpr ShapeType TYPE = ShapeType::CONVEX_HULL;

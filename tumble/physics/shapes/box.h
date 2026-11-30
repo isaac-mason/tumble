@@ -3,6 +3,7 @@
 #include <stdint.h>
 
 #include "tumble/config.h"
+#include "tumble/physics/collision/polytope.h"
 #include "tumble/physics/shapes/shapes.h"
 
 TUMBLE_NAMESPACE_BEGIN
@@ -14,6 +15,8 @@ struct BoxShape : Shape {
     Vec3f half_extents;
     float convex_radius;
     float density;
+    /** the box at unit scale */
+    Polytope polytope;
 };
 
 struct BoxShapeSettings {

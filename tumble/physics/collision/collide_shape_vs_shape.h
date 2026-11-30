@@ -16,6 +16,12 @@ TUMBLE_NAMESPACE_BEGIN
 
 struct Shape;
 
+namespace collide_shape {
+
+constexpr uint32_t MAX_HIT_POINTS = 16;
+
+}  // namespace collide_shape
+
 struct CollideShapeHit {
     /** contact on body a, world space */
     Vec3f point_a;
@@ -31,6 +37,10 @@ struct CollideShapeHit {
     SupportingFace face_a;
     SupportingFace face_b;
     BodyId body_id_b;
+    /** the contact points the shapes made, world space, pairs on a and b; none for a hit whose faces are to be clipped */
+    uint32_t num_points;
+    Vec3f points_a[collide_shape::MAX_HIT_POINTS];
+    Vec3f points_b[collide_shape::MAX_HIT_POINTS];
 };
 
 namespace collide_shape {
@@ -54,6 +64,11 @@ inline void copy_hit(CollideShapeHit &out, const CollideShapeHit &h) {
     face::copy(out.face_a, h.face_a);
     face::copy(out.face_b, h.face_b);
     out.body_id_b = h.body_id_b;
+    out.num_points = h.num_points;
+    for (uint32_t i = 0; i < h.num_points; i++) {
+        out.points_a[i] = h.points_a[i];
+        out.points_b[i] = h.points_b[i];
+    }
 }
 
 }  // namespace collide_shape

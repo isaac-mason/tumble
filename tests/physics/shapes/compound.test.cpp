@@ -75,13 +75,14 @@ void test_compound_create(TestCtx &ctx) {
     scratch[0].shape = b;
     CHECK(ctx, shapes::as<CompoundShape>(copy).data->children[0].shape == s);
 
-    // destroying the compound leaves the children: freeing them afterwards gives back exactly their two blocks
+    // destroying the compound leaves the children: freeing them afterwards gives back exactly their blocks, the box's
+    // polytope with it
     c = nullptr;
     copy = nullptr;
     const size_t with_children = util::allocated_blocks();
     s = nullptr;
     b = nullptr;
-    CHECK(ctx, with_children - util::allocated_blocks() == 2);
+    CHECK(ctx, with_children - util::allocated_blocks() == 3);
 }
 
 void test_compound_center_of_mass(TestCtx &ctx) {

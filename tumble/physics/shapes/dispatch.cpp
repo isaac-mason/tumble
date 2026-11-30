@@ -49,7 +49,7 @@ void init(const ShapeDef *user_defs, uint32_t user_def_count) {
 
     // the pair tables in full: the generic rule first, then every specialised pair over it
 
-    // any two convex shapes: gjk and epa
+    // any two convex shapes: their contact manifold
     for (uint32_t i = 0; i < shapes::SHAPE_TYPE_COUNT; i++) {
         for (uint32_t j = 0; j < shapes::SHAPE_TYPE_COUNT; j++) {
             const ShapeDef &a = shapes::shape_defs[i];
@@ -59,12 +59,6 @@ void init(const ShapeDef *user_defs, uint32_t user_def_count) {
             shapes::set_cast_shape_fn(a.type, b.type, convex::cast_convex_vs_convex);
         }
     }
-
-    // sphere vs sphere: the distance between the centres
-    shapes::set_collide_shape_fn(ShapeType::SPHERE, ShapeType::SPHERE, sphere::collide_sphere_vs_sphere);
-    // sphere vs box: the closed-form clamp, both ways
-    shapes::set_collide_shape_fn(ShapeType::SPHERE, ShapeType::BOX, box::collide_sphere_vs_box);
-    shapes::set_collide_shape_fn(ShapeType::BOX, ShapeType::SPHERE, collide_shape::reversed_collide_shape_vs_shape<box::collide_sphere_vs_box>);
 
     // convex vs triangle mesh, both ways: the mesh's bvh walk, the reverse through the swapping wrapper
     for (uint32_t i = 0; i < shapes::SHAPE_TYPE_COUNT; i++) {

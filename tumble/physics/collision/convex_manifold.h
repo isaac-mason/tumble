@@ -49,8 +49,14 @@ struct SatCache {
     float separation;
     convex_manifold::Axis type;
     uint8_t hit;
-    uint8_t index_a;
-    uint8_t index_b;
+    uint16_t index_a;
+    uint16_t index_b;
+};
+
+/** what a body pair keeps between queries: the separating axis of polytopes, the closest points of a polytope and a sphere or capsule */
+struct ConvexPairCache {
+    SatCache sat;
+    GjkCache gjk;
 };
 
 struct ManifoldPoint {
@@ -82,6 +88,8 @@ struct CapsuleGeometry {
 namespace convex_manifold {
 
 inline SatCache create_sat_cache() { return {0.0f, Axis::INVALID, 0, 0, 0}; }
+
+inline ConvexPairCache create_pair_cache() { return {create_sat_cache(), gjk::create_cache()}; }
 
 // b is placed in a's frame by `b_in_a`, rotation and translation only; no points when the shapes are further apart than
 // `speculative_distance`
