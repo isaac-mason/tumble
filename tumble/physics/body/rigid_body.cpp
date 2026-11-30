@@ -199,9 +199,9 @@ RigidBody *create(World &world, const RigidBodySettings &settings) {
     TUMBLE_ASSERT(settings.object_layer < world.settings.layers.object_layers);
     RigidBody *body = create_in_pool(world.bodies, settings);
     if (body == nullptr) return nullptr;
-    broadphase::add_body(world.broadphase, world.bodies, body, world.settings.layers);
     // a new body is a move: it finds its overlaps, and a static one added beside dynamic ones is paired with them
     pairs::mark_moved(world.pairs, *body);
+    broadphase::add_body(world.broadphase, world.bodies, body, world.settings.layers);
     return body;
 }
 
@@ -357,9 +357,9 @@ void set_transform(World &world, RigidBody *body, Vec3f position, Quatf quaterni
 void set_object_layer(World &world, RigidBody *body, uint32_t object_layer) {
     TUMBLE_ASSERT(object_layer < world.settings.layers.object_layers);
     body->object_layer = object_layer;
-    broadphase::reinsert_body(world.broadphase, world.bodies, body, world.settings.layers);
     // a layer change is a move: the body finds its overlaps in the new layer's tree
     pairs::mark_moved(world.pairs, *body);
+    broadphase::reinsert_body(world.broadphase, world.bodies, body, world.settings.layers);
 }
 
 void set_friction(World &world, RigidBody *body, float friction) {

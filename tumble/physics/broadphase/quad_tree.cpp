@@ -151,33 +151,28 @@ static void mark_node_and_parents_changed(QuadTree &tree, uint32_t node_index) {
     } while (index != INVALID_NODE_INDEX);
 }
 
-static void widen_and_mark_node_and_parents_changed(QuadTree &tree, uint32_t node_index, const AABox &new_bounds) {
-    uint32_t index = node_index;
+static uint32_t child_slot(const QuadTree::Node &parent, uint32_t index) {
+    const QuadTree::NodeId id = from_node_index(index);
+    for (uint32_t i = 0; i < 4; i++) {
+        if (parent.child_node_id[i] == id) return i;
+    }
+    TUMBLE_ASSERT(false);
+    return 0;
+}
+
+static void widen_and_mark_moved(QuadTree &tree, uint32_t index, uint32_t child_index, const AABox &new_bounds) {
+    bool widening = true;
     for (;;) {
         QuadTree::Node &node = tree.nodes[index];
+        const bool was_changed = node.is_changed != 0;
+        const uint32_t was_moved = node.moved_children;
         node.is_changed = 1;
-
+        node.moved_children = was_moved | (1u << child_index);
         const uint32_t parent_index = node.parent_node_index;
-        if (parent_index == INVALID_NODE_INDEX) break;
-
-        // which child of the parent this node is
+        if (parent_index == INVALID_NODE_INDEX || (!widening && was_changed && was_moved != 0)) return;
         QuadTree::Node &parent = tree.nodes[parent_index];
-        const QuadTree::NodeId id = from_node_index(index);
-        uint32_t child_index = 4;
-        for (uint32_t i = 0; i < 4; i++) {
-            if (parent.child_node_id[i] == id) {
-                child_index = i;
-                break;
-            }
-        }
-        TUMBLE_ASSERT(child_index != 4);
-
-        // the bounds only ever grow until the rebuild
-        if (!encapsulate_child_bounds(parent, child_index, new_bounds)) {
-            // no change to the bounds: only the marking remains
-            if (!parent.is_changed) mark_node_and_parents_changed(tree, parent_index);
-            break;
-        }
+        child_index = child_slot(parent, index);
+        if (widening) widening = encapsulate_child_bounds(parent, child_index, new_bounds);
         index = parent_index;
     }
 }
@@ -189,7 +184,7 @@ static bool try_insert_leaf(QuadTree &tree, uint32_t node_index, RigidBody *body
         node.child_node_id[child_index] = body->index;
         set_body_location(*body, node_index, child_index);
         set_child_bounds(node, child_index, leaf_bounds);
-        widen_and_mark_node_and_parents_changed(tree, node_index, leaf_bounds);
+        widen_and_mark_moved(tree, node_index, child_index, leaf_bounds);
         tree.num_bodies++;
         return true;
     }
@@ -214,6 +209,7 @@ static void create_new_root(QuadTree &tree, RigidBody *body, const AABox &leaf_b
     tree.root_node = new_root_index;
     set_body_location(*body, new_root_index, 1);
     root.parent_node_index = new_root_index;
+    new_root.moved_children = (root.moved_children != 0 ? 1u : 0u) | 2u;
     tree.num_bodies++;
 }
 
@@ -254,7 +250,7 @@ bool update(QuadTree &tree, const RigidBody *body) {
     // the fat box is replaced, so the persistent pairs see where the body is now, then the ancestors widen to fit
     const AABox new_bounds = aabox::expand_by_margin(aabb, tree.expansion_margin);
     set_child_bounds(node, child_index, new_bounds);
-    widen_and_mark_node_and_parents_changed(tree, node_index, new_bounds);
+    widen_and_mark_moved(tree, node_index, child_index, new_bounds);
     tree.dirty = true;
     return true;
 }
@@ -384,6 +380,7 @@ static QuadTree::NodeId build_tree(QuadTree &tree, const Bodies &bodies, int32_t
             tree.nodes[cur.node_index].parent_node_index = prev.node_index;
             QuadTree::Node &parent = tree.nodes[prev.node_index];
             parent.child_node_id[prev.child_index] = from_node_index(cur.node_index);
+            if (tree.nodes[cur.node_index].moved_children != 0) parent.moved_children |= 1u << prev.child_index;
             set_child_bounds(parent, (uint32_t)prev.child_index, {cur.node_bounds_min, cur.node_bounds_max});
             stack.length--;
             continue;
@@ -402,8 +399,11 @@ static QuadTree::NodeId build_tree(QuadTree &tree, const Bodies &bodies, int32_t
             set_child_bounds(node, (uint32_t)cur.child_index, b);
             if (is_node(child)) {
                 tree.nodes[node_index(child)].parent_node_index = cur.node_index;
+                if (tree.nodes[node_index(child)].moved_children != 0) node.moved_children |= 1u << cur.child_index;
             } else {
-                set_body_location(*bodies.pool[child], cur.node_index, (uint32_t)cur.child_index);
+                RigidBody &body = *bodies.pool[child];
+                set_body_location(body, cur.node_index, (uint32_t)cur.child_index);
+                if (body.in_move_set) node.moved_children |= 1u << cur.child_index;
             }
 
             cur.node_bounds_min = vec3f::min(cur.node_bounds_min, b.min);
@@ -479,6 +479,7 @@ static QuadTree::NodeId update_prepare(QuadTree &tree, const Bodies &bodies, boo
         set_child_bounds(root, 0, root_bounds);
         root.child_node_id[0] = root_id;
         set_body_location(*bodies.pool[root_id], root_index, 0);
+        if (bodies.pool[root_id]->in_move_set) root.moved_children = 1u;
         root_id = from_node_index(root_index);
     }
     return root_id;
@@ -710,29 +711,6 @@ void intersect_aabb_fat_leaves(const Bodies &bodies, QuadTree &tree, const AABox
             visitor.visit(&visitor, body);
             return !visitor.should_exit;
         });
-}
-
-static uint32_t child_slot(const QuadTree::Node &parent, uint32_t index) {
-    const QuadTree::NodeId id = from_node_index(index);
-    for (uint32_t i = 0; i < 4; i++) {
-        if (parent.child_node_id[i] == id) return i;
-    }
-    TUMBLE_ASSERT(false);
-    return 0;
-}
-
-void mark_moved(QuadTree &tree, const RigidBody &body) {
-    if (body.broadphase_node == -1) return;
-    uint32_t index, child_index;
-    get_body_location(body, index, child_index);
-    for (;;) {
-        QuadTree::Node &node = tree.nodes[index];
-        const uint32_t was_moved = node.moved_children;
-        node.moved_children = was_moved | (1u << child_index);
-        if (was_moved != 0 || node.parent_node_index == INVALID_NODE_INDEX) return;
-        child_index = child_slot(tree.nodes[node.parent_node_index], index);
-        index = node.parent_node_index;
-    }
 }
 
 void clear_moved(QuadTree &tree) {

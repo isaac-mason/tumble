@@ -450,11 +450,6 @@ void find_colliding_pairs(Pairs &pairs, Contacts &contacts, Broadphase &broadpha
     pairs.colliding_pairs.length = 0;
 
     collections::Array<uint32_t> &moved = pairs.moved;
-    for (uint32_t i = 0; i < moved.length; i++) {
-        const RigidBody &body = *bodies.pool[moved[i]];
-        if (bodies.sequences[moved[i]] == bodies::SLOT_FREE || body.broadphase_layer == -1) continue;
-        quad_tree::mark_moved(broadphase.trees[(uint32_t)body.broadphase_layer], body);
-    }
     collections::Array<uint32_t> &found = pairs.found_pairs;
     found.length = 0;
     const uint32_t tree_count = broadphase.trees.length;

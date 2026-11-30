@@ -137,8 +137,6 @@ void intersect_sphere(const Bodies &bodies, QuadTree &tree, Vec3f center, float 
 void intersect_oriented_box(const Bodies &bodies, QuadTree &tree, const OrientedBox &box, const Filter &query_filter,
                             BodyVisitor &visitor);
 
-void mark_moved(QuadTree &tree, const RigidBody &body);
-
 void clear_moved(QuadTree &tree);
 
 void find_moved_pairs(const QuadTree &tree, float margin, collections::Array<uint32_t> &out);
