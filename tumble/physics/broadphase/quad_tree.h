@@ -67,6 +67,9 @@ struct QuadTree {
 
     collections::Array<NodeId> node_stack;
     collections::Array<NodeId> build_ids;
+    collections::Array<AABox> build_bounds;
+    collections::Array<AABox> bounds_stack;
+    collections::Array<uint32_t> build_order;
     collections::Array<Vec3f> build_centers;
     collections::Array<BuildEntry> build_stack;
 };

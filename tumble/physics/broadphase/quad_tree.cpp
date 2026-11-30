@@ -260,15 +260,6 @@ bool update(QuadTree &tree, const RigidBody *body) {
 }
 
 
-/**
- * a node's bounds, or a body's fat box. a body's is read from its slot in the tree being replaced: the rebuild frees
- * the old nodes only after the new tree is in, so they hold it throughout.
- */
-static AABox get_node_or_body_bounds(const QuadTree &tree, const Bodies &bodies, QuadTree::NodeId id) {
-    if (is_node(id)) return get_node_bounds(tree.nodes[node_index(id)]);
-    return body_bounds(tree, *bodies.pool[id]);
-}
-
 static float axis(Vec3f v, uint32_t dimension) { return dimension == 0 ? vec3f::x(v) : dimension == 1 ? vec3f::y(v) : vec3f::z(v); }
 
 /** sorts ids spatially into two groups; the second starts at mid_point. ids and centers are shuffled together */
@@ -337,16 +328,17 @@ static void partition4(QuadTree::NodeId *ids, Vec3f *centers, int32_t begin, int
 
 /** a tree over ids[0, number): the root's id (a body's own when number is 1), its bounds in out_bounds */
 static QuadTree::NodeId build_tree(QuadTree &tree, const Bodies &bodies, int32_t number, uint32_t max_depth_mark_changed, AABox &out_bounds) {
-    QuadTree::NodeId *ids = tree.build_ids.data;
+    const QuadTree::NodeId *leaf_ids = tree.build_ids.data;
+    const AABox *leaf_bounds = tree.build_bounds.data;
     if (number == 0) {
         out_bounds = {vec3f::splat(LARGE_FLOAT), vec3f::splat(-LARGE_FLOAT)};
         return INVALID_NODE_ID;
     }
     if (number == 1) {
         // a node returned as the root has no parent
-        if (is_node(ids[0])) tree.nodes[node_index(ids[0])].parent_node_index = INVALID_NODE_INDEX;
-        out_bounds = get_node_or_body_bounds(tree, bodies, ids[0]);
-        return ids[0];
+        if (is_node(leaf_ids[0])) tree.nodes[node_index(leaf_ids[0])].parent_node_index = INVALID_NODE_INDEX;
+        out_bounds = leaf_bounds[0];
+        return leaf_ids[0];
     }
 
     // the centres of everything inserted
@@ -355,7 +347,13 @@ static QuadTree::NodeId build_tree(QuadTree &tree, const Bodies &bodies, int32_t
     centers_vec.reserve((uint32_t)number);
     centers_vec.length = (uint32_t)number;
     Vec3f *centers = centers_vec.data;
-    for (int32_t i = 0; i < number; i++) centers[i] = aabox::center(get_node_or_body_bounds(tree, bodies, ids[i]));
+    for (int32_t i = 0; i < number; i++) centers[i] = aabox::center(leaf_bounds[i]);
+    collections::Array<uint32_t> &order = tree.build_order;
+    order.length = 0;
+    order.reserve((uint32_t)number);
+    order.length = (uint32_t)number;
+    uint32_t *ids = order.data;
+    for (int32_t i = 0; i < number; i++) ids[i] = (uint32_t)i;
 
     // the recursive build, on a stack of its own
     collections::Array<QuadTree::BuildEntry> &stack = tree.build_stack;
@@ -396,8 +394,8 @@ static QuadTree::NodeId build_tree(QuadTree &tree, const Bodies &bodies, int32_t
         const int32_t num_bodies = high - low;
 
         if (num_bodies == 1) {
-            const QuadTree::NodeId child = ids[low];
-            const AABox b = get_node_or_body_bounds(tree, bodies, child);
+            const QuadTree::NodeId child = leaf_ids[ids[low]];
+            const AABox &b = leaf_bounds[ids[low]];
 
             QuadTree::Node &node = tree.nodes[cur.node_index];
             node.child_node_id[cur.child_index] = child;
@@ -435,24 +433,33 @@ static QuadTree::NodeId update_prepare(QuadTree &tree, const Bodies &bodies, boo
 
     // collect the bodies and the unchanged subtrees, freeing the changed nodes into the batch
     collections::Array<QuadTree::NodeId> &ids = tree.build_ids;
+    collections::Array<AABox> &leaf_bounds = tree.build_bounds;
     collections::Array<QuadTree::NodeId> &stack = tree.node_stack;
+    collections::Array<AABox> &bounds_stack = tree.bounds_stack;
     ids.length = 0;
+    leaf_bounds.length = 0;
     stack.length = 0;
+    bounds_stack.length = 0;
     stack.push(from_node_index(tree.root_node));
+    bounds_stack.push(get_node_bounds(tree.nodes[tree.root_node]));
     do {
         const QuadTree::NodeId id = stack.data[--stack.length];
+        const AABox bounds = bounds_stack.data[--bounds_stack.length];
         if (is_body(id)) {
             ids.push(id);
+            leaf_bounds.push(bounds);
             continue;
         }
         const uint32_t index = node_index(id);
         const QuadTree::Node &node = tree.nodes[index];
         if (!node.is_changed && !full_rebuild) {
-            // unchanged: one unit
             ids.push(id);
+            leaf_bounds.push(bounds);
         } else {
             for (uint32_t i = 0; i < 4; i++) {
-                if (is_valid(node.child_node_id[i])) stack.push(node.child_node_id[i]);
+                if (!is_valid(node.child_node_id[i])) continue;
+                stack.push(node.child_node_id[i]);
+                bounds_stack.push(get_child_bounds(node, i));
             }
             tree.free_node_batch.push(index);
         }
