@@ -71,10 +71,7 @@ void init(const ShapeDef *user_defs, uint32_t user_def_count) {
         shapes::set_cast_shape_fn(ShapeType::TRIANGLE_MESH, convex_def.type,
                                   cast_shape::reversed_cast_shape_vs_shape<triangle_mesh::cast_convex_vs_triangle_mesh>);
     }
-    // sphere vs triangle mesh: closest points and direct sweeps in place of gjk, both ways
-    shapes::set_collide_shape_fn(ShapeType::SPHERE, ShapeType::TRIANGLE_MESH, triangle_mesh::collide_sphere_vs_triangle_mesh);
-    shapes::set_collide_shape_fn(ShapeType::TRIANGLE_MESH, ShapeType::SPHERE,
-                                 collide_shape::reversed_collide_shape_vs_shape<triangle_mesh::collide_sphere_vs_triangle_mesh>);
+    // sphere vs triangle mesh: direct sweeps in place of gjk, both ways
     shapes::set_cast_shape_fn(ShapeType::SPHERE, ShapeType::TRIANGLE_MESH, triangle_mesh::cast_sphere_vs_triangle_mesh);
     shapes::set_cast_shape_fn(ShapeType::TRIANGLE_MESH, ShapeType::SPHERE,
                               cast_shape::reversed_cast_shape_vs_shape<triangle_mesh::cast_sphere_vs_triangle_mesh>);

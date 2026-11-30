@@ -58,6 +58,24 @@ void collide_point_vs_convex(CollidePointCollector &collector, const CollidePoin
                              Vec3f point, const Shape *shape_b, const SubShapeIdBuilder &sub_shape_id_b,
                              const Transform &transform_b);
 
+/**
+ * the geometry against a triangle in the geometry's frame, vertices counter clockwise seen from the front: the normal from
+ * the triangle to the geometry, nothing for a geometry behind it. a contact on an edge or vertex not in `active_edges` (bit
+ * 0 v0-v1, bit 1 v1-v2, bit 2 v2-v0) is made against the triangle's face alone, so a ridge between coplanar triangles
+ * does not catch
+ */
+void collide_geometry_and_triangle(LocalManifold &out, const ConvexGeometry &geometry, const Float3 *triangle, uint32_t active_edges,
+                                   float speculative_distance, SatCache *cache);
+
+/**
+ * a triangle manifold from collide_geometry_and_triangle as a hit of shape a against the triangle, b: the normal reversed
+ * to point from a to b, the points into world space by `a_in_world`, the triangle as b's face when the settings collect
+ * faces
+ */
+void add_triangle_hit(CollideShapeCollector &collector, const CollideShapeSettings &settings, const LocalManifold &manifold,
+                      const Shape *shape_a, SubShapeId sub_shape_id_a, const Float3 *triangle, SubShapeId sub_shape_id_b,
+                      const Mat4f &a_in_world, Vec3f scale_a);
+
 /** world-space entry point for convex vs convex collision: moves b into a's local space and delegates to the local function. */
 void collide_convex_vs_convex(CollideShapeCollector &collector, const CollideShapeSettings &settings,
                               const Shape *shape_a, const SubShapeIdBuilder &sub_shape_id_a, const Transform &transform_a,

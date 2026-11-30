@@ -2220,7 +2220,8 @@ void collide_triangle_face_and_sphere(LocalManifold &out, const Float3 *triangle
     const float separation = plane_separation(plane, center);
     if (separation < 0.0f || separation > sphere.radius + speculative_distance) return;
     const V3 projected = mul_sub(center, separation, plane.normal);
-    if (closest_point_on_triangle(t[0], t[1], t[2], projected).feature != TriangleFeature::FACE) return;
+    const TrianglePoint closest = closest_point_on_triangle(t[0], t[1], t[2], projected);
+    if (closest.feature != TriangleFeature::FACE && length_squared(sub(closest.point, projected)) > LINEAR_SLOP * LINEAR_SLOP) return;
     out.normal = f3(plane.normal);
     out.count = 1;
     out.triangle_feature = TriangleFeature::FACE;
@@ -2243,6 +2244,25 @@ void collide_triangle_face_and_polytope(LocalManifold &out, const Float3 *triang
     if (plane_separation(t.plane, v3(polytope.center)) < -LINEAR_SLOP) return;
     SatCache cache = create_sat_cache();
     collide_triangle_face(out, t, polytope, query_triangle_face(t, polytope), cache, speculative_distance);
+}
+
+TriangleFeature touched_triangle_feature(const LocalManifold &manifold, const Float3 *triangle) {
+    uint32_t deepest = 0;
+    for (uint32_t i = 1; i < manifold.count; i++) {
+        if (manifold.points[i].separation < manifold.points[deepest].separation) deepest = i;
+    }
+    const V3 t[3] = {v3(triangle[0]), v3(triangle[1]), v3(triangle[2])};
+    const V3 point = mul_sub(v3(manifold.points[deepest].point), manifold.points[deepest].separation, v3(manifold.normal));
+    const PlaneV plane = plane_from_points(t[0], t[1], t[2]);
+    const V3 on_plane = mul_sub(point, plane_separation(plane, point), plane.normal);
+    const float tolerance_sq = LINEAR_SLOP * LINEAR_SLOP;
+    for (int i = 0; i < 3; i++) {
+        if (length_squared(sub(on_plane, t[i])) <= tolerance_sq) return (TriangleFeature)((int)TriangleFeature::VERTEX_1 + i);
+    }
+    for (int i = 0; i < 3; i++) {
+        if (length_squared(sub(on_plane, point_to_segment(t[i], t[(i + 1) % 3], on_plane))) <= tolerance_sq) return EDGE_FEATURES[i];
+    }
+    return TriangleFeature::FACE;
 }
 
 void flip(LocalManifold &manifold, const Mat4f &a_in_b) {

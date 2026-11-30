@@ -266,10 +266,8 @@ void test_triangle_mesh_dispatch_wiring(TestCtx &ctx) {
         CHECK(ctx, shapes::cast_fn(t, mesh_type) == triangle_mesh::cast_convex_vs_triangle_mesh);
         CHECK(ctx, shapes::cast_fn(mesh_type, t) == cast_shape::reversed_cast_shape_vs_shape<triangle_mesh::cast_convex_vs_triangle_mesh>);
     }
-    // the sphere takes the closed-form paths
-    CHECK(ctx, shapes::collide_fn(ShapeType::SPHERE, mesh_type) == triangle_mesh::collide_sphere_vs_triangle_mesh);
-    CHECK(ctx, shapes::collide_fn(mesh_type, ShapeType::SPHERE) ==
-                   collide_shape::reversed_collide_shape_vs_shape<triangle_mesh::collide_sphere_vs_triangle_mesh>);
+    // the sphere collides as every convex does and sweeps by its closed form
+    CHECK(ctx, shapes::collide_fn(ShapeType::SPHERE, mesh_type) == triangle_mesh::collide_convex_vs_triangle_mesh);
     CHECK(ctx, shapes::cast_fn(ShapeType::SPHERE, mesh_type) == triangle_mesh::cast_sphere_vs_triangle_mesh);
     CHECK(ctx, shapes::cast_fn(mesh_type, ShapeType::SPHERE) ==
                    cast_shape::reversed_cast_shape_vs_shape<triangle_mesh::cast_sphere_vs_triangle_mesh>);
@@ -497,10 +495,11 @@ void test_triangle_mesh_sphere_resting_on_quad(TestCtx &ctx) {
     CHECK(ctx, shapes::get_shape_material(ball, hit.sub_shape_id_a) == 1 && shapes::get_shape_material(quad, hit.sub_shape_id_b) == 8);
 
     // next to the diagonal (0.14 from it): the other triangle is touched at its diagonal edge too. with active
-    // edges (the default) that inactive edge gives the face normal, so no contact pushes sideways
+    // edges (the default) that inactive edge is met only by the other triangle's face, which the ball is not over, so
+    // the one contact is the face's and none pushes sideways
     collide_shape::reset(collector);
     collide(collector, settings, ball, pose({1.4f, 0.4f, 1.2f}), quad, pose({0, 0, 0}));
-    CHECK(ctx, collector.hits.length == 2);
+    CHECK(ctx, collector.hits.length == 1);
     CHECK_NEAR(ctx, deepest_penetration(collector), 0.1f, 1e-5f);
     for (uint32_t i = 0; i < collector.hits.length; i++) CHECK(ctx, near3(unit(collector.hits[i].penetration_axis), 0, -1, 0, 1e-5f));
 

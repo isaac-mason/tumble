@@ -265,6 +265,101 @@ void add_manifold_hit(CollideShapeCollector &collector, const CollideShapeSettin
     collide_shape::add_hit(collector, hit);
 }
 
+static bool is_feature_active(convex_manifold::TriangleFeature feature, uint32_t active_edges) {
+    using Feature = convex_manifold::TriangleFeature;
+    switch (feature) {
+        case Feature::EDGE_1:
+            return (active_edges & 0b001) != 0;
+        case Feature::EDGE_2:
+            return (active_edges & 0b010) != 0;
+        case Feature::EDGE_3:
+            return (active_edges & 0b100) != 0;
+        case Feature::VERTEX_1:
+            return (active_edges & 0b101) != 0;
+        case Feature::VERTEX_2:
+            return (active_edges & 0b011) != 0;
+        case Feature::VERTEX_3:
+            return (active_edges & 0b110) != 0;
+        default:
+            return true;
+    }
+}
+
+void collide_geometry_and_triangle(LocalManifold &out, const ConvexGeometry &geometry, const Float3 *triangle, uint32_t active_edges,
+                                   float speculative_distance, SatCache *cache) {
+    using Kind = ConvexGeometry::Kind;
+    switch (geometry.kind) {
+        case Kind::SPHERE:
+            convex_manifold::collide_triangle_and_sphere(out, triangle, geometry.sphere, speculative_distance);
+            break;
+        case Kind::CAPSULE:
+            convex_manifold::collide_triangle_and_capsule(out, triangle, geometry.capsule, speculative_distance);
+            break;
+        case Kind::POLYTOPE: {
+            SatCache local = convex_manifold::create_sat_cache();
+            convex_manifold::collide_triangle_and_polytope(out, triangle, *geometry.polytope, speculative_distance, cache != nullptr ? *cache : local);
+            break;
+        }
+    }
+    if (out.count == 0 || active_edges == 0b111) return;
+    const convex_manifold::TriangleFeature feature = out.triangle_feature == convex_manifold::TriangleFeature::POLYTOPE_FACE
+                                                         ? convex_manifold::touched_triangle_feature(out, triangle)
+                                                         : out.triangle_feature;
+    if (is_feature_active(feature, active_edges)) return;
+    switch (geometry.kind) {
+        case Kind::SPHERE:
+            convex_manifold::collide_triangle_face_and_sphere(out, triangle, geometry.sphere, speculative_distance);
+            break;
+        case Kind::CAPSULE:
+            convex_manifold::collide_triangle_face_and_capsule(out, triangle, geometry.capsule, speculative_distance);
+            break;
+        case Kind::POLYTOPE:
+            convex_manifold::collide_triangle_face_and_polytope(out, triangle, *geometry.polytope, speculative_distance);
+            break;
+    }
+}
+
+void add_triangle_hit(CollideShapeCollector &collector, const CollideShapeSettings &settings, const LocalManifold &manifold,
+                      const Shape *shape_a, SubShapeId sub_shape_id_a, const Float3 *triangle, SubShapeId sub_shape_id_b,
+                      const Mat4f &a_in_world, Vec3f scale_a) {
+    if (manifold.count == 0) return;
+
+    uint32_t deepest = 0;
+    for (uint32_t i = 1; i < manifold.count; i++) {
+        if (manifold.points[i].separation < manifold.points[deepest].separation) deepest = i;
+    }
+    const float penetration = -manifold.points[deepest].separation;
+    if (-penetration >= collector.early_out_fraction) return;
+
+    const Vec3f local_normal = vec3f::negate(vec3f::load(manifold.normal));
+    const Vec3f normal = mat4f::multiply3x3_vec(a_in_world, local_normal);
+
+    CollideShapeHit hit = collide_shape::create_hit();
+    const uint32_t count = manifold.count < collide_shape::MAX_HIT_POINTS ? manifold.count : collide_shape::MAX_HIT_POINTS;
+    for (uint32_t i = 0; i < count; i++) {
+        const Vec3f middle = vec3f::transform_mat4(vec3f::load(manifold.points[i].point), a_in_world);
+        const float half = 0.5f * manifold.points[i].separation;
+        hit.points_a[i] = vec3f::scale_and_add(middle, normal, -half);
+        hit.points_b[i] = vec3f::scale_and_add(middle, normal, half);
+    }
+    hit.num_points = count;
+    hit.point_a = hit.points_a[deepest < count ? deepest : 0];
+    hit.point_b = hit.points_b[deepest < count ? deepest : 0];
+    hit.penetration_axis = normal;
+    hit.penetration = penetration;
+    hit.sub_shape_id_a = sub_shape_id_a;
+    hit.sub_shape_id_b = sub_shape_id_b;
+    hit.body_id_b = collector.body_id_b;
+
+    if (settings.collect_faces) {
+        shapes::get_shape_supporting_face(hit.face_a, shape_a, sub_shape_id_a, vec3f::negate(local_normal), a_in_world, scale_a);
+        hit.face_b.num_vertices = 3;
+        for (uint32_t i = 0; i < 3; i++) hit.face_b.vertices[i] = vec3f::transform_mat4(vec3f::load(triangle[i]), a_in_world);
+    }
+
+    collide_shape::add_hit(collector, hit);
+}
+
 static thread_local PolytopeScratch g_pair_scratch[2];
 
 static void collide_convex_vs_convex_with_cache(CollideShapeCollector &collector, const CollideShapeSettings &settings,

@@ -7,6 +7,7 @@
 #include "tumble/math/transform.h"
 #include "tumble/math/vec3f.h"
 #include "tumble/physics/collision/active_edges.h"
+#include "tumble/physics/shapes/convex.h"
 #include "tumble/physics/collision/cast_utils.h"
 #include "tumble/physics/collision/closest_points.h"
 #include "tumble/physics/collision/gjk.h"
@@ -569,15 +570,10 @@ void collide_convex_vs_triangle_mesh(CollideShapeCollector &collector, const Col
     // determine if mesh is inside-out
     const float scale_sign = vec3f::is_scale_inside_out(scale_b) ? -1.0f : 1.0f;
 
-    // both supports for shape a are filled once per pair, the first time a triangle needs one: the
-    // shrunk core on the first triangle to reach gjk, the inflated one on the first to reach epa.
-    // a pair whose bvh walk reaches no leaf fills neither.
-    Support support_a;
-    Support collide_triangle_support;
-    bool support_a_filled = false;
-    Support support_a_with_radius;
-    bool support_a_with_radius_filled = false;
-    PenetrationDepth penetration_depth;
+    static thread_local PolytopeScratch scratch;
+    ConvexGeometry geometry;
+    if (!convex::get_convex_geometry(geometry, shape_a, scale_a, scratch)) return;
+    const bool inside_out = scale_sign < 0.0f;
 
     // query shape centre in b's space for the centre-to-centre distance ordering
     const Vec3f query_center = aabox::center(bounds_of_1_in_space_of_2);
@@ -593,7 +589,6 @@ void collide_convex_vs_triangle_mesh(CollideShapeCollector &collector, const Col
         if (!bvh::node_intersects_box(nodes, node, bounds_of_1_in_space_of_2)) continue;
 
         if (bvh::node_is_leaf(nodes, node)) {
-            // leaf node: check triangles
             const uint32_t tri_start = triangle_mesh_bvh::node_tri_start(nodes, node);
             const uint32_t tri_count = triangle_mesh_bvh::node_tri_count(nodes, node);
             for (uint32_t i = 0; i < tri_count; i++) {
@@ -606,126 +601,35 @@ void collide_convex_vs_triangle_mesh(CollideShapeCollector &collector, const Col
                 b = vec3f::transform_mat4(b, b_to_a);
                 c = vec3f::transform_mat4(c, b_to_a);
 
-                // early out: if triangle aabb doesn't overlap shape aabb, skip this triangle
                 if (!aabox::intersects(aabox::from_triangle(a, b, c), bounds_of_1)) continue;
 
-                // triangle normal in a's local space
-                Vec3f edge_a = vec3f::subtract(b, a);
-                Vec3f edge_b = vec3f::subtract(c, a);
-                Vec3f normal = vec3f::cross(edge_a, edge_b);
-                normal = vec3f::scale(normal, scale_sign);
-
-                // back-face check: the triangle normal and its first vertex point the same way from the
-                // origin (shape a is at the origin in its local space)
+                // the front is the side shape a is on, a back face's taken as the front when back faces collide
+                const Vec3f normal = vec3f::scale(vec3f::cross(vec3f::subtract(b, a), vec3f::subtract(c, a)), scale_sign);
                 const bool back_facing = vec3f::dot(normal, a) > 0.0f;
                 if (!settings.collide_with_backfaces && back_facing) continue;
+                const bool reversed = inside_out != back_facing;
 
-                set_triangle_support(collide_triangle_support, a, b, c);
-
-                // run gjk with negative triangle normal as initial penetration axis
-                // (likely that shape a is in front of triangle b)
-                Vec3f penetration_axis = vec3f::negate(normal);
-
-                // ensure non-zero penetration axis
-                if (vec3f::squared_length(penetration_axis) < 1e-10f) {
-                    penetration_axis = vec3f::make(1.0f, 0.0f, 0.0f);
+                uint32_t active_edges = settings.collide_only_with_active_edges ? triangle_mesh_data::get_active_edges(data, triangle_index) : 0b111;
+                Float3 triangle[3];
+                vec3f::store(triangle[0], a);
+                if (reversed) {
+                    vec3f::store(triangle[1], c);
+                    vec3f::store(triangle[2], b);
+                    active_edges = (active_edges & 0b010) | ((active_edges & 0b001) << 2) | ((active_edges & 0b100) >> 2);
                 } else {
-                    penetration_axis = vec3f::normalize(penetration_axis);
+                    vec3f::store(triangle[1], b);
+                    vec3f::store(triangle[2], c);
                 }
 
-                if (!support_a_filled) {
-                    shapes::set_shape_support(support_a, shape_a, SupportFunctionMode::EXCLUDE_CONVEX_RADIUS, scale_a);
-                    support_a_filled = true;
-                }
-
-                // perform gjk step with inflated shape (convex radius + max separation distance)
-                float max_separation_distance = settings.max_separation_distance;
-                Simplex simplex;
-                simplex.size = 0;
-                penetration::penetration_depth_step_gjk(penetration_depth, simplex, support_a, collide_triangle_support,
-                                                        support_a.convex_radius + max_separation_distance,
-                                                        0.0f,  // triangle has no convex radius
-                                                        penetration_axis, settings.collision_tolerance);
-
-                // check result of collision detection
-                if (penetration_depth.status == PenetrationDepthStatus::NOT_COLLIDING) continue;
-
-                if (penetration_depth.status == PenetrationDepthStatus::INDETERMINATE) {
-                    // need to run expensive epa algorithm
-                    // clamp max separation distance to avoid excessive inflation
-                    max_separation_distance = scalar::min(max_separation_distance, 1.0f);
-
-                    if (!support_a_with_radius_filled) {
-                        shapes::set_shape_support(support_a_with_radius, shape_a, SupportFunctionMode::INCLUDE_CONVEX_RADIUS, scale_a);
-                        support_a_with_radius_filled = true;
-                    }
-                    support_a_with_radius.add_radius = max_separation_distance;
-
-                    // perform epa step
-                    if (!penetration::penetration_depth_step_epa(penetration_depth, support_a_with_radius, collide_triangle_support,
-                                                                 settings.penetration_tolerance, simplex)) {
-                        continue;
-                    }
-                }
-
-                // calculate penetration depth (subtract the inflation from the distance)
-                const float penetration = vec3f::distance(penetration_depth.point_a, penetration_depth.point_b) - max_separation_distance;
-
-                // check if penetration exceeds early-out threshold
-                if (-penetration >= collector.early_out_fraction) continue;
-
-                // correct point a by moving it back along penetration axis to account for the max separation distance
-                const float penetration_axis_len = vec3f::length(penetration_depth.penetration_axis);
-                if (penetration_axis_len > 0.0f) {
-                    const float correction = max_separation_distance / penetration_axis_len;
-                    penetration_depth.point_a = vec3f::scale_and_add(penetration_depth.point_a, penetration_depth.penetration_axis, -correction);
-                }
-
-                // active edge detection - correct normal if hitting inactive edge
-                const uint32_t triangle_active_edges = triangle_mesh_data::get_active_edges(data, triangle_index);
-                if (settings.collide_only_with_active_edges && triangle_active_edges != 0b111) {
-                    // transform movement direction from world space to shape a's local space
-                    Vec3f active_edge_movement_direction = vec3f::transform_quat(settings.active_edge_movement_direction, inverse_quat_a);
-
-                    // the triangle normal is flipped as the axis points towards the triangle instead of away
-                    const Vec3f triangle_normal_for_fix = back_facing ? normal : vec3f::negate(normal);
-
-                    // apply active edge correction (all parameters in shape a's local space)
-                    const Vec3f corrected_axis =
-                        active_edges::fix_normal(a, b, c, triangle_normal_for_fix, triangle_active_edges, penetration_depth.point_b,
-                                                 penetration_depth.penetration_axis, active_edge_movement_direction);
-                    penetration_depth.penetration_axis = corrected_axis;
-                }
-
-                CollideShapeHit hit = collide_shape::create_hit();
-
-                // transform results to world space
-                hit.point_a = vec3f::transform_mat4(penetration_depth.point_a, a_to_world);
-                hit.point_b = vec3f::transform_mat4(penetration_depth.point_b, a_to_world);
-                hit.penetration_axis = mat4f::multiply3x3_vec(a_to_world, penetration_depth.penetration_axis);
+                LocalManifold manifold;
+                convex::collide_geometry_and_triangle(manifold, geometry, triangle, active_edges, settings.max_separation_distance, nullptr);
+                if (manifold.count == 0) continue;
 
                 SubShapeIdBuilder triangle_sub_shape_id;
                 sub_shape::push_index(triangle_sub_shape_id, sub_shape_id_b, triangle_index, data.triangle_count);
-
-                hit.penetration = penetration;
-                hit.sub_shape_id_a = sub_shape_id_a.value;
-                hit.sub_shape_id_b = triangle_sub_shape_id.value;
-                hit.body_id_b = collector.body_id_b;
-
-                // collect faces if requested
-                if (settings.collect_faces) {
-                    // direction for shape a: opposite of penetration axis (local space)
-                    const Vec3f face_direction_a = vec3f::negate(penetration_depth.penetration_axis);
-                    shapes::get_shape_supporting_face(hit.face_a, shape_a, sub_shape_id_a.value, face_direction_a, a_to_world, scale_a);
-
-                    // shape b face: the triangle in shape a's local space, already scaled by scale_b, winding
-                    // swapped when the scale turns the mesh inside out; to world by rotation + translation only
-                    const bool inside_out = scale_sign < 0.0f;
-                    set_face_triangle(hit.face_b, a, inside_out ? c : b, inside_out ? b : c);
-                    face::transform_with_mat4_rotation_translation(hit.face_b, a_to_world);
-                }
-
-                collide_shape::add_hit(collector, hit);
+                convex::add_triangle_hit(collector, settings, manifold, shape_a, sub_shape_id_a.value, triangle, triangle_sub_shape_id.value,
+                                         a_to_world, scale_a);
+                if (collide_shape::should_early_out(collector)) return;
             }
         } else {
             // internal node: push the child whose centre is farther from the query centre first

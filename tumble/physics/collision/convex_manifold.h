@@ -125,6 +125,12 @@ void collide_triangle_face_and_capsule(LocalManifold &out, const Float3 *triangl
 void collide_triangle_face_and_polytope(LocalManifold &out, const Float3 *triangle, const Polytope &polytope,
                                         float speculative_distance);
 
+/**
+ * which of the triangle's features the deepest point of a polytope face manifold touches, the triangle being shape a: an
+ * edge or vertex within LINEAR_SLOP, otherwise the face
+ */
+TriangleFeature touched_triangle_feature(const LocalManifold &manifold, const Float3 *triangle);
+
 /** the manifold with a and b swapped: the normal reversed, the points moved by `a_in_b` into b's frame */
 void flip(LocalManifold &manifold, const Mat4f &a_in_b);
 
