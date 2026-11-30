@@ -35,11 +35,11 @@ static void init(App &app) {
     rigid_body::create(*app.world, ground);
 
     // a plain upright box stands
-    add_dynamic(app, app::keep(app, box::create({.half_extents = vec3f::make(0.5f, 1.5f, 0.5f), .convex_radius = 0.05f})), {-SPACING, 1.5f, 0.0f});
+    add_dynamic(app, app::keep(app, box::create({.half_extents = vec3f::make(0.5f, 1.5f, 0.5f)})), {-SPACING, 1.5f, 0.0f});
 
     // an upside down L, its mass high and to one side, falls over
-    Shape *stem = app::keep(app, box::create({.half_extents = vec3f::make(0.25f, 0.75f, 0.25f), .convex_radius = 0.05f}));
-    Shape *bar = app::keep(app, box::create({.half_extents = vec3f::make(0.75f, 0.25f, 0.25f), .convex_radius = 0.05f}));
+    Shape *stem = app::keep(app, box::create({.half_extents = vec3f::make(0.25f, 0.75f, 0.25f)}));
+    Shape *bar = app::keep(app, box::create({.half_extents = vec3f::make(0.75f, 0.25f, 0.25f)}));
     const CompoundShapeSettings::Child l_shape[] = {
         {.position = vec3f::make(0.0f, 0.75f, 0.0f), .quaternion = quatf::identity(), .shape = stem},
         {.position = vec3f::make(0.75f, 1.25f, 0.0f), .quaternion = quatf::identity(), .shape = bar},

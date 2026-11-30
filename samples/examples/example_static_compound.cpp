@@ -42,7 +42,7 @@ static void make_bridge(App &app) {
         children.push({.position = position, .quaternion = quaternion, .shape = shape});
     };
     const auto beam = [&](Float3 half_extents) {
-        return app::keep(app, box::create({.half_extents = vec3f::load(half_extents), .convex_radius = 0.01f}));
+        return app::keep(app, box::create({.half_extents = vec3f::load(half_extents)}));
     };
 
     Shape *plank = beam({BRIDGE_LENGTH / PLANKS / 2.0f + 0.05f, DECK_THICKNESS / 2.0f, BRIDGE_WIDTH / 2.0f});

@@ -94,8 +94,8 @@ static RigidBodySettings static_body(Shape *shape, Vec3f position, Quatf quatern
 
 static RigidBody *add(App &app, const RigidBodySettings &settings) { return rigid_body::create(*app.world, settings); }
 
-static Shape *box_shape(App &app, Vec3f half_extents, float convex_radius = support::DEFAULT_CONVEX_RADIUS) {
-    return app::keep(app, box::create({.half_extents = half_extents, .convex_radius = convex_radius}));
+static Shape *box_shape(App &app, Vec3f half_extents) {
+    return app::keep(app, box::create({.half_extents = half_extents}));
 }
 static Shape *sphere_shape(App &app, float radius) { return app::keep(app, sphere::create({.radius = radius})); }
 static Shape *capsule_shape(App &app, float half_height, float radius) {
@@ -114,8 +114,8 @@ static Shape *mesh_shape(App &app, const float *positions, uint32_t num_position
 }
 
 /** the ground most scenes stand on: a static box, its top at y = 0 */
-static RigidBodySettings ground_body(App &app, Vec3f half_extents, float convex_radius = support::DEFAULT_CONVEX_RADIUS) {
-    return static_body(box_shape(app, half_extents, convex_radius), vec3f::make(0.0f, -0.5f, 0.0f));
+static RigidBodySettings ground_body(App &app, Vec3f half_extents) {
+    return static_body(box_shape(app, half_extents), vec3f::make(0.0f, -0.5f, 0.0f));
 }
 
 /* contact scenes */
@@ -238,14 +238,6 @@ static void tilted_box_x_static_box_floor(App &app) {
     add(app, undamped_body(box_shape(app, vec3f::splat(1.0f)), vec3f::make(0.0f, 3.0f, 0.0f), rotation_z(PI / 3.0f)));
 }
 
-static void box_with_convex_radius_x_static_box_floor(App &app) {
-    box_floor_world(app);
-    RigidBodySettings rounded = dynamic_body(box_shape(app, vec3f::splat(1.0f), 0.1f), vec3f::make(0.0f, 3.0f, 0.0f));
-    rounded.linear_damping = 0.05f;
-    rounded.angular_damping = 0.05f;
-    add(app, rounded);
-}
-
 static void box_stack(App &app) {
     box_floor_world(app);
     Shape *cube = box_shape(app, vec3f::splat(1.0f));
@@ -348,7 +340,7 @@ static void pyramid_stress_test(App &app) {
     add(app, floor);
     const int tower_height = 6;
     const float box_size = 1.0f;
-    Shape *cube = box_shape(app, vec3f::splat(box_size * 0.5f), 0.2f);
+    Shape *cube = box_shape(app, vec3f::splat(box_size * 0.5f));
     for (int y = 0; y < tower_height; y++) {
         const int base_offset = tower_height - 1 - y;
         for (int x = -base_offset; x <= base_offset; x++) {
@@ -486,7 +478,7 @@ static void distance_constraint_rope_bridge(App &app) {
     RigidBody *left_anchor = add(app, static_body(anchor_shape, vec3f::make(bridge_start_x, bridge_y, 0.0f)));
     RigidBody *right_anchor =
         add(app, static_body(anchor_shape, vec3f::make(bridge_start_x + (float)(bridge_length + 1) * link_spacing, bridge_y, 0.0f)));
-    Shape *plank_shape = box_shape(app, vec3f::make(0.3f, 0.1f, 0.4f), 0.02f);
+    Shape *plank_shape = box_shape(app, vec3f::make(0.3f, 0.1f, 0.4f));
     RigidBody *previous = left_anchor;
     for (int i = 0; i < bridge_length; i++) {
         RigidBodySettings settings = dynamic_body(plank_shape, vec3f::make(bridge_start_x + (float)(i + 1) * link_spacing, bridge_y, 0.0f));
@@ -885,7 +877,6 @@ static const Scene SCENES[] = {
     {"Capsule Top x Box Edge", capsule_top_x_box_edge},
     {"Tilted Capsule x Static Box Floor", tilted_capsule_x_static_box_floor},
     {"Tilted Box x Static Box Floor", tilted_box_x_static_box_floor},
-    {"Box with Convex Radius x Static Box Floor", box_with_convex_radius_x_static_box_floor},
     {"Box Stack", box_stack},
     {"Tilted Box Falls onto Dynamic Box", tilted_box_falls_onto_dynamic_box},
     {"Tilted Box Falls onto Static Box", tilted_box_falls_onto_static_box},

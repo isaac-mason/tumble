@@ -84,7 +84,7 @@ static void random_directions(Vec3f *out, uint32_t count, uint32_t seed) {
     }
 }
 
-/** a slowly rotating direction sequence, as gjk and epa evolve the query direction */
+/** a slowly rotating direction sequence, as gjk evolves the query direction */
 static void rotating_directions(Vec3f *out, uint32_t count) {
     for (uint32_t i = 0; i < count; i++) {
         const float t = ((float)i / (float)count) * scalar::PI * 2.0f;

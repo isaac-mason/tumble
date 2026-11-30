@@ -41,7 +41,7 @@ static void init(App &app) {
     state.hit_shown_for = 0.0f;
     app.world = app::create_world(state.layers);
     add_body(app, app::keep(app, box::create({.half_extents = vec3f::make(30.0f, 0.5f, 30.0f)})), {0.0f, -0.5f, 0.0f}, false);
-    add_body(app, app::keep(app, box::create({.half_extents = vec3f::splat(1.0f), .convex_radius = 0.05f})), {-3.0f, 2.0f, 0.0f}, true);
+    add_body(app, app::keep(app, box::create({.half_extents = vec3f::splat(1.0f)})), {-3.0f, 2.0f, 0.0f}, true);
     add_body(app, app::keep(app, sphere::create({.radius = 1.0f})), {3.0f, 2.0f, 0.0f}, true);
     state.collector = cast_ray::create_collector(CollectorKind::CLOSEST);
     state.filter = filter::create(app.world->settings.layers);

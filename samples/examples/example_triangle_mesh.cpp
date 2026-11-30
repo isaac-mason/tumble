@@ -73,7 +73,7 @@ static void init(App &app) {
     app.world = app::create_world(state.layers);
     make_jungle(app);
     state.kinds[0] = app::keep(app, sphere::create({.radius = 0.5f}));
-    state.kinds[1] = app::keep(app, box::create({.half_extents = vec3f::splat(0.5f), .convex_radius = 0.05f}));
+    state.kinds[1] = app::keep(app, box::create({.half_extents = vec3f::splat(0.5f)}));
     match_count(app);
     app.drawing.grid = false;
     camera::look_at(app.camera, {20.0f, 15.0f, -20.0f}, {0.0f, 5.0f, 0.0f});

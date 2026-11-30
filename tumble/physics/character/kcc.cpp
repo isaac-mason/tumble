@@ -281,7 +281,7 @@ static void fill_contact_properties(KCC::Contact &contact, const KCC &character,
     contact.position = point_b;
     contact.contact_normal = contact_normal;
 
-    // the geometric surface normal, more stable than the contact normal from gjk / epa
+    // the geometric surface normal, more stable than the contact normal from the collision
     contact.surface_normal = rigid_body::get_world_space_surface_normal(&body, sub_shape_id, contact.position);
 
     // flip surface normal if hitting back face

@@ -85,7 +85,7 @@ static void make_shapes(App &app) {
     const MotionType dynamic = MotionType::DYNAMIC;
     create_body(app, app::keep(app, sphere::create({.radius = 1.0f})), vec3f::make(start_x, start_y, 0.0f), dynamic);
     add_label("Sphere", start_x, start_y + 2.5f, 0.0f);
-    create_body(app, app::keep(app, box::create({.half_extents = vec3f::splat(1.0f), .convex_radius = 0.05f})), vec3f::make(start_x + spacing, start_y, 0.0f),
+    create_body(app, app::keep(app, box::create({.half_extents = vec3f::splat(1.0f)})), vec3f::make(start_x + spacing, start_y, 0.0f),
                 dynamic);
     add_label("Box", start_x + spacing, start_y + 2.5f, 0.0f);
     create_body(app, app::keep(app, capsule::create({.half_height_of_cylinder = 1.0f, .radius = 0.8f})),
@@ -97,7 +97,7 @@ static void make_shapes(App &app) {
     add_label("Static Shapes", -10.0f, 6.0f, -8.0f);
     const float static_x = -14.0f, static_y = 0.5f;
     const MotionType fixed = MotionType::STATIC;
-    create_body(app, app::keep(app, box::create({.half_extents = vec3f::make(1.5f, 0.5f, 1.5f), .convex_radius = 0.05f})),
+    create_body(app, app::keep(app, box::create({.half_extents = vec3f::make(1.5f, 0.5f, 1.5f)})),
                 vec3f::make(static_x, static_y, -10.0f), fixed);
     add_label("Static Box", static_x, static_y + 2.0f, -10.0f);
     create_body(app, app::keep(app, sphere::create({.radius = 1.0f})), vec3f::make(static_x + spacing, static_y + 1.0f, -10.0f), fixed);
@@ -113,8 +113,8 @@ static void make_shapes(App &app) {
     create_body(app, app::keep(app, compound::create({.children = dumbbell, .num_children = 3})), vec3f::make(10.0f, 1.0f, -10.0f), dynamic);
     add_label("Compound", 10.0f, 4.0f, -10.0f);
 
-    Shape *post = app::keep(app, box::create({.half_extents = vec3f::make(0.3f, 1.0f, 0.3f), .convex_radius = 0.05f}));
-    Shape *rung = app::keep(app, box::create({.half_extents = vec3f::make(1.2f, 0.1f, 0.1f), .convex_radius = 0.05f}));
+    Shape *post = app::keep(app, box::create({.half_extents = vec3f::make(0.3f, 1.0f, 0.3f)}));
+    Shape *rung = app::keep(app, box::create({.half_extents = vec3f::make(1.2f, 0.1f, 0.1f)}));
     const CompoundShapeSettings::Child frame[] = {
         {.position = vec3f::make(-1.0f, 0.0f, 0.0f), .quaternion = quatf::identity(), .shape = post},
         {.position = vec3f::make(1.0f, 0.0f, 0.0f), .quaternion = quatf::identity(), .shape = post},
@@ -126,7 +126,7 @@ static void make_shapes(App &app) {
 
     const Vec3f pyramid[] = {vec3f::make(-0.8f, 0.0f, -0.8f), vec3f::make(0.8f, 0.0f, -0.8f), vec3f::make(0.8f, 0.0f, 0.8f), vec3f::make(-0.8f, 0.0f, 0.8f),
                              vec3f::make(0.0f, 1.2f, 0.0f)};
-    create_body(app, app::keep(app, convex_hull::create({.positions = pyramid, .num_positions = 5, .convex_radius = 0.05f})), vec3f::make(10.0f, 1.0f, 2.0f),
+    create_body(app, app::keep(app, convex_hull::create({.positions = pyramid, .num_positions = 5})), vec3f::make(10.0f, 1.0f, 2.0f),
                 dynamic);
     add_label("Convex Hull", 10.0f, 4.0f, 2.0f);
 }
@@ -220,7 +220,7 @@ static void init(App &app) {
     ground.friction = 0.5f;
     rigid_body::create(*app.world, ground);
 
-    state.link = app::keep(app, box::create({.half_extents = vec3f::splat(0.5f), .convex_radius = 0.05f}));
+    state.link = app::keep(app, box::create({.half_extents = vec3f::splat(0.5f)}));
     make_shapes(app);
     make_chains(app);
 

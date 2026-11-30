@@ -37,7 +37,7 @@ static void update_motor_targets(App &app) {
 
 static RigidBody *add_part(App &app, Vec3f full_extents, Vec3f position, float angle) {
     RigidBodySettings settings;
-    settings.shape = app::keep(app, box::create({.half_extents = vec3f::scale(full_extents, 0.5f), .convex_radius = 0.02f}));
+    settings.shape = app::keep(app, box::create({.half_extents = vec3f::scale(full_extents, 0.5f)}));
     settings.object_layer = state.layers.moving;
     settings.motion_type = MotionType::DYNAMIC;
     settings.position = position;
@@ -118,7 +118,7 @@ static void init(App &app) {
     // turned a quarter about z: its height along world y, its length along world x
     RigidBodySettings chassis;
     chassis.shape =
-        app::keep(app, box::create({.half_extents = vec3f::make(0.5f * BODY_HEIGHT, 0.5f * BODY_WIDTH, 0.5f * CHASSIS_DEPTH), .convex_radius = 0.05f,
+        app::keep(app, box::create({.half_extents = vec3f::make(0.5f * BODY_HEIGHT, 0.5f * BODY_WIDTH, 0.5f * CHASSIS_DEPTH),
                                     .density = 1.0f}));
     chassis.object_layer = state.layers.moving;
     chassis.motion_type = MotionType::DYNAMIC;

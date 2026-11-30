@@ -428,7 +428,7 @@ static void init(App &app) {
     make_track(app);
 
     RigidBodySettings chassis;
-    chassis.shape = app::keep(app, box::create({.half_extents = vec3f::make(CHASSIS_HALF_WIDTH, CHASSIS_HALF_HEIGHT, CHASSIS_HALF_LENGTH), .convex_radius = 0.05f}));
+    chassis.shape = app::keep(app, box::create({.half_extents = vec3f::make(CHASSIS_HALF_WIDTH, CHASSIS_HALF_HEIGHT, CHASSIS_HALF_LENGTH)}));
     chassis.object_layer = state.layers.moving;
     chassis.motion_type = MotionType::DYNAMIC;
     chassis.position = vec3f::make(-16.0f, 10.0f, 90.0f);

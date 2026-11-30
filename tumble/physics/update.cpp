@@ -269,7 +269,7 @@ static void non_reduction_add_hit(CollideShapeCollector &collector, const Collid
  * the narrowphase of one body pair: collides the shapes and makes contact constraints from the manifolds; whether any
  * constraint was created.
  *
- * the collision runs in world space and each shape pair handler moves into a shape's local space, so gjk and epa keep
+ * the collision runs in world space and each shape pair handler moves into a shape's local space, so the manifolds keep
  * their precision; the constraints take centre of mass local points.
  */
 static bool narrowphase_pair(World &world, RigidBody &body_a, RigidBody &body_b, float delta_time, int32_t pair_record) {
@@ -401,7 +401,7 @@ void narrowphase(World &world) {
         }
 
         // the body pair contact cache: a pair that barely moved relative to itself since the last narrowphase reuses its
-        // manifolds, skipping gjk and epa (and the per step jitter of the penetration axis that perturbs friction in stacks)
+        // manifolds, skipping the collision (and the per step jitter of the penetration axis that perturbs friction in stacks)
         bool pair_handled = false;
         Vec3f current_delta_position;
         Quatf current_delta_rotation;

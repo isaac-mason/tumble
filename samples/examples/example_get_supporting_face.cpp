@@ -49,7 +49,7 @@ static void init(App &app) {
                                                           .quaternion = quatf::make(0.0f, 0.0f, sinf(half_turn), cosf(half_turn))}));
     const Vec3f octahedron[] = {vec3f::make(0.0f, 1.5f, 0.0f), vec3f::make(0.0f, -1.5f, 0.0f), vec3f::make(1.0f, 0.0f, 0.0f),
                                 vec3f::make(-1.0f, 0.0f, 0.0f), vec3f::make(0.0f, 0.0f, 1.0f), vec3f::make(0.0f, 0.0f, -1.0f)};
-    state.shapes[3] = app::keep(app, convex_hull::create({.positions = octahedron, .num_positions = 6, .convex_radius = 0.0f}));
+    state.shapes[3] = app::keep(app, convex_hull::create({.positions = octahedron, .num_positions = 6}));
     camera::look_at(app.camera, {4.0f, 4.0f, 4.0f}, {0.0f, 0.0f, 0.0f});
 }
 

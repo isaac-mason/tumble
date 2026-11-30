@@ -44,8 +44,8 @@ static void make_windmill(App &app) {
     const float wing_half_extent = 4.0f;
     const float wing_thickness = 0.5f;
     const float wing_offset = 5.0f;
-    Shape *across = app::keep(app, box::create({.half_extents = vec3f::make(wing_half_extent, wing_thickness, wing_thickness), .convex_radius = 0.05f}));
-    Shape *upright = app::keep(app, box::create({.half_extents = vec3f::make(wing_thickness, wing_half_extent, wing_thickness), .convex_radius = 0.05f}));
+    Shape *across = app::keep(app, box::create({.half_extents = vec3f::make(wing_half_extent, wing_thickness, wing_thickness)}));
+    Shape *upright = app::keep(app, box::create({.half_extents = vec3f::make(wing_thickness, wing_half_extent, wing_thickness)}));
     const CompoundShapeSettings::Child wings[] = {
         {.position = vec3f::make(wing_offset, 0.0f, 0.0f), .quaternion = quatf::identity(), .shape = across},
         {.position = vec3f::make(-wing_offset, 0.0f, 0.0f), .quaternion = quatf::identity(), .shape = across},

@@ -140,7 +140,7 @@ static void init(App &app) {
     ground.restitution = 0.0f;
     ground.friction = 0.5f;
     rigid_body::create(*app.world, ground);
-    state.link = app::keep(app, box::create({.half_extents = vec3f::splat(0.5f), .convex_radius = 0.05f}));
+    state.link = app::keep(app, box::create({.half_extents = vec3f::splat(0.5f)}));
     for (int kind = 0; kind < CHAIN_KIND_COUNT; kind++) make_chain(app, (ChainKind)kind);
     camera::look_at(app.camera, {10.0f, 30.0f, 30.0f}, {0.0f, 5.0f, 0.0f});
 }

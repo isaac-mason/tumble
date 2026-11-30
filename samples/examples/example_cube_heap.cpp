@@ -49,7 +49,7 @@ static void init(App &app) {
     ground.motion_type = MotionType::STATIC;
     ground.friction = 0.5f;
     rigid_body::create(*app.world, ground);
-    state.cube = app::keep(app, box::create({.half_extents = vec3f::splat(0.25f), .convex_radius = 0.05f}));
+    state.cube = app::keep(app, box::create({.half_extents = vec3f::splat(0.25f)}));
     match_count(app);
     camera::look_at(app.camera, {8.0f, 8.0f, 12.0f}, {0.0f, 1.5f, 0.0f});
 }

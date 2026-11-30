@@ -276,7 +276,7 @@ static void init(App &app) {
 
     Shape *shapes[PART_COUNT];
     for (uint32_t part = 0; part < PART_COUNT; part++) {
-        shapes[part] = app::keep(app, box::create({.half_extents = vec3f::load(state.settings.parts[part].half_extents), .convex_radius = 0.05f,
+        shapes[part] = app::keep(app, box::create({.half_extents = vec3f::load(state.settings.parts[part].half_extents),
                                                    .density = state.settings.density}));
     }
     for (int i = 0; i < RAGDOLL_COUNT; i++) {
@@ -323,8 +323,7 @@ static void grab(App &app, const Ray &pointer) {
     rigid_body::set_position(*app.world, state.pointer, anchor, false);
     app::snap(app, *state.pointer);
     state.drag = distance_constraint::create(*app.world, state.pointer, body,
-                                             {.point_a = anchor, .point_b = anchor, .min_distance = 0.0f, .max_distance = 1.0f,
-                                              .constraint_priority = 100});
+                                             {.point_a = anchor, .point_b = anchor, .min_distance = 0.0f, .max_distance = 1.0f});
     state.dragging = true;
     rigid_body::wake(*app.world, body);
 }

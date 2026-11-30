@@ -627,7 +627,7 @@ void test_triangle_mesh_convex_collide(TestCtx &ctx) {
     collide(collector, settings, small, pose({10, 10, 10}), tri, pose({0, 0, 0}));
     CHECK(ctx, collector.hits.length == 0);
 
-    // deep: a box sunk to its centre needs epa
+    // deep: a box sunk to its centre is found by the face
     collide_shape::reset(collector);
     collide(collector, settings, cube, pose({0.5f, 0.5f, 0.0f}), tri, pose({0, 0, 0}));
     CHECK(ctx, collector.hits.length == 1);

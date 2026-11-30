@@ -244,7 +244,7 @@ void test_dispatch_box_vs_box(TestCtx &ctx) {
     Ref<Shape> a = box::create({.half_extents = vec3f::splat(1.0f)});
     Ref<Shape> b = box::create({.half_extents = vec3f::splat(0.5f)});
 
-    // b 0.25 into a's +y face, past the convex radii so the cores overlap and epa runs, through the generic convex handler
+    // b 0.25 into a's +y face, through the generic convex handler
     CollideShapeCollector collector = collide_shape::create_collector(CollectorKind::ALL);
     collide(collector, collide_shape::default_settings(), a, pose({0, 0, 0}), b, pose({0.25f, 1.25f, 0.125f}));
     CHECK(ctx, collector.hits.length == 1);

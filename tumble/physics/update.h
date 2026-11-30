@@ -24,7 +24,7 @@ void find_pairs(World &world);
 
 /**
  * the pairs find_pairs added since the last narrowphase that the caller did not reject: the pair cache or gjk and
- * epa, manifolds, contact constraints. appends to contacts_added and contacts_persisted. sets events.woken to the
+ * manifolds, contact constraints. appends to contacts_added and contacts_persisted. sets events.woken to the
  * bodies its contacts woke: the caller then runs find_pairs and narrowphase again, and rejects or changes contacts after
  * the last
  */

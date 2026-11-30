@@ -652,7 +652,7 @@ static void draw_brush(DrawList &list) {
 
 static void make_kinds(App &app) {
     state.kinds[0] = {app::keep(app, sphere::create({.radius = 0.5f})), hex(0xff6b6b)};
-    state.kinds[1] = {app::keep(app, box::create({.half_extents = vec3f::splat(0.5f), .convex_radius = 0.05f})), hex(0x4ecdc4)};
+    state.kinds[1] = {app::keep(app, box::create({.half_extents = vec3f::splat(0.5f)})), hex(0x4ecdc4)};
     state.kinds[2] = {app::keep(app, capsule::create({.half_height_of_cylinder = 1.0f, .radius = 1.0f})), hex(0xdfe6e9)};
 }
 
@@ -699,7 +699,7 @@ static void init(App &app) {
     make_terrain();
     // the example's own: app::keep frees built-in types alone
     state.voxel_shape = create_voxel_shape(&state.voxels);
-    state.voxel_box = app::keep(app, box::create({.half_extents = vec3f::splat(0.5f), .convex_radius = 0.05f}));
+    state.voxel_box = app::keep(app, box::create({.half_extents = vec3f::splat(0.5f)}));
     RigidBodySettings terrain;
     terrain.shape = state.voxel_shape;
     terrain.object_layer = state.layers.not_moving;

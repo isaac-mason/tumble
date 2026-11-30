@@ -44,7 +44,7 @@ static uint32_t hit_count_at(const Shape *a, const Shape *b, const Float3 &posit
     return count;
 }
 
-static Shape *hull(const Vec3f *positions, uint32_t count, float convex_radius) {
+static Shape *hull(const Vec3f *positions, uint32_t count) {
     return convex_hull::create({.positions = positions, .num_positions = count});
 }
 
@@ -170,9 +170,9 @@ void test_collide_shape_vs_shape_convex_hulls(TestCtx &ctx) {
     const Vec3f box_points[] = {vec3f::make(-1, -1, -1), vec3f::make(1, -1, -1), vec3f::make(-1, -1, 1), vec3f::make(1, -1, 1),
                                 vec3f::make(-1, 1, -1),  vec3f::make(1, 1, -1),  vec3f::make(-1, 1, 1),  vec3f::make(1, 1, 1)};
     const Vec3f tetrahedron_points[] = {vec3f::make(-1, 0, -1), vec3f::make(0, 0, 1), vec3f::make(1, 0, -1), vec3f::make(0, -1, 0)};
-    Ref<Shape> sharp = hull(box_points, 8, 0.0f);
-    Ref<Shape> rounded = hull(box_points, 8, 0.1f);
-    Ref<Shape> tetrahedron = hull(tetrahedron_points, 4, 0.0f);
+    Ref<Shape> sharp = hull(box_points, 8);
+    Ref<Shape> rounded = hull(box_points, 8);
+    Ref<Shape> tetrahedron = hull(tetrahedron_points, 4);
     CHECK(ctx, sharp != nullptr && rounded != nullptr && tetrahedron != nullptr);
 
     // vs spheres: just into a face, deep into a face, just into an edge, just into a vertex

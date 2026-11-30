@@ -25,9 +25,7 @@ enum ShapeOption : int {
 
 static const char *const SHAPE_OPTION_NAMES[OPTION_COUNT] = {"Sphere", "Box", "Capsule", "Triangle", "Convex Hull (Suzanne)"};
 
-static const char *const CONVEX_RADIUS_MODE_NAMES[] = {"Exclude Convex Radius", "Include Convex Radius", "Default"};
-static const SupportFunctionMode CONVEX_RADIUS_MODES[] = {SupportFunctionMode::EXCLUDE_CONVEX_RADIUS, SupportFunctionMode::INCLUDE_CONVEX_RADIUS,
-                                                                   SupportFunctionMode::DEFAULT};
+static const char *const RADIUS_MODE_NAMES[] = {"Core", "Whole Surface"};
 
 static constexpr int MINKOWSKI_SAMPLE_COUNT = 100;
 static const Float3 TRIANGLE[3] = {{0.0f, 0.0f, 0.0f}, {1.5f, 0.0f, 0.0f}, {0.75f, 1.3f, 0.0f}};
@@ -47,7 +45,7 @@ static struct {
     Shape *shapes[OPTION_COUNT];
     int shape_a;
     int shape_b;
-    int convex_radius_mode;
+    int radius_mode;
     Pose pose_a;
     Pose pose_b;
     Support support_a;
@@ -84,9 +82,10 @@ static void edit_pose(const char *label, Pose &pose) {
 
 static void fill_support(Support &out, int option) {
     if (option == OPTION_TRIANGLE) {
-        support::set_triangle_support(out, vec3f::load(TRIANGLE[0]), vec3f::load(TRIANGLE[1]), vec3f::load(TRIANGLE[2]), 0.0f);
+        support::set_triangle_support(out, vec3f::load(TRIANGLE[0]), vec3f::load(TRIANGLE[1]), vec3f::load(TRIANGLE[2]));
     } else {
-        shapes::set_shape_support(out, state.shapes[option], CONVEX_RADIUS_MODES[state.convex_radius_mode], vec3f::splat(1.0f));
+        shapes::set_shape_support(out, state.shapes[option], vec3f::splat(1.0f));
+        if (state.radius_mode == 1) support::include_radius(out);
     }
 }
 
@@ -101,7 +100,7 @@ static void setup() {
 static void init(App &app) {
     state.shape_a = OPTION_SPHERE;
     state.shape_b = OPTION_BOX;
-    state.convex_radius_mode = 1;
+    state.radius_mode = 1;
     state.shapes[OPTION_SPHERE] = app::keep(app, sphere::create({.radius = 1.0f}));
     state.shapes[OPTION_BOX] = app::keep(app, box::create({.half_extents = vec3f::splat(1.0f)}));
     state.shapes[OPTION_CAPSULE] = app::keep(app, capsule::create({.half_height_of_cylinder = 1.0f, .radius = 1.0f}));
@@ -109,7 +108,7 @@ static void init(App &app) {
     Model suzanne = model::load("suzi.glb");
     collections::Array<Vec3f> suzanne_points = model::points(suzanne);
     state.shapes[OPTION_CONVEX_HULL] =
-        app::keep(app, convex_hull::create({.positions = suzanne_points.data, .num_positions = suzanne_points.length, .convex_radius = 0.0f}));
+        app::keep(app, convex_hull::create({.positions = suzanne_points.data, .num_positions = suzanne_points.length}));
     suzanne_points.release();
     model::release(suzanne);
     setup();
@@ -178,7 +177,7 @@ static void update(App &app, float) {
 static void ui(App &) {
     bool changed = ImGui::Combo("Shape A Type", &state.shape_a, SHAPE_OPTION_NAMES, OPTION_COUNT);
     changed |= ImGui::Combo("Shape B Type", &state.shape_b, SHAPE_OPTION_NAMES, OPTION_COUNT);
-    changed |= ImGui::Combo("Convex Radius Mode", &state.convex_radius_mode, CONVEX_RADIUS_MODE_NAMES, 3);
+    changed |= ImGui::Combo("Radius", &state.radius_mode, RADIUS_MODE_NAMES, 2);
     if (changed) setup();
     edit_pose("shape A", state.pose_a);
     edit_pose("shape B", state.pose_b);
