@@ -138,12 +138,6 @@ struct RigidBody {
 
     MotionType motion_type;
 
-    MassProperties mass_properties;
-
-    MassPropertiesOverride mass_properties_override;
-
-    MotionProperties motion_properties;
-
     /** set by set_friction */
     float friction;
 
@@ -216,6 +210,12 @@ struct RigidBody {
 
     /** its place in the step's ccd bodies, -1 when it has none */
     int32_t ccd_body_index;
+
+    MotionProperties motion_properties;
+
+    MassProperties mass_properties;
+
+    MassPropertiesOverride mass_properties_override;
 
     /** the constraints that reference it, removed with it */
     collections::Array<ConstraintId> constraint_ids;

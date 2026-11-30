@@ -7,7 +7,7 @@
 import type { Instance } from '../module.js';
 
 /** fnv-1a of the description the manifest produced; the wasm carries the same and the loader refuses a mismatch. */
-export const SCHEMA_HASH = 0xc9f97a85;
+export const SCHEMA_HASH = 0x84cd8ecb;
 /** bytes of scratch the loader allocates for value params: the most any one call needs. */
 export const SCRATCH_BYTES = 416;
 
@@ -7012,7 +7012,7 @@ export type RigidBodyValue = {
     activeIndex: number;
 };
 export const RigidBody = {
-    size: 640,
+    size: 608,
     align: 16,
     /** byte offset of each field, for hot paths that read the views directly. */
     offset: {
@@ -7022,12 +7022,12 @@ export const RigidBody = {
         userData: 16,
         shape: 24,
         motionType: 96,
-        motionProperties: 208,
-        friction: 480,
-        restitution: 484,
-        aabb: 544,
-        objectLayer: 576,
-        activeIndex: 608,
+        motionProperties: 240,
+        friction: 100,
+        restitution: 104,
+        aabb: 160,
+        objectLayer: 192,
+        activeIndex: 224,
     },
     createValue(): RigidBodyValue {
         return {
@@ -7063,27 +7063,27 @@ export const RigidBody = {
         view.setUint32(offset + 20, Math.floor(value.userData / 0x100000000), true);
         view.setUint32(offset + 24, value.shape ?? 0, true);
         view.setUint32(offset + 96, value.motionType, true);
-        view.setFloat32(offset + 208, value.motionProperties.linearVelocity[0], true);
-        view.setFloat32(offset + 212, value.motionProperties.linearVelocity[1], true);
-        view.setFloat32(offset + 216, value.motionProperties.linearVelocity[2], true);
-        view.setFloat32(offset + 220, value.motionProperties.linearVelocity[2], true);
-        view.setFloat32(offset + 224, value.motionProperties.angularVelocity[0], true);
-        view.setFloat32(offset + 228, value.motionProperties.angularVelocity[1], true);
-        view.setFloat32(offset + 232, value.motionProperties.angularVelocity[2], true);
-        view.setFloat32(offset + 236, value.motionProperties.angularVelocity[2], true);
-        view.setFloat32(offset + 296, value.motionProperties.invMass, true);
-        view.setFloat32(offset + 480, value.friction, true);
-        view.setFloat32(offset + 484, value.restitution, true);
-        view.setFloat32(offset + 544, value.aabb.min[0], true);
-        view.setFloat32(offset + 548, value.aabb.min[1], true);
-        view.setFloat32(offset + 552, value.aabb.min[2], true);
-        view.setFloat32(offset + 556, value.aabb.min[2], true);
-        view.setFloat32(offset + 560, value.aabb.max[0], true);
-        view.setFloat32(offset + 564, value.aabb.max[1], true);
-        view.setFloat32(offset + 568, value.aabb.max[2], true);
-        view.setFloat32(offset + 572, value.aabb.max[2], true);
-        view.setUint32(offset + 576, value.objectLayer, true);
-        view.setUint32(offset + 608, value.activeIndex, true);
+        view.setFloat32(offset + 240, value.motionProperties.linearVelocity[0], true);
+        view.setFloat32(offset + 244, value.motionProperties.linearVelocity[1], true);
+        view.setFloat32(offset + 248, value.motionProperties.linearVelocity[2], true);
+        view.setFloat32(offset + 252, value.motionProperties.linearVelocity[2], true);
+        view.setFloat32(offset + 256, value.motionProperties.angularVelocity[0], true);
+        view.setFloat32(offset + 260, value.motionProperties.angularVelocity[1], true);
+        view.setFloat32(offset + 264, value.motionProperties.angularVelocity[2], true);
+        view.setFloat32(offset + 268, value.motionProperties.angularVelocity[2], true);
+        view.setFloat32(offset + 328, value.motionProperties.invMass, true);
+        view.setFloat32(offset + 100, value.friction, true);
+        view.setFloat32(offset + 104, value.restitution, true);
+        view.setFloat32(offset + 160, value.aabb.min[0], true);
+        view.setFloat32(offset + 164, value.aabb.min[1], true);
+        view.setFloat32(offset + 168, value.aabb.min[2], true);
+        view.setFloat32(offset + 172, value.aabb.min[2], true);
+        view.setFloat32(offset + 176, value.aabb.max[0], true);
+        view.setFloat32(offset + 180, value.aabb.max[1], true);
+        view.setFloat32(offset + 184, value.aabb.max[2], true);
+        view.setFloat32(offset + 188, value.aabb.max[2], true);
+        view.setUint32(offset + 192, value.objectLayer, true);
+        view.setUint32(offset + 224, value.activeIndex, true);
     },
     /** reads it at a byte offset of any buffer (little-endian) into out, and returns out. */
     readFrom(out: RigidBodyValue, view: DataView, offset: number): RigidBodyValue {
@@ -7100,23 +7100,23 @@ export const RigidBody = {
         out.userData = view.getUint32(offset + 16, true) + view.getUint32(offset + 20, true) * 0x100000000;
         out.shape = (view.getUint32(offset + 24, true) || null) as Shape | null;
         out.motionType = view.getUint32(offset + 96, true);
-        out.motionProperties.linearVelocity[0] = view.getFloat32(offset + 208, true);
-        out.motionProperties.linearVelocity[1] = view.getFloat32(offset + 212, true);
-        out.motionProperties.linearVelocity[2] = view.getFloat32(offset + 216, true);
-        out.motionProperties.angularVelocity[0] = view.getFloat32(offset + 224, true);
-        out.motionProperties.angularVelocity[1] = view.getFloat32(offset + 228, true);
-        out.motionProperties.angularVelocity[2] = view.getFloat32(offset + 232, true);
-        out.motionProperties.invMass = view.getFloat32(offset + 296, true);
-        out.friction = view.getFloat32(offset + 480, true);
-        out.restitution = view.getFloat32(offset + 484, true);
-        out.aabb.min[0] = view.getFloat32(offset + 544, true);
-        out.aabb.min[1] = view.getFloat32(offset + 548, true);
-        out.aabb.min[2] = view.getFloat32(offset + 552, true);
-        out.aabb.max[0] = view.getFloat32(offset + 560, true);
-        out.aabb.max[1] = view.getFloat32(offset + 564, true);
-        out.aabb.max[2] = view.getFloat32(offset + 568, true);
-        out.objectLayer = view.getUint32(offset + 576, true);
-        out.activeIndex = view.getUint32(offset + 608, true);
+        out.motionProperties.linearVelocity[0] = view.getFloat32(offset + 240, true);
+        out.motionProperties.linearVelocity[1] = view.getFloat32(offset + 244, true);
+        out.motionProperties.linearVelocity[2] = view.getFloat32(offset + 248, true);
+        out.motionProperties.angularVelocity[0] = view.getFloat32(offset + 256, true);
+        out.motionProperties.angularVelocity[1] = view.getFloat32(offset + 260, true);
+        out.motionProperties.angularVelocity[2] = view.getFloat32(offset + 264, true);
+        out.motionProperties.invMass = view.getFloat32(offset + 328, true);
+        out.friction = view.getFloat32(offset + 100, true);
+        out.restitution = view.getFloat32(offset + 104, true);
+        out.aabb.min[0] = view.getFloat32(offset + 160, true);
+        out.aabb.min[1] = view.getFloat32(offset + 164, true);
+        out.aabb.min[2] = view.getFloat32(offset + 168, true);
+        out.aabb.max[0] = view.getFloat32(offset + 176, true);
+        out.aabb.max[1] = view.getFloat32(offset + 180, true);
+        out.aabb.max[2] = view.getFloat32(offset + 184, true);
+        out.objectLayer = view.getUint32(offset + 192, true);
+        out.activeIndex = view.getUint32(offset + 224, true);
         return out;
     },
 
@@ -7163,31 +7163,31 @@ export const RigidBody = {
     },
 
     motionProperties(rigidBody: RigidBody): MotionProperties {
-        return (rigidBody + 208) as MotionProperties;
+        return (rigidBody + 240) as MotionProperties;
     },
 
     friction(rigidBody: RigidBody): number {
         const mem = wasm.mem;
-        return mem.f32[(rigidBody + 480) >> 2]!;
+        return mem.f32[(rigidBody + 100) >> 2]!;
     },
 
     restitution(rigidBody: RigidBody): number {
         const mem = wasm.mem;
-        return mem.f32[(rigidBody + 484) >> 2]!;
+        return mem.f32[(rigidBody + 104) >> 2]!;
     },
 
     readAabb(out: AABox, rigidBody: RigidBody): AABox {
-        return AABox.read(out, rigidBody + 544);
+        return AABox.read(out, rigidBody + 160);
     },
 
     objectLayer(rigidBody: RigidBody): number {
         const mem = wasm.mem;
-        return mem.u32[(rigidBody + 576) >> 2]!;
+        return mem.u32[(rigidBody + 192) >> 2]!;
     },
 
     activeIndex(rigidBody: RigidBody): number {
         const mem = wasm.mem;
-        return mem.u32[(rigidBody + 608) >> 2]!;
+        return mem.u32[(rigidBody + 224) >> 2]!;
     },
 
     defaultSettings(out: BodySettings): BodySettings {
