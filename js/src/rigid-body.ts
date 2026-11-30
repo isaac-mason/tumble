@@ -319,15 +319,9 @@ export function setUserData(world: World, body: BodyId, userData: number): boole
 }
 
 export function setFriction(world: World, body: BodyId, friction: number): boolean {
-    const record = Low.RigidBody.get(world, body);
-    if (record === null) return false;
-    Low.RigidBody.setFriction(record, friction);
-    return true;
+    return Low.RigidBody.setFriction(world, body, friction);
 }
 
 export function setRestitution(world: World, body: BodyId, restitution: number): boolean {
-    const record = Low.RigidBody.get(world, body);
-    if (record === null) return false;
-    Low.RigidBody.setRestitution(record, restitution);
-    return true;
+    return Low.RigidBody.setRestitution(world, body, restitution);
 }

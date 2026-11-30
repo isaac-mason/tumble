@@ -120,6 +120,12 @@ bool can_recycle(const Pairs::PoseCache &cache, const RigidBody &body_a, const R
 int32_t find_pair_record(const Pairs &pairs, const RigidBody &body_a, const RigidBody &body_b);
 /** every pair of the body runs the narrowphase next step instead of reusing its cached manifolds, and gjk from scratch: its shape changed */
 void invalidate_body_cache(Pairs &pairs, const RigidBody &body);
+
+/** the body's pairs run the narrowphase next step instead of recycling their contacts */
+void invalidate_recycling(Pairs &pairs, const RigidBody &body);
+
+/** every pair runs the narrowphase next step instead of recycling its contacts */
+void invalidate_all_recycling(Pairs &pairs);
 /** the record's convex cache for body a's and b's shapes in that order, emptied when it was made for others */
 ConvexPairCache &get_convex_cache(Pairs &pairs, int32_t record, const RigidBody &body_a, const RigidBody &body_b);
 /** the record's mesh contact cache, made on first use */

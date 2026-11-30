@@ -80,6 +80,9 @@ struct Contacts {
         /** the chain through the owning pair's contacts, contacts::INVALID_CONTACT_KEY at the ends */
         int32_t prev_in_pair;
         int32_t next_in_pair;
+        /** the combined materials of its last narrowphase, which a recycled step solves with */
+        float combined_friction;
+        float combined_restitution;
         CachedManifold manifold;
     };
 

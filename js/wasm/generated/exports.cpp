@@ -52,6 +52,8 @@ WASM_EXPORT bool tumble_rigid_body_get_surface_normal(Float3 * out, World * worl
 WASM_EXPORT bool tumble_rigid_body_get_inverse_inertia(Float4x4 * out, World * world, uint32_t body) { return adapters::rigid_body::get_inverse_inertia(*out, world, body); }
 WASM_EXPORT float tumble_rigid_body_get_gravity_factor(World * world, uint32_t body) { return adapters::rigid_body::get_gravity_factor(world, body); }
 WASM_EXPORT bool tumble_rigid_body_set_gravity_factor(World * world, uint32_t body, float gravityFactor) { return adapters::rigid_body::set_gravity_factor(world, body, gravityFactor); }
+WASM_EXPORT bool tumble_rigid_body_set_friction(World * world, uint32_t body, float friction) { return adapters::rigid_body::set_friction(world, body, friction); }
+WASM_EXPORT bool tumble_rigid_body_set_restitution(World * world, uint32_t body, float restitution) { return adapters::rigid_body::set_restitution(world, body, restitution); }
 WASM_EXPORT bool tumble_rigid_body_bodies_share_constraint(World * world, uint32_t bodyA, uint32_t bodyB) { return adapters::rigid_body::bodies_share_constraint(world, bodyA, bodyB); }
 WASM_EXPORT bool tumble_rigid_body_set_position(World * world, uint32_t body, const Float3 * position, bool wake) { return adapters::rigid_body::set_position(world, body, *position, wake); }
 WASM_EXPORT bool tumble_rigid_body_set_quaternion(World * world, uint32_t body, const Float4 * quaternion, bool wake) { return adapters::rigid_body::set_quaternion(world, body, *quaternion, wake); }

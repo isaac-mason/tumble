@@ -497,3 +497,70 @@ void test_pairs_recycle_rejects_translation_turn_and_slack(TestCtx &ctx) {
     release_world(world);
     shape = nullptr;
 }
+
+/** a box resting on a static floor, awake, its contact recycled from step to step */
+static RigidBody *resting_box(World &world, uint32_t layer, Ref<Shape> &floor_shape, Ref<Shape> &box_shape, RigidBody *&floor) {
+    floor_shape = box::create({.half_extents = vec3f::make(5.0f, 0.5f, 5.0f)});
+    box_shape = box::create({.half_extents = vec3f::splat(0.5f)});
+    floor = rigid_body::create(world, {.shape = floor_shape, .object_layer = layer, .motion_type = MotionType::STATIC,
+                                       .position = vec3f::make(0, -0.5f, 0), .friction = 0.5f});
+    RigidBody *box = rigid_body::create(world, {.shape = box_shape, .object_layer = layer, .motion_type = MotionType::DYNAMIC,
+                                                .position = vec3f::make(0, 0.5f, 0), .friction = 0.5f, .allow_sleeping = false,
+                                                .mass = 1.0f});
+    for (int i = 0; i < 60; i++) world::step(world, 1.0f / 60.0f);
+    return box;
+}
+
+void test_pairs_recycled_contact_takes_a_new_friction_next_step(TestCtx &ctx) {
+    dispatch::init();
+    uint32_t layer;
+    World &world = make_single_layer_world(layer);
+    Ref<Shape> floor_shape, box_shape;
+    RigidBody *floor;
+    RigidBody *box = resting_box(world, layer, floor_shape, box_shape, floor);
+    CHECK(ctx, world.contact_constraints.count == 1);
+    CHECK_NEAR(ctx, world.contact_constraints.pool[0].friction, 0.5f, 1e-6f);
+    const int32_t record = world.contacts.contacts[(uint32_t)world.contact_constraints.pool[0].contact_index].pair_record;
+    CHECK(ctx, world.pairs.pose_cache[(uint32_t)record].valid);
+
+    rigid_body::set_friction(world, box, 0.0f);
+    world::step(world, 1.0f / 60.0f);
+    CHECK(ctx, world.contact_constraints.count == 1);
+    CHECK_NEAR(ctx, world.contact_constraints.pool[0].friction, 0.0f, 1e-6f);
+
+    rigid_body::set_friction(world, box, 0.5f);
+    rigid_body::set_friction_combine_mode(world, floor, MaterialCombineMode::MAX);
+    rigid_body::set_friction_combine_mode(world, box, MaterialCombineMode::MAX);
+    rigid_body::set_friction(world, floor, 0.9f);
+    world::step(world, 1.0f / 60.0f);
+    CHECK_NEAR(ctx, world.contact_constraints.pool[0].friction, 0.9f, 1e-6f);
+
+    release_world(world);
+    floor_shape = nullptr;
+    box_shape = nullptr;
+}
+
+void test_pairs_recycled_contact_takes_a_new_restitution_next_step(TestCtx &ctx) {
+    dispatch::init();
+    uint32_t layer;
+    World &world = make_single_layer_world(layer);
+    Ref<Shape> floor_shape, box_shape;
+    RigidBody *floor;
+    resting_box(world, layer, floor_shape, box_shape, floor);
+    CHECK(ctx, world.contact_constraints.count == 1);
+    CHECK_NEAR(ctx, world.contact_constraints.pool[0].restitution, 0.0f, 1e-6f);
+
+    rigid_body::set_restitution(world, floor, 0.4f);
+    world::step(world, 1.0f / 60.0f);
+    CHECK_NEAR(ctx, world.contact_constraints.pool[0].restitution, 0.4f, 1e-6f);
+
+    const WorldMaterial material = {0.7f, 0.1f};
+    world::set_materials(world, &material, 1);
+    rigid_body::set_restitution(world, floor, 0.0f);
+    world::step(world, 1.0f / 60.0f);
+    CHECK_NEAR(ctx, world.contact_constraints.pool[0].restitution, 0.0f, 1e-6f);
+
+    release_world(world);
+    floor_shape = nullptr;
+    box_shape = nullptr;
+}

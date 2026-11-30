@@ -362,6 +362,26 @@ void set_object_layer(World &world, RigidBody *body, uint32_t object_layer) {
     pairs::mark_moved(world.pairs, *body);
 }
 
+void set_friction(World &world, RigidBody *body, float friction) {
+    body->friction = friction;
+    pairs::invalidate_recycling(world.pairs, *body);
+}
+
+void set_restitution(World &world, RigidBody *body, float restitution) {
+    body->restitution = restitution;
+    pairs::invalidate_recycling(world.pairs, *body);
+}
+
+void set_friction_combine_mode(World &world, RigidBody *body, MaterialCombineMode mode) {
+    body->friction_combine_mode = mode;
+    pairs::invalidate_recycling(world.pairs, *body);
+}
+
+void set_restitution_combine_mode(World &world, RigidBody *body, MaterialCombineMode mode) {
+    body->restitution_combine_mode = mode;
+    pairs::invalidate_recycling(world.pairs, *body);
+}
+
 void set_motion_type(World &world, RigidBody *body, MotionType motion_type, bool wake) {
     Bodies &bodies = world.bodies;
     const MotionType old_motion_type = body->motion_type;

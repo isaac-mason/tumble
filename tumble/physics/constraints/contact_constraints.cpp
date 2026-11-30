@@ -266,6 +266,8 @@ bool add_contact_constraint(ContactConstraints &contact_constraints, Contacts &c
     const int32_t material_id_a = shapes::get_shape_material(body_a.shape, contact_manifold.sub_shape_id_a);
     const int32_t material_id_b = shapes::get_shape_material(body_b.shape, contact_manifold.sub_shape_id_b);
     ContactSettings contact_settings = make_contact_settings(contact_constraints, body_a, material_id_a, body_b, material_id_b);
+    contact->combined_friction = contact_settings.combined_friction;
+    contact->combined_restitution = contact_settings.combined_restitution;
 
     if (persisted) write.flags |= Contacts::CachedManifoldFlags::MANIFOLD_FLAG_CONTACT_PERSISTED;
     bool kept = true;
@@ -389,10 +391,10 @@ bool add_contact_constraint_from_cache(ContactConstraints &contact_constraints, 
         vec3f::store(positions_b[i], anchored_b);
     }
 
-    // the cache keeps no materials: look them up through the shapes by sub shape id
-    const int32_t material_id_a = shapes::get_shape_material(body_a.shape, contact.sub_shape_id_a);
-    const int32_t material_id_b = shapes::get_shape_material(body_b.shape, contact.sub_shape_id_b);
-    ContactSettings contact_settings = make_contact_settings(contact_constraints, body_a, material_id_a, body_b, material_id_b);
+    ContactSettings contact_settings = {};
+    contact_settings.combined_friction = contact.combined_friction;
+    contact_settings.combined_restitution = contact.combined_restitution;
+    contact_settings.is_sensor = body_a.sensor || body_b.sensor;
 
     const bool reports = events::reports_contacts(events);
     const bool observed = body_a.observes_contacts || body_b.observes_contacts;
@@ -406,6 +408,8 @@ bool add_contact_constraint_from_cache(ContactConstraints &contact_constraints, 
         }
         const float penetration = num_points == 0 ? 0.0f : max_penetration;
         if (reports) {
+            const int32_t material_id_a = shapes::get_shape_material(body_a.shape, contact.sub_shape_id_a);
+            const int32_t material_id_b = shapes::get_shape_material(body_b.shape, contact.sub_shape_id_b);
             const bool would_constrain = !contact_settings.is_sensor && has_dynamic_mass(body_a, body_b, contact_settings);
             const ContactEvent event = make_contact_event(
                 contact.contact_index, would_constrain ? (int32_t)contact_constraints.count : -1, body_a, body_b, contact.sub_shape_id_a,

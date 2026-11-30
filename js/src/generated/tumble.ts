@@ -7,7 +7,7 @@
 import type { Instance } from '../module.js';
 
 /** fnv-1a of the description the manifest produced; the wasm carries the same and the loader refuses a mismatch. */
-export const SCHEMA_HASH = 0xe65f1fe3;
+export const SCHEMA_HASH = 0xc9f97a85;
 /** bytes of scratch the loader allocates for value params: the most any one call needs. */
 export const SCRATCH_BYTES = 416;
 
@@ -7170,18 +7170,10 @@ export const RigidBody = {
         const mem = wasm.mem;
         return mem.f32[(rigidBody + 480) >> 2]!;
     },
-    setFriction(rigidBody: RigidBody, value: number): void {
-        const mem = wasm.mem;
-        mem.f32[(rigidBody + 480) >> 2] = value;
-    },
 
     restitution(rigidBody: RigidBody): number {
         const mem = wasm.mem;
         return mem.f32[(rigidBody + 484) >> 2]!;
-    },
-    setRestitution(rigidBody: RigidBody, value: number): void {
-        const mem = wasm.mem;
-        mem.f32[(rigidBody + 484) >> 2] = value;
     },
 
     readAabb(out: AABox, rigidBody: RigidBody): AABox {
@@ -7256,6 +7248,16 @@ export const RigidBody = {
 
     setGravityFactor(world: World, body: number, gravityFactor: number): boolean {
         const r = wasm.exports.tumble_rigid_body_set_gravity_factor(world, body, gravityFactor);
+        return r !== 0;
+    },
+
+    setFriction(world: World, body: number, friction: number): boolean {
+        const r = wasm.exports.tumble_rigid_body_set_friction(world, body, friction);
+        return r !== 0;
+    },
+
+    setRestitution(world: World, body: number, restitution: number): boolean {
+        const r = wasm.exports.tumble_rigid_body_set_restitution(world, body, restitution);
         return r !== 0;
     },
 
@@ -9823,6 +9825,8 @@ export type WasmExports = {
     tumble_rigid_body_get_inverse_inertia(out: number, world: number, body: number): number;
     tumble_rigid_body_get_gravity_factor(world: number, body: number): number;
     tumble_rigid_body_set_gravity_factor(world: number, body: number, gravityFactor: number): number;
+    tumble_rigid_body_set_friction(world: number, body: number, friction: number): number;
+    tumble_rigid_body_set_restitution(world: number, body: number, restitution: number): number;
     tumble_rigid_body_bodies_share_constraint(world: number, bodyA: number, bodyB: number): number;
     tumble_rigid_body_set_position(world: number, body: number, position: number, wake: number): number;
     tumble_rigid_body_set_quaternion(world: number, body: number, quaternion: number, wake: number): number;

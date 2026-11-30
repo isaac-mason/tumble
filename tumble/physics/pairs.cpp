@@ -287,6 +287,19 @@ void invalidate_body_cache(Pairs &pairs, const RigidBody &body) {
     }
 }
 
+void invalidate_recycling(Pairs &pairs, const RigidBody &body) {
+    int32_t edge_key = body.head_pair_key;
+    while (edge_key != INVALID_PAIR_KEY) {
+        const int32_t record = get_pair_edge_record(edge_key);
+        pairs.pose_cache[(uint32_t)record].valid = false;
+        edge_key = pairs.records[(uint32_t)record].edges[get_pair_edge_side(edge_key)].next;
+    }
+}
+
+void invalidate_all_recycling(Pairs &pairs) {
+    for (uint32_t i = 0; i < pairs.pose_cache.length; i++) pairs.pose_cache[i].valid = false;
+}
+
 void purge_body_pairs(Pairs &pairs, Contacts &contacts, Bodies &bodies, RigidBody &body, WorldEvents &events) {
     int32_t edge_key = body.head_pair_key;
     while (edge_key != INVALID_PAIR_KEY) {

@@ -280,8 +280,8 @@ TUMBLE_BINDINGS {
         .field(FIELD(RigidBody, shape))
         .field(FIELD(RigidBody, motion_type))
         .field(FIELD(RigidBody, motion_properties))
-        .field(FIELD(RigidBody, friction), bind::WRITABLE)
-        .field(FIELD(RigidBody, restitution), bind::WRITABLE)
+        .field(FIELD(RigidBody, friction))
+        .field(FIELD(RigidBody, restitution))
         .field(FIELD(RigidBody, aabb))
         .field(FIELD(RigidBody, object_layer))
         .field(FIELD(RigidBody, active_index));
@@ -296,6 +296,8 @@ TUMBLE_BINDINGS {
     bind::fn(b, BIND(adapters::rigid_body::get_inverse_inertia), names("out", "world", "body"));
     bind::fn(b, BIND(adapters::rigid_body::get_gravity_factor), names("world", "body"));
     bind::fn(b, BIND(adapters::rigid_body::set_gravity_factor), names("world", "body", "gravityFactor"));
+    bind::fn(b, BIND(adapters::rigid_body::set_friction), names("world", "body", "friction"));
+    bind::fn(b, BIND(adapters::rigid_body::set_restitution), names("world", "body", "restitution"));
     bind::fn(b, BIND(adapters::rigid_body::bodies_share_constraint), names("world", "bodyA", "bodyB"));
     bind::fn(b, BIND(adapters::rigid_body::set_position), names("world", "body", "position", "wake"), GROWS);
     bind::fn(b, BIND(adapters::rigid_body::set_quaternion), names("world", "body", "quaternion", "wake"), GROWS);

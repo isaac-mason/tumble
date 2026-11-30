@@ -346,6 +346,20 @@ bool set_gravity_factor(tumble::World *world, BodyId id, float gravity_factor) {
     return true;
 }
 
+bool set_friction(tumble::World *world, BodyId id, float friction) {
+    tumble::RigidBody *body = resolve(world, id);
+    if (body == nullptr) return false;
+    tumble::rigid_body::set_friction(*world, body, friction);
+    return true;
+}
+
+bool set_restitution(tumble::World *world, BodyId id, float restitution) {
+    tumble::RigidBody *body = resolve(world, id);
+    if (body == nullptr) return false;
+    tumble::rigid_body::set_restitution(*world, body, restitution);
+    return true;
+}
+
 bool set_angular_velocity(tumble::World *world, BodyId id, const Float3 &velocity) {
     tumble::RigidBody *body = resolve(world, id);
     if (body == nullptr) return false;

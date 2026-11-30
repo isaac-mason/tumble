@@ -220,6 +220,8 @@ bool set_transform(tumble::World *world, tumble::BodyId id, const tumble::Float3
                    bool wake);
 bool set_linear_velocity(tumble::World *world, tumble::BodyId id, const tumble::Float3 &velocity);
 bool set_gravity_factor(tumble::World *world, tumble::BodyId id, float gravity_factor);
+bool set_friction(tumble::World *world, tumble::BodyId id, float friction);
+bool set_restitution(tumble::World *world, tumble::BodyId id, float restitution);
 bool set_angular_velocity(tumble::World *world, tumble::BodyId id, const tumble::Float3 &velocity);
 bool add_linear_velocity(tumble::World *world, tumble::BodyId id, const tumble::Float3 &velocity);
 bool add_angular_velocity(tumble::World *world, tumble::BodyId id, const tumble::Float3 &velocity);

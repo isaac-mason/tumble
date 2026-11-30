@@ -144,12 +144,16 @@ struct RigidBody {
 
     MotionProperties motion_properties;
 
+    /** set by set_friction */
     float friction;
 
+    /** set by set_restitution */
     float restitution;
 
+    /** set by set_friction_combine_mode */
     MaterialCombineMode friction_combine_mode;
 
+    /** set by set_restitution_combine_mode */
     MaterialCombineMode restitution_combine_mode;
 
     /** the groups it is in */
@@ -268,6 +272,18 @@ void set_object_layer(World &world, RigidBody *body, uint32_t object_layer);
 
 /** the active list follows; `wake` wakes one not becoming static, and one becoming static stops */
 void set_motion_type(World &world, RigidBody *body, MotionType motion_type, bool wake);
+
+/** the body's contacts take it from the next step */
+void set_friction(World &world, RigidBody *body, float friction);
+
+/** the body's contacts take it from the next step */
+void set_restitution(World &world, RigidBody *body, float restitution);
+
+/** the body's contacts take it from the next step */
+void set_friction_combine_mode(World &world, RigidBody *body, MaterialCombineMode mode);
+
+/** the body's contacts take it from the next step */
+void set_restitution_combine_mode(World &world, RigidBody *body, MaterialCombineMode mode);
 
 /** at the centre of mass, integrated over the next step; dynamic bodies only */
 void add_force(World &world, RigidBody *body, Vec3f force, bool wake);

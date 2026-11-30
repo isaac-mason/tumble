@@ -341,6 +341,9 @@ A triangle mesh has no volume, so it has no mass. A dynamic body with a mesh sha
 `world::set_materials` gives the world a table of materials. A shape's or a triangle's `material_id` picks one. On that
 side of a contact, the material replaces the body's friction and restitution.
 
+A body's friction and restitution change through `rigid_body::set_friction`, `set_restitution` and the combine mode
+setters. Its resting contacts take the new values on the next step.
+
 A query hit names the part it hit with a sub shape id. `rigid_body::get_material(body, hit.sub_shape_id)` returns that
 part's material id.
 
