@@ -340,11 +340,14 @@ bool add_contact_constraint(ContactConstraints &contact_constraints, Contacts &c
             cached.normal_lambda = point.normal_lambda;
         }
         mirror_friction_lambdas(write, *constraint);
+        contact->solved = *constraint;
+        contact->has_solved = true;
         return true;
     }
 
     // no constraint (a sensor, no dynamic mass): the points still go to the write-side cache, so the next step reports
     // the contact persisted, with no impulses
+    contact->has_solved = false;
     for (uint32_t i = 0; i < num_points; i++) {
         Contacts::CachedContactPoint &cached = write.contact_points[i];
         cached.position_1 = local_positions_a[i];
@@ -369,6 +372,35 @@ bool add_contact_constraint_from_cache(ContactConstraints &contact_constraints, 
     // the cached manifold carries forward as it is; store_applied_impulses overwrites the lambdas once solved
     write.flags |= Contacts::CachedManifoldFlags::MANIFOLD_FLAG_CONTACT_PERSISTED;
 
+    const bool reports = events::reports_contacts(events);
+    const bool observed = body_a.observes_contacts || body_b.observes_contacts;
+    if (contact.has_solved && !reports && !observed && !body_a.sensor && !body_b.sensor) {
+        // the constraint of the last solve with its normal, anchors and impulses; the separations follow the cached
+        // body-local points under the current rotations
+        if (contact_constraints.count >= contact_constraints.pool.length) contact_constraints.pool.push(ContactConstraints::Constraint());
+        ContactConstraints::Constraint &constraint = contact_constraints.pool[contact_constraints.count++];
+        constraint = contact.solved;
+        constraint.friction = contact.combined_friction;
+        constraint.restitution = contact.combined_restitution;
+        constraint.inv_mass_a = body_a.motion_type == MotionType::DYNAMIC ? body_a.motion_properties.inv_mass : 0.0f;
+        constraint.inv_mass_b = body_b.motion_type == MotionType::DYNAMIC ? body_b.motion_properties.inv_mass : 0.0f;
+        constraint.inv_inertia_scale_a = 1.0f;
+        constraint.inv_inertia_scale_b = 1.0f;
+        constraint.surface_velocity_1 = constraint.surface_velocity_2 = constraint.surface_twist = 0.0f;
+        const Mat4f rotation_a = mat4f::from_quat(body_a.quaternion);
+        const Mat4f rotation_b = mat4f::from_quat(body_b.quaternion);
+        const Vec3f normal = vec3f::load(constraint.normal);
+        const Vec3f centre_offset = vec3f::subtract(body_b.center_of_mass_position, body_a.center_of_mass_position);
+        for (uint32_t i = 0; i < num_points; i++) {
+            const Contacts::CachedContactPoint &cached = read.contact_points[i];
+            const Vec3f r_a = mat4f::multiply3x3_vec(rotation_a, vec3f::load(cached.position_1));
+            const Vec3f r_b = mat4f::multiply3x3_vec(rotation_b, vec3f::load(cached.position_2));
+            constraint.contact_points[i].separation = vec3f::dot(vec3f::add(centre_offset, vec3f::subtract(r_b, r_a)), normal);
+        }
+        return true;
+    }
+    contact.has_solved = false;
+
     const Mat4f rotation_a = mat4f::from_quat(body_a.quaternion);
     const Mat4f rotation_b = mat4f::from_quat(body_b.quaternion);
 
@@ -383,8 +415,6 @@ bool add_contact_constraint_from_cache(ContactConstraints &contact_constraints, 
     // the anchors keep their world orientation from the last narrowphase, and the separation follows the cached
     // body-local points under the current transforms
     const Vec3f centre_offset = vec3f::subtract(body_b.center_of_mass_position, body_a.center_of_mass_position);
-    const bool reports = events::reports_contacts(events);
-    const bool observed = body_a.observes_contacts || body_b.observes_contacts;
     if (!reports && !observed) {
         if (contact_settings.is_sensor || !has_dynamic_mass(body_a, body_b, contact_settings)) {
             for (uint32_t i = 0; i < num_points; i++) write.contact_points[i].normal_lambda = 0.0f;
@@ -408,6 +438,8 @@ bool add_contact_constraint_from_cache(ContactConstraints &contact_constraints, 
         set_friction(constraint, contact_settings, r_as, cached_friction_along(read, constraint.tangent_1),
                      cached_friction_along(read, constraint.tangent_2), read.angular_friction_lambda);
         mirror_friction_lambdas(write, constraint);
+        contact.solved = constraint;
+        contact.has_solved = true;
         return true;
     }
 
@@ -468,6 +500,8 @@ bool add_contact_constraint_from_cache(ContactConstraints &contact_constraints, 
         set_friction(*constraint, contact_settings, r_as, cached_friction_along(read, constraint->tangent_1),
                      cached_friction_along(read, constraint->tangent_2), read.angular_friction_lambda);
         mirror_friction_lambdas(write, *constraint);
+        contact.solved = *constraint;
+        contact.has_solved = true;
         return true;
     }
 
@@ -489,12 +523,18 @@ Vec3f world_point_b(const ContactConstraints::Constraint &constraint, const Cont
 void store_applied_impulses(ContactConstraints &contact_constraints, Contacts &contacts) {
     for (uint32_t i = 0; i < contact_constraints.count; i++) {
         const ContactConstraints::Constraint &constraint = contact_constraints.pool[i];
-        Contacts::CachedManifold &write = contacts.contacts[(uint32_t)constraint.contact_index].manifold;
+        Contacts::Contact &contact = contacts.contacts[(uint32_t)constraint.contact_index];
+        Contacts::CachedManifold &write = contact.manifold;
+        ContactConstraints::Constraint &solved = contact.solved;
 
         // per-point non-penetration impulse
         for (uint32_t j = 0; j < constraint.num_contact_points; j++) {
             write.contact_points[j].normal_lambda = constraint.contact_points[j].normal_lambda;
+            solved.contact_points[j].normal_lambda = constraint.contact_points[j].normal_lambda;
         }
+        solved.friction_lambda_1 = constraint.friction_lambda_1;
+        solved.friction_lambda_2 = constraint.friction_lambda_2;
+        solved.twist_lambda = constraint.twist_lambda;
 
         // manifold-level friction impulses
         mirror_friction_lambdas(write, constraint);

@@ -7,6 +7,7 @@
 #include "tumble/physics/body/body_id.h"
 #include "tumble/physics/body/rigid_body.h"
 #include "tumble/physics/body/sub_shape.h"
+#include "tumble/physics/constraints/contact_constraint.h"
 #include "tumble/physics/events.h"
 #include "tumble/physics/manifold/manifold.h"
 #include "tumble/physics/pairs.h"
@@ -84,6 +85,10 @@ struct Contacts {
         float combined_friction;
         float combined_restitution;
         CachedManifold manifold;
+        /** whether solved holds the constraint of the contact's last solve */
+        bool has_solved;
+        /** the constraint the contact was last solved with, which a recycled step solves again with its separations updated */
+        ContactConstraint solved;
     };
 
     /** every contact, live or freed */

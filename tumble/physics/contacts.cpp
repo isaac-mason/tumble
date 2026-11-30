@@ -71,6 +71,7 @@ static void set_contact(Contacts::Contact &contact, int32_t contact_index, const
     contact.sub_shape_id_b = sub_shape_id_b;
     contact.last_processed_frame = 0;
     contact.colour = NO_COLOUR;
+    contact.has_solved = false;
 
     reset_cached_manifold(contact.manifold);
 }
