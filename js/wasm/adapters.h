@@ -281,9 +281,6 @@ namespace cylinder {
 void default_settings(tumble::CylinderShapeSettings &out);
 tumble::Shape *create(const tumble::CylinderShapeSettings &settings);
 
-/** the shape's fields from the settings, as create takes them, its bounds and volume after; bodies using it take it again with set_shape */
-void update(tumble::Shape *shape, const tumble::CylinderShapeSettings &settings);
-
 }  // namespace cylinder
 
 namespace plane {
@@ -309,9 +306,7 @@ struct ConvexHullCreate {
 struct ConvexHullSettings {
     const float *positions;
     uint32_t num_positions;
-    float convex_radius;
     float hull_tolerance;
-    float max_error_convex_radius;
     tumble::ConvexHullShape::BakeSupportAdjacency bake_support_adjacency;
     float density;
     int32_t material_id;
@@ -588,12 +583,10 @@ struct CastShapeSettings {
     bool collide_with_backfaces_triangles;
     bool collide_with_backfaces_convex;
     float collision_tolerance;
-    float penetration_tolerance;
     bool return_deepest_point;
-    bool use_shrunken_shape_and_convex_radius;
     bool collide_only_with_active_edges;
     tumble::Float3 active_edge_movement_direction;
-    float extra_convex_radius;
+    float extra_radius;
 };
 
 /** tumble::CollideShapeHit as js reads it: no faces */
@@ -611,7 +604,6 @@ struct CollideShapeHit {
 struct CollideShapeSettings {
     float max_separation_distance;
     float collision_tolerance;
-    float penetration_tolerance;
     bool collide_with_backfaces;
     bool collide_only_with_active_edges;
     tumble::Float3 active_edge_movement_direction;

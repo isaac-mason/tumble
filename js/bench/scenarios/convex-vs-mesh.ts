@@ -47,8 +47,8 @@ export const convexVsMesh = defineScenario({
             box.create({ halfExtents: [0.4, 0.4, 0.4] }),
             sphere.create({ radius: 0.45 }),
             capsule.create({ halfHeightOfCylinder: 0.3, radius: 0.25 }),
-            convexHull.create({ positions: convexBlobPositions(32, 0.45, rng), convexRadius: 0.02 }),
-            convexHull.create({ positions: convexBlobPositions(48, 0.55, rng), convexRadius: 0.02 }),
+            convexHull.create({ positions: convexBlobPositions(32, 0.45, rng)}),
+            convexHull.create({ positions: convexBlobPositions(48, 0.55, rng)}),
         ];
 
         for (let i = 0; i < BODY_COUNT; i++) {

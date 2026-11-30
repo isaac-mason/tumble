@@ -74,8 +74,9 @@ describe('primitives', () => {
         getShapeLocalBounds(out, capsuleShape);
         expect(out.max[1]).toBeCloseTo(1.5, 5);
         const cylinderShape = cylinder.create({ halfHeight: 1, radius: 1 });
-        expect(getShapeType(cylinderShape)).toBe(ShapeType.CYLINDER);
-        expect(getShapeVolume(cylinderShape)).toBeCloseTo(Math.PI * 2, 3);
+        // a 16 sided prism: 1/2 n r^2 sin(2 pi / n) by the height
+        expect(getShapeType(cylinderShape)).toBe(ShapeType.CONVEX_HULL);
+        expect(getShapeVolume(cylinderShape)).toBeCloseTo(8 * Math.sin(Math.PI / 8) * 2, 3);
         releaseShape(sphereShape);
         releaseShape(capsuleShape);
         releaseShape(cylinderShape);
@@ -142,7 +143,7 @@ describe('convex hulls', () => {
     test('a hull frees its built hull with itself', async () => {
         await init();
         const before = Low.allocatedBytes();
-        const hull = convexHull.create({ positions: CUBE, convexRadius: 0.1, density: 2 });
+        const hull = convexHull.create({ positions: CUBE, density: 2 });
         expect(getShapeVolume(hull)).toBeCloseTo(8, 3);
         const mass = Low.MassProperties.create();
         computeMassProperties(mass, hull);
@@ -284,7 +285,6 @@ test('releaseShape frees any shape, and the data of those that own it', async ()
     const shapes = [
         sphere.create({ radius: 1 }),
         capsule.create({ halfHeightOfCylinder: 1, radius: 0.5 }),
-        cylinder.create({ halfHeight: 1, radius: 0.5 }),
         plane.create(),
         emptyShape.create(),
         convexHull.create({ positions: CUBE }),
@@ -351,11 +351,10 @@ describe('changing a shape in place', () => {
 });
 
 describe('reading a shape back', () => {
-    test('primitives read back what they hold, the convex radius as clamped', async () => {
+    test('primitives read back what they hold', async () => {
         await init();
-        const crate = box.create({ halfExtents: [1, 2, 0.04], convexRadius: 0.05, density: 500, materialId: 3 });
+        const crate = box.create({ halfExtents: [1, 2, 0.04], density: 500, materialId: 3 });
         expect(box.getHalfExtents([0, 0, 0], crate)).toEqual([1, 2, expect.closeTo(0.04, 6)]);
-        expect(box.getConvexRadius(crate)).toBeCloseTo(0.04, 6);
         expect(box.getDensity(crate)).toBe(500);
         expect(getShapeMaterialId(crate)).toBe(3);
 
@@ -368,10 +367,9 @@ describe('reading a shape back', () => {
         expect(capsule.getHalfHeightOfCylinder(pill)).toBe(0.5);
         expect(capsule.getRadius(pill)).toBe(0.25);
 
-        const can = cylinder.create({ halfHeight: 0.4, radius: 0.3, convexRadius: 0.02 });
-        expect(cylinder.getHalfHeight(can)).toBeCloseTo(0.4, 6);
-        expect(cylinder.getRadius(can)).toBeCloseTo(0.3, 6);
-        expect(cylinder.getConvexRadius(can)).toBeCloseTo(0.02, 6);
+        const can = cylinder.create({ halfHeight: 0.4, radius: 0.3, sides: 8 });
+        expect(convexHull.getPointCount(can)).toBe(16);
+        expect(convexHull.getFaceCount(can)).toBe(10);
 
         const ground = plane.create({ normal: [0, 2, 0], constant: 1.5, halfExtent: 40 });
         // normalised as a plane: the same plane, y = -0.75
@@ -428,10 +426,9 @@ describe('reading a shape back', () => {
     test('a hull of a cube reads back as six square faces, each wound counter clockwise about its outward normal', async () => {
         await init();
         // the corners and the centre, which the hull drops
-        const hull = convexHull.create({ positions: [...CUBE, 0, 0, 0], convexRadius: 0 });
+        const hull = convexHull.create({ positions: [...CUBE, 0, 0, 0] });
         expect(convexHull.getPointCount(hull)).toBe(8);
         expect(convexHull.getFaceCount(hull)).toBe(6);
-        expect(convexHull.getConvexRadius(hull)).toBe(0);
 
         const normal: Vec3 = [0, 0, 0];
         const a: Vec3 = [0, 0, 0];

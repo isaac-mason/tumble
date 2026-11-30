@@ -54,7 +54,7 @@ int main() {
     Ref<Shape> ball = sphere::create({.radius = 0.5f});
     Ref<Shape> crate = box::create({.half_extents = vec3f::make(0.5f, 0.25f, 0.5f), .density = 500.0f});
 
-    // y is the long axis of a capsule and a cylinder. a capsule's radius is its convex radius
+    // y is the long axis of a capsule and a cylinder. a cylinder is a hull of 16 sides
     Ref<Shape> pill = capsule::create({.half_height_of_cylinder = 0.5f, .radius = 0.25f});
     Ref<Shape> can = cylinder::create({.half_height = 0.4f, .radius = 0.3f});
     /* SNIPPET_END: convex */

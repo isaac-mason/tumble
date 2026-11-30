@@ -38,7 +38,7 @@ export const convexPile = defineScenario({
         for (let i = 0; i < HULL_POINTS; i++) {
             positions.push((rng() * 2 - 1) * AMPLITUDE, (rng() * 2 - 1) * AMPLITUDE, (rng() * 2 - 1) * AMPLITUDE);
         }
-        const hullShape = convexHull.create({ positions, convexRadius: 0.05 });
+        const hullShape = convexHull.create({ positions});
 
         for (let layer = 0; layer < LAYERS; layer++) {
             for (let z = 0; z < FOOTPRINT_Z; z++) {

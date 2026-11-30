@@ -249,7 +249,7 @@ function skeleton(): { parts: Part[]; joints: Joint[] } {
 }
 
 const { parts, joints } = skeleton();
-const shapes: Shape[] = parts.map(({ halfExtents }) => box.create({ halfExtents, convexRadius: 0.05, density: SCALE }));
+const shapes: Shape[] = parts.map(({ halfExtents }) => box.create({ halfExtents, density: SCALE }));
 
 /**
  * jolt's ragdoll stabilisation ("stop my constraints from blowing up", oliver strunk): each child's mass kept within

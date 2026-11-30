@@ -45,13 +45,13 @@ const ground = rigidBody.create(world, {
 addBody(bodies, ground);
 
 const SPACING = 3;
-const stem = box.create({ halfExtents: [0.25, 0.75, 0.25], convexRadius: 0.05 });
-const arm = box.create({ halfExtents: [0.75, 0.25, 0.25], convexRadius: 0.05 });
+const stem = box.create({ halfExtents: [0.25, 0.75, 0.25]});
+const arm = box.create({ halfExtents: [0.75, 0.25, 0.25]});
 
 // a compound's mass, centre of mass and inertia come from its children, so where its parts are decides how it stands
 const shapes: { shape: Shape; x: number; label: string }[] = [
     // its centre of mass over its base: it stands
-    { shape: box.create({ halfExtents: [0.5, 1.5, 0.5], convexRadius: 0.05 }), x: -SPACING, label: 'a box' },
+    { shape: box.create({ halfExtents: [0.5, 1.5, 0.5]}), x: -SPACING, label: 'a box' },
     // an upside down L, its centre of mass out past the stem's foot: it tips over
     {
         shape: compound.create({

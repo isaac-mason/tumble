@@ -377,7 +377,8 @@ A shape's geometry is centred on its origin. The body's pose places it in the wo
 
 <Snippet source="./cpp/shapes.cpp" select="convex" />
 
-A box's or a cylinder's `convex_radius` rounds its edges a little. This makes collisions faster and steadier.
+Boxes and hulls are sharp. A cylinder is made as a convex hull, a prism of 16 sides unless you pick another number
+from 3 to 32. It rolls a little bumpily; a capsule or a sphere rolls smoothly.
 
 ### Convex hulls
 

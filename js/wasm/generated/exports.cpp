@@ -90,7 +90,6 @@ WASM_EXPORT Shape * tumble_capsule_create(const CapsuleShapeSettings * settings)
 WASM_EXPORT void tumble_capsule_update(Shape * shape, const CapsuleShapeSettings * settings) { adapters::capsule::update(shape, *settings); }
 WASM_EXPORT void tumble_cylinder_default_settings(CylinderShapeSettings * out) { adapters::cylinder::default_settings(*out); }
 WASM_EXPORT Shape * tumble_cylinder_create(const CylinderShapeSettings * settings) { return adapters::cylinder::create(*settings); }
-WASM_EXPORT void tumble_cylinder_update(Shape * shape, const CylinderShapeSettings * settings) { adapters::cylinder::update(shape, *settings); }
 WASM_EXPORT void tumble_plane_default_settings(PlaneShapeSettings * out) { adapters::plane::default_settings(*out); }
 WASM_EXPORT Shape * tumble_plane_create(const PlaneShapeSettings * settings) { return adapters::plane::create(*settings); }
 WASM_EXPORT Shape * tumble_empty_create() { return adapters::empty::create(); }

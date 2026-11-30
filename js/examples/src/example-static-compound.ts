@@ -45,7 +45,7 @@ const WIDTH = 3;
 const HEIGHT = 8;
 const BEAM = 0.12;
 const DECK = 0.15;
-const beam = (halfExtents: Vec3) => box.create({ halfExtents, convexRadius: 0.01 });
+const beam = (halfExtents: Vec3) => box.create({ halfExtents});
 const children: CompoundChild[] = [];
 
 const PLANKS = 12;

@@ -63,7 +63,6 @@ TUMBLE_BINDINGS {
         .field(FIELD(WorldSettings::Contacts, contact_point_preserve_lambda_max_dist_sq));
     VALUE_AS(WorldSettings::Narrowphase, "NarrowphaseSettings")
         .field(FIELD(WorldSettings::Narrowphase, collision_tolerance))
-        .field(FIELD(WorldSettings::Narrowphase, penetration_tolerance))
         .field(FIELD(WorldSettings::Narrowphase, return_deepest_point))
         .field(FIELD(WorldSettings::Narrowphase, collide_only_with_active_edges))
         .field(FIELD(WorldSettings::Narrowphase, speculative_contact_distance))
@@ -311,7 +310,6 @@ TUMBLE_BINDINGS {
         .value("TRANSFORMED", ShapeType::TRANSFORMED)
         .value("SCALED", ShapeType::SCALED)
         .value("EMPTY", ShapeType::EMPTY)
-        .value("CYLINDER", ShapeType::CYLINDER)
         .value("OFFSET_CENTER_OF_MASS", ShapeType::OFFSET_CENTER_OF_MASS)
         .value("PLANE", ShapeType::PLANE)
         .value("STATIC_COMPOUND", ShapeType::STATIC_COMPOUND);
@@ -327,17 +325,11 @@ TUMBLE_BINDINGS {
     RECORD_AS(SphereShape, "Sphere").field(FIELD(SphereShape, radius)).field(FIELD(SphereShape, density));
     RECORD_AS(BoxShape, "Box")
         .field(FIELD(BoxShape, half_extents))
-        .field(FIELD(BoxShape, convex_radius))
         .field(FIELD(BoxShape, density));
     RECORD_AS(CapsuleShape, "Capsule")
         .field(FIELD(CapsuleShape, half_height_of_cylinder))
         .field(FIELD(CapsuleShape, radius))
         .field(FIELD(CapsuleShape, density));
-    RECORD_AS(CylinderShape, "Cylinder")
-        .field(FIELD(CylinderShape, half_height))
-        .field(FIELD(CylinderShape, radius))
-        .field(FIELD(CylinderShape, convex_radius))
-        .field(FIELD(CylinderShape, density));
     RECORD_AS(PlaneShape, "Plane").field(FIELD(PlaneShape, plane)).field(FIELD(PlaneShape, half_extent));
     RECORD_AS(ScaledShape, "Scaled").field(FIELD(ScaledShape, shape)).field(FIELD(ScaledShape, scale));
     RECORD_AS(TransformedShape, "Transformed")
@@ -364,8 +356,7 @@ TUMBLE_BINDINGS {
         .field(FIELD(ConvexHullShape::Data, points))
         .field(FIELD(ConvexHullShape::Data, faces))
         .field(FIELD(ConvexHullShape::Data, planes), "a face's: its normal in x, y and z, its constant in w.")
-        .field(FIELD(ConvexHullShape::Data, vertex_indices), "each face's points, counter clockwise seen from outside.")
-        .field(FIELD(ConvexHullShape::Data, convex_radius));
+        .field(FIELD(ConvexHullShape::Data, vertex_indices), "each face's points, counter clockwise seen from outside.");
     RECORD_AS(ConvexHullShape, "ConvexHull").field(FIELD(ConvexHullShape, data)).field(FIELD(ConvexHullShape, density));
 
     VALUE_AS(TriangleMeshShape::Triangle, "TriangleMeshTriangle")
@@ -382,7 +373,6 @@ TUMBLE_BINDINGS {
 
     VALUE_AS(BoxShapeSettings, "BoxSettings")
         .field(FIELD(BoxShapeSettings, half_extents))
-        .field(FIELD(BoxShapeSettings, convex_radius))
         .field(FIELD(BoxShapeSettings, density))
         .field(FIELD(BoxShapeSettings, material_id));
     bind::fn(b, BIND(adapters::box::default_settings), names("out"));
@@ -406,12 +396,11 @@ TUMBLE_BINDINGS {
     VALUE_AS(CylinderShapeSettings, "CylinderSettings")
         .field(FIELD(CylinderShapeSettings, half_height))
         .field(FIELD(CylinderShapeSettings, radius))
-        .field(FIELD(CylinderShapeSettings, convex_radius))
+        .field(FIELD(CylinderShapeSettings, sides))
         .field(FIELD(CylinderShapeSettings, density))
         .field(FIELD(CylinderShapeSettings, material_id));
     bind::fn(b, BIND(adapters::cylinder::default_settings), names("out"));
     bind::fn(b, BIND(adapters::cylinder::create), names("settings"), GROWS);
-    bind::fn(b, BIND(adapters::cylinder::update), names("shape", "settings"));
     VALUE_AS(Plane3f, "Plane3").field(FIELD(Plane3f, normal)).field(FIELD(Plane3f, constant));
     VALUE_AS(PlaneShapeSettings, "PlaneSettings")
         .field(FIELD(PlaneShapeSettings, plane))
@@ -427,12 +416,12 @@ TUMBLE_BINDINGS {
         .value("TOO_FEW_POINTS", ConvexHullShape::BuildResult::TOO_FEW_POINTS, "fewer than 3 points.")
         .value("TOO_FEW_FACES", ConvexHullShape::BuildResult::TOO_FEW_FACES, "the points were nearly coplanar and the hull collapsed.")
         .value("DEGENERATE", ConvexHullShape::BuildResult::DEGENERATE, "the points coincide or lie on a line.")
-        .value("INVALID_CONVEX_RADIUS", ConvexHullShape::BuildResult::INVALID_CONVEX_RADIUS, "a negative convex radius.")
         .value("HULL_ERROR_TOO_LARGE", ConvexHullShape::BuildResult::HULL_ERROR_TOO_LARGE,
                "a point lies outside the built hull by more than 4 * max(coplanar distance, hull tolerance).")
         .value("TOO_MANY_POINTS", ConvexHullShape::BuildResult::TOO_MANY_POINTS,
                "more than 256 vertices survived; a larger hull tolerance gives fewer.")
-        .value("POINT_WITH_TOO_FEW_FACES", ConvexHullShape::BuildResult::POINT_WITH_TOO_FEW_FACES, "a hull vertex on fewer than 2 faces.");
+        .value("NOT_A_POLYTOPE", ConvexHullShape::BuildResult::NOT_A_POLYTOPE,
+               "more faces or edges than a polytope holds, or a face edge with no twin.");
     bind::enumeration<uint32_t>(b, "BakeSupportAdjacency")
         .doc("whether a hull keeps its vertex neighbours, for faster support queries on big hulls.")
         .value("AUTO", ConvexHullShape::BakeSupportAdjacency::AUTO, "when the hull has many vertices.")
@@ -441,9 +430,7 @@ TUMBLE_BINDINGS {
     VALUE_AS(adapters::ConvexHullSettings, "ConvexHullSettings")
         .field(FIELD(adapters::ConvexHullSettings, positions), "xyz per point.")
         .field(FIELD(adapters::ConvexHullSettings, num_positions))
-        .field(FIELD(adapters::ConvexHullSettings, convex_radius))
         .field(FIELD(adapters::ConvexHullSettings, hull_tolerance))
-        .field(FIELD(adapters::ConvexHullSettings, max_error_convex_radius))
         .field(FIELD(adapters::ConvexHullSettings, bake_support_adjacency))
         .field(FIELD(adapters::ConvexHullSettings, density))
         .field(FIELD(adapters::ConvexHullSettings, material_id));
@@ -846,12 +833,10 @@ TUMBLE_BINDINGS {
         .field(FIELD(adapters::CastShapeSettings, collide_with_backfaces_triangles))
         .field(FIELD(adapters::CastShapeSettings, collide_with_backfaces_convex))
         .field(FIELD(adapters::CastShapeSettings, collision_tolerance))
-        .field(FIELD(adapters::CastShapeSettings, penetration_tolerance))
         .field(FIELD(adapters::CastShapeSettings, return_deepest_point))
-        .field(FIELD(adapters::CastShapeSettings, use_shrunken_shape_and_convex_radius))
         .field(FIELD(adapters::CastShapeSettings, collide_only_with_active_edges))
         .field(FIELD(adapters::CastShapeSettings, active_edge_movement_direction))
-        .field(FIELD(adapters::CastShapeSettings, extra_convex_radius));
+        .field(FIELD(adapters::CastShapeSettings, extra_radius));
     VALUE_AS(adapters::CastShapeHit, "CastShapeHit")
         .field(FIELD(adapters::CastShapeHit, status))
         .field(FIELD(adapters::CastShapeHit, fraction))
@@ -873,7 +858,6 @@ TUMBLE_BINDINGS {
     VALUE_AS(adapters::CollideShapeSettings, "CollideShapeSettings")
         .field(FIELD(adapters::CollideShapeSettings, max_separation_distance))
         .field(FIELD(adapters::CollideShapeSettings, collision_tolerance))
-        .field(FIELD(adapters::CollideShapeSettings, penetration_tolerance))
         .field(FIELD(adapters::CollideShapeSettings, collide_with_backfaces))
         .field(FIELD(adapters::CollideShapeSettings, collide_only_with_active_edges))
         .field(FIELD(adapters::CollideShapeSettings, active_edge_movement_direction))

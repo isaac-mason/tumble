@@ -46,7 +46,7 @@ const near = (a: number, b: number): boolean => Math.abs(a - b) < 1e-3;
 
 /* SNIPPET_START: convex */
 // each shape is centred on its origin. its density in kg/m3 gives the mass, and defaults to 1000
-const crate = box.create({ halfExtents: [0.5, 0.5, 0.5], convexRadius: 0.05, density: 200 });
+const crate = box.create({ halfExtents: [0.5, 0.5, 0.5], density: 200 });
 const ball = sphere.create({ radius: 0.5 });
 // along y. a cylinder with half height 0.5 between two hemispheres
 const pill = capsule.create({ halfHeightOfCylinder: 0.5, radius: 0.3 });

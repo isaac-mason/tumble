@@ -59,7 +59,7 @@ const listener: Listener = { onBodyPairValidate: (a, b) => !rigidBody.bodiesShar
 // impulse on the last. world space: every point and axis is given in the world
 const LENGTH = 10;
 const HEIGHT = 20;
-const link = box.create({ halfExtents: [0.5, 0.5, 0.5], convexRadius: 0.05 });
+const link = box.create({ halfExtents: [0.5, 0.5, 0.5]});
 const labels: Label[] = [];
 
 function chain(x: number, name: string, color: string, connect: (a: BodyId, b: BodyId, z: number) => void): void {

@@ -442,7 +442,6 @@ Shape *create(const tumble::BoxShapeSettings &settings) { return held_by_js(tumb
 void update(Shape *shape, const tumble::BoxShapeSettings &settings) {
     tumble::BoxShape &typed = shapes::as<tumble::BoxShape>(shape);
     typed.half_extents = settings.half_extents;
-    typed.convex_radius = settings.convex_radius;
     typed.density = settings.density;
     shape->material_id = settings.material_id;
     tumble::box::update(shape);
@@ -486,16 +485,6 @@ namespace cylinder {
 void default_settings(tumble::CylinderShapeSettings &out) { out = {}; }
 Shape *create(const tumble::CylinderShapeSettings &settings) { return held_by_js(tumble::cylinder::create(settings)); }
 
-void update(Shape *shape, const tumble::CylinderShapeSettings &settings) {
-    tumble::CylinderShape &typed = shapes::as<tumble::CylinderShape>(shape);
-    typed.half_height = settings.half_height;
-    typed.radius = settings.radius;
-    typed.convex_radius = settings.convex_radius;
-    typed.density = settings.density;
-    shape->material_id = settings.material_id;
-    tumble::cylinder::update(shape);
-}
-
 }  // namespace cylinder
 
 namespace plane {
@@ -515,7 +504,7 @@ namespace convex_hull {
 
 void default_settings(ConvexHullSettings &out) {
     const tumble::ConvexHullShapeSettings d;
-    out = {nullptr, 0, d.convex_radius, d.hull_tolerance, d.max_error_convex_radius, d.bake_support_adjacency, d.density, d.material_id};
+    out = {nullptr, 0, d.hull_tolerance, d.bake_support_adjacency, d.density, d.material_id};
 }
 
 void create(ConvexHullCreate &out, const ConvexHullSettings &s) {
@@ -525,9 +514,7 @@ void create(ConvexHullCreate &out, const ConvexHullSettings &s) {
     tumble::ConvexHullShapeSettings settings;
     settings.positions = positions.data;
     settings.num_positions = s.num_positions;
-    settings.convex_radius = s.convex_radius;
     settings.hull_tolerance = s.hull_tolerance;
-    settings.max_error_convex_radius = s.max_error_convex_radius;
     settings.bake_support_adjacency = s.bake_support_adjacency;
     settings.density = s.density;
     settings.material_id = s.material_id;
@@ -1385,12 +1372,10 @@ void default_cast_shape_settings(CastShapeSettings &out) {
     out = {d.collide_with_backfaces_triangles,
            d.collide_with_backfaces_convex,
            d.collision_tolerance,
-           d.penetration_tolerance,
            d.return_deepest_point,
-           d.use_shrunken_shape_and_convex_radius,
            d.collide_only_with_active_edges,
            {0.0f, 0.0f, 0.0f},
-           d.extra_convex_radius};
+           d.extra_radius};
     vec3f::store(out.active_edge_movement_direction, d.active_edge_movement_direction);
 }
 
@@ -1403,12 +1388,10 @@ uint32_t cast_shape(tumble::World *world, uint32_t kind, const CollectorBound &b
     settings.collide_with_backfaces_convex = s.collide_with_backfaces_convex;
     settings.collect_faces = false;
     settings.collision_tolerance = s.collision_tolerance;
-    settings.penetration_tolerance = s.penetration_tolerance;
     settings.return_deepest_point = s.return_deepest_point;
-    settings.use_shrunken_shape_and_convex_radius = s.use_shrunken_shape_and_convex_radius;
     settings.collide_only_with_active_edges = s.collide_only_with_active_edges;
     settings.active_edge_movement_direction = vec3f::load(s.active_edge_movement_direction);
-    settings.extra_convex_radius = s.extra_convex_radius;
+    settings.extra_radius = s.extra_radius;
     scratch().cast_shape_collector.kind = (CollectorKind)kind;
     cast_shape::reset(scratch().cast_shape_collector);
     scratch().cast_shape_collector.early_out_fraction = bound.early_out_fraction;
@@ -1437,7 +1420,6 @@ void default_collide_shape_settings(CollideShapeSettings &out) {
     const tumble::CollideShapeSettings d = collide_shape::default_settings();
     out = {d.max_separation_distance,
            d.collision_tolerance,
-           d.penetration_tolerance,
            d.collide_with_backfaces,
            d.collide_only_with_active_edges,
            {0.0f, 0.0f, 0.0f},
@@ -1452,7 +1434,6 @@ uint32_t collide_shape(tumble::World *world, uint32_t kind, const CollectorBound
     tumble::CollideShapeSettings settings = collide_shape::default_settings();
     settings.max_separation_distance = s.max_separation_distance;
     settings.collision_tolerance = s.collision_tolerance;
-    settings.penetration_tolerance = s.penetration_tolerance;
     settings.collide_with_backfaces = s.collide_with_backfaces;
     settings.collide_only_with_active_edges = s.collide_only_with_active_edges;
     settings.active_edge_movement_direction = vec3f::load(s.active_edge_movement_direction);

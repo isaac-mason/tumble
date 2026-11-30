@@ -60,7 +60,7 @@ addStatic([200, 0.5, 50], [0, -0.5, 0]);
 // at it is batted up against the walls
 const HUB: [number, number, number] = [-20, 10, 0];
 const hub = addStatic([0.25, 0.25, 0.25], HUB, palette.light);
-const wing = (halfExtents: [number, number, number]) => box.create({ halfExtents, convexRadius: 0.05 });
+const wing = (halfExtents: [number, number, number]) => box.create({ halfExtents});
 const across = wing([4, 0.5, 0.5]);
 const upright = wing([0.5, 4, 0.5]);
 const wings = rigidBody.create(world, {
