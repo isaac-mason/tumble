@@ -32,22 +32,20 @@ struct ContactBatch {
     StaticBody static_body;
     V128 inv_mass_a;
     V128 inv_mass_b;
+    /** world space inverse inertia: xx, xy, xz, yy, yz, zz */
+    V128 inv_inertia_a[6];
+    V128 inv_inertia_b[6];
     V128 normal[3];
     V128 tangent_1[3];
     V128 tangent_2[3];
+    /** the friction anchors, relative to each body's centre of mass */
+    V128 centre_a[3];
+    V128 centre_b[3];
     V128 friction;
     V128 restitution;
     V128 bias_rate;
     V128 mass_scale;
     V128 impulse_scale;
-    V128 centre_a_x_tangent_1[3];
-    V128 centre_a_x_tangent_2[3];
-    V128 centre_b_x_tangent_1[3];
-    V128 centre_b_x_tangent_2[3];
-    V128 inv_i1_centre_a_x_tangent_1[3];
-    V128 inv_i1_centre_a_x_tangent_2[3];
-    V128 inv_i2_centre_b_x_tangent_1[3];
-    V128 inv_i2_centre_b_x_tangent_2[3];
     V128 inverse_tangent_mass_11;
     V128 inverse_tangent_mass_12;
     V128 inverse_tangent_mass_22;
@@ -55,18 +53,12 @@ struct ContactBatch {
     V128 tangent_velocity_2;
     V128 friction_impulse_1;
     V128 friction_impulse_2;
-    V128 inv_i1_normal[3];
-    V128 inv_i2_normal[3];
     V128 twist_mass;
     V128 twist_velocity;
     V128 twist_impulse;
 };
 
 struct ContactPointBlock {
-    V128 r1_x_normal[3];
-    V128 r2_x_normal[3];
-    V128 inv_i1_r1_x_normal[3];
-    V128 inv_i2_r2_x_normal[3];
     V128 anchor_a[3];
     V128 anchor_b[3];
     V128 normal_mass;
