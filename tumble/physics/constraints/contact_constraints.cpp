@@ -382,9 +382,11 @@ bool add_contact_constraint_from_cache(ContactConstraints &contact_constraints, 
     const Vec3f center_of_mass_b = body_b.center_of_mass_position;
     Float3 positions_a[manifold::MAX_CONTACT_POINTS];
     Float3 positions_b[manifold::MAX_CONTACT_POINTS];
+    Vec3f r_as[manifold::MAX_CONTACT_POINTS];
     for (uint32_t i = 0; i < num_points; i++) {
         const Contacts::CachedContactPoint &cached = read.contact_points[i];
-        const Vec3f moved_a = vec3f::add(mat4f::multiply3x3_vec(rotation_a, vec3f::load(cached.position_1)), center_of_mass_a);
+        r_as[i] = mat4f::multiply3x3_vec(rotation_a, vec3f::load(cached.position_1));
+        const Vec3f moved_a = vec3f::add(r_as[i], center_of_mass_a);
         const Vec3f moved_b = vec3f::add(mat4f::multiply3x3_vec(rotation_b, vec3f::load(cached.position_2)), center_of_mass_b);
         const Vec3f anchored_a = vec3f::add(vec3f::load(cached.anchor_a), center_of_mass_a);
         const Vec3f anchored_b = vec3f::add(vec3f::load(cached.anchor_b), center_of_mass_b);
@@ -431,7 +433,6 @@ bool add_contact_constraint_from_cache(ContactConstraints &contact_constraints, 
     }
 
     if (constraint != nullptr) {
-        Vec3f r_as[manifold::MAX_CONTACT_POINTS];
         for (uint32_t i = 0; i < num_points; i++) {
             ContactConstraints::WorldContactPoint &point = constraint->contact_points[i];
             constraint->num_contact_points++;
@@ -440,7 +441,6 @@ bool add_contact_constraint_from_cache(ContactConstraints &contact_constraints, 
             point.local_position_a = read.contact_points[i].position_1;
             point.local_position_b = read.contact_points[i].position_2;
             point.normal_lambda = read.contact_points[i].normal_lambda;
-            r_as[i] = mat4f::multiply3x3_vec(rotation_a, vec3f::load(point.local_position_a));
         }
 
         set_friction(*constraint, contact_settings, r_as, cached_friction_along(read, constraint->tangent_1),
