@@ -17,6 +17,8 @@ struct ConvexGeometry {
     /** in the order pairs are collided in: the later kind is shape a */
     enum class Kind : uint8_t { SPHERE = 0, CAPSULE = 1, POLYTOPE = 2 };
     Kind kind;
+    /** the distance from the shape's origin to its furthest point, set by get_convex_geometry */
+    float reach;
     SphereGeometry sphere;
     CapsuleGeometry capsule;
     const Polytope *polytope;
@@ -125,10 +127,13 @@ void collide_convex_vs_convex(CollideShapeCollector &collector, const CollideSha
                               const Shape *shape_a, const SubShapeIdBuilder &sub_shape_id_a, const Transform &transform_a,
                               const Shape *shape_b, const SubShapeIdBuilder &sub_shape_id_b, const Transform &transform_b);
 
-/** collide_convex_vs_convex starting from `cache`, the pair's last query, and leaving this one in it */
-void collide_convex_vs_convex_cached(CollideShapeCollector &collector, const CollideShapeSettings &settings, const Shape *shape_a,
-                                     const SubShapeIdBuilder &sub_shape_id_a, const Transform &transform_a, const Shape *shape_b,
-                                     const SubShapeIdBuilder &sub_shape_id_b, const Transform &transform_b, ConvexPairCache &cache);
+/**
+ * a convex pair's manifold in a's frame, from the pair's `cache` and leaving this query in it, scaled polytopes made in
+ * `scratch`: no points, untested, when the shapes' reaches are further apart than the speculative distance; false when
+ * either shape has no convex geometry
+ */
+bool collide_convex_pair(LocalManifold &out, const Shape *shape_a, const Transform &transform_a, const Shape *shape_b,
+                         const Transform &transform_b, float speculative_distance, ConvexPairCache &cache, PolytopeScratch scratch[2]);
 
 /**
  * convex vs convex in a's local space: `transform_b_in_a` places b relative to a, both rotation + translation only. the

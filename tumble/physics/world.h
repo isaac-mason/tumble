@@ -14,6 +14,7 @@
 #include "tumble/physics/islands.h"
 #include "tumble/physics/manifold/manifold.h"
 #include "tumble/physics/pairs.h"
+#include "tumble/physics/shapes/convex.h"
 #include "tumble/physics/world_settings.h"
 #include "tumble/util/temp_allocator.h"
 
@@ -24,6 +25,8 @@ struct NarrowphaseScratch {
     ContactManifold manifolds[MAX_REDUCTION_MANIFOLDS];
     Vec3f first_world_space_normals[MAX_REDUCTION_MANIFOLDS];
     ContactManifold temp_manifold;
+    /** room for a convex pair's scaled polytopes */
+    PolytopeScratch polytopes[2];
 };
 
 struct World {

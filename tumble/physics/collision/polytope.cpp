@@ -66,13 +66,16 @@ static void finish(Polytope &out) {
     }
 
     Float3 lo = {FLT_MAX, FLT_MAX, FLT_MAX}, hi = {-FLT_MAX, -FLT_MAX, -FLT_MAX};
+    float reach_squared = 0.0f;
     for (uint32_t i = 0; i < out.vertex_count; i++) {
         const Float3 &p = out.points[i];
+        reach_squared = scalar::max(reach_squared, dot3(p, p));
         lo = {scalar::min(lo.x, p.x), scalar::min(lo.y, p.y), scalar::min(lo.z, p.z)};
         hi = {scalar::max(hi.x, p.x), scalar::max(hi.y, p.y), scalar::max(hi.z, p.z)};
     }
     out.aabb_center = {0.5f * (lo.x + hi.x), 0.5f * (lo.y + hi.y), 0.5f * (lo.z + hi.z)};
     out.aabb_extents = {0.5f * (hi.x - lo.x), 0.5f * (hi.y - lo.y), 0.5f * (hi.z - lo.z)};
+    out.reach = scalar::sqrt(reach_squared);
 
     float inner = FLT_MAX;
     for (uint32_t f = 0; f < out.face_count; f++) inner = scalar::min(inner, out.planes[f].w - dot3(out.planes[f], out.center));

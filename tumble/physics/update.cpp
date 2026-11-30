@@ -265,6 +265,41 @@ static void non_reduction_add_hit(CollideShapeCollector &collector, const Collid
     }
 }
 
+/** a convex pair's manifold made straight into its contact constraint; whether one was created */
+static bool narrowphase_convex_pair(World &world, RigidBody &body_a, RigidBody &body_b, const Transform &transform_a,
+                                    const Transform &transform_b, float speculative_distance, float delta_time, int32_t pair_record) {
+    LocalManifold local;
+    if (!convex::collide_convex_pair(local, body_a.shape, transform_a, body_b.shape, transform_b, speculative_distance,
+                                     pairs::get_convex_cache(world.pairs, pair_record, body_a, body_b),
+                                     world.narrowphase_scratch.polytopes) ||
+        local.count == 0) {
+        return false;
+    }
+
+    const Mat4f a_in_world = mat4f::from_rotation_translation(transform_a.quaternion, transform_a.position);
+    ContactManifold &m = world.narrowphase_scratch.temp_manifold;
+    const Vec3f normal = vec3f::normalize(mat4f::multiply3x3_vec(a_in_world, vec3f::load(local.normal)));
+    m.base_offset = body_a.position;
+    m.world_space_normal = normal;
+    m.sub_shape_id_a = sub_shape::EMPTY_SUB_SHAPE_ID;
+    m.sub_shape_id_b = sub_shape::EMPTY_SUB_SHAPE_ID;
+    float deepest = local.points[0].separation;
+    const uint32_t count = local.count < manifold::MAX_CLIPPING_CONTACT_POINTS ? local.count : manifold::MAX_CLIPPING_CONTACT_POINTS;
+    for (uint32_t i = 0; i < count; i++) {
+        const Vec3f middle = vec3f::transform_mat4(vec3f::load(local.points[i].point), a_in_world);
+        const float half = 0.5f * local.points[i].separation;
+        m.relative_contact_points_on_a[i] = vec3f::subtract(vec3f::scale_and_add(middle, normal, -half), m.base_offset);
+        m.relative_contact_points_on_b[i] = vec3f::subtract(vec3f::scale_and_add(middle, normal, half), m.base_offset);
+        deepest = scalar::min(deepest, local.points[i].separation);
+    }
+    m.num_contact_points = count;
+    m.penetration_depth = -deepest;
+    if (m.num_contact_points > manifold::MAX_CONTACT_POINTS) manifold::prune_contact_points(m, m.world_space_normal);
+
+    return contact_constraints::add_contact_constraint(world.contact_constraints, world.contacts, world.pairs, pair_record, body_a, body_b, m,
+                                                       world.settings, world.events, delta_time, world.bodies.step_stamp);
+}
+
 /**
  * the narrowphase of one body pair: collides the shapes and makes contact constraints from the manifolds; whether any
  * constraint was created.
@@ -300,8 +335,8 @@ static bool narrowphase_pair(World &world, RigidBody &body_a, RigidBody &body_b,
         narrowphase::collide_shape_vs_shape_with_internal_edge_removal(collector, settings, body_a.shape, sub_shape::builder(), transform_a,
                                                                        body_b.shape, sub_shape::builder(), transform_b);
     } else if (shapes::collide_fn(body_a.shape->type, body_b.shape->type) == convex::collide_convex_vs_convex) {
-        convex::collide_convex_vs_convex_cached(collector, settings, body_a.shape, sub_shape::builder(), transform_a, body_b.shape,
-                                                sub_shape::builder(), transform_b, pairs::get_convex_cache(world.pairs, pair_record, body_a, body_b));
+        return narrowphase_convex_pair(world, body_a, body_b, transform_a, transform_b, settings.max_separation_distance, delta_time,
+                                       pair_record);
     } else {
         narrowphase::collide_shape_vs_shape(collector, settings, body_a.shape, sub_shape::builder(), transform_a, body_b.shape,
                                             sub_shape::builder(), transform_b);

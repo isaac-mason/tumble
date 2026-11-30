@@ -143,7 +143,20 @@ void collide_point_vs_convex(CollidePointCollector &collector, const CollidePoin
 
 bool get_convex_geometry(ConvexGeometry &out, const Shape *shape, Vec3f scale, PolytopeScratch &scratch) {
     const GetConvexGeometryFn get = shapes::def_of(shape).get_convex_geometry;
-    return get != nullptr && get(out, shape, scale, scratch);
+    if (get == nullptr || !get(out, shape, scale, scratch)) return false;
+    switch (out.kind) {
+        case ConvexGeometry::Kind::SPHERE:
+            out.reach = vec3f::length(vec3f::load(out.sphere.center)) + out.sphere.radius;
+            break;
+        case ConvexGeometry::Kind::CAPSULE:
+            out.reach = scalar::max(vec3f::length(vec3f::load(out.capsule.center1)), vec3f::length(vec3f::load(out.capsule.center2))) +
+                        out.capsule.radius;
+            break;
+        case ConvexGeometry::Kind::POLYTOPE:
+            out.reach = out.polytope->reach;
+            break;
+    }
+    return true;
 }
 
 static bool is_unit(Vec3f scale) { return vec3f::x(scale) == 1.0f && vec3f::y(scale) == 1.0f && vec3f::z(scale) == 1.0f; }
@@ -436,30 +449,36 @@ void collide_geometry_and_cell_face(LocalManifold out[2], Float3 triangles[6], c
 
 static thread_local PolytopeScratch g_pair_scratch[2];
 
-static void collide_convex_vs_convex_with_cache(CollideShapeCollector &collector, const CollideShapeSettings &settings,
-                                                const Shape *shape_a, const SubShapeIdBuilder &sub_shape_id_a,
-                                                const Transform &transform_a, const Shape *shape_b,
-                                                const SubShapeIdBuilder &sub_shape_id_b, const Transform &transform_b,
-                                                ConvexPairCache *cache) {
+bool collide_convex_pair(LocalManifold &out, const Shape *shape_a, const Transform &transform_a, const Shape *shape_b,
+                         const Transform &transform_b, float speculative_distance, ConvexPairCache &cache, PolytopeScratch scratch[2]) {
+    ConvexGeometry geometry_a, geometry_b;
+    if (!get_convex_geometry(geometry_a, shape_a, transform_a.scale, scratch[0]) ||
+        !get_convex_geometry(geometry_b, shape_b, transform_b.scale, scratch[1])) {
+        return false;
+    }
+    out.count = 0;
+    const Vec3f offset = vec3f::subtract(transform_b.position, transform_a.position);
+    const float reach = geometry_a.reach + geometry_b.reach + speculative_distance;
+    if (vec3f::squared_length(offset) > reach * reach) return true;
+
+    const Quatf inv_quat_a = quatf::conjugate(transform_a.quaternion);
+    const Quatf relative_rot = quatf::multiply(inv_quat_a, transform_b.quaternion);
+    const Vec3f relative_pos = vec3f::transform_quat(offset, inv_quat_a);
+    const Mat4f b_in_a = mat4f::from_rotation_translation(relative_rot, relative_pos);
+    collide_geometries(out, geometry_a, geometry_b, b_in_a, speculative_distance, &cache);
+    return true;
+}
+
+void collide_convex_vs_convex(CollideShapeCollector &collector, const CollideShapeSettings &settings,
+                              const Shape *shape_a, const SubShapeIdBuilder &sub_shape_id_a, const Transform &transform_a,
+                              const Shape *shape_b, const SubShapeIdBuilder &sub_shape_id_b, const Transform &transform_b) {
     const Quatf inv_quat_a = quatf::conjugate(transform_a.quaternion);
     const Quatf relative_rot = quatf::multiply(inv_quat_a, transform_b.quaternion);
     const Vec3f relative_pos = vec3f::transform_quat(vec3f::subtract(transform_b.position, transform_a.position), inv_quat_a);
     const Mat4f transform_a_in_world = mat4f::from_rotation_translation(transform_a.quaternion, transform_a.position);
     const Mat4f transform_b_in_a = mat4f::from_rotation_translation(relative_rot, relative_pos);
     collide_convex_vs_convex_local(collector, settings, shape_a, sub_shape_id_a.value, shape_b, sub_shape_id_b.value, transform_b_in_a,
-                                   transform_a_in_world, transform_a.scale, transform_b.scale, cache);
-}
-
-void collide_convex_vs_convex(CollideShapeCollector &collector, const CollideShapeSettings &settings,
-                              const Shape *shape_a, const SubShapeIdBuilder &sub_shape_id_a, const Transform &transform_a,
-                              const Shape *shape_b, const SubShapeIdBuilder &sub_shape_id_b, const Transform &transform_b) {
-    collide_convex_vs_convex_with_cache(collector, settings, shape_a, sub_shape_id_a, transform_a, shape_b, sub_shape_id_b, transform_b, nullptr);
-}
-
-void collide_convex_vs_convex_cached(CollideShapeCollector &collector, const CollideShapeSettings &settings, const Shape *shape_a,
-                                     const SubShapeIdBuilder &sub_shape_id_a, const Transform &transform_a, const Shape *shape_b,
-                                     const SubShapeIdBuilder &sub_shape_id_b, const Transform &transform_b, ConvexPairCache &cache) {
-    collide_convex_vs_convex_with_cache(collector, settings, shape_a, sub_shape_id_a, transform_a, shape_b, sub_shape_id_b, transform_b, &cache);
+                                   transform_a_in_world, transform_a.scale, transform_b.scale);
 }
 
 void collide_convex_vs_convex_local(CollideShapeCollector &collector, const CollideShapeSettings &settings,

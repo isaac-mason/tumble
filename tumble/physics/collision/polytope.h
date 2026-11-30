@@ -53,6 +53,8 @@ struct Polytope {
     Float3 aabb_extents;
     /** the distance from the centre to the nearest face, at least 0 */
     float inner_radius;
+    /** the distance from the origin to the furthest point */
+    float reach;
     /** the one block every array lives in, owned when bytes is not 0 */
     void *block;
     uint32_t bytes;
