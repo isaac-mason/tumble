@@ -32,9 +32,6 @@ struct ContactConstraints {
         /** world space */
         Float3 position_a;
         Float3 position_b;
-        /** in each body's local centre of mass space, for the cache */
-        Float3 local_position_a;
-        Float3 local_position_b;
         /** the non-penetration impulse, the warm start until the solve and the applied impulse after */
         float normal_lambda;
     };
@@ -42,8 +39,6 @@ struct ContactConstraints {
     struct Constraint {
         uint32_t body_index_a = ~0u;
         uint32_t body_index_b = ~0u;
-        SubShapeId sub_shape_id_a = sub_shape::EMPTY_SUB_SHAPE_ID;
-        SubShapeId sub_shape_id_b = sub_shape::EMPTY_SUB_SHAPE_ID;
         /** world space, from a to b */
         Float3 normal;
         Float3 tangent_1;

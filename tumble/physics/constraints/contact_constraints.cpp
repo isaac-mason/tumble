@@ -106,20 +106,18 @@ static void set_friction(ContactConstraints::Constraint &constraint, const Conta
 }
 
 /**
- * the next constraint slot with the manifold-level fields both the narrowphase and the cache paths share: body and
- * sub-shape ids, sort key, normal and tangent basis, combined materials and scaled masses.
+ * the next constraint slot with the manifold-level fields both the narrowphase and the cache paths share: body ids,
+ * sort key, normal and tangent basis, combined materials and scaled masses.
  */
 static ContactConstraints::Constraint *begin_contact_constraint(ContactConstraints &contact_constraints, const RigidBody &body_a,
-                                                   const RigidBody &body_b, SubShapeId sub_shape_id_a, SubShapeId sub_shape_id_b,
-                                                   int32_t contact_index, Vec3f world_space_normal, const ContactSettings &settings) {
+                                                   const RigidBody &body_b, int32_t contact_index, Vec3f world_space_normal,
+                                                   const ContactSettings &settings) {
     if (contact_constraints.count >= contact_constraints.pool.length) contact_constraints.pool.push(ContactConstraints::Constraint());
     ContactConstraints::Constraint &constraint = contact_constraints.pool[contact_constraints.count];
     contact_constraints.count++;
 
     constraint.body_index_a = body_a.index;
     constraint.body_index_b = body_b.index;
-    constraint.sub_shape_id_a = sub_shape_id_a;
-    constraint.sub_shape_id_b = sub_shape_id_b;
     constraint.contact_index = contact_index;
 
     // normal and the orthonormal tangent basis from it
@@ -289,9 +287,7 @@ bool add_contact_constraint(ContactConstraints &contact_constraints, Contacts &c
 
     ContactConstraints::Constraint *constraint = nullptr;
     if (constrained) {
-        constraint = begin_contact_constraint(contact_constraints, body_a, body_b, contact_manifold.sub_shape_id_a,
-                                              contact_manifold.sub_shape_id_b, contact->contact_index, world_space_normal,
-                                              contact_settings);
+        constraint = begin_contact_constraint(contact_constraints, body_a, body_b, contact->contact_index, world_space_normal, contact_settings);
     }
 
     if (constraint != nullptr) {
@@ -303,8 +299,6 @@ bool add_contact_constraint(ContactConstraints &contact_constraints, Contacts &c
             constraint->num_contact_points++;
             point.position_a = positions_a[i];
             point.position_b = positions_b[i];
-            point.local_position_a = local_positions_a[i];
-            point.local_position_b = local_positions_b[i];
 
             // a close contact point from last update carries its lambda over (first match wins, both points within the
             // threshold); friction lambdas carry over at manifold level below
@@ -312,8 +306,8 @@ bool add_contact_constraint(ContactConstraints &contact_constraints, Contacts &c
             if (persisted) {
                 for (uint32_t j = 0; j < read.num_contact_points; j++) {
                     const Contacts::CachedContactPoint &cached = read.contact_points[j];
-                    if (vec3f::squared_distance(vec3f::load(point.local_position_a), vec3f::load(cached.position_1)) <= threshold &&
-                        vec3f::squared_distance(vec3f::load(point.local_position_b), vec3f::load(cached.position_2)) <= threshold) {
+                    if (vec3f::squared_distance(vec3f::load(local_positions_a[i]), vec3f::load(cached.position_1)) <= threshold &&
+                        vec3f::squared_distance(vec3f::load(local_positions_b[i]), vec3f::load(cached.position_2)) <= threshold) {
                         point.normal_lambda = cached.normal_lambda;
                         break;
                     }
@@ -334,8 +328,8 @@ bool add_contact_constraint(ContactConstraints &contact_constraints, Contacts &c
         for (uint32_t i = 0; i < num_points; i++) {
             const ContactConstraints::WorldContactPoint &point = constraint->contact_points[i];
             Contacts::CachedContactPoint &cached = write.contact_points[i];
-            cached.position_1 = point.local_position_a;
-            cached.position_2 = point.local_position_b;
+            cached.position_1 = local_positions_a[i];
+            cached.position_2 = local_positions_b[i];
             vec3f::store(cached.anchor_a, vec3f::subtract(vec3f::load(point.position_a), body_a.center_of_mass_position));
             vec3f::store(cached.anchor_b, vec3f::subtract(vec3f::load(point.position_b), body_b.center_of_mass_position));
             cached.normal_lambda = point.normal_lambda;
@@ -428,8 +422,7 @@ bool add_contact_constraint_from_cache(ContactConstraints &contact_constraints, 
 
     ContactConstraints::Constraint *constraint = nullptr;
     if (constrained) {
-        constraint = begin_contact_constraint(contact_constraints, body_a, body_b, contact.sub_shape_id_a, contact.sub_shape_id_b,
-                                              contact.contact_index, world_space_normal, contact_settings);
+        constraint = begin_contact_constraint(contact_constraints, body_a, body_b, contact.contact_index, world_space_normal, contact_settings);
     }
 
     if (constraint != nullptr) {
@@ -438,8 +431,6 @@ bool add_contact_constraint_from_cache(ContactConstraints &contact_constraints, 
             constraint->num_contact_points++;
             point.position_a = positions_a[i];
             point.position_b = positions_b[i];
-            point.local_position_a = read.contact_points[i].position_1;
-            point.local_position_b = read.contact_points[i].position_2;
             point.normal_lambda = read.contact_points[i].normal_lambda;
         }
 
