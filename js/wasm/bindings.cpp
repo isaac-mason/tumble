@@ -160,6 +160,29 @@ TUMBLE_BINDINGS {
     bind::fn(b, BIND(adapters::world::read_contact_removed), names("out", "world", "index"));
     bind::fn(b, BIND(adapters::world::joint_events_count), names("world"));
     bind::fn(b, BIND(adapters::world::read_joint_event), names("out", "world", "index"));
+    bind::constant(b, "CONTACT_EVENT_BODY_ID_A", offsetof(ContactEvent, body_id_a));
+    bind::constant(b, "CONTACT_EVENT_BODY_ID_B", offsetof(ContactEvent, body_id_b));
+    bind::constant(b, "CONTACT_EVENT_USER_DATA_A", offsetof(ContactEvent, user_data_a));
+    bind::constant(b, "CONTACT_EVENT_USER_DATA_B", offsetof(ContactEvent, user_data_b));
+    bind::constant(b, "CONTACT_EVENT_SUB_SHAPE_ID_A", offsetof(ContactEvent, sub_shape_id_a));
+    bind::constant(b, "CONTACT_EVENT_SUB_SHAPE_ID_B", offsetof(ContactEvent, sub_shape_id_b));
+    bind::constant(b, "CONTACT_EVENT_MATERIAL_ID_A", offsetof(ContactEvent, material_id_a));
+    bind::constant(b, "CONTACT_EVENT_MATERIAL_ID_B", offsetof(ContactEvent, material_id_b));
+    bind::constant(b, "CONTACT_EVENT_NORMAL", offsetof(ContactEvent, normal));
+    bind::constant(b, "CONTACT_EVENT_PENETRATION", offsetof(ContactEvent, penetration));
+    bind::constant(b, "CONTACT_EVENT_NUM_POINTS", offsetof(ContactEvent, num_points));
+    bind::constant(b, "CONTACT_EVENT_POINTS_A", offsetof(ContactEvent, points_a));
+    bind::constant(b, "CONTACT_EVENT_POINTS_B", offsetof(ContactEvent, points_b));
+    bind::constant(b, "CONTACT_SETTINGS_COMBINED_FRICTION", offsetof(ContactSettings, combined_friction));
+    bind::constant(b, "CONTACT_SETTINGS_COMBINED_RESTITUTION", offsetof(ContactSettings, combined_restitution));
+    bind::constant(b, "CONTACT_SETTINGS_IS_SENSOR", offsetof(ContactSettings, is_sensor));
+    bind::constant(b, "CONTACT_SETTINGS_INV_MASS_SCALE_1", offsetof(ContactSettings, inv_mass_scale_1));
+    bind::constant(b, "CONTACT_SETTINGS_INV_MASS_SCALE_2", offsetof(ContactSettings, inv_mass_scale_2));
+    bind::constant(b, "CONTACT_SETTINGS_INV_INERTIA_SCALE_1", offsetof(ContactSettings, inv_inertia_scale_1));
+    bind::constant(b, "CONTACT_SETTINGS_INV_INERTIA_SCALE_2", offsetof(ContactSettings, inv_inertia_scale_2));
+    bind::constant(b, "CONTACT_SETTINGS_RELATIVE_LINEAR_SURFACE_VELOCITY", offsetof(ContactSettings, relative_linear_surface_velocity));
+    bind::constant(b, "CONTACT_SETTINGS_RELATIVE_ANGULAR_SURFACE_VELOCITY", offsetof(ContactSettings, relative_angular_surface_velocity));
+    bind::constant(b, "CONTACT_EVENT_POINT_STRIDE", sizeof(Vec3f));
     bind::enumeration<uint32_t>(b, "ListenerHook")
         .value("BODY_PAIR_VALIDATE", adapters::world::LISTENER_BODY_PAIR_VALIDATE, "onBodyPairValidate.")
         .value("CONTACT_VALIDATE", adapters::world::LISTENER_CONTACT_VALIDATE, "onContactValidate.")

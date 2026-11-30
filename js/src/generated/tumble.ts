@@ -7,7 +7,7 @@
 import type { Instance } from '../module.js';
 
 /** fnv-1a of the description the manifest produced; the wasm carries the same and the loader refuses a mismatch. */
-export const SCHEMA_HASH = 0x975742d3;
+export const SCHEMA_HASH = 0xbf889d30;
 /** bytes of scratch the loader allocates for value params: the most any one call needs. */
 export const SCRATCH_BYTES = 416;
 
@@ -41,6 +41,52 @@ export function getWasm(): Instance {
 export function hasWasm(): boolean {
     return wasm !== UNBOOTED;
 }
+
+export const CONTACT_EVENT_BODY_ID_A = 16;
+
+export const CONTACT_EVENT_BODY_ID_B = 20;
+
+export const CONTACT_EVENT_USER_DATA_A = 24;
+
+export const CONTACT_EVENT_USER_DATA_B = 32;
+
+export const CONTACT_EVENT_SUB_SHAPE_ID_A = 40;
+
+export const CONTACT_EVENT_SUB_SHAPE_ID_B = 44;
+
+export const CONTACT_EVENT_MATERIAL_ID_A = 48;
+
+export const CONTACT_EVENT_MATERIAL_ID_B = 52;
+
+export const CONTACT_EVENT_NORMAL = 64;
+
+export const CONTACT_EVENT_PENETRATION = 80;
+
+export const CONTACT_EVENT_NUM_POINTS = 84;
+
+export const CONTACT_EVENT_POINTS_A = 96;
+
+export const CONTACT_EVENT_POINTS_B = 160;
+
+export const CONTACT_SETTINGS_COMBINED_FRICTION = 0;
+
+export const CONTACT_SETTINGS_COMBINED_RESTITUTION = 4;
+
+export const CONTACT_SETTINGS_IS_SENSOR = 8;
+
+export const CONTACT_SETTINGS_INV_MASS_SCALE_1 = 12;
+
+export const CONTACT_SETTINGS_INV_MASS_SCALE_2 = 16;
+
+export const CONTACT_SETTINGS_INV_INERTIA_SCALE_1 = 20;
+
+export const CONTACT_SETTINGS_INV_INERTIA_SCALE_2 = 24;
+
+export const CONTACT_SETTINGS_RELATIVE_LINEAR_SURFACE_VELOCITY = 32;
+
+export const CONTACT_SETTINGS_RELATIVE_ANGULAR_SURFACE_VELOCITY = 48;
+
+export const CONTACT_EVENT_POINT_STRIDE = 16;
 
 export const ACTIVE_BODY_ROW_STRIDE = 68;
 
