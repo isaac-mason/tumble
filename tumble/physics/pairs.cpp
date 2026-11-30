@@ -404,9 +404,10 @@ static void emit_woken_body_pairs(Pairs &pairs, const Layers &layers, Bodies &bo
     const RigidBody &more_active = body_a.active_index <= body_b.active_index ? body_a : body_b;
     const RigidBody &less_active = &more_active == &body_a ? body_b : body_a;
 
-    // the fat boxes hold the bodies' boxes, so boxes that overlap mean fat boxes that do
+    // the fat boxes hold the bodies' boxes, so boxes that overlap mean fat boxes that do; and fat boxes that overlapped when
+    // the record was last kept still do while neither body's fat box has changed, which moves the body
     const bool overlapping = overlaps_for_narrowphase(more_active, less_active, speculative_contact_distance);
-    if (!overlapping && !fat_leaves_overlap(broadphase, body_a, body_b, speculative_contact_distance)) {
+    if (!overlapping && (body_a.in_move_set || body_b.in_move_set) && !fat_leaves_overlap(broadphase, body_a, body_b, speculative_contact_distance)) {
         remove_pair_record_at(pairs, contacts, bodies, record, events, false);
         return;
     }
