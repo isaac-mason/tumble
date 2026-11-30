@@ -335,7 +335,9 @@ void set_mass_properties(MotionProperties &motion_properties, uint32_t allowed_d
 
 Mat4f get_inverse_inertia_for_rotation(const MotionProperties &motion_properties, const Mat4f &body_rotation) {
     // r = body_rotation * inertia_rotation, scaled column by column by the inverse inertia diagonal, then times r^T
-    const Mat4f rotation = mat4f::multiply3x3(body_rotation, mat4f::from_quat(motion_properties.inertia_rotation));
+    const Quatf inertia_rotation = motion_properties.inertia_rotation;
+    const bool principal = v4f::all_true(v4f::eq(inertia_rotation.v, quatf::identity().v));
+    const Mat4f rotation = principal ? body_rotation : mat4f::multiply3x3(body_rotation, mat4f::from_quat(inertia_rotation));
     const Mat4f scaled = mat4f::scale(rotation, motion_properties.inv_inertia_diagonal);
     Mat4f out = mat4f::multiply3x3_right_transposed(scaled, rotation);
 
