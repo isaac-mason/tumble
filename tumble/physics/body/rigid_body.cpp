@@ -7,8 +7,10 @@
 #include "tumble/physics/broadphase/broadphase.h"
 #include "tumble/physics/constraints/constraints.h"
 #include "tumble/physics/pairs.h"
+#include "tumble/physics/shapes/capsule.h"
 #include "tumble/physics/shapes/convex.h"
 #include "tumble/physics/shapes/empty.h"
+#include "tumble/physics/shapes/sphere.h"
 #include "tumble/physics/world.h"
 #include "tumble/util/assert.h"
 #include "tumble/util/object.h"
@@ -241,6 +243,21 @@ void update_aabb(RigidBody *body) {
     // box from negative extents)
     if (aabox::is_empty(shape_aabb)) {
         body->aabb = aabox::empty();
+        return;
+    }
+
+    if (body->shape->type == ShapeType::SPHERE) {
+        const Vec3f radius = vec3f::splat(static_cast<const SphereShape *>(body->shape.get())->radius);
+        body->aabb = aabox::make(vec3f::subtract(body->position, radius), vec3f::add(body->position, radius));
+        return;
+    }
+    if (body->shape->type == ShapeType::CAPSULE) {
+        const CapsuleShape *capsule = static_cast<const CapsuleShape *>(body->shape.get());
+        const Vec3f half_segment = vec3f::transform_quat(vec3f::make(0.0f, capsule->half_height_of_cylinder, 0.0f), body->quaternion);
+        const Vec3f top = vec3f::add(body->position, half_segment);
+        const Vec3f bottom = vec3f::subtract(body->position, half_segment);
+        const Vec3f radius = vec3f::splat(capsule->radius);
+        body->aabb = aabox::make(vec3f::subtract(vec3f::min(top, bottom), radius), vec3f::add(vec3f::max(top, bottom), radius));
         return;
     }
 
