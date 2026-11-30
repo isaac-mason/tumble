@@ -218,17 +218,21 @@ struct LaneInput {
     const SolverBody *body_b;
 };
 
-WSym inverse_inertia_lanes(const SolverBody *const bodies[4], const float scales[4]) {
+WSym inverse_inertia_lanes(const SolverBody *const bodies[4], V128 scale_lanes) {
     const W3 x = gather3(bodies[0]->inv_inertia_x, bodies[1]->inv_inertia_x, bodies[2]->inv_inertia_x, bodies[3]->inv_inertia_x);
     const W3 yz = gather3(bodies[0]->inv_inertia_yz, bodies[1]->inv_inertia_yz, bodies[2]->inv_inertia_yz, bodies[3]->inv_inertia_yz);
     float dynamic[4];
     for (uint32_t lane = 0; lane < 4; lane++) dynamic[lane] = bodies[lane]->motion_type == MotionType::DYNAMIC ? __builtin_bit_cast(float, ~0u) : 0.0f;
-    const V128 scale_lanes = lanes(scales);
     const V128 dynamic_mask = lanes(dynamic);
     const W3 sx = mask3(scale(x, scale_lanes), dynamic_mask);
     const W3 syz = mask3(scale(yz, scale_lanes), dynamic_mask);
     return {sx.x, sx.y, sx.z, syz.x, syz.y, syz.z};
 }
+
+static_assert(sizeof(ContactConstraintPoint) == 8 * sizeof(float));
+static_assert(offsetof(ContactConstraint, inv_mass_b) == offsetof(ContactConstraint, friction) + 3 * sizeof(float));
+static_assert(offsetof(ContactConstraint, surface_velocity_2) == offsetof(ContactConstraint, inv_inertia_scale_a) + 3 * sizeof(float));
+static_assert(offsetof(ContactConstraint, twist_lambda) == offsetof(ContactConstraint, surface_twist) + 3 * sizeof(float));
 
 void fill_batch(ContactBatch &batch, ContactPointBlock *points, const LaneInput inputs[4], const BodyState *states, uint32_t valid_lanes, float warm_start_ratio,
                 Softness contact_softness, Softness static_softness, float inv_speculative_distance) {
@@ -238,8 +242,6 @@ void fill_batch(ContactBatch &batch, ContactPointBlock *points, const LaneInput 
     const SolverBody *body_a[4];
     const SolverBody *body_b[4];
     float valid[4], moving_a[4], moving_b[4], against_static[4];
-    float inv_mass_a[4], inv_mass_b[4], scale_a[4], scale_b[4], friction[4], restitution[4];
-    float surface_1[4], surface_2[4], surface_twist[4], lambda_1[4], lambda_2[4], twist_lambda[4];
     for (uint32_t lane = 0; lane < 4; lane++) {
         c[lane] = inputs[lane].constraint;
         body_a[lane] = inputs[lane].body_a;
@@ -250,24 +252,17 @@ void fill_batch(ContactBatch &batch, ContactPointBlock *points, const LaneInput 
         moving_a[lane] = static_a ? 0.0f : all;
         moving_b[lane] = static_b ? 0.0f : all;
         against_static[lane] = static_a || static_b ? all : 0.0f;
-        inv_mass_a[lane] = c[lane]->inv_mass_a;
-        inv_mass_b[lane] = c[lane]->inv_mass_b;
-        scale_a[lane] = c[lane]->inv_inertia_scale_a;
-        scale_b[lane] = c[lane]->inv_inertia_scale_b;
-        friction[lane] = c[lane]->friction;
-        restitution[lane] = c[lane]->restitution;
-        surface_1[lane] = c[lane]->surface_velocity_1;
-        surface_2[lane] = c[lane]->surface_velocity_2;
-        surface_twist[lane] = c[lane]->surface_twist;
-        lambda_1[lane] = c[lane]->friction_lambda_1;
-        lambda_2[lane] = c[lane]->friction_lambda_2;
-        twist_lambda[lane] = c[lane]->twist_lambda;
     }
+    V128 friction_lanes, restitution_lanes, im_a, im_b, scale_a, scale_b, surface_1, surface_2, surface_twist, lambda_1, lambda_2, twist_lambda;
+    transpose(v4f::load4(&c[0]->friction), v4f::load4(&c[1]->friction), v4f::load4(&c[2]->friction), v4f::load4(&c[3]->friction), friction_lanes,
+              restitution_lanes, im_a, im_b);
+    transpose(v4f::load4(&c[0]->inv_inertia_scale_a), v4f::load4(&c[1]->inv_inertia_scale_a), v4f::load4(&c[2]->inv_inertia_scale_a),
+              v4f::load4(&c[3]->inv_inertia_scale_a), scale_a, scale_b, surface_1, surface_2);
+    transpose(v4f::load4(&c[0]->surface_twist), v4f::load4(&c[1]->surface_twist), v4f::load4(&c[2]->surface_twist), v4f::load4(&c[3]->surface_twist),
+              surface_twist, lambda_1, lambda_2, twist_lambda);
     const V128 mask = lanes(valid);
     const V128 mask_a = lanes(moving_a);
     const V128 mask_b = lanes(moving_b);
-    const V128 im_a = lanes(inv_mass_a);
-    const V128 im_b = lanes(inv_mass_b);
     const V128 warm = v4f::splat(warm_start_ratio);
     const WSym ii_a = inverse_inertia_lanes(body_a, scale_a);
     const WSym ii_b = inverse_inertia_lanes(body_b, scale_b);
@@ -284,8 +279,7 @@ void fill_batch(ContactBatch &batch, ContactPointBlock *points, const LaneInput 
     store3(batch.normal, normal, mask);
     store3(batch.tangent_1, tangent_1, mask);
     store3(batch.tangent_2, tangent_2, mask);
-    const V128 restitution_lanes = lanes(restitution);
-    batch.friction = v4f::bit_and(lanes(friction), mask);
+    batch.friction = v4f::bit_and(friction_lanes, mask);
     batch.restitution = v4f::bit_and(restitution_lanes, mask);
     const V128 static_mask = lanes(against_static);
     batch.bias_rate = v4f::bit_and(v4f::select(v4f::splat(static_softness.bias_rate), v4f::splat(contact_softness.bias_rate), static_mask), mask);
@@ -303,16 +297,13 @@ void fill_batch(ContactBatch &batch, ContactPointBlock *points, const LaneInput 
     V128 total_weight = zero;
     for (uint32_t i = 0; i < batch.num_points; i++) {
         ContactPointBlock &block = points[i];
-        const W3 anchor_a = gather3(vec3f::load(c[0]->contact_points[i].anchor_a), vec3f::load(c[1]->contact_points[i].anchor_a),
-                                    vec3f::load(c[2]->contact_points[i].anchor_a), vec3f::load(c[3]->contact_points[i].anchor_a));
-        const W3 anchor_b = gather3(vec3f::load(c[0]->contact_points[i].anchor_b), vec3f::load(c[1]->contact_points[i].anchor_b),
-                                    vec3f::load(c[2]->contact_points[i].anchor_b), vec3f::load(c[3]->contact_points[i].anchor_b));
-        float lambda[4], separations[4];
-        for (uint32_t lane = 0; lane < 4; lane++) {
-            lambda[lane] = c[lane]->contact_points[i].normal_lambda;
-            separations[lane] = c[lane]->contact_points[i].separation;
-        }
-        const V128 separation = lanes(separations);
+        const float *p[4];
+        for (uint32_t lane = 0; lane < 4; lane++) p[lane] = reinterpret_cast<const float *>(&c[lane]->contact_points[i]);
+        W3 anchor_a, anchor_b;
+        V128 separation, lambda;
+        transpose(v4f::load4(p[0]), v4f::load4(p[1]), v4f::load4(p[2]), v4f::load4(p[3]), anchor_a.x, anchor_a.y, anchor_a.z, anchor_b.x);
+        transpose(v4f::load4(p[0] + 4), v4f::load4(p[1] + 4), v4f::load4(p[2] + 4), v4f::load4(p[3] + 4), anchor_b.y, anchor_b.z, separation,
+                  lambda);
 
         const W3 r1_x_normal = cross(anchor_a, normal);
         const W3 r2_x_normal = cross(anchor_b, normal);
@@ -320,7 +311,7 @@ void fill_batch(ContactBatch &batch, ContactPointBlock *points, const LaneInput 
         store3(block.anchor_a, anchor_a, mask);
         store3(block.anchor_b, anchor_b, mask);
         block.normal_mass = v4f::bit_and(inverse_or_zero(normal_k), mask);
-        block.normal_impulse = v4f::bit_and(v4f::mul(lanes(lambda), warm), mask);
+        block.normal_impulse = v4f::bit_and(v4f::mul(lambda, warm), mask);
         block.total_normal_impulse = zero;
         block.restitution_impulse = zero;
         block.relative_velocity = zero;
@@ -360,15 +351,15 @@ void fill_batch(ContactBatch &batch, ContactPointBlock *points, const LaneInput 
     batch.inverse_tangent_mass_12 = v4f::bit_and(v4f::mul(v4f::neg(inv_determinant), k_12), mask);
     batch.inverse_tangent_mass_22 = v4f::bit_and(v4f::mul(inv_determinant, k_11), mask);
 
-    batch.tangent_velocity_1 = v4f::bit_and(v4f::neg(lanes(surface_1)), mask);
-    batch.tangent_velocity_2 = v4f::bit_and(v4f::neg(lanes(surface_2)), mask);
-    batch.friction_impulse_1 = v4f::bit_and(v4f::mul(lanes(lambda_1), warm), mask);
-    batch.friction_impulse_2 = v4f::bit_and(v4f::mul(lanes(lambda_2), warm), mask);
+    batch.tangent_velocity_1 = v4f::bit_and(v4f::neg(surface_1), mask);
+    batch.tangent_velocity_2 = v4f::bit_and(v4f::neg(surface_2), mask);
+    batch.friction_impulse_1 = v4f::bit_and(v4f::mul(lambda_1, warm), mask);
+    batch.friction_impulse_2 = v4f::bit_and(v4f::mul(lambda_2, warm), mask);
 
     const V128 twist_k = dot(normal, multiply(add(ii_a, ii_b), normal));
     batch.twist_mass = v4f::bit_and(inverse_or_zero(twist_k), mask);
-    batch.twist_velocity = v4f::bit_and(v4f::neg(lanes(surface_twist)), mask);
-    batch.twist_impulse = v4f::bit_and(v4f::mul(lanes(twist_lambda), warm), mask);
+    batch.twist_velocity = v4f::bit_and(v4f::neg(surface_twist), mask);
+    batch.twist_impulse = v4f::bit_and(v4f::mul(twist_lambda, warm), mask);
 
     if (!v4f::any_true(v4f::gt(v4f::bit_and(restitution_lanes, mask), zero))) return;
     const W3 velocity_a = select3(gather<&BodyState::linear_velocity>(states, batch.state_a), still, mask_a);
