@@ -319,7 +319,7 @@ void finish_island_step(const Islands &islands, const Islands::Island &island, B
     for (uint32_t i = 0; i < island_bodies.length; i++) {
         RigidBody *body = bodies.pool[bodies.active_body_indices[island_bodies[i]]];
 
-        rigid_body_step::derive_transform(body);
+        if (body->ccd_body_index >= 0) rigid_body_step::derive_transform(body);
         if (broadphase::update_body(broadphase, body)) pairs::mark_moved(pairs, *body);
         rigid_body::clear_forces(body);
 
