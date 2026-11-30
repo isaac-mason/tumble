@@ -4,7 +4,6 @@ import {
     capsule,
     compound,
     convexHull,
-    cylinder,
     getShapeType,
     offsetCenterOfMass,
     plane,
@@ -110,24 +109,6 @@ function rounded(builder: Builder, radius: number, halfHeight: number): void {
     }
 }
 
-function cylinderSurface(builder: Builder, radius: number, halfHeight: number): void {
-    const up: Vec3 = [0, 1, 0];
-    const down: Vec3 = [0, -1, 0];
-    for (let segment = 0; segment < SEGMENTS; segment++) {
-        const phi0 = (2 * Math.PI * segment) / SEGMENTS;
-        const phi1 = (2 * Math.PI * (segment + 1)) / SEGMENTS;
-        const n0: Vec3 = [Math.cos(phi0), 0, Math.sin(phi0)];
-        const n1: Vec3 = [Math.cos(phi1), 0, Math.sin(phi1)];
-        const b0: Vec3 = [n0[0] * radius, -halfHeight, n0[2] * radius];
-        const b1: Vec3 = [n1[0] * radius, -halfHeight, n1[2] * radius];
-        const t0: Vec3 = [b0[0], halfHeight, b0[2]];
-        const t1: Vec3 = [b1[0], halfHeight, b1[2]];
-        quad(builder, b0, t0, t1, b1, n0, n0, n1, n1);
-        triangle(builder, [0, halfHeight, 0], t1, t0, up);
-        triangle(builder, [0, -halfHeight, 0], b0, b1, down);
-    }
-}
-
 function hullSurface(builder: Builder, hull: Shape): void {
     const normal: Vec3 = [0, 0, 0];
     const first: Vec3 = [0, 0, 0];
@@ -207,9 +188,6 @@ function surface(builder: Builder, shape: Shape): void {
             break;
         case ShapeType.CAPSULE:
             rounded(builder, capsule.getRadius(shape), capsule.getHalfHeightOfCylinder(shape));
-            break;
-        case ShapeType.CYLINDER:
-            cylinderSurface(builder, cylinder.getRadius(shape), cylinder.getHalfHeight(shape));
             break;
         case ShapeType.CONVEX_HULL:
             hullSurface(builder, shape);
