@@ -89,8 +89,6 @@ static struct {
     app::Layers layers;
     Voxels voxels;
     Ref<Shape> voxel_shape;
-    /** what a convex shape is collided against, one voxel at a time */
-    Shape *voxel_box;
     collections::Array<collections::Array<Quad>> chunk_quads;
     collections::Array<bool> dirty;
     Kind kinds[KIND_COUNT];
@@ -144,13 +142,6 @@ static void set_voxel(Voxels &voxels, int x, int y, int z, bool filled) {
     if (voxel != 0 && !filled) chunk->sum--;
     if (voxel == 0 && filled) chunk->sum++;
     voxel = filled ? 1 : 0;
-}
-
-static VoxelFace face_from_normal(float x, float y, float z) {
-    const float ax = fabsf(x), ay = fabsf(y), az = fabsf(z);
-    if (ax > ay && ax > az) return x > 0.0f ? POSITIVE_X : NEGATIVE_X;
-    if (ay > az) return y > 0.0f ? POSITIVE_Y : NEGATIVE_Y;
-    return z > 0.0f ? POSITIVE_Z : NEGATIVE_Z;
 }
 
 static VoxelFace face_of(SubShapeId sub_shape_id) {
@@ -342,34 +333,53 @@ static void voxels_collide_point(CollidePointCollector &collector, const Collide
     collide_point::add_hit(collector, hit);
 }
 
-/** a convex shape against each filled voxel its bounds reach, each voxel a box */
-static void collide_voxels_vs_convex(CollideShapeCollector &collector, const CollideShapeSettings &settings,
+static bool voxel_solid(const void *context, int x, int y, int z) { return get_voxel(*static_cast<const Voxels *>(context), x, y, z); }
+
+/**
+ * a convex shape against the faces of the filled voxels its bounds reach that no voxel covers, each face two triangles in
+ * the convex shape's frame: a seam between two voxels' faces, or the inside corner of a step, catches nothing
+ */
+static void collide_convex_vs_voxels(CollideShapeCollector &collector, const CollideShapeSettings &settings,
                                      const Shape *shape_a, const SubShapeIdBuilder &sub_shape_id_a, const Transform &transform_a,
                                      const Shape *shape_b, const SubShapeIdBuilder &sub_shape_id_b, const Transform &transform_b) {
-    const Voxels &voxels = voxels_of(shape_a);
-    const Quatf inverse_a = quatf::conjugate(transform_a.quaternion);
-    const Vec3f position_b_in_a = vec3f::divide(vec3f::transform_quat(vec3f::subtract(transform_b.position, transform_a.position), inverse_a),
-                                                vec3f::abs(transform_a.scale));
-    const Quatf rotation_b_in_a = quatf::multiply(inverse_a, transform_b.quaternion);
+    const Voxels &voxels = voxels_of(shape_b);
+    static PolytopeScratch scratch;
+    ConvexGeometry geometry;
+    if (!convex::get_convex_geometry(geometry, shape_a, transform_a.scale, scratch)) return;
+
+    const Quatf inverse_b = quatf::conjugate(transform_b.quaternion);
+    const Vec3f position_a_in_b = vec3f::transform_quat(vec3f::subtract(transform_a.position, transform_b.position), inverse_b);
+    const Quatf rotation_a_in_b = quatf::multiply(inverse_b, transform_a.quaternion);
     const AABox reach = aabox::expand_by_margin(
-        aabox::transform_mat4(shape_b->aabb, mat4f::from_rotation_translation_scale(rotation_b_in_a, position_b_in_a, transform_b.scale)),
+        aabox::transform_mat4(shape_a->aabb, mat4f::from_rotation_translation_scale(rotation_a_in_b, position_a_in_b, transform_a.scale)),
         settings.max_separation_distance);
     const int min[3] = {(int)floorf(vec3f::x(reach.min)), (int)floorf(vec3f::y(reach.min)), (int)floorf(vec3f::z(reach.min))};
-    const int max[3] = {(int)ceilf(vec3f::x(reach.max)), (int)ceilf(vec3f::y(reach.max)), (int)ceilf(vec3f::z(reach.max))};
+    const int max[3] = {(int)floorf(vec3f::x(reach.max)), (int)floorf(vec3f::y(reach.max)), (int)floorf(vec3f::z(reach.max))};
+
+    const Mat4f a_in_world = mat4f::from_rotation_translation(transform_a.quaternion, transform_a.position);
+    Mat4f world_to_a = mat4f::identity();
+    mat4f::invert(world_to_a, a_in_world);
+    const Mat4f voxels_to_a = mat4f::multiply(world_to_a, mat4f::from_rotation_translation(transform_b.quaternion, transform_b.position));
     for (int z = min[2]; z <= max[2]; z++) {
         for (int y = min[1]; y <= max[1]; y++) {
             for (int x = min[0]; x <= max[0]; x++) {
                 if (!get_voxel(voxels, x, y, z)) continue;
-                const Vec3f centre = vec3f::make((float)x + 0.5f, (float)y + 0.5f, (float)z + 0.5f);
-                const Vec3f b_from_centre = vec3f::subtract(position_b_in_a, centre);
-                // which face, by where b is from the voxel's centre: a guess, as the contact normal may differ a little
-                const VoxelFace face = face_from_normal(vec3f::x(b_from_centre), vec3f::y(b_from_centre), vec3f::z(b_from_centre));
-                const Vec3f box_position = vec3f::add(transform_a.position, vec3f::transform_quat(centre, transform_a.quaternion));
-                const Mat4f box_in_world = mat4f::from_rotation_translation(transform_a.quaternion, box_position);
-                const Mat4f b_in_box = mat4f::from_rotation_translation(rotation_b_in_a, b_from_centre);
-                convex::collide_convex_vs_convex_local(collector, settings, state.voxel_box, with_face(sub_shape_id_a, face), shape_b,
-                                                       sub_shape_id_b.value, b_in_box, box_in_world, vec3f::splat(1.0f), transform_b.scale);
-                if (collide_shape::should_early_out(collector)) return;
+                CellFace faces[6];
+                const uint32_t face_count = convex::exposed_cell_faces(faces, x, y, z, voxel_solid, &voxels);
+                for (uint32_t f = 0; f < face_count; f++) {
+                    Float3 corners[4];
+                    for (uint32_t k = 0; k < 4; k++) vec3f::store(corners[k], vec3f::transform_mat4(vec3f::load(faces[f].corners[k]), voxels_to_a));
+                    LocalManifold manifolds[2];
+                    Float3 triangles[6];
+                    convex::collide_geometry_and_cell_face(manifolds, triangles, geometry, corners, faces[f].active_edges,
+                                                           settings.max_separation_distance);
+                    const SubShapeId face_id = with_face(sub_shape_id_b, (VoxelFace)faces[f].direction);
+                    for (uint32_t t = 0; t < 2; t++) {
+                        convex::add_triangle_hit(collector, settings, manifolds[t], shape_a, sub_shape_id_a.value, triangles + 3 * t, face_id, a_in_world,
+                                                 transform_a.scale);
+                    }
+                    if (collide_shape::should_early_out(collector)) return;
+                }
             }
         }
     }
@@ -397,8 +407,8 @@ static void register_voxels() {
     dispatch::init(&def, 1);
     for (uint32_t type = 0; type < shapes::SHAPE_TYPE_COUNT; type++) {
         if (shapes::shape_defs[type].set_support == nullptr) continue;
-        shapes::set_collide_shape_fn(SHAPE_VOXELS, (ShapeType)type, collide_voxels_vs_convex);
-        shapes::set_collide_shape_fn((ShapeType)type, SHAPE_VOXELS, collide_shape::reversed_collide_shape_vs_shape<collide_voxels_vs_convex>);
+        shapes::set_collide_shape_fn((ShapeType)type, SHAPE_VOXELS, collide_convex_vs_voxels);
+        shapes::set_collide_shape_fn(SHAPE_VOXELS, (ShapeType)type, collide_shape::reversed_collide_shape_vs_shape<collide_convex_vs_voxels>);
     }
 }
 
@@ -699,7 +709,6 @@ static void init(App &app) {
     make_terrain();
     // the example's own: app::keep frees built-in types alone
     state.voxel_shape = create_voxel_shape(&state.voxels);
-    state.voxel_box = app::keep(app, box::create({.half_extents = vec3f::splat(0.5f)}));
     RigidBodySettings terrain;
     terrain.shape = state.voxel_shape;
     terrain.object_layer = state.layers.not_moving;
