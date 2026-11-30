@@ -157,9 +157,9 @@ TUMBLE_BINDINGS {
         .field(FIELD(JointEvent, user_data));
     bind::fn(b, BIND(adapters::world::step_with_listener), names("world", "deltaTime", "hooks"), GROWS);
     bind::fn(b, BIND(adapters::world::contacts_removed_count), names("world"));
-    bind::fn(b, BIND(adapters::world::read_contact_removed), names("out", "world", "index"));
+    bind::fn(b, BIND(adapters::world::contacts_removed), names("world"));
     bind::fn(b, BIND(adapters::world::joint_events_count), names("world"));
-    bind::fn(b, BIND(adapters::world::read_joint_event), names("out", "world", "index"));
+    bind::fn(b, BIND(adapters::world::joint_events), names("world"));
     bind::constant(b, "CONTACT_EVENT_BODY_ID_A", offsetof(ContactEvent, body_id_a));
     bind::constant(b, "CONTACT_EVENT_BODY_ID_B", offsetof(ContactEvent, body_id_b));
     bind::constant(b, "CONTACT_EVENT_USER_DATA_A", offsetof(ContactEvent, user_data_a));

@@ -65,8 +65,9 @@ export function stepWith(world: World, listener: Listener | undefined, deltaTime
     else Low.World.stepWithListener(world, deltaTime, mask);
     if (onContactRemoved !== undefined) {
         const count = Low.World.contactsRemovedCount(world);
+        const first = Low.World.contactsRemoved(world);
         for (let i = 0; i < count && !hasFailed(); i++) {
-            Low.World.readContactRemoved(removed, world, i);
+            Low.ContactRemovedEvent.read(removed, first + i * Low.ContactRemovedEvent.size);
             try {
                 onContactRemoved(removed);
             } catch (error) {
@@ -77,8 +78,9 @@ export function stepWith(world: World, listener: Listener | undefined, deltaTime
     const { onJointThreshold } = hooks;
     if (onJointThreshold !== undefined) {
         const count = Low.World.jointEventsCount(world);
+        const first = Low.World.jointEvents(world);
         for (let i = 0; i < count && !hasFailed(); i++) {
-            Low.World.readJointEvent(joint, world, i);
+            Low.JointEvent.read(joint, first + i * Low.JointEvent.size);
             try {
                 onJointThreshold(joint.constraintId, joint.userData);
             } catch (error) {

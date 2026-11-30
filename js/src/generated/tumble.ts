@@ -7,7 +7,7 @@
 import type { Instance } from '../module.js';
 
 /** fnv-1a of the description the manifest produced; the wasm carries the same and the loader refuses a mismatch. */
-export const SCHEMA_HASH = 0xbf889d30;
+export const SCHEMA_HASH = 0xd7f9b800;
 /** bytes of scratch the loader allocates for value params: the most any one call needs. */
 export const SCRATCH_BYTES = 416;
 
@@ -6865,11 +6865,9 @@ export const World = {
         return r >>> 0;
     },
 
-    readContactRemoved(out: ContactRemovedEvent, world: World, index: number): ContactRemovedEvent {
-        const scratch = wasm.scratch;
-        wasm.exports.tumble_world_read_contact_removed(scratch + 0, world, index);
-        ContactRemovedEvent.read(out, scratch + 0);
-        return out;
+    contactsRemoved(world: World): Pointer<'u32'> {
+        const r = wasm.exports.tumble_world_contacts_removed(world);
+        return r as Pointer<'u32'>;
     },
 
     jointEventsCount(world: World): number {
@@ -6877,11 +6875,9 @@ export const World = {
         return r >>> 0;
     },
 
-    readJointEvent(out: JointEvent, world: World, index: number): JointEvent {
-        const scratch = wasm.scratch;
-        wasm.exports.tumble_world_read_joint_event(scratch + 0, world, index);
-        JointEvent.read(out, scratch + 0);
-        return out;
+    jointEvents(world: World): Pointer<'u32'> {
+        const r = wasm.exports.tumble_world_joint_events(world);
+        return r as Pointer<'u32'>;
     },
 };
 
@@ -9817,9 +9813,9 @@ export type WasmExports = {
     tumble_world_set_gravity(world: number, gravity: number): void;
     tumble_world_step_with_listener(world: number, deltaTime: number, hooks: number): void;
     tumble_world_contacts_removed_count(world: number): number;
-    tumble_world_read_contact_removed(out: number, world: number, index: number): void;
+    tumble_world_contacts_removed(world: number): number;
     tumble_world_joint_events_count(world: number): number;
-    tumble_world_read_joint_event(out: number, world: number, index: number): void;
+    tumble_world_joint_events(world: number): number;
     tumble_activation_events(world: number): number;
     tumble_activation_read_event(out: number, world: number, index: number): number;
     tumble_activation_clear(world: number): void;

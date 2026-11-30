@@ -34,9 +34,9 @@ WASM_EXPORT void tumble_world_get_gravity(Float3 * out, const World * world) { a
 WASM_EXPORT void tumble_world_set_gravity(World * world, const Float3 * gravity) { adapters::world::set_gravity(world, *gravity); }
 WASM_EXPORT void tumble_world_step_with_listener(World * world, float deltaTime, uint32_t hooks) { adapters::world::step_with_listener(world, deltaTime, hooks); }
 WASM_EXPORT uint32_t tumble_world_contacts_removed_count(const World * world) { return adapters::world::contacts_removed_count(world); }
-WASM_EXPORT void tumble_world_read_contact_removed(ContactRemovedEvent * out, const World * world, uint32_t index) { adapters::world::read_contact_removed(*out, world, index); }
+WASM_EXPORT const uint32_t * tumble_world_contacts_removed(const World * world) { return adapters::world::contacts_removed(world); }
 WASM_EXPORT uint32_t tumble_world_joint_events_count(const World * world) { return adapters::world::joint_events_count(world); }
-WASM_EXPORT void tumble_world_read_joint_event(JointEvent * out, const World * world, uint32_t index) { adapters::world::read_joint_event(*out, world, index); }
+WASM_EXPORT const uint32_t * tumble_world_joint_events(const World * world) { return adapters::world::joint_events(world); }
 WASM_EXPORT uint32_t tumble_activation_events(const World * world) { return adapters::activation::events(world); }
 WASM_EXPORT bool tumble_activation_read_event(adapters::ActivationEvent * out, const World * world, uint32_t index) { return adapters::activation::read_event(*out, world, index); }
 WASM_EXPORT void tumble_activation_clear(World * world) { adapters::activation::clear(world); }

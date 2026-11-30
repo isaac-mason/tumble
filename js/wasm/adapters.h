@@ -88,9 +88,11 @@ enum ListenerHook : uint32_t {
 /** a step whose pairs and contacts call the js listener import for each hook in `hooks`; its removals kept to read after */
 void step_with_listener(tumble::World *world, float delta_time, uint32_t hooks);
 uint32_t contacts_removed_count(const tumble::World *world);
-void read_contact_removed(tumble::ContactRemovedEvent &out, const tumble::World *world, uint32_t index);
+/** the step's removals, contacts_removed_count of them, until the next step */
+const uint32_t *contacts_removed(const tumble::World *world);
 uint32_t joint_events_count(const tumble::World *world);
-void read_joint_event(tumble::JointEvent &out, const tumble::World *world, uint32_t index);
+/** the step's joint events, joint_events_count of them, until the next step */
+const uint32_t *joint_events(const tumble::World *world);
 
 /** the surfaces material ids name, as friction and restitution pairs */
 void set_materials(tumble::World *world, const float *friction_restitution, uint32_t count);

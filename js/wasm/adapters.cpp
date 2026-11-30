@@ -140,13 +140,11 @@ void step_with_listener(tumble::World *world, float delta_time, uint32_t hooks) 
 
 uint32_t contacts_removed_count(const tumble::World *world) { return state_of(world)->removed.length; }
 
-void read_contact_removed(tumble::ContactRemovedEvent &out, const tumble::World *world, uint32_t index) {
-    out = state_of(world)->removed[index];
-}
+const uint32_t *contacts_removed(const tumble::World *world) { return reinterpret_cast<const uint32_t *>(state_of(world)->removed.data); }
 
 uint32_t joint_events_count(const tumble::World *world) { return world->events.joints.length; }
 
-void read_joint_event(tumble::JointEvent &out, const tumble::World *world, uint32_t index) { out = world->events.joints[index]; }
+const uint32_t *joint_events(const tumble::World *world) { return reinterpret_cast<const uint32_t *>(world->events.joints.data); }
 
 void set_materials(tumble::World *world, const float *friction_restitution, uint32_t count) {
     collections::Array<WorldMaterial> materials;
