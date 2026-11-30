@@ -608,24 +608,30 @@ void prepare(ContactSolver &solver, TempAllocator &temp, ContactConstraints &con
     solver.states = solver_bodies.states.data;
     solver.allowed_dofs = solver_bodies.allowed_dofs.data;
 
+    // the contacts that keep their colour are bucketed as they go; the rest, in order, take a colour after
+    uint32_t bucket_counts[BUCKETS] = {};
+    uint32_t uncoloured = 0;
     for (uint32_t k = 0; k < count; k++) {
         const ContactConstraints::Constraint &constraint = contact_constraints.pool[constraint_indices[k]];
         const uint32_t colour = contacts.contacts[(uint32_t)constraint.contact_index].colour;
         const SolverBody &body_a = solver_body(solver_bodies, constraint.body_index_a);
         const SolverBody &body_b = solver_body(solver_bodies, constraint.body_index_b);
-        solver.buckets[k] = keep_colour(solver.body_colours.data, body_a, body_b, colour);
+        const uint32_t kept = keep_colour(solver.body_colours.data, body_a, body_b, colour);
+        if (kept == contacts::NO_COLOUR) {
+            solver.order[uncoloured++] = k;
+            continue;
+        }
+        const uint32_t bucket = bucket_of(kept, constraint.num_contact_points, static_body_of(body_a, body_b));
+        solver.buckets[k] = bucket;
+        bucket_counts[bucket]++;
     }
-
-    uint32_t bucket_counts[BUCKETS] = {};
-    for (uint32_t k = 0; k < count; k++) {
+    for (uint32_t i = 0; i < uncoloured; i++) {
+        const uint32_t k = solver.order[i];
         const ContactConstraints::Constraint &constraint = contact_constraints.pool[constraint_indices[k]];
         const SolverBody &body_a = solver_body(solver_bodies, constraint.body_index_a);
         const SolverBody &body_b = solver_body(solver_bodies, constraint.body_index_b);
-        uint32_t colour = solver.buckets[k];
-        if (colour == contacts::NO_COLOUR) {
-            colour = assign_colour(solver.body_colours.data, body_a, body_b);
-            contacts.contacts[(uint32_t)constraint.contact_index].colour = colour == OVERFLOW_COLOUR ? contacts::NO_COLOUR : colour;
-        }
+        const uint32_t colour = assign_colour(solver.body_colours.data, body_a, body_b);
+        contacts.contacts[(uint32_t)constraint.contact_index].colour = colour == OVERFLOW_COLOUR ? contacts::NO_COLOUR : colour;
         const uint32_t bucket = bucket_of(colour, constraint.num_contact_points, static_body_of(body_a, body_b));
         solver.buckets[k] = bucket;
         bucket_counts[bucket]++;
