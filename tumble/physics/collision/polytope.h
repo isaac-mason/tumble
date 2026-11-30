@@ -94,7 +94,7 @@ void destroy(Polytope &polytope);
  */
 void scale(Polytope &out, const Polytope &source, Float3 scale, void *block);
 
-/** the box of half extents into `out` on `block`, at least required_bytes(8, 6, 24) */
+/** the box of half extents into `out`, its points and planes on `block`, at least required_bytes(8, 6, 24); the rest shared by every box */
 void make_box(Polytope &out, Float3 half_extents, void *block);
 
 /** the vertex furthest along `direction` */

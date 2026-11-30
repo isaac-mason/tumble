@@ -30,7 +30,11 @@ void test_box_create(TestCtx &ctx) {
     CHECK(ctx, b->type == ShapeType::BOX);
     CHECK(ctx, near3(shapes::as<BoxShape>(b).half_extents, 1.0f, 2.0f, 3.0f, 0.0f));
     CHECK(ctx, shapes::as<BoxShape>(b).density == 1000.0f && b->material_id == -1);
-    CHECK(ctx, shapes::as<BoxShape>(b).polytope.vertex_count == 8 && shapes::as<BoxShape>(b).polytope.face_count == 6);
+    static PolytopeScratch scratch;
+    ConvexGeometry geometry;
+    CHECK(ctx, convex::get_convex_geometry(geometry, b, vec3f::splat(1.0f), scratch));
+    CHECK(ctx, geometry.kind == ConvexGeometry::Kind::POLYTOPE && geometry.polytope->vertex_count == 8 && geometry.polytope->face_count == 6);
+    CHECK(ctx, geometry.reach == vec3f::length(vec3f::make(1.0f, 2.0f, 3.0f)));
 
     // bounds are +- the half extents, the centre of mass the origin
     CHECK(ctx, near3(b->aabb.min, -1.0f, -2.0f, -3.0f, 0.0f) && near3(b->aabb.max, 1.0f, 2.0f, 3.0f, 0.0f));
@@ -39,11 +43,12 @@ void test_box_create(TestCtx &ctx) {
     // volume 8abc
     CHECK(ctx, b->volume == 48.0f);
 
-    // update after a change recomputes bounds, volume and polytope
+    // update after a change recomputes bounds and volume, and the geometry follows
     shapes::as<BoxShape>(b).half_extents = vec3f::make(0.5f, 0.5f, 2.0f);
     box::update(b);
     CHECK(ctx, b->volume == 4.0f && vec3f::z(b->aabb.max) == 2.0f && vec3f::x(b->aabb.min) == -0.5f);
-    CHECK(ctx, shapes::as<BoxShape>(b).polytope.planes[0].w == 0.5f && shapes::as<BoxShape>(b).polytope.planes[4].w == 2.0f);
+    CHECK(ctx, convex::get_convex_geometry(geometry, b, vec3f::splat(1.0f), scratch));
+    CHECK(ctx, geometry.polytope->planes[0].w == 0.5f && geometry.polytope->planes[4].w == 2.0f);
     b = nullptr;
 
     Ref<Shape> dense = box::create({.half_extents = vec3f::splat(1.0f), .density = 250.0f, .material_id = 7});

@@ -7,7 +7,7 @@
 import type { Instance } from '../module.js';
 
 /** fnv-1a of the description the manifest produced; the wasm carries the same and the loader refuses a mismatch. */
-export const SCHEMA_HASH = 0xbdc5414b;
+export const SCHEMA_HASH = 0xbf2a3e99;
 /** bytes of scratch the loader allocates for value params: the most any one call needs. */
 export const SCRATCH_BYTES = 416;
 
@@ -7647,7 +7647,7 @@ export type Box = Handle<'Box'>;
 /** Box's fields as a plain object, for Box.writeTo / readFrom over another realm's buffer. */
 export type BoxValue = { halfExtents: Vec3f; density: number };
 export const Box = {
-    size: 208,
+    size: 112,
     align: 16,
     /** byte offset of each field, for hot paths that read the views directly. */
     offset: {

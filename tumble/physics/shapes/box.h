@@ -14,8 +14,6 @@ struct BoxShape : Shape {
     static constexpr ShapeType TYPE = ShapeType::BOX;
     Vec3f half_extents;
     float density;
-    /** the box at unit scale */
-    Polytope polytope;
 };
 
 struct BoxShapeSettings {

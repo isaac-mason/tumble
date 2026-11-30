@@ -179,10 +179,6 @@ bool capsule_geometry(ConvexGeometry &out, const Shape *shape, Vec3f scale, Poly
 bool box_geometry(ConvexGeometry &out, const Shape *shape, Vec3f scale, PolytopeScratch &scratch) {
     const BoxShape &box = shapes::as<BoxShape>(shape);
     out.kind = ConvexGeometry::Kind::POLYTOPE;
-    if (is_unit(scale)) {
-        out.polytope = &box.polytope;
-        return true;
-    }
     Float3 half_extents;
     vec3f::store(half_extents, vec3f::multiply(vec3f::abs(scale), box.half_extents));
     polytope::make_box(scratch.polytope, half_extents, scratch.bytes);

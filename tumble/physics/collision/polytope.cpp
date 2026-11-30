@@ -243,29 +243,64 @@ void scale(Polytope &out, const Polytope &source, Float3 s, void *block) {
     finish(out);
 }
 
-void make_box(Polytope &out, Float3 half_extents, void *block) {
-    lay_out(out, block, 8, 6, 24);
-    Float4 planes[6];
-    box_geometry(out.points, planes, half_extents);
-    for (uint32_t f = 0; f < 6; f++) out.planes[f] = planes[f];
-    static Polytope::HalfEdge edges[24];
-    static uint16_t vertex_edge[8];
-    static uint16_t face_edge[6];
-    static bool made = false;
-    if (!made) {
+namespace {
+
+/** what every box shares: its rings, its faces' normals and the cosines between them */
+struct BoxTopology {
+    Polytope::HalfEdge edges[24];
+    uint16_t vertex_edge[8];
+    uint16_t face_edge[6];
+    float edge_cosines[12];
+    alignas(16) float soa_normals[24];
+};
+
+const BoxTopology &box_topology() {
+    static const BoxTopology topology = [] {
+        BoxTopology t;
         Polytope unit;
         create_box(unit, {1.0f, 1.0f, 1.0f});
-        util::copy(edges, unit.edges, sizeof(edges));
-        util::copy(vertex_edge, unit.vertex_edge, sizeof(vertex_edge));
-        util::copy(face_edge, unit.face_edge, sizeof(face_edge));
+        util::copy(t.edges, unit.edges, sizeof(t.edges));
+        util::copy(t.vertex_edge, unit.vertex_edge, sizeof(t.vertex_edge));
+        util::copy(t.face_edge, unit.face_edge, sizeof(t.face_edge));
+        util::copy(t.edge_cosines, unit.edge_cosines, sizeof(t.edge_cosines));
+        util::copy(t.soa_normals, unit.soa_normals, sizeof(t.soa_normals));
         destroy(unit);
-        made = true;
+        return t;
+    }();
+    return topology;
+}
+
+}  // namespace
+
+void make_box(Polytope &out, Float3 half_extents, void *block) {
+    const BoxTopology &topology = box_topology();
+    out.vertex_count = 8;
+    out.face_count = 6;
+    out.half_edge_count = 24;
+    out.point_stride = 8;
+    out.face_stride = 8;
+    uint8_t *cursor = (uint8_t *)block;
+    out.soa_points = (float *)cursor;
+    out.planes = (Float4 *)(cursor + 24 * sizeof(float));
+    out.points = (Float3 *)(cursor + 24 * sizeof(float) + 6 * sizeof(Float4));
+    out.edges = const_cast<Polytope::HalfEdge *>(topology.edges);
+    out.vertex_edge = const_cast<uint16_t *>(topology.vertex_edge);
+    out.face_edge = const_cast<uint16_t *>(topology.face_edge);
+    out.edge_cosines = const_cast<float *>(topology.edge_cosines);
+    out.soa_normals = const_cast<float *>(topology.soa_normals);
+    box_geometry(out.points, out.planes, half_extents);
+    for (uint32_t i = 0; i < 8; i++) {
+        out.soa_points[i] = out.points[i].x;
+        out.soa_points[8 + i] = out.points[i].y;
+        out.soa_points[16 + i] = out.points[i].z;
     }
-    util::copy(out.edges, edges, sizeof(edges));
-    util::copy(out.vertex_edge, vertex_edge, sizeof(vertex_edge));
-    util::copy(out.face_edge, face_edge, sizeof(face_edge));
     out.center = {0.0f, 0.0f, 0.0f};
-    finish(out);
+    out.aabb_center = {0.0f, 0.0f, 0.0f};
+    out.aabb_extents = half_extents;
+    out.inner_radius = scalar::min(half_extents.x, scalar::min(half_extents.y, half_extents.z));
+    out.reach = scalar::sqrt(dot3(half_extents, half_extents));
+    out.block = block;
+    out.bytes = 0;
 }
 
 uint32_t find_support_vertex(const Polytope &polytope, Float3 direction) {

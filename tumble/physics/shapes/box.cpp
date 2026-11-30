@@ -21,14 +21,11 @@ Shape *create(const BoxShapeSettings &settings) {
     shape->half_extents = settings.half_extents;
     shape->density = settings.density;
     shape->material_id = settings.material_id;
-    shape->polytope.block = nullptr;
-    shape->polytope.bytes = 0;
     update(shape);
     return shape;
 }
 
 static void destroy(Shape *shape) {
-    polytope::destroy(shapes::as<BoxShape>(shape).polytope);
     shapes::release<BoxShape>(shape);
 }
 
@@ -43,13 +40,10 @@ static AABox compute_box_local_bounds(Vec3f half_extents) { return aabox::make(v
 void update(Shape *shape) {
     BoxShape &box = shapes::as<BoxShape>(shape);
     const Vec3f half_extents = box.half_extents;
-    const float x = vec3f::x(half_extents), y = vec3f::y(half_extents), z = vec3f::z(half_extents);
     // dimensions must be non-negative
-    TUMBLE_ASSERT(x >= 0.0f && y >= 0.0f && z >= 0.0f);
+    TUMBLE_ASSERT(vec3f::x(half_extents) >= 0.0f && vec3f::y(half_extents) >= 0.0f && vec3f::z(half_extents) >= 0.0f);
     shape->aabb = compute_box_local_bounds(half_extents);
     shape->volume = compute_box_volume(half_extents);
-    polytope::destroy(box.polytope);
-    polytope::create_box(box.polytope, {x, y, z});
 }
 
 void compute_mass_properties(MassProperties &out, const Shape *shape) {
