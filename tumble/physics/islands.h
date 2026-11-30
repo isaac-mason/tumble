@@ -52,6 +52,8 @@ struct Islands {
     collections::Span<ConstraintId> island_constraints;
     /** after finalize: island indices, the most constraints first, the order the step solves and finishes them in */
     collections::Span<uint32_t> sorted;
+    /** after finalize, by sorted island: whether a body in it stayed awake this step */
+    collections::Span<uint8_t> awake;
 };
 
 namespace islands {
@@ -93,8 +95,10 @@ void finalize(Islands &islands, TempAllocator &temp, const Bodies &bodies, const
  * to the broadphase, its forces cleared and its sleep test run; when every body can sleep the island's dynamic bodies go
  * to sleep
  */
-void finish_island_step(const Islands &islands, const Islands::Island &island, Bodies &bodies, Broadphase &broadphase, Pairs &pairs,
-                        const WorldSettings &settings, float delta_time);
+/** a moved active body into the broadphase, its forces cleared and its sleep test advanced, which keeps its island awake or not */
+void finish_body(Islands &islands, RigidBody *body, Broadphase &broadphase, Pairs &pairs, const WorldSettings &settings, float delta_time);
+/** puts to sleep every island no body kept awake */
+void sleep_islands(const Islands &islands, Bodies &bodies, const WorldSettings &settings);
 
 }  // namespace islands
 

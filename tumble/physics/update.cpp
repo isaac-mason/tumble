@@ -572,6 +572,7 @@ static void finish_positions(World &world, const BodyState *states) {
         body->quaternion = rotated;
         rigid_body_step::add_position_step(body, displacement);
         rigid_body_step::derive_transform(body);
+        islands::finish_body(world.islands, body, world.broadphase, world.pairs, world.settings, world.delta_time);
     }
 }
 
@@ -1180,10 +1181,12 @@ static void solve(World &world) {
     sort_ccd_bodies(world.ccd, world.temp_allocator);
     resolve_ccd_contacts(world);
 
-    for (uint32_t i = 0; i < world.islands.islands.length; i++) {
-        islands::finish_island_step(world.islands, islands::sorted_island(world.islands, i), world.bodies, world.broadphase, world.pairs,
-                                    world.settings, delta_time);
+    for (uint32_t i = 0; i < world.ccd.ccd_bodies.length; i++) {
+        RigidBody *body = world.bodies.pool[world.ccd.ccd_bodies[i].body_index];
+        rigid_body_step::derive_transform(body);
+        islands::finish_body(world.islands, body, world.broadphase, world.pairs, world.settings, delta_time);
     }
+    islands::sleep_islands(world.islands, world.bodies, world.settings);
 }
 
 void step(World &world, float delta_time) {

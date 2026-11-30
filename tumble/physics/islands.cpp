@@ -43,6 +43,7 @@ void prepare(Islands &islands, TempAllocator &temp, const Bodies &bodies, const 
 }
 
 void release(Islands &islands, TempAllocator &temp) {
+    temp_allocator::free_span(temp, islands.awake);
     temp_allocator::free_span(temp, islands.sorted);
     temp_allocator::free_span(temp, islands.island_constraints);
     temp_allocator::free_span(temp, islands.island_contacts);
@@ -262,6 +263,10 @@ void finalize(Islands &islands, TempAllocator &temp, const Bodies &bodies, const
             bodies.pool[bodies.active_body_indices[island_bodies[b]]]->island_index = (int32_t)i;
         }
     }
+    islands.awake = temp_allocator::allocate_span<uint8_t>(temp, list.length);
+    for (uint32_t i = 0; i < list.length; i++) {
+        islands.awake[i] = settings.sleeping.allow_sleeping ? 0 : 1;
+    }
 
     // each island's solver iterations: the max of its dynamic bodies' and constraints' overrides, and the world's
     // default when any of them asks for it with 0
@@ -306,34 +311,27 @@ void finalize(Islands &islands, TempAllocator &temp, const Bodies &bodies, const
     }
 }
 
-void finish_island_step(const Islands &islands, const Islands::Island &island, Bodies &bodies, Broadphase &broadphase, Pairs &pairs,
-                        const WorldSettings &settings, float delta_time) {
-    const bool allow_sleeping = settings.sleeping.allow_sleeping;
-    const float time_before_sleep = settings.sleeping.time_before_sleep;
-    const float max_movement = settings.sleeping.point_velocity_sleep_threshold * time_before_sleep;
+void finish_body(Islands &islands, RigidBody *body, Broadphase &broadphase, Pairs &pairs, const WorldSettings &settings, float delta_time) {
+    if (broadphase::update_body(broadphase, body)) pairs::mark_moved(pairs, *body);
+    rigid_body::clear_forces(body);
 
-    bool all_can_sleep = allow_sleeping;
-    const collections::Span<uint32_t> island_bodies = bodies_of(islands, island);
-
-    // sleeping bodies are left out of islands when they are built
-    for (uint32_t i = 0; i < island_bodies.length; i++) {
-        RigidBody *body = bodies.pool[bodies.active_body_indices[island_bodies[i]]];
-
-        if (body->ccd_body_index >= 0) rigid_body_step::derive_transform(body);
-        if (broadphase::update_body(broadphase, body)) pairs::mark_moved(pairs, *body);
-        rigid_body::clear_forces(body);
-
-        if (allow_sleeping && body->motion_type == MotionType::DYNAMIC) {
-            if (!sleep::update_sleep_state(body, delta_time, max_movement, time_before_sleep)) all_can_sleep = false;
-        }
+    if (settings.sleeping.allow_sleeping && body->motion_type == MotionType::DYNAMIC) {
+        const float time_before_sleep = settings.sleeping.time_before_sleep;
+        const float max_movement = settings.sleeping.point_velocity_sleep_threshold * time_before_sleep;
+        if (!sleep::update_sleep_state(body, delta_time, max_movement, time_before_sleep)) islands.awake[(uint32_t)body->island_index] = 1;
     }
+}
 
-    // every body can sleep: the island sleeps. sleep swap-removes from the active list the island's indices point into,
-    // which holds because a slot is only overwritten when the body living in it is the one being slept, and islands own
-    // disjoint slots: no island resolves a slot another has clobbered, and here a slot is clobbered only after its own pass
-    if (all_can_sleep) {
-        for (uint32_t i = 0; i < island_bodies.length; i++) {
-            RigidBody *body = bodies.pool[bodies.active_body_indices[island_bodies[i]]];
+void sleep_islands(const Islands &islands, Bodies &bodies, const WorldSettings &settings) {
+    if (!settings.sleeping.allow_sleeping) return;
+
+    // sleep swap-removes from the active list the islands' indices point into, which holds because a slot is only
+    // overwritten when the body living in it is the one being slept, and islands own disjoint slots
+    for (uint32_t i = 0; i < islands.islands.length; i++) {
+        if (islands.awake[i]) continue;
+        const collections::Span<uint32_t> island_bodies = bodies_of(islands, sorted_island(islands, i));
+        for (uint32_t b = 0; b < island_bodies.length; b++) {
+            RigidBody *body = bodies.pool[bodies.active_body_indices[island_bodies[b]]];
             if (body->motion_type == MotionType::DYNAMIC) sleep::sleep(bodies, body);
         }
     }
