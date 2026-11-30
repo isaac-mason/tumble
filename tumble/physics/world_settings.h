@@ -33,10 +33,12 @@ struct WorldSettings {
         float normal_cos_max_delta_rotation = 0.996194698f;
         /** a pair that barely moved reuses last step's manifolds without a narrowphase */
         bool use_body_pair_contact_cache = true;
-        /** squared change of the relative translation that invalidates the pair cache, m2 (1 mm) */
-        float body_pair_cache_max_delta_position_sq = 1e-6f;
-        /** cos(max angle / 2) of the relative rotation change that invalidates it (1 degree) */
-        float body_pair_cache_cos_max_delta_rotation_div_2 = 0.999847695f;
+        /**
+         * a pair keeps last step's manifolds while neither body has turned 10 degrees since its last narrowphase and
+         * the bodies' relative motion, their turn across their extents included, stays inside this distance, m (5 cm);
+         * 0 runs the narrowphase every step
+         */
+        float contact_recycle_distance = 0.05f;
         /** squared distance under which two vertices are one for the internal edge removal, m2 */
         float internal_edge_removal_vertex_tolerance_sq = 1e-8f;
     };

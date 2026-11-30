@@ -71,8 +71,7 @@ TUMBLE_BINDINGS {
         .field(FIELD(WorldSettings::Narrowphase, use_manifold_reduction))
         .field(FIELD(WorldSettings::Narrowphase, normal_cos_max_delta_rotation))
         .field(FIELD(WorldSettings::Narrowphase, use_body_pair_contact_cache))
-        .field(FIELD(WorldSettings::Narrowphase, body_pair_cache_max_delta_position_sq))
-        .field(FIELD(WorldSettings::Narrowphase, body_pair_cache_cos_max_delta_rotation_div_2))
+        .field(FIELD(WorldSettings::Narrowphase, contact_recycle_distance))
         .field(FIELD(WorldSettings::Narrowphase, internal_edge_removal_vertex_tolerance_sq));
     VALUE_AS(WorldSettings::Solver, "SolverSettings")
         .field(FIELD(WorldSettings::Solver, min_velocity_for_restitution))

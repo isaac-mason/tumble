@@ -7,7 +7,7 @@
 import type { Instance } from '../module.js';
 
 /** fnv-1a of the description the manifest produced; the wasm carries the same and the loader refuses a mismatch. */
-export const SCHEMA_HASH = 0x83dbf8b1;
+export const SCHEMA_HASH = 0xe65f1fe3;
 /** bytes of scratch the loader allocates for value params: the most any one call needs. */
 export const SCRATCH_BYTES = 416;
 
@@ -1134,12 +1134,11 @@ export type NarrowphaseSettings = {
     useManifoldReduction: boolean;
     normalCosMaxDeltaRotation: number;
     useBodyPairContactCache: boolean;
-    bodyPairCacheMaxDeltaPositionSq: number;
-    bodyPairCacheCosMaxDeltaRotationDiv2: number;
+    contactRecycleDistance: number;
     internalEdgeRemovalVertexToleranceSq: number;
 };
 export const NarrowphaseSettings = {
-    size: 40,
+    size: 36,
     create(): NarrowphaseSettings {
         return {
             collisionTolerance: 0,
@@ -1151,8 +1150,7 @@ export const NarrowphaseSettings = {
             useManifoldReduction: false,
             normalCosMaxDeltaRotation: 0,
             useBodyPairContactCache: false,
-            bodyPairCacheMaxDeltaPositionSq: 0,
-            bodyPairCacheCosMaxDeltaRotationDiv2: 0,
+            contactRecycleDistance: 0,
             internalEdgeRemovalVertexToleranceSq: 0,
         };
     },
@@ -1168,9 +1166,8 @@ export const NarrowphaseSettings = {
         out.useManifoldReduction = mem.u8[address + 17]! !== 0;
         out.normalCosMaxDeltaRotation = mem.f32[(address + 20) >> 2]!;
         out.useBodyPairContactCache = mem.u8[address + 24]! !== 0;
-        out.bodyPairCacheMaxDeltaPositionSq = mem.f32[(address + 28) >> 2]!;
-        out.bodyPairCacheCosMaxDeltaRotationDiv2 = mem.f32[(address + 32) >> 2]!;
-        out.internalEdgeRemovalVertexToleranceSq = mem.f32[(address + 36) >> 2]!;
+        out.contactRecycleDistance = mem.f32[(address + 28) >> 2]!;
+        out.internalEdgeRemovalVertexToleranceSq = mem.f32[(address + 32) >> 2]!;
         return out;
     },
     /** writes the value at a byte address of the wasm's memory. */
@@ -1185,9 +1182,8 @@ export const NarrowphaseSettings = {
         mem.u8[address + 17] = value.useManifoldReduction ? 1 : 0;
         mem.f32[(address + 20) >> 2] = value.normalCosMaxDeltaRotation;
         mem.u8[address + 24] = value.useBodyPairContactCache ? 1 : 0;
-        mem.f32[(address + 28) >> 2] = value.bodyPairCacheMaxDeltaPositionSq;
-        mem.f32[(address + 32) >> 2] = value.bodyPairCacheCosMaxDeltaRotationDiv2;
-        mem.f32[(address + 36) >> 2] = value.internalEdgeRemovalVertexToleranceSq;
+        mem.f32[(address + 28) >> 2] = value.contactRecycleDistance;
+        mem.f32[(address + 32) >> 2] = value.internalEdgeRemovalVertexToleranceSq;
     },
     /** writes it at a byte offset of any buffer (little-endian), laid out as in the wasm's memory. */
     writeTo(view: DataView, offset: number, value: NarrowphaseSettings): void {
@@ -1200,9 +1196,8 @@ export const NarrowphaseSettings = {
         view.setUint8(offset + 17, value.useManifoldReduction ? 1 : 0);
         view.setFloat32(offset + 20, value.normalCosMaxDeltaRotation, true);
         view.setUint8(offset + 24, value.useBodyPairContactCache ? 1 : 0);
-        view.setFloat32(offset + 28, value.bodyPairCacheMaxDeltaPositionSq, true);
-        view.setFloat32(offset + 32, value.bodyPairCacheCosMaxDeltaRotationDiv2, true);
-        view.setFloat32(offset + 36, value.internalEdgeRemovalVertexToleranceSq, true);
+        view.setFloat32(offset + 28, value.contactRecycleDistance, true);
+        view.setFloat32(offset + 32, value.internalEdgeRemovalVertexToleranceSq, true);
     },
     /** reads it at a byte offset of any buffer (little-endian) into out, and returns out. */
     readFrom(out: NarrowphaseSettings, view: DataView, offset: number): NarrowphaseSettings {
@@ -1215,9 +1210,8 @@ export const NarrowphaseSettings = {
         out.useManifoldReduction = view.getUint8(offset + 17) !== 0;
         out.normalCosMaxDeltaRotation = view.getFloat32(offset + 20, true);
         out.useBodyPairContactCache = view.getUint8(offset + 24) !== 0;
-        out.bodyPairCacheMaxDeltaPositionSq = view.getFloat32(offset + 28, true);
-        out.bodyPairCacheCosMaxDeltaRotationDiv2 = view.getFloat32(offset + 32, true);
-        out.internalEdgeRemovalVertexToleranceSq = view.getFloat32(offset + 36, true);
+        out.contactRecycleDistance = view.getFloat32(offset + 28, true);
+        out.internalEdgeRemovalVertexToleranceSq = view.getFloat32(offset + 32, true);
         return out;
     },
 };
@@ -6650,9 +6644,9 @@ export const WorldSettings = {
         gravityEnabled: 80,
         contacts: 84,
         narrowphase: 88,
-        solver: 128,
-        sleeping: 168,
-        ccd: 180,
+        solver: 124,
+        sleeping: 164,
+        ccd: 176,
     },
     createValue(): WorldSettingsValue {
         return {
@@ -6682,25 +6676,24 @@ export const WorldSettings = {
         view.setUint8(offset + 105, value.narrowphase.useManifoldReduction ? 1 : 0);
         view.setFloat32(offset + 108, value.narrowphase.normalCosMaxDeltaRotation, true);
         view.setUint8(offset + 112, value.narrowphase.useBodyPairContactCache ? 1 : 0);
-        view.setFloat32(offset + 116, value.narrowphase.bodyPairCacheMaxDeltaPositionSq, true);
-        view.setFloat32(offset + 120, value.narrowphase.bodyPairCacheCosMaxDeltaRotationDiv2, true);
-        view.setFloat32(offset + 124, value.narrowphase.internalEdgeRemovalVertexToleranceSq, true);
-        view.setFloat32(offset + 128, value.solver.minVelocityForRestitution, true);
-        view.setUint32(offset + 132, value.solver.velocityIterations, true);
-        view.setUint32(offset + 136, value.solver.positionIterations, true);
-        view.setUint8(offset + 140, value.solver.warmStarting ? 1 : 0);
-        view.setFloat32(offset + 144, value.solver.penetrationSlop, true);
-        view.setUint32(offset + 148, value.solver.substeps, true);
-        view.setUint32(offset + 152, value.solver.restitutionIterations, true);
-        view.setFloat32(offset + 156, value.solver.contactHertz, true);
-        view.setFloat32(offset + 160, value.solver.contactDampingRatio, true);
-        view.setFloat32(offset + 164, value.solver.contactPushMaxVelocity, true);
-        view.setUint8(offset + 168, value.sleeping.allowSleeping ? 1 : 0);
-        view.setFloat32(offset + 172, value.sleeping.timeBeforeSleep, true);
-        view.setFloat32(offset + 176, value.sleeping.pointVelocitySleepThreshold, true);
-        view.setFloat32(offset + 180, value.ccd.linearCastThreshold, true);
-        view.setFloat32(offset + 184, value.ccd.linearCastMaxPenetration, true);
-        view.setFloat32(offset + 188, value.ccd.minVelocityForRestitution, true);
+        view.setFloat32(offset + 116, value.narrowphase.contactRecycleDistance, true);
+        view.setFloat32(offset + 120, value.narrowphase.internalEdgeRemovalVertexToleranceSq, true);
+        view.setFloat32(offset + 124, value.solver.minVelocityForRestitution, true);
+        view.setUint32(offset + 128, value.solver.velocityIterations, true);
+        view.setUint32(offset + 132, value.solver.positionIterations, true);
+        view.setUint8(offset + 136, value.solver.warmStarting ? 1 : 0);
+        view.setFloat32(offset + 140, value.solver.penetrationSlop, true);
+        view.setUint32(offset + 144, value.solver.substeps, true);
+        view.setUint32(offset + 148, value.solver.restitutionIterations, true);
+        view.setFloat32(offset + 152, value.solver.contactHertz, true);
+        view.setFloat32(offset + 156, value.solver.contactDampingRatio, true);
+        view.setFloat32(offset + 160, value.solver.contactPushMaxVelocity, true);
+        view.setUint8(offset + 164, value.sleeping.allowSleeping ? 1 : 0);
+        view.setFloat32(offset + 168, value.sleeping.timeBeforeSleep, true);
+        view.setFloat32(offset + 172, value.sleeping.pointVelocitySleepThreshold, true);
+        view.setFloat32(offset + 176, value.ccd.linearCastThreshold, true);
+        view.setFloat32(offset + 180, value.ccd.linearCastMaxPenetration, true);
+        view.setFloat32(offset + 184, value.ccd.minVelocityForRestitution, true);
     },
     /** reads it at a byte offset of any buffer (little-endian) into out, and returns out. */
     readFrom(out: WorldSettingsValue, view: DataView, offset: number): WorldSettingsValue {
@@ -6718,25 +6711,24 @@ export const WorldSettings = {
         out.narrowphase.useManifoldReduction = view.getUint8(offset + 105) !== 0;
         out.narrowphase.normalCosMaxDeltaRotation = view.getFloat32(offset + 108, true);
         out.narrowphase.useBodyPairContactCache = view.getUint8(offset + 112) !== 0;
-        out.narrowphase.bodyPairCacheMaxDeltaPositionSq = view.getFloat32(offset + 116, true);
-        out.narrowphase.bodyPairCacheCosMaxDeltaRotationDiv2 = view.getFloat32(offset + 120, true);
-        out.narrowphase.internalEdgeRemovalVertexToleranceSq = view.getFloat32(offset + 124, true);
-        out.solver.minVelocityForRestitution = view.getFloat32(offset + 128, true);
-        out.solver.velocityIterations = view.getUint32(offset + 132, true);
-        out.solver.positionIterations = view.getUint32(offset + 136, true);
-        out.solver.warmStarting = view.getUint8(offset + 140) !== 0;
-        out.solver.penetrationSlop = view.getFloat32(offset + 144, true);
-        out.solver.substeps = view.getUint32(offset + 148, true);
-        out.solver.restitutionIterations = view.getUint32(offset + 152, true);
-        out.solver.contactHertz = view.getFloat32(offset + 156, true);
-        out.solver.contactDampingRatio = view.getFloat32(offset + 160, true);
-        out.solver.contactPushMaxVelocity = view.getFloat32(offset + 164, true);
-        out.sleeping.allowSleeping = view.getUint8(offset + 168) !== 0;
-        out.sleeping.timeBeforeSleep = view.getFloat32(offset + 172, true);
-        out.sleeping.pointVelocitySleepThreshold = view.getFloat32(offset + 176, true);
-        out.ccd.linearCastThreshold = view.getFloat32(offset + 180, true);
-        out.ccd.linearCastMaxPenetration = view.getFloat32(offset + 184, true);
-        out.ccd.minVelocityForRestitution = view.getFloat32(offset + 188, true);
+        out.narrowphase.contactRecycleDistance = view.getFloat32(offset + 116, true);
+        out.narrowphase.internalEdgeRemovalVertexToleranceSq = view.getFloat32(offset + 120, true);
+        out.solver.minVelocityForRestitution = view.getFloat32(offset + 124, true);
+        out.solver.velocityIterations = view.getUint32(offset + 128, true);
+        out.solver.positionIterations = view.getUint32(offset + 132, true);
+        out.solver.warmStarting = view.getUint8(offset + 136) !== 0;
+        out.solver.penetrationSlop = view.getFloat32(offset + 140, true);
+        out.solver.substeps = view.getUint32(offset + 144, true);
+        out.solver.restitutionIterations = view.getUint32(offset + 148, true);
+        out.solver.contactHertz = view.getFloat32(offset + 152, true);
+        out.solver.contactDampingRatio = view.getFloat32(offset + 156, true);
+        out.solver.contactPushMaxVelocity = view.getFloat32(offset + 160, true);
+        out.sleeping.allowSleeping = view.getUint8(offset + 164) !== 0;
+        out.sleeping.timeBeforeSleep = view.getFloat32(offset + 168, true);
+        out.sleeping.pointVelocitySleepThreshold = view.getFloat32(offset + 172, true);
+        out.ccd.linearCastThreshold = view.getFloat32(offset + 176, true);
+        out.ccd.linearCastMaxPenetration = view.getFloat32(offset + 180, true);
+        out.ccd.minVelocityForRestitution = view.getFloat32(offset + 184, true);
         return out;
     },
 
@@ -6771,24 +6763,24 @@ export const WorldSettings = {
     },
 
     readSolver(out: SolverSettings, worldSettings: WorldSettings): SolverSettings {
-        return SolverSettings.read(out, worldSettings + 128);
+        return SolverSettings.read(out, worldSettings + 124);
     },
     writeSolver(worldSettings: WorldSettings, value: SolverSettings): void {
-        SolverSettings.write(worldSettings + 128, value);
+        SolverSettings.write(worldSettings + 124, value);
     },
 
     readSleeping(out: SleepingSettings, worldSettings: WorldSettings): SleepingSettings {
-        return SleepingSettings.read(out, worldSettings + 168);
+        return SleepingSettings.read(out, worldSettings + 164);
     },
     writeSleeping(worldSettings: WorldSettings, value: SleepingSettings): void {
-        SleepingSettings.write(worldSettings + 168, value);
+        SleepingSettings.write(worldSettings + 164, value);
     },
 
     readCcd(out: CcdSettings, worldSettings: WorldSettings): CcdSettings {
-        return CcdSettings.read(out, worldSettings + 180);
+        return CcdSettings.read(out, worldSettings + 176);
     },
     writeCcd(worldSettings: WorldSettings, value: CcdSettings): void {
-        CcdSettings.write(worldSettings + 180, value);
+        CcdSettings.write(worldSettings + 176, value);
     },
 
     create(): WorldSettings {
@@ -7020,7 +7012,7 @@ export type RigidBodyValue = {
     activeIndex: number;
 };
 export const RigidBody = {
-    size: 624,
+    size: 640,
     align: 16,
     /** byte offset of each field, for hot paths that read the views directly. */
     offset: {
@@ -7033,9 +7025,9 @@ export const RigidBody = {
         motionProperties: 208,
         friction: 480,
         restitution: 484,
-        aabb: 528,
-        objectLayer: 560,
-        activeIndex: 592,
+        aabb: 544,
+        objectLayer: 576,
+        activeIndex: 608,
     },
     createValue(): RigidBodyValue {
         return {
@@ -7082,16 +7074,16 @@ export const RigidBody = {
         view.setFloat32(offset + 296, value.motionProperties.invMass, true);
         view.setFloat32(offset + 480, value.friction, true);
         view.setFloat32(offset + 484, value.restitution, true);
-        view.setFloat32(offset + 528, value.aabb.min[0], true);
-        view.setFloat32(offset + 532, value.aabb.min[1], true);
-        view.setFloat32(offset + 536, value.aabb.min[2], true);
-        view.setFloat32(offset + 540, value.aabb.min[2], true);
-        view.setFloat32(offset + 544, value.aabb.max[0], true);
-        view.setFloat32(offset + 548, value.aabb.max[1], true);
-        view.setFloat32(offset + 552, value.aabb.max[2], true);
-        view.setFloat32(offset + 556, value.aabb.max[2], true);
-        view.setUint32(offset + 560, value.objectLayer, true);
-        view.setUint32(offset + 592, value.activeIndex, true);
+        view.setFloat32(offset + 544, value.aabb.min[0], true);
+        view.setFloat32(offset + 548, value.aabb.min[1], true);
+        view.setFloat32(offset + 552, value.aabb.min[2], true);
+        view.setFloat32(offset + 556, value.aabb.min[2], true);
+        view.setFloat32(offset + 560, value.aabb.max[0], true);
+        view.setFloat32(offset + 564, value.aabb.max[1], true);
+        view.setFloat32(offset + 568, value.aabb.max[2], true);
+        view.setFloat32(offset + 572, value.aabb.max[2], true);
+        view.setUint32(offset + 576, value.objectLayer, true);
+        view.setUint32(offset + 608, value.activeIndex, true);
     },
     /** reads it at a byte offset of any buffer (little-endian) into out, and returns out. */
     readFrom(out: RigidBodyValue, view: DataView, offset: number): RigidBodyValue {
@@ -7117,14 +7109,14 @@ export const RigidBody = {
         out.motionProperties.invMass = view.getFloat32(offset + 296, true);
         out.friction = view.getFloat32(offset + 480, true);
         out.restitution = view.getFloat32(offset + 484, true);
-        out.aabb.min[0] = view.getFloat32(offset + 528, true);
-        out.aabb.min[1] = view.getFloat32(offset + 532, true);
-        out.aabb.min[2] = view.getFloat32(offset + 536, true);
-        out.aabb.max[0] = view.getFloat32(offset + 544, true);
-        out.aabb.max[1] = view.getFloat32(offset + 548, true);
-        out.aabb.max[2] = view.getFloat32(offset + 552, true);
-        out.objectLayer = view.getUint32(offset + 560, true);
-        out.activeIndex = view.getUint32(offset + 592, true);
+        out.aabb.min[0] = view.getFloat32(offset + 544, true);
+        out.aabb.min[1] = view.getFloat32(offset + 548, true);
+        out.aabb.min[2] = view.getFloat32(offset + 552, true);
+        out.aabb.max[0] = view.getFloat32(offset + 560, true);
+        out.aabb.max[1] = view.getFloat32(offset + 564, true);
+        out.aabb.max[2] = view.getFloat32(offset + 568, true);
+        out.objectLayer = view.getUint32(offset + 576, true);
+        out.activeIndex = view.getUint32(offset + 608, true);
         return out;
     },
 
@@ -7193,17 +7185,17 @@ export const RigidBody = {
     },
 
     readAabb(out: AABox, rigidBody: RigidBody): AABox {
-        return AABox.read(out, rigidBody + 528);
+        return AABox.read(out, rigidBody + 544);
     },
 
     objectLayer(rigidBody: RigidBody): number {
         const mem = wasm.mem;
-        return mem.u32[(rigidBody + 560) >> 2]!;
+        return mem.u32[(rigidBody + 576) >> 2]!;
     },
 
     activeIndex(rigidBody: RigidBody): number {
         const mem = wasm.mem;
-        return mem.u32[(rigidBody + 592) >> 2]!;
+        return mem.u32[(rigidBody + 608) >> 2]!;
     },
 
     defaultSettings(out: BodySettings): BodySettings {

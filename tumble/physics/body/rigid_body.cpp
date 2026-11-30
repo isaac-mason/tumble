@@ -276,6 +276,11 @@ static void update_body_shape(RigidBody *body) {
     body->caches_pairs = shapes::caches_pairs(body->shape);
     ConvexGeometry geometry;
     body->convex_reach = convex::get_convex_geometry(geometry, body->shape, vec3f::splat(1.0f), g_reach_scratch) ? geometry.reach : -1.0f;
+    const AABox local_bounds = body->shape->aabb;
+    const Vec3f centre_of_mass = body->shape->center_of_mass;
+    body->max_extent = aabox::is_empty(local_bounds) ? vec3f::zero()
+                                                     : vec3f::max(vec3f::abs(vec3f::subtract(local_bounds.min, centre_of_mass)),
+                                                                  vec3f::abs(vec3f::subtract(local_bounds.max, centre_of_mass)));
 
     // handle mass properties based on mode
     if (body->mass_properties_override == RigidBody::MassPropertiesOverride::CALCULATE_MASS_AND_INERTIA) {

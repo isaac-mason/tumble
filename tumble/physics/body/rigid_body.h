@@ -182,6 +182,9 @@ struct RigidBody {
     /** read only: how far its shape reaches from the body's origin when it collides by the convex manifolds, -1 when it does not */
     float convex_reach;
 
+    /** read only: per axis, how far its shape reaches from its centre of mass in its own frame */
+    Vec3f max_extent;
+
     /** world space */
     AABox aabb;
 

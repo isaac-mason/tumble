@@ -1,6 +1,7 @@
 #include "tumble/physics/pairs.h"
 
 #include "tumble/math/aabox.h"
+#include "tumble/math/scalar.h"
 #include "tumble/math/quatf.h"
 #include "tumble/math/vec3f.h"
 #include "tumble/physics/body/sleep.h"
@@ -190,11 +191,49 @@ static void remove_pair_record_at(Pairs &pairs, Contacts &contacts, Bodies &bodi
     pairs.record_count--;
 }
 
-void set_cache(Pairs &pairs, int32_t record, Vec3f delta_position, Quatf delta_rotation) {
+/** cos(5 degrees) squared: a body's rotation dot past which it has turned 10 degrees */
+constexpr float RECYCLE_MIN_TURN_DOT_SQ = 0.99240388f;
+
+static void relative_pose(Vec3f &out_position, Quatf &out_rotation, const RigidBody &body_a, const RigidBody &body_b) {
+    const Quatf inverse_a = quatf::conjugate(body_a.quaternion);
+    out_rotation = quatf::multiply(inverse_a, body_b.quaternion);
+    out_position = vec3f::transform_quat(vec3f::subtract(body_b.position, body_a.position), inverse_a);
+}
+
+bool can_recycle(const Pairs::PoseCache &cache, const RigidBody &body_a, const RigidBody &body_b, float recycle_distance) {
+    if (!cache.valid || recycle_distance <= 0.0f) return false;
+
+    const float turn_a = quatf::dot(body_a.quaternion, quatf::load(cache.rotation_a));
+    const float turn_b = quatf::dot(body_b.quaternion, quatf::load(cache.rotation_b));
+    if (scalar::min(turn_a * turn_a, turn_b * turn_b) <= RECYCLE_MIN_TURN_DOT_SQ) return false;
+
+    Vec3f position;
+    Quatf rotation;
+    relative_pose(position, rotation, body_a, body_b);
+    const float distance_squared = vec3f::squared_distance(position, vec3f::load(cache.relative_position));
+    if (distance_squared >= recycle_distance * recycle_distance) return false;
+
+    const float slack = recycle_distance - scalar::sqrt(distance_squared);
+    const Quatf turn = quatf::multiply(quatf::conjugate(quatf::load(cache.relative_rotation)), rotation);
+    const Vec3f axis = vec3f::abs(quatf::xyz(turn));
+    const Vec3f extent = vec3f::max(body_a.motion_type == MotionType::STATIC ? vec3f::zero() : body_a.max_extent,
+                                    body_b.motion_type == MotionType::STATIC ? vec3f::zero() : body_b.max_extent);
+    const Vec3f arc = vec3f::make(vec3f::y(axis) * vec3f::z(extent) + vec3f::z(axis) * vec3f::y(extent),
+                                  vec3f::z(axis) * vec3f::x(extent) + vec3f::x(axis) * vec3f::z(extent),
+                                  vec3f::x(axis) * vec3f::y(extent) + vec3f::y(axis) * vec3f::x(extent));
+    return 4.0f * vec3f::squared_length(arc) < slack * slack;
+}
+
+void set_cache(Pairs &pairs, int32_t record, const RigidBody &body_a, const RigidBody &body_b) {
     Pairs::PoseCache &cache = pairs.pose_cache[(uint32_t)record];
     cache.valid = true;
-    vec3f::store(cache.delta_position, delta_position);
-    quatf::store(cache.delta_rotation, delta_rotation);
+    Vec3f position;
+    Quatf rotation;
+    relative_pose(position, rotation, body_a, body_b);
+    vec3f::store(cache.relative_position, position);
+    quatf::store(cache.relative_rotation, rotation);
+    quatf::store(cache.rotation_a, body_a.quaternion);
+    quatf::store(cache.rotation_b, body_b.quaternion);
 }
 
 ConvexPairCache &get_convex_cache(Pairs &pairs, int32_t record, const RigidBody &body_a, const RigidBody &body_b) {

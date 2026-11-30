@@ -368,41 +368,15 @@ static bool narrowphase_pair(World &world, RigidBody &body_a, RigidBody &body_b,
     return context.constraints_created;
 }
 
-/** body b's centre of mass relative to a in a's frame, and inv(ra) * rb */
-static void compute_body_pair_delta(Vec3f &out_delta_position, Quatf &out_delta_rotation, const RigidBody &body_a, const RigidBody &body_b) {
-    const Quatf inv_rotation_a = quatf::invert(body_a.quaternion);
-
-    Vec3f difference = vec3f::subtract(body_b.center_of_mass_position, body_a.center_of_mass_position);
-    out_delta_position = vec3f::transform_quat(difference, inv_rotation_a);
-
-    out_delta_rotation = quatf::multiply(inv_rotation_a, body_b.quaternion);
-}
-
 /**
  * the pair from last step's cached manifolds instead of the narrowphase: true when neither body moved enough relative to
  * the other since the pair's last narrowphase and every contact of its chain was rebuilt into a constraint
  */
-static bool get_contacts_from_cache(World &world, Vec3f current_delta_position, Quatf current_delta_rotation,
-                                    int32_t pair_record) {
-    const Pairs::PoseCache &cache = world.pairs.pose_cache[(uint32_t)pair_record];
-
-    // no last-narrowphase pose cached for this record: run the narrowphase
-    if (!cache.valid) return false;
-
+static bool get_contacts_from_cache(World &world, const RigidBody &body_a, const RigidBody &body_b, int32_t pair_record) {
     // a pair whose last contact died must not cache-hit into reconstructing zero contacts: on wake the record survives
     // with its pose cache valid but its chain emptied, so the narrowphase must run clean
     if (world.pairs.first_contact[(uint32_t)pair_record] == contacts::INVALID_CONTACT_KEY) return false;
-
-    const Vec3f cached_delta_position = vec3f::load(cache.delta_position);
-    const Quatf cached_delta_rotation = quatf::load(cache.delta_rotation);
-
-    // |current - cached|^2 within the threshold
-    Vec3f difference = vec3f::subtract(current_delta_position, cached_delta_position);
-    if (vec3f::squared_length(difference) > world.settings.narrowphase.body_pair_cache_max_delta_position_sq) return false;
-
-    // |current . cached| >= cos(max angle / 2)
-    if (scalar::abs(quatf::dot(current_delta_rotation, cached_delta_rotation)) <
-        world.settings.narrowphase.body_pair_cache_cos_max_delta_rotation_div_2) {
+    if (!pairs::can_recycle(world.pairs.pose_cache[(uint32_t)pair_record], body_a, body_b, world.settings.narrowphase.contact_recycle_distance)) {
         return false;
     }
 
@@ -476,24 +450,16 @@ static void narrowphase(World &world) {
         // the body pair contact cache: a pair that barely moved relative to itself since the last narrowphase reuses its
         // manifolds, skipping the collision (and the per step jitter of the penetration axis that perturbs friction in stacks)
         bool pair_handled = false;
-        Vec3f current_delta_position;
-        Quatf current_delta_rotation;
         const bool pair_cacheable = use_body_pair_cache && body_a->caches_pairs && body_b->caches_pairs;
         const bool cache_may_hit = pair_cacheable && world.pairs.pose_cache[(uint32_t)pair_record].valid &&
                                    world.pairs.first_contact[(uint32_t)pair_record] != contacts::INVALID_CONTACT_KEY;
-        if (cache_may_hit) {
-            compute_body_pair_delta(current_delta_position, current_delta_rotation, *body_a, *body_b);
-            pair_handled = get_contacts_from_cache(world, current_delta_position, current_delta_rotation, pair_record);
-        }
+        if (cache_may_hit) pair_handled = get_contacts_from_cache(world, *body_a, *body_b, pair_record);
 
         const bool any_constraints_created = pair_handled ? true : narrowphase_pair(world, *body_a, *body_b, pair_record);
 
         // the cache keeps the relative pose of the last fresh narrowphase, refreshed only when the narrowphase ran: a hit
         // carries the old pose forward so the threshold measures the total drift since then, not since the last step
-        if (pair_cacheable && !pair_handled && any_constraints_created) {
-            if (!cache_may_hit) compute_body_pair_delta(current_delta_position, current_delta_rotation, *body_a, *body_b);
-            pairs::set_cache(world.pairs, pair_record, current_delta_position, current_delta_rotation);
-        }
+        if (pair_cacheable && !pair_handled && any_constraints_created) pairs::set_cache(world.pairs, pair_record, *body_a, *body_b);
 
         // a contact constraint wakes the sleeping dynamic bodies
         if (any_constraints_created) {

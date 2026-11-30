@@ -418,10 +418,12 @@ void test_pairs_pose_cache(TestCtx &ctx) {
     const Pairs::PoseCache &cache = world.pairs.pose_cache[(uint32_t)record];
     CHECK(ctx, !cache.valid && world.pairs.first_contact[(uint32_t)record] == contacts::INVALID_CONTACT_KEY);
 
-    pairs::set_cache(world.pairs, record, vec3f::make(1, 2, 3), quatf::make(0, 0, 0.6f, 0.8f));
+    a->quaternion = quatf::make(0, 0, 0.6f, 0.8f);
+    pairs::set_cache(world.pairs, record, *a, *b);
     CHECK(ctx, cache.valid);
-    CHECK(ctx, cache.delta_position.x == 1 && cache.delta_position.y == 2 && cache.delta_position.z == 3);
-    CHECK(ctx, cache.delta_rotation.z == 0.6f && cache.delta_rotation.w == 0.8f);
+    CHECK(ctx, near3(cache.relative_position, 0.112f, -0.384f, 0.0f, 1e-5f));
+    CHECK(ctx, cache.relative_rotation.z == -0.6f && cache.relative_rotation.w == 0.8f);
+    CHECK(ctx, cache.rotation_a.z == 0.6f && cache.rotation_b.w == 1.0f);
 
     // a reused record starts invalid
     rigid_body::remove(world, b);
@@ -429,6 +431,68 @@ void test_pairs_pose_cache(TestCtx &ctx) {
     const int32_t reused = pairs::add_pair_record(world.pairs, *a, *c);
     CHECK(ctx, reused == record && !world.pairs.pose_cache[(uint32_t)reused].valid);
     CHECK(ctx, pairs::find_pair_record(world.pairs, *c, *a) == reused);
+
+    release_world(world);
+    shape = nullptr;
+}
+
+static Quatf turned(float degrees) { return quatf::set_axis_angle(vec3f::make(0, 0, 1), degrees * 3.14159265f / 180.0f); }
+
+void test_pairs_recycle_within_the_distance(TestCtx &ctx) {
+    dispatch::init();
+    uint32_t layer;
+    World &world = make_single_layer_world(layer);
+    Ref<Shape> shape = box::create({.half_extents = vec3f::splat(0.5f)});
+    RigidBody *a = add_body(world, shape, layer, {0, 0, 0});
+    RigidBody *b = add_body(world, shape, layer, {1, 0, 0});
+    const int32_t record = pairs::add_pair_record(world.pairs, *a, *b);
+    pairs::set_cache(world.pairs, record, *a, *b);
+    const Pairs::PoseCache &cache = world.pairs.pose_cache[(uint32_t)record];
+
+    CHECK(ctx, pairs::can_recycle(cache, *a, *b, 0.05f));
+    b->position = vec3f::make(1.04f, 0, 0);
+    CHECK(ctx, pairs::can_recycle(cache, *a, *b, 0.05f));
+    b->position = vec3f::make(1, 0, 0);
+    b->quaternion = turned(3.0f);
+    CHECK(ctx, pairs::can_recycle(cache, *a, *b, 0.05f));
+    CHECK(ctx, !pairs::can_recycle(cache, *a, *b, 0.0f));
+
+    release_world(world);
+    shape = nullptr;
+}
+
+void test_pairs_recycle_rejects_translation_turn_and_slack(TestCtx &ctx) {
+    dispatch::init();
+    uint32_t layer;
+    World &world = make_single_layer_world(layer);
+    Ref<Shape> shape = box::create({.half_extents = vec3f::splat(0.5f)});
+    RigidBody *a = add_body(world, shape, layer, {0, 0, 0});
+    RigidBody *b = add_body(world, shape, layer, {1, 0, 0});
+    const int32_t record = pairs::add_pair_record(world.pairs, *a, *b);
+    pairs::set_cache(world.pairs, record, *a, *b);
+    const Pairs::PoseCache &cache = world.pairs.pose_cache[(uint32_t)record];
+
+    // the relative translation past the distance
+    b->position = vec3f::make(1.06f, 0, 0);
+    CHECK(ctx, !pairs::can_recycle(cache, *a, *b, 0.05f));
+
+    // both bodies turned 11 degrees together: no relative motion, but each turned past 10 degrees
+    b->position = vec3f::make(1, 0, 0);
+    a->quaternion = turned(11.0f);
+    b->quaternion = turned(11.0f);
+    b->position = vec3f::transform_quat(vec3f::make(1, 0, 0), a->quaternion);
+    CHECK(ctx, !pairs::can_recycle(cache, *a, *b, 0.05f));
+
+    // a turn that fits alone does not once the translation has used up the slack
+    a->quaternion = quatf::identity();
+    b->quaternion = turned(3.0f);
+    b->position = vec3f::make(1.03f, 0, 0);
+    CHECK(ctx, !pairs::can_recycle(cache, *a, *b, 0.05f));
+
+    // a turn swept across the bodies' extents
+    b->position = vec3f::make(1, 0, 0);
+    b->quaternion = turned(5.0f);
+    CHECK(ctx, !pairs::can_recycle(cache, *a, *b, 0.05f));
 
     release_world(world);
     shape = nullptr;
