@@ -99,8 +99,15 @@ void lock_translation(BodyState &state, uint32_t allowed_dofs) {
     state.linear_velocity = motion_properties::apply_translation_dof_constraint(state.linear_velocity, allowed_dofs);
 }
 
+[[gnu::noinline]] void lock_translation_lanes(const ContactSolver &solver, const ContactBatch &batch) {
+    for (uint32_t lane = 0; lane < 4; lane++) {
+        if (batch.translation_locked_lanes & (1u << lane)) lock_translation(solver.states[batch.state_a[lane]], solver.allowed_dofs[batch.state_a[lane]]);
+        if (batch.translation_locked_lanes & (16u << lane)) lock_translation(solver.states[batch.state_b[lane]], solver.allowed_dofs[batch.state_b[lane]]);
+    }
+}
+
 template <StaticBody STATIC>
-inline void scatter_bodies(const ContactSolver &solver, const ContactBatch &batch, const BodyLanes &a, const BodyLanes &b) {
+[[gnu::always_inline]] inline void scatter_bodies(const ContactSolver &solver, const ContactBatch &batch, const BodyLanes &a, const BodyLanes &b) {
     if constexpr (STATIC != StaticBody::A) {
         scatter<&BodyState::linear_velocity>(solver.states, batch.state_a, a.linear);
         scatter<&BodyState::angular_velocity>(solver.states, batch.state_a, a.angular);
@@ -109,11 +116,7 @@ inline void scatter_bodies(const ContactSolver &solver, const ContactBatch &batc
         scatter<&BodyState::linear_velocity>(solver.states, batch.state_b, b.linear);
         scatter<&BodyState::angular_velocity>(solver.states, batch.state_b, b.angular);
     }
-    if (batch.translation_locked_lanes == 0) return;
-    for (uint32_t lane = 0; lane < 4; lane++) {
-        if (batch.translation_locked_lanes & (1u << lane)) lock_translation(solver.states[batch.state_a[lane]], solver.allowed_dofs[batch.state_a[lane]]);
-        if (batch.translation_locked_lanes & (16u << lane)) lock_translation(solver.states[batch.state_b[lane]], solver.allowed_dofs[batch.state_b[lane]]);
-    }
+    if (batch.translation_locked_lanes != 0) lock_translation_lanes(solver, batch);
 }
 
 inline void gather_deltas(const BodyState *states, const uint32_t *slots, W3 &position, WQuat &rotation) {
