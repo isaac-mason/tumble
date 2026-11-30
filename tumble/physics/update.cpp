@@ -546,12 +546,8 @@ static void integrate_positions(uint32_t count, const BodyMotion *motions, BodyS
         state.linear_velocity = motion_properties::clamp_length(state.linear_velocity, motion.max_linear_velocity);
         state.angular_velocity = motion_properties::clamp_length(state.angular_velocity, motion.max_angular_velocity);
 
-        const Vec3f rotation_vector = vec3f::scale(state.angular_velocity, substep_time);
-        const float angle = vec3f::length(rotation_vector);
-        if (angle > 0.0f) {
-            const Quatf rotation = quatf::set_axis_angle(vec3f::scale(rotation_vector, 1.0f / angle), angle);
-            state.rotation = quatf::normalize(quatf::multiply(rotation, state.rotation));
-        }
+        const Quatf spin = {v4f::set_lane<3>(vec3f::scale(state.angular_velocity, 0.5f * substep_time).v, 0.0f)};
+        state.rotation = quatf::normalize({v4f::add(state.rotation.v, quatf::multiply(spin, state.rotation).v)});
         state.position = vec3f::scale_and_add(state.position, state.linear_velocity, substep_time);
     }
 }
