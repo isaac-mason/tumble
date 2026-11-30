@@ -12,12 +12,12 @@
 #include "tumble/physics/body/sleep.h"
 #include "tumble/physics/constraints/constraint_part/softness.h"
 #include "tumble/physics/constraints/constraint_part/spring_settings.h"
-#include "tumble/physics/constraints/solver_delta.h"
+#include "tumble/physics/constraints/body_state.h"
 
 TUMBLE_NAMESPACE_BEGIN
 
 struct JointContext {
-    const SolverDelta *deltas;
+    BodyState *states;
     uint32_t static_slot;
     uint32_t step_stamp;
     float substep_time;
@@ -26,8 +26,8 @@ struct JointContext {
 };
 
 struct JointBody {
-    MotionProperties *motion_properties;
-    uint32_t delta_slot;
+    uint32_t slot;
+    uint32_t allowed_degrees_of_freedom;
     bool dynamic;
 };
 
@@ -41,8 +41,7 @@ struct JointVelocities {
 namespace joint_solver {
 
 inline JointBody prepare_body(RigidBody &body, uint32_t static_slot) {
-    const bool moving = body.motion_type != MotionType::STATIC;
-    return {moving ? &body.motion_properties : nullptr, body.active_index != sleep::INACTIVE_BODY_INDEX ? body.active_index : static_slot,
+    return {body.active_index != sleep::INACTIVE_BODY_INDEX ? body.active_index : static_slot, body.motion_properties.allowed_degrees_of_freedom,
             body.motion_type == MotionType::DYNAMIC};
 }
 
@@ -53,28 +52,26 @@ inline Mat4f inv_inertia(RigidBody &body, uint32_t step_stamp) {
     return motion_properties::get_world_inverse_inertia(body.motion_properties, body.quaternion, step_stamp);
 }
 
-inline JointVelocities load_velocities(const JointBody &a, const JointBody &b) {
-    const Vec3f zero = vec3f::zero();
-    return {a.motion_properties != nullptr ? a.motion_properties->linear_velocity : zero,
-            a.motion_properties != nullptr ? a.motion_properties->angular_velocity : zero,
-            b.motion_properties != nullptr ? b.motion_properties->linear_velocity : zero,
-            b.motion_properties != nullptr ? b.motion_properties->angular_velocity : zero};
+inline JointVelocities load_velocities(const JointContext &context, const JointBody &a, const JointBody &b) {
+    const BodyState &state_a = context.states[a.slot];
+    const BodyState &state_b = context.states[b.slot];
+    return {state_a.linear_velocity, state_a.angular_velocity, state_b.linear_velocity, state_b.angular_velocity};
 }
 
-inline void store_velocities(const JointBody &a, const JointBody &b, const JointVelocities &v) {
+inline void store_velocities(const JointContext &context, const JointBody &a, const JointBody &b, const JointVelocities &v) {
     if (a.dynamic) {
-        a.motion_properties->linear_velocity =
-            motion_properties::apply_translation_dof_constraint(v.linear_a, a.motion_properties->allowed_degrees_of_freedom);
-        a.motion_properties->angular_velocity = v.angular_a;
+        BodyState &state = context.states[a.slot];
+        state.linear_velocity = motion_properties::apply_translation_dof_constraint(v.linear_a, a.allowed_degrees_of_freedom);
+        state.angular_velocity = v.angular_a;
     }
     if (b.dynamic) {
-        b.motion_properties->linear_velocity =
-            motion_properties::apply_translation_dof_constraint(v.linear_b, b.motion_properties->allowed_degrees_of_freedom);
-        b.motion_properties->angular_velocity = v.angular_b;
+        BodyState &state = context.states[b.slot];
+        state.linear_velocity = motion_properties::apply_translation_dof_constraint(v.linear_b, b.allowed_degrees_of_freedom);
+        state.angular_velocity = v.angular_b;
     }
 }
 
-inline const SolverDelta &delta(const JointContext &context, const JointBody &body) { return context.deltas[body.delta_slot]; }
+inline const BodyState &delta(const JointContext &context, const JointBody &body) { return context.states[body.slot]; }
 
 inline Vec3f rotate(Quatf q, Vec3f v) { return vec3f::transform_quat(v, q); }
 

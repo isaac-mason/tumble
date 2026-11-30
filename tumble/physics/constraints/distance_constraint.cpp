@@ -169,7 +169,7 @@ void prepare(DistanceConstraint &constraint, Bodies &bodies, const JointContext 
     }
 }
 
-static Vec3f current_separation(const DistanceConstraint &constraint, const SolverDelta &delta_a, const SolverDelta &delta_b, Vec3f r_a, Vec3f r_b) {
+static Vec3f current_separation(const DistanceConstraint &constraint, const BodyState &delta_a, const BodyState &delta_b, Vec3f r_a, Vec3f r_b) {
     const Vec3f moved = vec3f::add(vec3f::subtract(delta_b.position, delta_a.position), vec3f::subtract(r_b, r_a));
     return vec3f::add(constraint.delta_center, moved);
 }
@@ -183,16 +183,16 @@ static void apply_axial_impulse(JointVelocities &v, const ConstraintBase &base, 
 
 void warm_start(DistanceConstraint &constraint, const JointContext &context) {
     const ConstraintBase &base = constraint.base;
-    const SolverDelta &delta_a = joint_solver::delta(context, base.body_a);
-    const SolverDelta &delta_b = joint_solver::delta(context, base.body_b);
-    JointVelocities v = joint_solver::load_velocities(base.body_a, base.body_b);
+    const BodyState &delta_a = joint_solver::delta(context, base.body_a);
+    const BodyState &delta_b = joint_solver::delta(context, base.body_b);
+    JointVelocities v = joint_solver::load_velocities(context, base.body_a, base.body_b);
 
     const Vec3f r_a = joint_solver::rotate(delta_a.rotation, constraint.anchor_a);
     const Vec3f r_b = joint_solver::rotate(delta_b.rotation, constraint.anchor_b);
     const Vec3f axis = unit_or(current_separation(constraint, delta_a, delta_b, r_a, r_b), constraint.last_axis);
 
     apply_axial_impulse(v, base, r_a, r_b, vec3f::scale(axis, get_total_lambda(constraint)));
-    joint_solver::store_velocities(base.body_a, base.body_b, v);
+    joint_solver::store_velocities(context, base.body_a, base.body_b, v);
 }
 
 static float axial_velocity(const JointVelocities &v, Vec3f r_a, Vec3f r_b, Vec3f axis) {
@@ -202,9 +202,9 @@ static float axial_velocity(const JointVelocities &v, Vec3f r_a, Vec3f r_b, Vec3
 
 void solve(DistanceConstraint &constraint, const JointContext &context, bool use_bias) {
     const ConstraintBase &base = constraint.base;
-    const SolverDelta &delta_a = joint_solver::delta(context, base.body_a);
-    const SolverDelta &delta_b = joint_solver::delta(context, base.body_b);
-    JointVelocities v = joint_solver::load_velocities(base.body_a, base.body_b);
+    const BodyState &delta_a = joint_solver::delta(context, base.body_a);
+    const BodyState &delta_b = joint_solver::delta(context, base.body_b);
+    JointVelocities v = joint_solver::load_velocities(context, base.body_a, base.body_b);
 
     const Vec3f r_a = joint_solver::rotate(delta_a.rotation, constraint.anchor_a);
     const Vec3f r_b = joint_solver::rotate(delta_b.rotation, constraint.anchor_b);
@@ -272,7 +272,7 @@ void solve(DistanceConstraint &constraint, const JointContext &context, bool use
         apply_axial_impulse(v, base, r_a, r_b, vec3f::scale(axis, impulse));
     }
 
-    joint_solver::store_velocities(base.body_a, base.body_b, v);
+    joint_solver::store_velocities(context, base.body_a, base.body_b, v);
 }
 
 void notify_shape_changed(DistanceConstraint &constraint, BodyId body_id, Vec3f delta_com) {

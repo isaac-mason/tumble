@@ -390,7 +390,7 @@ struct TranslationFrame {
     Vec3f axes[3];
 };
 
-static TranslationFrame translation_frame(const SixDOFConstraint &constraint, const SolverDelta &delta_a, const SolverDelta &delta_b) {
+static TranslationFrame translation_frame(const SixDOFConstraint &constraint, const BodyState &delta_a, const BodyState &delta_b) {
     TranslationFrame frame;
     frame.r_a = joint_solver::rotate(delta_a.rotation, constraint.anchor_a);
     frame.r_b = joint_solver::rotate(delta_b.rotation, constraint.anchor_b);
@@ -425,9 +425,9 @@ Vec3f get_angular_impulse(const SixDOFConstraint &constraint) {
 
 void warm_start(SixDOFConstraint &constraint, const JointContext &context) {
     const ConstraintBase &base = constraint.base;
-    const SolverDelta &delta_a = joint_solver::delta(context, base.body_a);
-    const SolverDelta &delta_b = joint_solver::delta(context, base.body_b);
-    JointVelocities v = joint_solver::load_velocities(base.body_a, base.body_b);
+    const BodyState &delta_a = joint_solver::delta(context, base.body_a);
+    const BodyState &delta_b = joint_solver::delta(context, base.body_b);
+    JointVelocities v = joint_solver::load_velocities(context, base.body_a, base.body_b);
     const TranslationFrame frame = translation_frame(constraint, delta_a, delta_b);
 
     const Vec3f axial_impulse = axial_impulse_along(constraint, frame.axes);
@@ -442,7 +442,7 @@ void warm_start(SixDOFConstraint &constraint, const JointContext &context) {
     v.angular_a = vec3f::subtract(v.angular_a, mat4f::multiply3x3_vec(base.inv_inertia_a, angular_impulse_a));
     v.linear_b = vec3f::scale_and_add(v.linear_b, linear_impulse, base.inv_mass_b);
     v.angular_b = vec3f::add(v.angular_b, mat4f::multiply3x3_vec(base.inv_inertia_b, angular_impulse_b));
-    joint_solver::store_velocities(base.body_a, base.body_b, v);
+    joint_solver::store_velocities(context, base.body_a, base.body_b, v);
 }
 
 static void solve_axial_lock(JointVelocities &v, const ConstraintBase &base, const AxialRow &row, float mass, float &accumulated, float c,
@@ -502,7 +502,7 @@ static void solve_translation(SixDOFConstraint &constraint, JointVelocities &v, 
     }
 }
 
-static void solve_rotation(SixDOFConstraint &constraint, JointVelocities &v, const SolverDelta &delta_a, const SolverDelta &delta_b,
+static void solve_rotation(SixDOFConstraint &constraint, JointVelocities &v, const BodyState &delta_a, const BodyState &delta_b,
                            const JointContext &context, bool use_bias) {
     const ConstraintBase &base = constraint.base;
     if (base.fixed_rotation) return;
@@ -553,8 +553,8 @@ static void solve_rotation(SixDOFConstraint &constraint, JointVelocities &v, con
     joint_rows::apply_angular_rows(v, base, rows);
 }
 
-static void solve_translation_lock(SixDOFConstraint &constraint, JointVelocities &v, const TranslationFrame &frame, const SolverDelta &delta_a,
-                                   const SolverDelta &delta_b, bool use_bias) {
+static void solve_translation_lock(SixDOFConstraint &constraint, JointVelocities &v, const TranslationFrame &frame, const BodyState &delta_a,
+                                   const BodyState &delta_b, bool use_bias) {
     const ConstraintBase &base = constraint.base;
     if (is_point_locked(constraint)) {
         joint_rows::solve_point_lock(v, base, delta_a, delta_b, frame.r_a, frame.r_b, constraint.delta_center, constraint.linear_impulse, use_bias);
@@ -583,16 +583,16 @@ static void solve_translation_lock(SixDOFConstraint &constraint, JointVelocities
 
 void solve(SixDOFConstraint &constraint, const JointContext &context, bool use_bias) {
     const ConstraintBase &base = constraint.base;
-    const SolverDelta &delta_a = joint_solver::delta(context, base.body_a);
-    const SolverDelta &delta_b = joint_solver::delta(context, base.body_b);
-    JointVelocities v = joint_solver::load_velocities(base.body_a, base.body_b);
+    const BodyState &delta_a = joint_solver::delta(context, base.body_a);
+    const BodyState &delta_b = joint_solver::delta(context, base.body_b);
+    JointVelocities v = joint_solver::load_velocities(context, base.body_a, base.body_b);
 
     const TranslationFrame frame = translation_frame(constraint, delta_a, delta_b);
     solve_translation(constraint, v, frame, context, use_bias);
     solve_rotation(constraint, v, delta_a, delta_b, context, use_bias);
     solve_translation_lock(constraint, v, frame, delta_a, delta_b, use_bias);
 
-    joint_solver::store_velocities(base.body_a, base.body_b, v);
+    joint_solver::store_velocities(context, base.body_a, base.body_b, v);
 }
 
 void notify_shape_changed(SixDOFConstraint &constraint, BodyId body_id, Vec3f delta_com) {

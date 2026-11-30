@@ -29,41 +29,64 @@ static constexpr uint32_t MAX_REDUCTION_MANIFOLDS = NarrowphaseScratch::MAX_REDU
 /** the body's pose as the narrowphase takes it: the shape origin, unscaled */
 static Transform body_transform(const RigidBody &body) { return transform::make(body.position, body.quaternion); }
 
-/** integrates forces into velocities (a = F/m + g, v += a dt), applies damping and the velocity clamps and the dof masks */
-static void acceleration_integration_update(World &world, float delta_time) {
+/** what integrating an active body reads each substep, gathered once a step */
+struct BodyMotion {
+    Vec3f linear_acceleration;
+    Vec3f angular_acceleration;
+    float linear_damping;
+    float angular_damping;
+    float max_linear_velocity;
+    float max_angular_velocity;
+    uint32_t allowed_degrees_of_freedom;
+    bool accelerates;
+    bool torqued;
+};
+
+static void read_motions(World &world, BodyMotion *motions, float substep_time) {
     const float gravity_enabled = world.settings.gravity_enabled ? 1.0f : 0.0f;
     const Vec3f gravity = world.settings.gravity;
     for (uint32_t i = 0; i < world.bodies.active_body_count; i++) {
-        RigidBody *body = world.bodies.pool[world.bodies.active_body_indices[i]];
-        if (body->motion_type != MotionType::DYNAMIC || rigid_body::is_sleeping(*body)) continue;
+        const RigidBody *body = world.bodies.pool[world.bodies.active_body_indices[i]];
+        const MotionProperties &mp = body->motion_properties;
+        BodyMotion &motion = motions[i];
+        const bool dynamic = body->motion_type == MotionType::DYNAMIC;
+        motion.accelerates = dynamic && !rigid_body::is_sleeping(*body);
+        motion.max_linear_velocity = dynamic ? mp.max_linear_velocity : scalar::INF;
+        motion.max_angular_velocity = dynamic ? mp.max_angular_velocity : scalar::INF;
+        motion.allowed_degrees_of_freedom = mp.allowed_degrees_of_freedom;
+        if (!motion.accelerates) continue;
 
-        MotionProperties &mp = body->motion_properties;
-
-        // linear acceleration: a = F/m + g, then integrate: v += a * dt
         const float gravity_scale = gravity_enabled * mp.gravity_factor;
-        const Vec3f acceleration = vec3f::scale_and_add(vec3f::scale(vec3f::load(mp.force), mp.inv_mass), gravity, gravity_scale);
-        Vec3f linear_velocity = vec3f::scale_and_add(mp.linear_velocity, acceleration, delta_time);
-
-        // linear damping: v *= max(0, 1 - damping * dt)
-        linear_velocity = vec3f::scale(linear_velocity, scalar::max(0.0f, 1.0f - mp.linear_damping * delta_time));
-
-        mp.linear_velocity = motion_properties::apply_translation_dof_constraint(motion_properties::clamp_length(linear_velocity, mp.max_linear_velocity),
-                                                                                 mp.allowed_degrees_of_freedom);
-
-        // angular acceleration: w += I^-1 t dt. gravity applies no torque, so most bodies have none and skip this; the
-        // vector form rotates t into inertia space and back without building the world inverse inertia
-        Vec3f angular_velocity = mp.angular_velocity;
-        if (mp.torque.x != 0.0f || mp.torque.y != 0.0f || mp.torque.z != 0.0f) {
-            const Vec3f angular_delta =
-                motion_properties::multiply_world_space_inverse_inertia_by_vector(mp, body->quaternion, vec3f::load(mp.torque));
-            angular_velocity = vec3f::scale_and_add(angular_velocity, angular_delta, delta_time);
+        motion.linear_acceleration = vec3f::scale_and_add(vec3f::scale(vec3f::load(mp.force), mp.inv_mass), gravity, gravity_scale);
+        motion.linear_damping = scalar::max(0.0f, 1.0f - mp.linear_damping * substep_time);
+        motion.angular_damping = scalar::max(0.0f, 1.0f - mp.angular_damping * substep_time);
+        // gravity applies no torque, so most bodies have none and skip it; the vector form rotates t into inertia space and
+        // back without building the world inverse inertia
+        motion.torqued = mp.torque.x != 0.0f || mp.torque.y != 0.0f || mp.torque.z != 0.0f;
+        if (motion.torqued) {
+            motion.angular_acceleration = motion_properties::multiply_world_space_inverse_inertia_by_vector(mp, body->quaternion, vec3f::load(mp.torque));
         }
+    }
+}
 
-        // angular damping: w *= max(0, 1 - damping * dt)
-        angular_velocity = vec3f::scale(angular_velocity, scalar::max(0.0f, 1.0f - mp.angular_damping * delta_time));
+/** integrates forces into velocities (a = F/m + g, v += a dt), applies damping and the velocity clamps and the dof masks */
+static void acceleration_integration_update(uint32_t count, const BodyMotion *motions, BodyState *states, float delta_time) {
+    for (uint32_t i = 0; i < count; i++) {
+        const BodyMotion &motion = motions[i];
+        if (!motion.accelerates) continue;
+        BodyState &state = states[i];
 
-        mp.angular_velocity = motion_properties::apply_rotation_dof_constraint(motion_properties::clamp_length(angular_velocity, mp.max_angular_velocity),
-                                                                               mp.allowed_degrees_of_freedom);
+        // v += a dt, then v *= max(0, 1 - damping dt)
+        Vec3f linear_velocity = vec3f::scale_and_add(state.linear_velocity, motion.linear_acceleration, delta_time);
+        linear_velocity = vec3f::scale(linear_velocity, motion.linear_damping);
+        state.linear_velocity = motion_properties::apply_translation_dof_constraint(
+            motion_properties::clamp_length(linear_velocity, motion.max_linear_velocity), motion.allowed_degrees_of_freedom);
+
+        Vec3f angular_velocity = state.angular_velocity;
+        if (motion.torqued) angular_velocity = vec3f::scale_and_add(angular_velocity, motion.angular_acceleration, delta_time);
+        angular_velocity = vec3f::scale(angular_velocity, motion.angular_damping);
+        state.angular_velocity = motion_properties::apply_rotation_dof_constraint(
+            motion_properties::clamp_length(angular_velocity, motion.max_angular_velocity), motion.allowed_degrees_of_freedom);
     }
 }
 
@@ -499,39 +522,34 @@ static void wake_bodies_in_user_constraints(World &world) {
     }
 }
 
-/**
- * integrates velocities into positions and rotations. a dynamic linear cast body moving further than its threshold only
- * rotates here and becomes a ccd body; the ccd resolution moves it
- */
-static void integrate_positions(World &world, SolverDelta *deltas, float substep_time) {
-    for (uint32_t i = 0; i < world.bodies.active_body_count; i++) {
-        RigidBody *body = world.bodies.pool[world.bodies.active_body_indices[i]];
-        MotionProperties &mp = body->motion_properties;
+/** integrates velocities into each body's motion this step, which finish_positions moves it by */
+static void integrate_positions(uint32_t count, const BodyMotion *motions, BodyState *states, float substep_time) {
+    for (uint32_t i = 0; i < count; i++) {
+        const BodyMotion &motion = motions[i];
+        BodyState &state = states[i];
+        state.linear_velocity = motion_properties::clamp_length(state.linear_velocity, motion.max_linear_velocity);
+        state.angular_velocity = motion_properties::clamp_length(state.angular_velocity, motion.max_angular_velocity);
 
-        if (body->motion_type == MotionType::DYNAMIC) {
-            motion_properties::clamp_linear_velocity(mp);
-            motion_properties::clamp_angular_velocity(mp);
-        }
-
-        const Vec3f rotation_vector = vec3f::scale(mp.angular_velocity, substep_time);
+        const Vec3f rotation_vector = vec3f::scale(state.angular_velocity, substep_time);
         const float angle = vec3f::length(rotation_vector);
         if (angle > 0.0f) {
             const Quatf rotation = quatf::set_axis_angle(vec3f::scale(rotation_vector, 1.0f / angle), angle);
-            body->quaternion = quatf::normalize(quatf::multiply(rotation, body->quaternion));
-            deltas[i].rotation = quatf::normalize(quatf::multiply(rotation, deltas[i].rotation));
+            state.rotation = quatf::normalize(quatf::multiply(rotation, state.rotation));
         }
-
-        const Vec3f displacement = vec3f::scale(mp.linear_velocity, substep_time);
-        rigid_body_step::add_position_step(body, displacement);
-        deltas[i].position = vec3f::add(deltas[i].position, displacement);
+        state.position = vec3f::scale_and_add(state.position, state.linear_velocity, substep_time);
     }
 }
 
-static void finish_positions(World &world, const SolverDelta *deltas) {
+/**
+ * moves each active body by its motion this step. a dynamic linear cast body moving further than its threshold only
+ * rotates here and becomes a ccd body; the ccd resolution moves it
+ */
+static void finish_positions(World &world, const BodyState *states) {
     for (uint32_t i = 0; i < world.bodies.active_body_count; i++) {
         RigidBody *body = world.bodies.pool[world.bodies.active_body_indices[i]];
         MotionProperties &mp = body->motion_properties;
-        const Vec3f displacement = deltas[i].position;
+        const Vec3f displacement = states[i].position;
+        const Quatf rotated = quatf::normalize(quatf::multiply(states[i].rotation, body->quaternion));
 
         if (mp.motion_quality == MotionQuality::LINEAR_CAST && body->motion_type == MotionType::DYNAMIC && !body->sensor) {
             const float inner_radius = shapes::get_shape_inner_radius(body->shape);
@@ -550,12 +568,13 @@ static void finish_positions(World &world, const SolverDelta *deltas) {
                 world.ccd.ccd_bodies.data[world.ccd.ccd_bodies.length++] = ccd_body;
                 body->ccd_body_index = (int32_t)(world.ccd.ccd_bodies.length - 1);
 
-                body->center_of_mass_position = vec3f::subtract(body->center_of_mass_position, displacement);
-                rigid_body::set_quaternion(world, body, body->quaternion, false);
+                rigid_body::set_quaternion(world, body, rotated, false);
                 continue;
             }
         }
 
+        body->quaternion = rotated;
+        rigid_body_step::add_position_step(body, displacement);
         rigid_body_step::derive_transform(body);
     }
 }
@@ -1077,24 +1096,22 @@ void solve(World &world) {
     }
 
     const uint32_t active_body_count = world.bodies.active_body_count;
-    SolverDelta *deltas = temp_allocator::allocate<SolverDelta>(world.temp_allocator, active_body_count + 1);
-    for (uint32_t i = 0; i <= active_body_count; i++) {
-        deltas[i].position = vec3f::zero();
-        deltas[i].rotation = quatf::identity();
-    }
+    SolverBodies solver_bodies;
+    contact_solver::read_bodies(solver_bodies, world.temp_allocator, world.bodies, world.contact_constraints);
+    BodyState *states = solver_bodies.states.data;
+    BodyMotion *motions = temp_allocator::allocate<BodyMotion>(world.temp_allocator, active_body_count);
+    read_motions(world, motions, substep_time);
 
     const float contact_hertz = scalar::min(solver_settings.contact_hertz, 0.125f * inv_substep_time);
     const Softness contact_softness = softness::make(contact_hertz, solver_settings.contact_damping_ratio, substep_time);
     const Softness static_softness = softness::make(2.0f * contact_hertz, 0.5f * solver_settings.contact_damping_ratio, substep_time);
 
-    const JointContext joint_context = {deltas, active_body_count, world.bodies.step_stamp, substep_time, inv_substep_time,
+    const JointContext joint_context = {states, active_body_count, world.bodies.step_stamp, substep_time, inv_substep_time,
                                         solver_settings.warm_starting};
     constraints::prepare_joints(world.constraints, world.bodies, joints_in_set_order, joint_context);
 
     collections::Span<uint32_t> joint_groups = temp_allocator::allocate_span<uint32_t>(world.temp_allocator, total_joints);
     collections::Span<ConstraintId> joints_by_group = temp_allocator::allocate_span<ConstraintId>(world.temp_allocator, total_joints);
-    SolverBodies solver_bodies;
-    contact_solver::read_bodies(solver_bodies, world.temp_allocator, world.bodies, world.contact_constraints);
     for (uint32_t s = 0; s < num_sets; s++) {
         SolveSet &set = sets[s];
         contact_solver::begin_colouring(set.contacts, world.temp_allocator, world.bodies);
@@ -1108,7 +1125,7 @@ void solve(World &world) {
         world.bodies.step_stamp++;
         if (world.bodies.step_stamp == motion_properties::STEP_STAMP_NONE) world.bodies.step_stamp = 0;
 
-        acceleration_integration_update(world, substep_time);
+        acceleration_integration_update(active_body_count, motions, states, substep_time);
 
         for (uint32_t s = 0; s < num_sets; s++) {
             SolveSet &set = sets[s];
@@ -1123,19 +1140,19 @@ void solve(World &world) {
             for (uint32_t pass = 0; pass < set.push_passes; pass++) {
                 for (uint32_t group = 0; group < contact_solver::GRAPH_GROUP_COUNT; group++) {
                     constraints::solve_joints(world.constraints, joints_of(set, joints_by_group, group), joint_context, true);
-                    contact_solver::push(set.contacts, deltas, group, inv_substep_time, solver_settings.contact_push_max_velocity);
+                    contact_solver::push(set.contacts, group, inv_substep_time, solver_settings.contact_push_max_velocity);
                 }
             }
         }
 
-        integrate_positions(world, deltas, substep_time);
+        integrate_positions(active_body_count, motions, states, substep_time);
 
         for (uint32_t s = 0; s < num_sets; s++) {
             SolveSet &set = sets[s];
             for (uint32_t pass = 0; pass < set.relax_passes; pass++) {
                 for (uint32_t group = 0; group < contact_solver::GRAPH_GROUP_COUNT; group++) {
                     constraints::solve_joints(world.constraints, joints_of(set, joints_by_group, group), joint_context, false);
-                    contact_solver::relax(set.contacts, deltas, group, inv_substep_time);
+                    contact_solver::relax(set.contacts, group, inv_substep_time);
                 }
             }
         }
@@ -1143,19 +1160,20 @@ void solve(World &world) {
 
     for (uint32_t s = 0; s < num_sets; s++) {
         for (uint32_t i = 0; i < solver_settings.restitution_iterations; i++) {
-            contact_solver::apply_restitution(sets[s].contacts, deltas, inv_substep_time, solver_settings.min_velocity_for_restitution);
+            contact_solver::apply_restitution(sets[s].contacts, inv_substep_time, solver_settings.min_velocity_for_restitution);
         }
         contact_solver::store_impulses(sets[s].contacts, world.contact_constraints);
     }
     constraints::append_joint_events(world.constraints, joints_in_set_order, world.events.joints);
     contact_constraints::store_applied_impulses(world.contact_constraints, world.contacts);
 
+    contact_solver::write_velocities(solver_bodies, world.bodies);
     for (uint32_t s = num_sets; s-- > 0;) contact_solver::release(sets[s].contacts, world.temp_allocator);
-    contact_solver::release_bodies(solver_bodies, world.temp_allocator);
     temp_allocator::free_span(world.temp_allocator, joints_by_group);
     temp_allocator::free_span(world.temp_allocator, joint_groups);
-    finish_positions(world, deltas);
-    temp_allocator::free(world.temp_allocator, deltas, active_body_count + 1);
+    finish_positions(world, states);
+    temp_allocator::free(world.temp_allocator, motions, active_body_count);
+    contact_solver::release_bodies(solver_bodies, world.temp_allocator);
     temp_allocator::free_span(world.temp_allocator, joints_in_set_order);
     temp_allocator::free_span(world.temp_allocator, contact_order);
     temp_allocator::free_span(world.temp_allocator, island_sets);

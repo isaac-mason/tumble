@@ -380,11 +380,10 @@ static void solve_six_dof_biased(ConstraintScene &scene, SixDOFConstraint &const
     Bodies &bodies = scene.world->bodies;
     prepare_joint(scene, constraint.base.id);
     constraint.base.softness = softness;
-    collections::Array<SolverDelta> deltas = {};
-    for (uint32_t i = 0; i <= bodies.active_body_count; i++) deltas.push({vec3f::zero(), quatf::identity()});
-    const JointContext context = {deltas.data, bodies.active_body_count, bodies.step_stamp, DT, 1.0f / DT, false};
+    collections::Array<BodyState> states = read_body_states(bodies);
+    const JointContext context = {states.data, bodies.active_body_count, bodies.step_stamp, DT, 1.0f / DT, false};
     six_dof_constraint::solve(constraint, context, true);
-    deltas.release();
+    write_body_states(bodies, states);
 }
 
 static SixDOFConstraintSettings all_fixed_settings() {

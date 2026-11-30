@@ -277,9 +277,9 @@ Vec3f get_angular_impulse(const SliderConstraint &constraint) { return constrain
 
 void warm_start(SliderConstraint &constraint, const JointContext &context) {
     const ConstraintBase &base = constraint.base;
-    const SolverDelta &delta_a = joint_solver::delta(context, base.body_a);
-    const SolverDelta &delta_b = joint_solver::delta(context, base.body_b);
-    JointVelocities v = joint_solver::load_velocities(base.body_a, base.body_b);
+    const BodyState &delta_a = joint_solver::delta(context, base.body_a);
+    const BodyState &delta_b = joint_solver::delta(context, base.body_b);
+    JointVelocities v = joint_solver::load_velocities(context, base.body_a, base.body_b);
 
     const Vec3f r_a = joint_solver::rotate(delta_a.rotation, constraint.anchor_a);
     const Vec3f r_b = joint_solver::rotate(delta_b.rotation, constraint.anchor_b);
@@ -298,14 +298,14 @@ void warm_start(SliderConstraint &constraint, const JointContext &context) {
     v.angular_a = vec3f::subtract(v.angular_a, mat4f::multiply3x3_vec(base.inv_inertia_a, angular_impulse_a));
     v.linear_b = vec3f::scale_and_add(v.linear_b, impulse, base.inv_mass_b);
     v.angular_b = vec3f::add(v.angular_b, mat4f::multiply3x3_vec(base.inv_inertia_b, angular_impulse_b));
-    joint_solver::store_velocities(base.body_a, base.body_b, v);
+    joint_solver::store_velocities(context, base.body_a, base.body_b, v);
 }
 
 void solve(SliderConstraint &constraint, const JointContext &context, bool use_bias) {
     const ConstraintBase &base = constraint.base;
-    const SolverDelta &delta_a = joint_solver::delta(context, base.body_a);
-    const SolverDelta &delta_b = joint_solver::delta(context, base.body_b);
-    JointVelocities v = joint_solver::load_velocities(base.body_a, base.body_b);
+    const BodyState &delta_a = joint_solver::delta(context, base.body_a);
+    const BodyState &delta_b = joint_solver::delta(context, base.body_b);
+    JointVelocities v = joint_solver::load_velocities(context, base.body_a, base.body_b);
 
     const Vec3f r_a = joint_solver::rotate(delta_a.rotation, constraint.anchor_a);
     const Vec3f r_b = joint_solver::rotate(delta_b.rotation, constraint.anchor_b);
@@ -350,7 +350,7 @@ void solve(SliderConstraint &constraint, const JointContext &context, bool use_b
     joint_rows::solve_axis_pair_lock(v, base, perpendicular_y, perpendicular_z, vec3f::dot(perpendicular_y, d), vec3f::dot(perpendicular_z, d), r_a_plus_d,
                                      r_b, constraint.perpendicular_impulse_y, constraint.perpendicular_impulse_z, use_bias);
 
-    joint_solver::store_velocities(base.body_a, base.body_b, v);
+    joint_solver::store_velocities(context, base.body_a, base.body_b, v);
 }
 
 void notify_shape_changed(SliderConstraint &constraint, BodyId body_id, Vec3f delta_com) {

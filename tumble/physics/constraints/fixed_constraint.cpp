@@ -167,7 +167,7 @@ void prepare(FixedConstraint &constraint, Bodies &bodies, const JointContext &co
 
 void warm_start(FixedConstraint &constraint, const JointContext &context) {
     const ConstraintBase &base = constraint.base;
-    JointVelocities v = joint_solver::load_velocities(base.body_a, base.body_b);
+    JointVelocities v = joint_solver::load_velocities(context, base.body_a, base.body_b);
     const Vec3f r_a = joint_solver::rotate(joint_solver::delta(context, base.body_a).rotation, constraint.anchor_a);
     const Vec3f r_b = joint_solver::rotate(joint_solver::delta(context, base.body_b).rotation, constraint.anchor_b);
 
@@ -177,14 +177,14 @@ void warm_start(FixedConstraint &constraint, const JointContext &context) {
     v.linear_b = vec3f::scale_and_add(v.linear_b, constraint.linear_impulse, base.inv_mass_b);
     v.angular_b = vec3f::add(
         v.angular_b, mat4f::multiply3x3_vec(base.inv_inertia_b, vec3f::add(vec3f::cross(r_b, constraint.linear_impulse), constraint.angular_impulse)));
-    joint_solver::store_velocities(base.body_a, base.body_b, v);
+    joint_solver::store_velocities(context, base.body_a, base.body_b, v);
 }
 
 void solve(FixedConstraint &constraint, const JointContext &context, bool use_bias) {
     const ConstraintBase &base = constraint.base;
-    const SolverDelta &delta_a = joint_solver::delta(context, base.body_a);
-    const SolverDelta &delta_b = joint_solver::delta(context, base.body_b);
-    JointVelocities v = joint_solver::load_velocities(base.body_a, base.body_b);
+    const BodyState &delta_a = joint_solver::delta(context, base.body_a);
+    const BodyState &delta_b = joint_solver::delta(context, base.body_b);
+    JointVelocities v = joint_solver::load_velocities(context, base.body_a, base.body_b);
 
     const Quatf quat_a = quatf::multiply(delta_a.rotation, constraint.frame_a);
     Quatf quat_b = quatf::multiply(delta_b.rotation, constraint.frame_b);
@@ -201,7 +201,7 @@ void solve(FixedConstraint &constraint, const JointContext &context, bool use_bi
         joint_rows::solve_point_lock(v, base, delta_a, delta_b, r_a, r_b, constraint.delta_center, constraint.linear_impulse, use_bias);
     }
 
-    joint_solver::store_velocities(base.body_a, base.body_b, v);
+    joint_solver::store_velocities(context, base.body_a, base.body_b, v);
 }
 
 void notify_shape_changed(FixedConstraint &constraint, BodyId body_id, Vec3f delta_com) {

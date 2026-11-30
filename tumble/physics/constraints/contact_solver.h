@@ -7,7 +7,7 @@
 #include "tumble/physics/body/bodies.h"
 #include "tumble/physics/constraints/constraint_part/softness.h"
 #include "tumble/physics/constraints/contact_constraints.h"
-#include "tumble/physics/constraints/solver_delta.h"
+#include "tumble/physics/constraints/body_state.h"
 #include "tumble/util/collections.h"
 #include "tumble/util/temp_allocator.h"
 
@@ -23,10 +23,8 @@ constexpr uint32_t GRAPH_GROUP_COUNT = GRAPH_COLOUR_COUNT;
 enum class StaticBody : uint32_t { NONE, A, B };
 
 struct ContactBatch {
-    float *velocity_a[4];
-    float *velocity_b[4];
-    uint32_t delta_a[4];
-    uint32_t delta_b[4];
+    uint32_t state_a[4];
+    uint32_t state_b[4];
     uint32_t constraint_index[4];
     uint32_t first_point;
     uint32_t num_points;
@@ -87,8 +85,6 @@ struct SolverBody {
     Vec3f centre;
     Vec3f linear_velocity;
     Vec3f angular_velocity;
-    /** the record's velocities, which the passes gather and scatter */
-    float *velocity;
     MotionType motion_type;
     /** sleep::INACTIVE_BODY_INDEX when not active */
     uint32_t active_index;
@@ -96,8 +92,12 @@ struct SolverBody {
 };
 
 struct SolverBodies {
-    /** the active bodies by active index, then the inactive bodies the contacts touch */
+    /** the active bodies by active index, the still slot, the padding slot, then the inactive bodies the contacts touch */
     collections::Span<SolverBody> bodies;
+    /** by slot, as bodies */
+    collections::Span<BodyState> states;
+    /** by slot: the allowed degrees of freedom */
+    collections::Span<uint32_t> allowed_dofs;
     /** by body index: its entry in bodies, sleep::INACTIVE_BODY_INDEX for a body no contact touches */
     collections::Span<uint32_t> slots;
 };
@@ -108,8 +108,9 @@ struct ContactSolver {
     collections::Span<uint32_t> order;
     collections::Span<uint32_t> buckets;
     collections::Span<uint32_t> body_colours;
+    BodyState *states;
+    const uint32_t *allowed_dofs;
     uint32_t group_batch_start[contact_solver::GRAPH_GROUP_COUNT + 1];
-    alignas(16) float static_velocity[8];
 };
 
 namespace contact_solver {
@@ -119,6 +120,8 @@ constexpr uint32_t DYNAMIC_COLOUR_COUNT = GRAPH_COLOUR_COUNT - 4;
 
 /** the solver state of the active bodies and of the inactive bodies the contacts touch, read after anything that moves them before the solve */
 void read_bodies(SolverBodies &out, TempAllocator &temp, Bodies &bodies, const ContactConstraints &contact_constraints);
+/** the solved velocities back to every body that is not static */
+void write_velocities(const SolverBodies &solver_bodies, Bodies &bodies);
 void release_bodies(SolverBodies &solver_bodies, TempAllocator &temp);
 void begin_colouring(ContactSolver &solver, TempAllocator &temp, const Bodies &bodies);
 uint32_t colour_group(ContactSolver &solver, const RigidBody &body_a, const RigidBody &body_b);
@@ -130,9 +133,9 @@ void prepare(ContactSolver &solver, TempAllocator &temp, ContactConstraints &con
              const SolverBodies &solver_bodies, collections::Span<const uint32_t> constraint_indices, float warm_start_ratio, Softness contact_softness,
              Softness static_softness, float speculative_distance);
 void warm_start(ContactSolver &solver, uint32_t group);
-void push(ContactSolver &solver, const SolverDelta *deltas, uint32_t group, float inv_substep_time, float contact_speed);
-void relax(ContactSolver &solver, const SolverDelta *deltas, uint32_t group, float inv_substep_time);
-void apply_restitution(ContactSolver &solver, const SolverDelta *deltas, float inv_substep_time, float threshold);
+void push(ContactSolver &solver, uint32_t group, float inv_substep_time, float contact_speed);
+void relax(ContactSolver &solver, uint32_t group, float inv_substep_time);
+void apply_restitution(ContactSolver &solver, float inv_substep_time, float threshold);
 void store_impulses(const ContactSolver &solver, ContactConstraints &contact_constraints);
 void release(ContactSolver &solver, TempAllocator &temp);
 
