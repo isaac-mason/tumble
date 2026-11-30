@@ -88,21 +88,21 @@ static void set_friction(ContactConstraints::Constraint &constraint, const Conta
         constraint.surface_velocity_1 = constraint.surface_velocity_2 = constraint.surface_twist = 0.0f;
         return;
     }
+    constraint.friction_lambda_1 = friction_lambda_1;
+    constraint.friction_lambda_2 = friction_lambda_2;
+    constraint.twist_lambda = num_points > 1 ? twist_lambda : 0.0f;
+    const bool still_surface = vec3f::exact_equals(settings.relative_linear_surface_velocity, vec3f::zero()) &&
+                               vec3f::exact_equals(settings.relative_angular_surface_velocity, vec3f::zero());
+    if (still_surface) {
+        constraint.surface_velocity_1 = constraint.surface_velocity_2 = constraint.surface_twist = 0.0f;
+        return;
+    }
     Vec3f friction_point_a = r_as[0];
     for (uint32_t i = 1; i < num_points; i++) friction_point_a = vec3f::add(friction_point_a, r_as[i]);
     friction_point_a = vec3f::divide(friction_point_a, vec3f::splat((float)num_points));
-
-    constraint.friction_lambda_1 = friction_lambda_1;
-    constraint.friction_lambda_2 = friction_lambda_2;
     constraint.surface_velocity_1 = calculate_friction_bias(settings, friction_point_a, vec3f::load(constraint.tangent_1));
     constraint.surface_velocity_2 = calculate_friction_bias(settings, friction_point_a, vec3f::load(constraint.tangent_2));
-    if (num_points > 1) {
-        constraint.twist_lambda = twist_lambda;
-        constraint.surface_twist = vec3f::dot(settings.relative_angular_surface_velocity, vec3f::load(constraint.normal));
-    } else {
-        constraint.twist_lambda = 0.0f;
-        constraint.surface_twist = 0.0f;
-    }
+    constraint.surface_twist = num_points > 1 ? vec3f::dot(settings.relative_angular_surface_velocity, vec3f::load(constraint.normal)) : 0.0f;
 }
 
 /**
