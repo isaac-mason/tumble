@@ -99,17 +99,51 @@ inline float unwind_angle(float radians) {
     return radians - turns * (2.0f * scalar::PI);
 }
 
+/** the response of one arm, r x I r x, as the six terms of the symmetric matrix */
+struct ArmResponse {
+    float xx, yy, zz, xy, xz, yz;
+};
+
+inline ArmResponse arm_response(const Mat4f &inv_inertia, Vec3f r) {
+    const float rx = vec3f::x(r), ry = vec3f::y(r), rz = vec3f::z(r);
+    const Vec3f cx = mat4f::axis(inv_inertia, 0), cy = mat4f::axis(inv_inertia, 1), cz = mat4f::axis(inv_inertia, 2);
+    const float axy = rz * vec3f::y(cy) - ry * vec3f::y(cz);
+    const float axz = rz * vec3f::z(cy) - ry * vec3f::z(cz);
+    const Vec3f ay = vec3f::subtract(vec3f::scale(cz, rx), vec3f::scale(cx, rz));
+    const Vec3f az = vec3f::subtract(vec3f::scale(cx, ry), vec3f::scale(cy, rx));
+    return {axy * rz - axz * ry,
+            vec3f::z(ay) * rx - vec3f::x(ay) * rz,
+            vec3f::x(az) * ry - vec3f::y(az) * rx,
+            vec3f::y(ay) * rz - vec3f::z(ay) * ry,
+            vec3f::y(az) * rz - vec3f::z(az) * ry,
+            vec3f::z(az) * rx - vec3f::x(az) * rz};
+}
+
 inline Vec3f solve_point_constraint(float inv_mass_a, float inv_mass_b, const Mat4f &inv_inertia_a, const Mat4f &inv_inertia_b, Vec3f r_a,
                                     Vec3f r_b, Vec3f rhs) {
-    const Mat4f r_a_cross = mat4f::cross_product_matrix(r_a);
-    const Mat4f r_b_cross = mat4f::cross_product_matrix(r_b);
-    Mat4f k = mat4f::add(mat4f::multiply3x3_right_transposed(mat4f::multiply3x3(r_a_cross, inv_inertia_a), r_a_cross),
-                         mat4f::multiply3x3_right_transposed(mat4f::multiply3x3(r_b_cross, inv_inertia_b), r_b_cross));
+    const ArmResponse a = arm_response(inv_inertia_a, r_a);
+    const ArmResponse b = arm_response(inv_inertia_b, r_b);
     const float mass = inv_mass_a + inv_mass_b;
-    for (int i = 0; i < 3; i++) mat4f::set_element(k, i, i, mat4f::element(k, i, i) + mass);
-    Mat4f inverse;
-    if (!mat4f::invert3x3(inverse, k)) return vec3f::zero();
-    return mat4f::multiply3x3_vec(inverse, rhs);
+    const float kxx = a.xx + b.xx + mass;
+    const float kyy = a.yy + b.yy + mass;
+    const float kzz = a.zz + b.zz + mass;
+    const float kxy = a.xy + b.xy;
+    const float kxz = a.xz + b.xz;
+    const float kyz = a.yz + b.yz;
+
+    const float cxx = kyy * kzz - kyz * kyz;
+    const float cyy = kxx * kzz - kxz * kxz;
+    const float czz = kxx * kyy - kxy * kxy;
+    const float cxy = kxz * kyz - kxy * kzz;
+    const float cxz = kxy * kyz - kyy * kxz;
+    const float cyz = kxy * kxz - kxx * kyz;
+
+    const float determinant = kxx * cxx + kxy * cxy + kxz * cxz;
+    if (scalar::abs(determinant) <= 1000.0f * scalar::FLOAT_MIN_NORMAL) return vec3f::zero();
+    const float inv_determinant = 1.0f / determinant;
+    const float x = vec3f::x(rhs), y = vec3f::y(rhs), z = vec3f::z(rhs);
+    return vec3f::make(inv_determinant * (cxx * x + cxy * y + cxz * z), inv_determinant * (cxy * x + cyy * y + cyz * z),
+                       inv_determinant * (cxz * x + cyz * y + czz * z));
 }
 
 inline bool turns_about(const Mat4f &inv_inertia_sum, uint32_t axis) { return mat4f::element(inv_inertia_sum, axis, axis) > 0.0f; }
