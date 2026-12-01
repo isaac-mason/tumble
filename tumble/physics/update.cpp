@@ -1040,12 +1040,12 @@ static uint32_t solve_set_of(collections::Span<SolveSet> sets, uint32_t &num_set
     return num_sets++;
 }
 
-static collections::Span<const ConstraintId> joints_of(const SolveSet &set, collections::Span<ConstraintId> joints_by_group, uint32_t group) {
+static collections::Span<const Constraints::JointRef> joints_of(const SolveSet &set, collections::Span<Constraints::JointRef> joints_by_group, uint32_t group) {
     return {joints_by_group.data + set.first_joint + set.group_joint_start[group], set.group_joint_start[group + 1] - set.group_joint_start[group]};
 }
 
 static void colour_joints(World &world, SolveSet &set, collections::Span<ConstraintId> joints_in_set_order, collections::Span<uint32_t> joint_groups,
-                          collections::Span<ConstraintId> joints_by_group) {
+                          collections::Span<Constraints::JointRef> joints_by_group) {
     for (uint32_t i = set.first_joint; i < set.first_joint + set.num_joints; i++) {
         const ConstraintBase &joint = *constraints::get(world.constraints, joints_in_set_order[i]);
         joint_groups[i] = contact_solver::colour_group(set.contacts, *world.bodies.pool[joint.body_index_a], *world.bodies.pool[joint.body_index_b]);
@@ -1054,7 +1054,10 @@ static void colour_joints(World &world, SolveSet &set, collections::Span<Constra
     for (uint32_t group = 0; group < contact_solver::GRAPH_GROUP_COUNT; group++) set.group_joint_start[group + 1] += set.group_joint_start[group];
     uint32_t fill[contact_solver::GRAPH_GROUP_COUNT];
     for (uint32_t group = 0; group < contact_solver::GRAPH_GROUP_COUNT; group++) fill[group] = set.first_joint + set.group_joint_start[group];
-    for (uint32_t i = set.first_joint; i < set.first_joint + set.num_joints; i++) joints_by_group[fill[joint_groups[i]]++] = joints_in_set_order[i];
+    for (uint32_t i = set.first_joint; i < set.first_joint + set.num_joints; i++) {
+        const ConstraintId id = joints_in_set_order[i];
+        joints_by_group[fill[joint_groups[i]]++] = {constraints::get(world.constraints, id), constraint_id::type(id)};
+    }
 }
 
 [[gnu::noinline]] static void solve(World &world) {
@@ -1140,7 +1143,7 @@ static void colour_joints(World &world, SolveSet &set, collections::Span<Constra
     constraints::prepare_joints(world.constraints, world.bodies, joints_in_set_order, joint_context);
 
     collections::Span<uint32_t> joint_groups = temp_allocator::allocate_span<uint32_t>(world.temp_allocator, total_joints);
-    collections::Span<ConstraintId> joints_by_group = temp_allocator::allocate_span<ConstraintId>(world.temp_allocator, total_joints);
+    collections::Span<Constraints::JointRef> joints_by_group = temp_allocator::allocate_span<Constraints::JointRef>(world.temp_allocator, total_joints);
     for (uint32_t s = 0; s < num_sets; s++) {
         SolveSet &set = sets[s];
         contact_solver::begin_colouring(set.contacts, world.temp_allocator, world.bodies);
@@ -1159,7 +1162,7 @@ static void colour_joints(World &world, SolveSet &set, collections::Span<Constra
         for (uint32_t s = 0; s < num_sets; s++) {
             SolveSet &set = sets[s];
             for (uint32_t group = 0; group < contact_solver::GRAPH_GROUP_COUNT; group++) {
-                constraints::warm_start_joints(world.constraints, joints_of(set, joints_by_group, group), joint_context);
+                constraints::warm_start_joints(joints_of(set, joints_by_group, group), joint_context);
                 if (substep > 0 || warm_start_ratio > 0.0f) contact_solver::warm_start(set.contacts, group);
             }
         }
@@ -1168,7 +1171,7 @@ static void colour_joints(World &world, SolveSet &set, collections::Span<Constra
             SolveSet &set = sets[s];
             for (uint32_t pass = 0; pass < set.push_passes; pass++) {
                 for (uint32_t group = 0; group < contact_solver::GRAPH_GROUP_COUNT; group++) {
-                    constraints::solve_joints(world.constraints, joints_of(set, joints_by_group, group), joint_context, true);
+                    constraints::solve_joints(joints_of(set, joints_by_group, group), joint_context, true);
                     contact_solver::push(set.contacts, group, inv_substep_time, solver_settings.contact_push_max_velocity);
                 }
             }
@@ -1180,7 +1183,7 @@ static void colour_joints(World &world, SolveSet &set, collections::Span<Constra
             SolveSet &set = sets[s];
             for (uint32_t pass = 0; pass < set.relax_passes; pass++) {
                 for (uint32_t group = 0; group < contact_solver::GRAPH_GROUP_COUNT; group++) {
-                    constraints::solve_joints(world.constraints, joints_of(set, joints_by_group, group), joint_context, false);
+                    constraints::solve_joints(joints_of(set, joints_by_group, group), joint_context, false);
                     contact_solver::relax(set.contacts, group, inv_substep_time);
                 }
             }

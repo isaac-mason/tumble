@@ -35,6 +35,16 @@ static const T &record_at(const Constraints::Pool &pool, uint32_t index) {
     return *reinterpret_cast<const T *>(base_at(pool, index));
 }
 
+template <typename T>
+static T &record_of(ConstraintBase &base) {
+    return reinterpret_cast<T &>(base);
+}
+
+template <typename T>
+static const T &record_of(const ConstraintBase &base) {
+    return reinterpret_cast<const T &>(base);
+}
+
 static bool is_body_live(const Bodies &bodies, uint32_t index) {
     return index < bodies.pool.length && bodies.pool[index] != nullptr && bodies.sequences[index] != bodies::SLOT_FREE;
 }
@@ -305,37 +315,43 @@ void prepare_joints(Constraints &constraints, Bodies &bodies, collections::Span<
     });
 }
 
+static void warm_start_joint(ConstraintType type, ConstraintBase &base, const JointContext &context) {
+    switch (type) {
+        case ConstraintType::HINGE:
+            hinge_constraint::warm_start(record_of<HingeConstraint>(base), context);
+            break;
+        case ConstraintType::SLIDER:
+            slider_constraint::warm_start(record_of<SliderConstraint>(base), context);
+            break;
+        case ConstraintType::POINT:
+            point_constraint::warm_start(record_of<PointConstraint>(base), context);
+            break;
+        case ConstraintType::FIXED:
+            fixed_constraint::warm_start(record_of<FixedConstraint>(base), context);
+            break;
+        case ConstraintType::DISTANCE:
+            distance_constraint::warm_start(record_of<DistanceConstraint>(base), context);
+            break;
+        case ConstraintType::CONE:
+            cone_constraint::warm_start(record_of<ConeConstraint>(base), context);
+            break;
+        case ConstraintType::SWING_TWIST:
+            swing_twist_constraint::warm_start(record_of<SwingTwistConstraint>(base), context);
+            break;
+        case ConstraintType::SIX_DOF:
+            six_dof_constraint::warm_start(record_of<SixDOFConstraint>(base), context);
+            break;
+        default:
+            break;
+    }
+}
+
 void warm_start_joints(Constraints &constraints, collections::Span<const ConstraintId> ids, const JointContext &context) {
-    each_joint(constraints, ids, [&](ConstraintType type, Constraints::Pool &pool, uint32_t index) {
-        switch (type) {
-            case ConstraintType::HINGE:
-                hinge_constraint::warm_start(record_at<HingeConstraint>(pool, index), context);
-                break;
-            case ConstraintType::SLIDER:
-                slider_constraint::warm_start(record_at<SliderConstraint>(pool, index), context);
-                break;
-            case ConstraintType::POINT:
-                point_constraint::warm_start(record_at<PointConstraint>(pool, index), context);
-                break;
-            case ConstraintType::FIXED:
-                fixed_constraint::warm_start(record_at<FixedConstraint>(pool, index), context);
-                break;
-            case ConstraintType::DISTANCE:
-                distance_constraint::warm_start(record_at<DistanceConstraint>(pool, index), context);
-                break;
-            case ConstraintType::CONE:
-                cone_constraint::warm_start(record_at<ConeConstraint>(pool, index), context);
-                break;
-            case ConstraintType::SWING_TWIST:
-                swing_twist_constraint::warm_start(record_at<SwingTwistConstraint>(pool, index), context);
-                break;
-            case ConstraintType::SIX_DOF:
-                six_dof_constraint::warm_start(record_at<SixDOFConstraint>(pool, index), context);
-                break;
-            default:
-                break;
-        }
-    });
+    each_joint(constraints, ids, [&](ConstraintType type, Constraints::Pool &pool, uint32_t index) { warm_start_joint(type, *base_at(pool, index), context); });
+}
+
+void warm_start_joints(collections::Span<const Constraints::JointRef> joints, const JointContext &context) {
+    for (uint32_t i = 0; i < joints.length; i++) warm_start_joint(joints[i].type, *joints[i].base, context);
 }
 
 struct ReactionImpulse {
@@ -343,38 +359,38 @@ struct ReactionImpulse {
     Vec3f angular;
 };
 
-static ReactionImpulse reaction_impulse(ConstraintType type, const Constraints::Pool &pool, uint32_t index) {
+static ReactionImpulse reaction_impulse(ConstraintType type, const ConstraintBase &base) {
     switch (type) {
         case ConstraintType::HINGE: {
-            const HingeConstraint &constraint = record_at<HingeConstraint>(pool, index);
+            const HingeConstraint &constraint = record_of<HingeConstraint>(base);
             return {hinge_constraint::get_linear_impulse(constraint), hinge_constraint::get_angular_impulse(constraint)};
         }
         case ConstraintType::SLIDER: {
-            const SliderConstraint &constraint = record_at<SliderConstraint>(pool, index);
+            const SliderConstraint &constraint = record_of<SliderConstraint>(base);
             return {slider_constraint::get_linear_impulse(constraint), slider_constraint::get_angular_impulse(constraint)};
         }
         case ConstraintType::POINT: {
-            const PointConstraint &constraint = record_at<PointConstraint>(pool, index);
+            const PointConstraint &constraint = record_of<PointConstraint>(base);
             return {point_constraint::get_linear_impulse(constraint), point_constraint::get_angular_impulse(constraint)};
         }
         case ConstraintType::FIXED: {
-            const FixedConstraint &constraint = record_at<FixedConstraint>(pool, index);
+            const FixedConstraint &constraint = record_of<FixedConstraint>(base);
             return {fixed_constraint::get_linear_impulse(constraint), fixed_constraint::get_angular_impulse(constraint)};
         }
         case ConstraintType::DISTANCE: {
-            const DistanceConstraint &constraint = record_at<DistanceConstraint>(pool, index);
+            const DistanceConstraint &constraint = record_of<DistanceConstraint>(base);
             return {distance_constraint::get_linear_impulse(constraint), distance_constraint::get_angular_impulse(constraint)};
         }
         case ConstraintType::CONE: {
-            const ConeConstraint &constraint = record_at<ConeConstraint>(pool, index);
+            const ConeConstraint &constraint = record_of<ConeConstraint>(base);
             return {cone_constraint::get_linear_impulse(constraint), cone_constraint::get_angular_impulse(constraint)};
         }
         case ConstraintType::SWING_TWIST: {
-            const SwingTwistConstraint &constraint = record_at<SwingTwistConstraint>(pool, index);
+            const SwingTwistConstraint &constraint = record_of<SwingTwistConstraint>(base);
             return {swing_twist_constraint::get_linear_impulse(constraint), swing_twist_constraint::get_angular_impulse(constraint)};
         }
         case ConstraintType::SIX_DOF: {
-            const SixDOFConstraint &constraint = record_at<SixDOFConstraint>(pool, index);
+            const SixDOFConstraint &constraint = record_of<SixDOFConstraint>(base);
             return {six_dof_constraint::get_linear_impulse(constraint), six_dof_constraint::get_angular_impulse(constraint)};
         }
         default:
@@ -382,46 +398,52 @@ static ReactionImpulse reaction_impulse(ConstraintType type, const Constraints::
     }
 }
 
-static void check_thresholds(ConstraintBase &base, ConstraintType type, const Constraints::Pool &pool, uint32_t index, float inv_substep_time) {
+static void check_thresholds(ConstraintBase &base, ConstraintType type, float inv_substep_time) {
     if (base.threshold_reached || (base.force_threshold == scalar::FLOAT_MAX && base.torque_threshold == scalar::FLOAT_MAX)) return;
-    const ReactionImpulse impulse = reaction_impulse(type, pool, index);
+    const ReactionImpulse impulse = reaction_impulse(type, base);
     const float force = vec3f::length(impulse.linear) * inv_substep_time;
     const float torque = vec3f::length(impulse.angular) * inv_substep_time;
     base.threshold_reached = force >= base.force_threshold || torque >= base.torque_threshold;
 }
 
+static void solve_joint(ConstraintType type, ConstraintBase &base, const JointContext &context, bool use_bias) {
+    switch (type) {
+        case ConstraintType::HINGE:
+            hinge_constraint::solve(record_of<HingeConstraint>(base), context, use_bias);
+            break;
+        case ConstraintType::SLIDER:
+            slider_constraint::solve(record_of<SliderConstraint>(base), context, use_bias);
+            break;
+        case ConstraintType::POINT:
+            point_constraint::solve(record_of<PointConstraint>(base), context, use_bias);
+            break;
+        case ConstraintType::FIXED:
+            fixed_constraint::solve(record_of<FixedConstraint>(base), context, use_bias);
+            break;
+        case ConstraintType::DISTANCE:
+            distance_constraint::solve(record_of<DistanceConstraint>(base), context, use_bias);
+            break;
+        case ConstraintType::CONE:
+            cone_constraint::solve(record_of<ConeConstraint>(base), context, use_bias);
+            break;
+        case ConstraintType::SWING_TWIST:
+            swing_twist_constraint::solve(record_of<SwingTwistConstraint>(base), context, use_bias);
+            break;
+        case ConstraintType::SIX_DOF:
+            six_dof_constraint::solve(record_of<SixDOFConstraint>(base), context, use_bias);
+            break;
+        default:
+            break;
+    }
+    if (use_bias) check_thresholds(base, type, context.inv_substep_time);
+}
+
 void solve_joints(Constraints &constraints, collections::Span<const ConstraintId> ids, const JointContext &context, bool use_bias) {
-    each_joint(constraints, ids, [&](ConstraintType type, Constraints::Pool &pool, uint32_t index) {
-        switch (type) {
-            case ConstraintType::HINGE:
-                hinge_constraint::solve(record_at<HingeConstraint>(pool, index), context, use_bias);
-                break;
-            case ConstraintType::SLIDER:
-                slider_constraint::solve(record_at<SliderConstraint>(pool, index), context, use_bias);
-                break;
-            case ConstraintType::POINT:
-                point_constraint::solve(record_at<PointConstraint>(pool, index), context, use_bias);
-                break;
-            case ConstraintType::FIXED:
-                fixed_constraint::solve(record_at<FixedConstraint>(pool, index), context, use_bias);
-                break;
-            case ConstraintType::DISTANCE:
-                distance_constraint::solve(record_at<DistanceConstraint>(pool, index), context, use_bias);
-                break;
-            case ConstraintType::CONE:
-                cone_constraint::solve(record_at<ConeConstraint>(pool, index), context, use_bias);
-                break;
-            case ConstraintType::SWING_TWIST:
-                swing_twist_constraint::solve(record_at<SwingTwistConstraint>(pool, index), context, use_bias);
-                break;
-            case ConstraintType::SIX_DOF:
-                six_dof_constraint::solve(record_at<SixDOFConstraint>(pool, index), context, use_bias);
-                break;
-            default:
-                break;
-        }
-        if (use_bias) check_thresholds(*base_at(pool, index), type, pool, index, context.inv_substep_time);
-    });
+    each_joint(constraints, ids, [&](ConstraintType type, Constraints::Pool &pool, uint32_t index) { solve_joint(type, *base_at(pool, index), context, use_bias); });
+}
+
+void solve_joints(collections::Span<const Constraints::JointRef> joints, const JointContext &context, bool use_bias) {
+    for (uint32_t i = 0; i < joints.length; i++) solve_joint(joints[i].type, *joints[i].base, context, use_bias);
 }
 
 void append_joint_events(const Constraints &constraints, collections::Span<const ConstraintId> ids, collections::Array<JointEvent> &events) {
@@ -434,7 +456,7 @@ void append_joint_events(const Constraints &constraints, collections::Span<const
 static ReactionImpulse reaction_impulse_of(const Constraints &constraints, ConstraintId id) {
     if (get(constraints, id) == nullptr) return {vec3f::zero(), vec3f::zero()};
     const ConstraintType type = constraint_id::type(id);
-    return reaction_impulse(type, constraints.pools[(uint32_t)type], constraint_id::index(id));
+    return reaction_impulse(type, *base_at(constraints.pools[(uint32_t)type], constraint_id::index(id)));
 }
 
 Vec3f get_constraint_force(const Constraints &constraints, ConstraintId id) {

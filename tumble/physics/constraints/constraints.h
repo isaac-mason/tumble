@@ -98,6 +98,12 @@ void apply_settings(ConstraintBase &base, const Settings &settings) {
 struct Constraints {
       // namespace constraints
 
+    /** a joint's record and type, resolved once for the passes that visit it many times a step */
+    struct JointRef {
+        ConstraintBase *base;
+        ConstraintType type;
+    };
+
     /** one type's records, `stride` bytes each, with a free list; constraints.cpp sets the stride from the type */
     struct Pool {
         ConstraintType type;
@@ -167,8 +173,10 @@ void sort_constraint_ids(const Constraints &constraints, collections::Span<Const
 void update_sleeping(Constraints &constraints, const Bodies &bodies);
 void prepare_joints(Constraints &constraints, Bodies &bodies, collections::Span<const ConstraintId> ids, const JointContext &context);
 void warm_start_joints(Constraints &constraints, collections::Span<const ConstraintId> ids, const JointContext &context);
+void warm_start_joints(collections::Span<const Constraints::JointRef> joints, const JointContext &context);
 /** with use_bias, marks threshold_reached on each joint whose reaction reaches its force or torque threshold */
 void solve_joints(Constraints &constraints, collections::Span<const ConstraintId> ids, const JointContext &context, bool use_bias);
+void solve_joints(collections::Span<const Constraints::JointRef> joints, const JointContext &context, bool use_bias);
 /** a joint event for each of the ids whose threshold this step's solve reached, in the order of the ids */
 void append_joint_events(const Constraints &constraints, collections::Span<const ConstraintId> ids, collections::Array<JointEvent> &events);
 
