@@ -52,7 +52,7 @@ RigidBody *add_body(World &world, Shape *shape, uint32_t layer, const Float3 &po
 
 /** the pair phase alone, with this file's speculative distance */
 void find_pairs(World &world) {
-    pairs::find_colliding_pairs(world.pairs, world.contacts, world.broadphase, world.settings.layers, world.bodies, SPEC, world.events);
+    pairs::find_colliding_pairs(world.pairs, world.contacts, world.broadphase, world.settings.layers, world.bodies, world.constraints, SPEC, world.events);
 }
 
 /** whether the emitted pairs hold (a, b) in either order */

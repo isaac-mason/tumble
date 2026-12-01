@@ -99,12 +99,8 @@ ConstraintId create(World &world, RigidBody *body_a, RigidBody *body_b,
     constraint.local_space_frame1 = rotation_of_axis_z(constraint.local_space_twist_axis1);
     constraint.local_space_frame2 = rotation_of_axis_z(constraint.local_space_twist_axis2);
 
-    const ConstraintId id = constraint.base.id;
-    body_a->constraint_ids.push(id);
-    if (body_a != body_b) body_b->constraint_ids.push(id);
-    constraints::add_to_list(constraints, constraint.base);
-
-    return id;
+    constraints::link(world, constraint.base, *body_a, *body_b);
+    return constraint.base.id;
 }
 
 ConeConstraint *get(World &world, ConstraintId id) {

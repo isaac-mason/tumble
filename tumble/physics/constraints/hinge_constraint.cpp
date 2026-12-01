@@ -123,12 +123,8 @@ ConstraintId create(World &world, RigidBody *body_a, RigidBody *body_b,
     constraint.max_friction_torque = settings.max_friction_torque;
     constraint.motor_settings = settings.motor_settings;
 
-    const ConstraintId id = constraint.base.id;
-    body_a->constraint_ids.push(id);
-    if (body_a != body_b) body_b->constraint_ids.push(id);
-    constraints::add_to_list(constraints, constraint.base);
-
-    return id;
+    constraints::link(world, constraint.base, *body_a, *body_b);
+    return constraint.base.id;
 }
 
 HingeConstraint *get(World &world, ConstraintId id) {

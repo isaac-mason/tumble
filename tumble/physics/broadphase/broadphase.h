@@ -38,6 +38,8 @@ void optimize(Broadphase &broadphase, const Bodies &bodies);
 bool update_body(Broadphase &broadphase, const RigidBody *body);
 /** as update_body, the tree's ancestors left for refit */
 bool escape_body(Broadphase &broadphase, const RigidBody *body);
+/** the body's leaf marked moved without changing its fat box: the next pair finding looks for its overlaps again */
+void mark_body_moved(Broadphase &broadphase, const RigidBody *body);
 /** fits every tree's ancestors to the escapes since the last discovery */
 void refit(Broadphase &broadphase);
 

@@ -273,6 +273,21 @@ bool update(QuadTree &tree, const RigidBody *body) { return replace_escaped_leaf
 
 bool escape(QuadTree &tree, const RigidBody *body) { return replace_escaped_leaf(tree, body, false); }
 
+void mark_moved(QuadTree &tree, const RigidBody *body) {
+    if (body->broadphase_node == -1) return;
+    uint32_t index, child_index;
+    get_body_location(*body, index, child_index);
+    for (;;) {
+        QuadTree::Node &node = tree.nodes[index];
+        const uint32_t was_moved = moved_lanes(tree, node);
+        set_moved_lanes(tree, node, was_moved | (1u << child_index));
+        const uint32_t parent_index = node.parent_node_index;
+        if (was_moved != 0 || parent_index == INVALID_NODE_INDEX) return;
+        child_index = child_slot(tree.nodes[parent_index], index);
+        index = parent_index;
+    }
+}
+
 void refit(QuadTree &tree) {
     if (moved_lanes(tree, tree.nodes[tree.root_node]) == 0) return;
     collections::Array<uint32_t> &order = tree.refit_order;

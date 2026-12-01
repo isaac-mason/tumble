@@ -32,6 +32,8 @@ struct ConstraintBase {
     /** both bodies asleep, set each step before the solve */
     bool sleeping;
     bool enabled;
+    /** its bodies may collide with each other; while off, no pair is made between them */
+    bool collide_connected;
     ConstraintId id;
     uint32_t index;
     uint32_t sequence;
@@ -91,6 +93,7 @@ void apply_settings(ConstraintBase &base, const Settings &settings) {
     base.force_threshold = settings.force_threshold;
     base.torque_threshold = settings.torque_threshold;
     base.user_data = settings.user_data;
+    base.collide_connected = settings.collide_connected;
 }
 
 }  // namespace constraints
@@ -160,6 +163,11 @@ void remove_from_list(Constraints &constraints, ConstraintBase &constraint);
 ConstraintBase *get(Constraints &constraints, ConstraintId id);
 const ConstraintBase *get(const Constraints &constraints, ConstraintId id);
 
+/**
+ * a new constraint's id on both bodies and at the end of the list; without collide_connected, the pair between the
+ * bodies and its contacts are dropped
+ */
+void link(World &world, ConstraintBase &constraint, RigidBody &body_a, RigidBody &body_b);
 /** frees a constraint of any type and unlinks it from both bodies; false when the id names no constraint */
 bool remove(World &world, ConstraintId id);
 /** frees every constraint of the body */
@@ -197,6 +205,18 @@ float get_force_threshold(const Constraints &constraints, ConstraintId id);
 /** N m, at least 0 */
 bool set_torque_threshold(Constraints &constraints, ConstraintId id, float threshold);
 float get_torque_threshold(const Constraints &constraints, ConstraintId id);
+/**
+ * whether the constraint's bodies collide with each other. turned off, the pair between them and its contacts are
+ * dropped; turned on, the pair is found again by the next step unless another constraint between them is off
+ */
+bool set_collide_connected(World &world, ConstraintId id, bool collide_connected);
+bool get_collide_connected(const Constraints &constraints, ConstraintId id);
+/** whether a constraint between the bodies has collide_connected off, walking the body with fewer constraints */
+bool keeps_apart(const Constraints &constraints, const RigidBody &body_a, const RigidBody &body_b);
+/** false when a constraint between the bodies has collide_connected off */
+inline bool should_bodies_collide(const Constraints &constraints, const RigidBody &body_a, const RigidBody &body_b) {
+    return body_a.constraint_ids.length == 0 || body_b.constraint_ids.length == 0 || !keeps_apart(constraints, body_a, body_b);
+}
 bool set_user_data(Constraints &constraints, ConstraintId id, uint64_t user_data);
 uint64_t get_user_data(const Constraints &constraints, ConstraintId id);
 

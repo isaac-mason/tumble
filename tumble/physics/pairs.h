@@ -17,6 +17,7 @@
 TUMBLE_NAMESPACE_BEGIN
 
 struct Contacts;
+struct Constraints;
 
 // the persistent overlapping pairs, found from the move set; records chain into each body's pair list by edge keys
 
@@ -136,17 +137,20 @@ ConvexPairCache &get_convex_cache(Pairs &pairs, int32_t record, const RigidBody 
 /** the record's mesh contact cache, made on first use */
 MeshContactCache &get_mesh_cache(Pairs &pairs, int32_t record);
 
+/** frees the record of the pair, if any, destroying its contact chain; the removals are reported with the next step */
+void remove_pair(Pairs &pairs, Contacts &contacts, Bodies &bodies, const RigidBody &body_a, const RigidBody &body_b, WorldEvents &events);
+
 /** unlinks and frees every record of the body, destroying their contact chains */
 void purge_body_pairs(Pairs &pairs, Contacts &contacts, Bodies &bodies, RigidBody &body,
                       WorldEvents &events);
 
 /**
- * the move set queries the trees with its fat leaves expanded by the speculative distance and registers new records;
- * then every live record whose bodies still overlap is emitted to colliding_pairs. the records it drops, and the ones it
+ * the move set queries the trees with its fat leaves expanded by the speculative distance and registers new records,
+ * none for bodies a constraint keeps apart; then every live record whose bodies still overlap is emitted to colliding_pairs. the records it drops, and the ones it
  * keeps but does not emit, lose their contact chains
  */
 void find_colliding_pairs(Pairs &pairs, Contacts &contacts, Broadphase &broadphase, const Layers &layers,
-                          Bodies &bodies, float speculative_contact_distance, WorldEvents &events);
+                          Bodies &bodies, const Constraints &constraints, float speculative_contact_distance, WorldEvents &events);
 
 /**
  * after find_colliding_pairs, the pairs of the bodies a contact woke since, appended to colliding_pairs: each such body's records that pass the sweep's overlap tests and that it reports (the other body

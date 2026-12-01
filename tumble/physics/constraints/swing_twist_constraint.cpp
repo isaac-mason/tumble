@@ -136,12 +136,8 @@ ConstraintId create(World &world, RigidBody *body_a, RigidBody *body_b,
     constraint.swing_motor_settings = settings.swing_motor_settings;
     constraint.twist_motor_settings = settings.twist_motor_settings;
 
-    const ConstraintId id = constraint.base.id;
-    body_a->constraint_ids.push(id);
-    if (body_a != body_b) body_b->constraint_ids.push(id);
-    constraints::add_to_list(constraints, constraint.base);
-
-    return id;
+    constraints::link(world, constraint.base, *body_a, *body_b);
+    return constraint.base.id;
 }
 
 SwingTwistConstraint *get(World &world, ConstraintId id) {

@@ -93,7 +93,7 @@ bool removed_event_is(const ContactRemovedEvent &event, const RigidBody *a, cons
 /** the pair phase alone */
 void find_pairs(World &world) {
     world.pairs.colliding_pairs.length = 0;
-    pairs::find_colliding_pairs(world.pairs, world.contacts, world.broadphase, world.settings.layers, world.bodies, 0.02f, world.events);
+    pairs::find_colliding_pairs(world.pairs, world.contacts, world.broadphase, world.settings.layers, world.bodies, world.constraints, 0.02f, world.events);
 }
 
 }  // namespace

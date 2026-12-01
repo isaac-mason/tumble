@@ -5,6 +5,7 @@
 #include "tumble/math/quatf.h"
 #include "tumble/math/vec3f.h"
 #include "tumble/physics/body/sleep.h"
+#include "tumble/physics/constraints/constraints.h"
 #include "tumble/physics/contacts.h"
 #include "tumble/physics/filter.h"
 #include "tumble/util/sort.h"
@@ -302,6 +303,11 @@ void invalidate_all_recycling(Pairs &pairs) {
     for (uint32_t i = 0; i < pairs.pose_cache.length; i++) pairs.pose_cache[i].valid = false;
 }
 
+void remove_pair(Pairs &pairs, Contacts &contacts, Bodies &bodies, const RigidBody &body_a, const RigidBody &body_b, WorldEvents &events) {
+    const int32_t record = find_pair_record(pairs, body_a, body_b);
+    if (record != INVALID_PAIR_KEY) remove_pair_record_at(pairs, contacts, bodies, record, events, true);
+}
+
 void purge_body_pairs(Pairs &pairs, Contacts &contacts, Bodies &bodies, RigidBody &body, WorldEvents &events) {
     int32_t edge_key = body.head_pair_key;
     while (edge_key != INVALID_PAIR_KEY) {
@@ -326,7 +332,7 @@ static void stamp_pair_partners(Pairs &pairs, Bodies &bodies, const RigidBody &b
     }
 }
 
-static void add_found_pairs(Pairs &pairs, const Layers &layers, Bodies &bodies) {
+static void add_found_pairs(Pairs &pairs, const Layers &layers, Bodies &bodies, const Constraints &constraints) {
     collections::Array<uint32_t> &found = pairs.found_pairs;
     collections::Array<uint64_t> &keys = pairs.new_pair_keys;
     keys.length = 0;
@@ -344,6 +350,7 @@ static void add_found_pairs(Pairs &pairs, const Layers &layers, Bodies &bodies) 
         if (!bodies_can_collide(body, other)) continue;
         if (!layers::object_layer_collides_with_object_layer(layers, body.object_layer, other.object_layer)) continue;
         if (stamped ? other.pair_discovery_stamp == pairs.pair_discovery_stamp : find_pair_record(pairs, body, other) != INVALID_PAIR_KEY) continue;
+        if (!constraints::should_bodies_collide(constraints, body, other)) continue;
         keys.push(body.index < other.index ? ((uint64_t)body.index << 32) | other.index : ((uint64_t)other.index << 32) | body.index);
     }
     const uint32_t count = keys.length;
@@ -443,7 +450,7 @@ static void sweep_body_records(Pairs &pairs, Contacts &contacts, const Broadphas
 }
 
 void find_colliding_pairs(Pairs &pairs, Contacts &contacts, Broadphase &broadphase, const Layers &layers,
-                          Bodies &bodies, float speculative_contact_distance, WorldEvents &events) {
+                          Bodies &bodies, const Constraints &constraints, float speculative_contact_distance, WorldEvents &events) {
     pairs.swept = true;
     pairs.narrowphase_index = 0;
 
@@ -464,7 +471,7 @@ void find_colliding_pairs(Pairs &pairs, Contacts &contacts, Broadphase &broadpha
         }
     }
     for (uint32_t i = 0; i < tree_count; i++) quad_tree::clear_moved(broadphase.trees[i]);
-    add_found_pairs(pairs, layers, bodies);
+    add_found_pairs(pairs, layers, bodies, constraints);
 
     // moved flags stay set through the sweep: the step-invariant skip below reads them. the discovery batch is consumed
     // (flags cleared, entries dequeued) after the sweep.

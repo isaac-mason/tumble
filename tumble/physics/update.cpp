@@ -144,7 +144,7 @@ static void acceleration_integration_update(uint32_t count, const BodyMotion *mo
     const float speculative_contact_distance = world.settings.narrowphase.speculative_contact_distance;
     if (!world.pairs.swept) {
         pairs::find_colliding_pairs(world.pairs, world.contacts, world.broadphase, world.settings.layers, world.bodies,
-                                    speculative_contact_distance, world.events);
+                                    world.constraints, speculative_contact_distance, world.events);
     } else {
         // a later call this step: the bodies the narrowphase's contacts woke bring their own pairs
         pairs::find_woken_body_pairs(world.pairs, world.settings.layers, world.bodies, speculative_contact_distance);
@@ -712,6 +712,7 @@ static void visit_ccd_body(BodyVisitor *visitor, RigidBody *body_b) {
     if (ccd_body_b_index >= 0 && ccd_body.body_index > world.ccd.ccd_bodies[(uint32_t)ccd_body_b_index].body_index) return;
 
     if (!filter::should_pair_collide(body_a.collision_groups, body_a.collision_mask, body_b->collision_groups, body_b->collision_mask)) return;
+    if (!constraints::should_bodies_collide(world.constraints, body_a, *body_b)) return;
 
     // ccd supports no sensors
     if (body_b->sensor) return;

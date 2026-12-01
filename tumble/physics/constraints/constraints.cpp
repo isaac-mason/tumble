@@ -3,6 +3,7 @@
 #include "tumble/util/error.h"
 #include "tumble/physics/body/motion_type.h"
 #include "tumble/physics/body/rigid_body.h"
+#include "tumble/physics/broadphase/broadphase.h"
 #include "tumble/physics/constraints/cone_constraint.h"
 #include "tumble/physics/constraints/distance_constraint.h"
 #include "tumble/physics/constraints/fixed_constraint.h"
@@ -11,6 +12,7 @@
 #include "tumble/physics/constraints/six_dof_constraint.h"
 #include "tumble/physics/constraints/slider_constraint.h"
 #include "tumble/physics/constraints/swing_twist_constraint.h"
+#include "tumble/physics/pairs.h"
 #include "tumble/physics/world.h"
 #include "tumble/util/assert.h"
 #include "tumble/util/mem.h"
@@ -137,11 +139,65 @@ static void free_constraint(Constraints &constraints, Bodies &bodies, Constraint
     constraint.pooled = true;
 }
 
+static void drop_pair(World &world, RigidBody &body_a, RigidBody &body_b) {
+    pairs::remove_pair(world.pairs, world.contacts, world.bodies, body_a, body_b, world.events);
+}
+
+static void find_pair_again(World &world, uint32_t body_index_a, uint32_t body_index_b) {
+    if (body_index_a == body_index_b || !is_body_live(world.bodies, body_index_a) || !is_body_live(world.bodies, body_index_b)) return;
+    RigidBody &body_a = *world.bodies.pool[body_index_a];
+    RigidBody &body_b = *world.bodies.pool[body_index_b];
+    RigidBody &marked = body_a.broadphase_node != -1 ? body_a : body_b;
+    broadphase::mark_body_moved(world.broadphase, &marked);
+    pairs::mark_moved(world.pairs, marked);
+}
+
+void link(World &world, ConstraintBase &constraint, RigidBody &body_a, RigidBody &body_b) {
+    if (!constraint.collide_connected && &body_a != &body_b) drop_pair(world, body_a, body_b);
+    body_a.constraint_ids.push(constraint.id);
+    if (&body_a != &body_b) body_b.constraint_ids.push(constraint.id);
+    add_to_list(world.constraints, constraint);
+}
+
 bool remove(World &world, ConstraintId id) {
     ConstraintBase *constraint = get(world.constraints, id);
     if (constraint == nullptr) return false;
+    const bool kept_apart = !constraint->collide_connected;
+    const uint32_t body_index_a = constraint->body_index_a;
+    const uint32_t body_index_b = constraint->body_index_b;
     free_constraint(world.constraints, world.bodies, *constraint);
+    if (kept_apart) find_pair_again(world, body_index_a, body_index_b);
     return true;
+}
+
+bool keeps_apart(const Constraints &constraints, const RigidBody &body_a, const RigidBody &body_b) {
+    const bool walk_a = body_a.constraint_ids.length <= body_b.constraint_ids.length;
+    const collections::Array<ConstraintId> &ids = walk_a ? body_a.constraint_ids : body_b.constraint_ids;
+    const uint32_t other = walk_a ? body_b.index : body_a.index;
+    for (uint32_t i = 0; i < ids.length; i++) {
+        const ConstraintId id = ids[i];
+        const ConstraintBase &base = *base_at(constraints.pools[(uint32_t)constraint_id::type(id)], constraint_id::index(id));
+        if (!base.collide_connected && (base.body_index_a == other || base.body_index_b == other)) return true;
+    }
+    return false;
+}
+
+bool set_collide_connected(World &world, ConstraintId id, bool collide_connected) {
+    ConstraintBase *base = get(world.constraints, id);
+    if (base == nullptr) return false;
+    if (base->collide_connected == collide_connected) return true;
+    base->collide_connected = collide_connected;
+    if (collide_connected) {
+        find_pair_again(world, base->body_index_a, base->body_index_b);
+    } else if (base->body_index_a != base->body_index_b) {
+        drop_pair(world, *world.bodies.pool[base->body_index_a], *world.bodies.pool[base->body_index_b]);
+    }
+    return true;
+}
+
+bool get_collide_connected(const Constraints &constraints, ConstraintId id) {
+    const ConstraintBase *base = get(constraints, id);
+    return base != nullptr && base->collide_connected;
 }
 
 void destroy_body_constraints(Constraints &constraints, Bodies &bodies, RigidBody &body) {

@@ -150,13 +150,8 @@ ConstraintId create(World &world, RigidBody *body_a, RigidBody *body_b,
     constraint.max_friction_force = settings.max_friction_force;
     constraint.motor_settings = settings.motor_settings;
 
-    // track constraint on both bodies
-    const ConstraintId id = constraint.base.id;
-    body_a->constraint_ids.push(id);
-    if (body_a != body_b) body_b->constraint_ids.push(id);
-    constraints::add_to_list(constraints, constraint.base);
-
-    return id;
+    constraints::link(world, constraint.base, *body_a, *body_b);
+    return constraint.base.id;
 }
 
 SliderConstraint *get(World &world, ConstraintId id) {

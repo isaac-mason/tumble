@@ -90,6 +90,8 @@ struct HingeConstraintSettings {
     /** N m: a joint event each step the constraint torque reaches it */
     float torque_threshold = scalar::FLOAT_MAX;
     uint64_t user_data = 0;
+    /** whether the two bodies collide with each other; off by default, so no pair is made between them */
+    bool collide_connected = false;
 };
 
 namespace hinge_constraint {

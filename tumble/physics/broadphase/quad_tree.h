@@ -119,6 +119,8 @@ void remove(QuadTree &tree, RigidBody *body);
 bool update(QuadTree &tree, const RigidBody *body);
 /** as update, but the ancestors are only marked: refit fits them before the tree is next read */
 bool escape(QuadTree &tree, const RigidBody *body);
+/** the body's leaf and its ancestors marked moved, its fat box kept, so the next pair finding queries it again */
+void mark_moved(QuadTree &tree, const RigidBody *body);
 /** each node on a moved path fitted to its children, deepest first */
 void refit(QuadTree &tree);
 

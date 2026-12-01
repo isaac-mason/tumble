@@ -131,13 +131,8 @@ ConstraintId create(World &world, RigidBody *body_a, RigidBody *body_b,
         constraint.local_space_frame2 = frame2;
     }
 
-    // track constraint on both bodies
-    const ConstraintId id = constraint.base.id;
-    body_a->constraint_ids.push(id);
-    if (body_a != body_b) body_b->constraint_ids.push(id);
-    constraints::add_to_list(constraints, constraint.base);
-
-    return id;
+    constraints::link(world, constraint.base, *body_a, *body_b);
+    return constraint.base.id;
 }
 
 FixedConstraint *get(World &world, ConstraintId id) {

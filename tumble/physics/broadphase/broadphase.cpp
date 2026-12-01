@@ -64,6 +64,11 @@ bool escape_body(Broadphase &broadphase, const RigidBody *body) {
     return quad_tree::escape(broadphase.trees[body->broadphase_layer], body);
 }
 
+void mark_body_moved(Broadphase &broadphase, const RigidBody *body) {
+    if (body->broadphase_node == -1 || body->broadphase_layer == -1) return;
+    quad_tree::mark_moved(broadphase.trees[body->broadphase_layer], body);
+}
+
 void refit(Broadphase &broadphase) {
     for (uint32_t i = 0; i < broadphase.trees.length; i++) quad_tree::refit(broadphase.trees[i]);
 }
