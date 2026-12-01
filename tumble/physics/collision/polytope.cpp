@@ -93,6 +93,8 @@ bool create(Polytope &out, const Float3 *points, uint32_t vertex_count, const ui
     constexpr uint16_t UNSET = 0xffff;
     uint16_t slot_of[MAX_HALF_EDGES];
     uint16_t slot_from[MAX_HALF_EDGES], slot_to[MAX_HALF_EDGES];
+    uint16_t first_slot_from[MAX_VERTICES], next_slot_from[MAX_HALF_EDGES];
+    for (uint32_t i = 0; i < vertex_count; i++) first_slot_from[i] = UNSET;
     uint32_t pairs = 0;
     uint32_t cursor = 0;
     for (uint32_t f = 0; f < face_count; f++) {
@@ -101,16 +103,20 @@ bool create(Polytope &out, const Float3 *points, uint32_t vertex_count, const ui
             const uint32_t from = face_vertex_indices[cursor + k];
             const uint32_t to = face_vertex_indices[cursor + (k + 1) % count];
             if (from >= vertex_count || to >= vertex_count || from == to) return false;
-            int32_t slot = -1;
-            for (uint32_t s = 0; s < 2 * pairs; s++) {
-                if (slot_from[s] == to && slot_to[s] == from) {
-                    if (slot_from[s ^ 1u] != UNSET) return false;
-                    slot = (int32_t)(s ^ 1u);
-                    break;
-                }
-                if (slot_from[s] == from && slot_to[s] == to) return false;
+            uint32_t reverse = UNSET;
+            for (uint32_t s = first_slot_from[to]; s != UNSET; s = next_slot_from[s]) {
+                if (slot_to[s] == from && s < reverse) reverse = s;
             }
-            if (slot < 0) {
+            uint32_t same = UNSET;
+            for (uint32_t s = first_slot_from[from]; s != UNSET; s = next_slot_from[s]) {
+                if (slot_to[s] == to && s < same) same = s;
+            }
+            if (same < reverse) return false;
+            int32_t slot = -1;
+            if (reverse != UNSET) {
+                if (slot_from[reverse ^ 1u] != UNSET) return false;
+                slot = (int32_t)(reverse ^ 1u);
+            } else {
                 if (2 * pairs + 2 > half_edge_count) return false;
                 slot = (int32_t)(2 * pairs);
                 slot_from[2 * pairs + 1] = UNSET;
@@ -119,6 +125,8 @@ bool create(Polytope &out, const Float3 *points, uint32_t vertex_count, const ui
             }
             slot_from[slot] = (uint16_t)from;
             slot_to[slot] = (uint16_t)to;
+            next_slot_from[slot] = first_slot_from[from];
+            first_slot_from[from] = (uint16_t)slot;
             slot_of[cursor + k] = (uint16_t)slot;
         }
         cursor += count;
