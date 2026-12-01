@@ -107,6 +107,36 @@ inline uint64_t *radix_sort(uint64_t *keys, uint64_t *scratch, uint32_t count) {
     return from;
 }
 
+/** radix_sort over items by a 64-bit key of each, stable; returns whichever of the two holds the result */
+template <typename T, typename Key>
+inline T *radix_sort_by(T *items, T *scratch, uint32_t count, Key key) {
+    if (count < 2) return items;
+    uint32_t counts[8][256];
+    util::zero(counts, sizeof(counts));
+    for (uint32_t i = 0; i < count; i++) {
+        const uint64_t k = key(items[i]);
+        for (uint32_t digit = 0; digit < 8; digit++) counts[digit][(k >> (digit * 8)) & 0xff]++;
+    }
+    T *from = items;
+    T *to = scratch;
+    for (uint32_t digit = 0; digit < 8; digit++) {
+        const uint32_t shift = digit * 8;
+        uint32_t *digit_counts = counts[digit];
+        if (digit_counts[(key(from[0]) >> shift) & 0xff] == count) continue;
+        uint32_t sum = 0;
+        for (uint32_t b = 0; b < 256; b++) {
+            const uint32_t offset = sum;
+            sum += digit_counts[b];
+            digit_counts[b] = offset;
+        }
+        for (uint32_t i = 0; i < count; i++) to[digit_counts[(key(from[i]) >> shift) & 0xff]++] = from[i];
+        T *swap = from;
+        from = to;
+        to = swap;
+    }
+    return from;
+}
+
 }  // namespace sort
 
 TUMBLE_NAMESPACE_END

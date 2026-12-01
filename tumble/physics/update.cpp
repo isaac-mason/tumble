@@ -990,22 +990,32 @@ static void apply_ccd(World &world, const CCD::Body &ccd_body, RigidBody &body_a
     }
 }
 
-/** earliest impact first, the body index breaking ties */
-static bool ccd_body_sorts_before(const CCD::Body &a, const CCD::Body &b) {
-    if (a.fraction_plus_slop != b.fraction_plus_slop) return a.fraction_plus_slop < b.fraction_plus_slop;
-    return a.body_index < b.body_index;
-}
+/** a ccd body's place in the order: earliest impact first, the body index breaking ties */
+struct CCDOrderEntry {
+    uint64_t key;
+    uint32_t ccd_body_index;
+};
 
 /**
  * the ccd bodies in time of impact order (fraction_plus_slop, which includes the penetration allowance, for stability), as
- * indices into ccd.order so the records and every body's ccd_body_index stay where they are
+ * indices into ccd.order so the records and every body's ccd_body_index stay where they are. a non-negative fraction's
+ * bits order as the fraction does
  */
 static void sort_ccd_bodies(CCD &ccd, TempAllocator &temp) {
     collections::Span<uint32_t> &order = ccd.order;
-    order = temp_allocator::allocate_span<uint32_t>(temp, ccd.ccd_bodies.length);
-    for (uint32_t i = 0; i < order.length; i++) order[i] = i;
-    sort::insertion_sort(order.data, order.data + order.length,
-                         [&](uint32_t a, uint32_t b) { return ccd_body_sorts_before(ccd.ccd_bodies[a], ccd.ccd_bodies[b]); });
+    const uint32_t count = ccd.ccd_bodies.length;
+    order = temp_allocator::allocate_span<uint32_t>(temp, count);
+    collections::Span<CCDOrderEntry> entries = temp_allocator::allocate_span<CCDOrderEntry>(temp, count);
+    collections::Span<CCDOrderEntry> scratch = temp_allocator::allocate_span<CCDOrderEntry>(temp, count);
+    for (uint32_t i = 0; i < count; i++) {
+        const CCD::Body &ccd_body = ccd.ccd_bodies[i];
+        entries[i] = {((uint64_t)__builtin_bit_cast(uint32_t, ccd_body.fraction_plus_slop) << 32) | ccd_body.body_index, i};
+    }
+    const CCDOrderEntry *sorted =
+        sort::radix_sort_by(entries.data, scratch.data, count, [](const CCDOrderEntry &entry) { return entry.key; });
+    for (uint32_t i = 0; i < count; i++) order[i] = sorted[i].ccd_body_index;
+    temp_allocator::free_span(temp, scratch);
+    temp_allocator::free_span(temp, entries);
 }
 
 /** in time of impact order: each ccd body moves to its impact (or the whole way), with the impulse of its contact */
