@@ -13,6 +13,9 @@ namespace update {
  */
 void step(World &world, float delta_time);
 
+/** the islands of the last step's active bodies, contact constraints and joints */
+void build_islands(World &world);
+
 }  // namespace update
 
 TUMBLE_NAMESPACE_END

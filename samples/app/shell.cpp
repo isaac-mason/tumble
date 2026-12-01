@@ -17,6 +17,7 @@
 #include "sokol_time.h"
 #include "tumble/physics/body/bodies.h"
 #include "tumble/physics/shapes/dispatch.h"
+#include "tumble/physics/update.h"
 
 using namespace tumble;
 
@@ -415,6 +416,9 @@ void frame(const FrameInput &input) {
     state.alpha = blending ? state.accumulator * state.step_rate : 1.0f;
     if (example.update) example.update(state, input.delta_time);
     state.click = {};
+    if (state.world != nullptr && state.drawing.wireframes && state.drawing.color_mode == DebugDraw::BodyColorMode::ISLAND) {
+        update::build_islands(*state.world);
+    }
     if (state.world != nullptr) draw_world(*state.world);
 
     if (!input.hide_ui) ui(examples::at(current_example), input.delta_time);

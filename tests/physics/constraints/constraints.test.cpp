@@ -7,6 +7,7 @@
 #include "tumble/physics/constraints/fixed_constraint.h"
 #include "tumble/physics/constraints/hinge_constraint.h"
 #include "tumble/physics/constraints/point_constraint.h"
+#include "tumble/physics/update.h"
 #include "test.h"
 
 
@@ -216,6 +217,7 @@ void test_constraints_island_solves_in_creation_order_across_types(TestCtx &ctx)
     const ConstraintId point = point_constraint::create(*scene.world, b, c, {.point_a = vec3f::make(1.5f, 0.0f, 0.0f), .point_b = vec3f::make(1.5f, 0.0f, 0.0f)});
     const ConstraintId distance = distance_constraint::create(*scene.world, a, c, {});
     world::step(*scene.world, 1.0f / 60.0f);
+    update::build_islands(*scene.world);
 
     CHECK(ctx, scene.world->islands.islands.length == 1);
     const collections::Span<ConstraintId> ids = islands::constraints_of(scene.world->islands, scene.world->islands.islands[0]);

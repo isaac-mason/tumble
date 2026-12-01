@@ -34,7 +34,6 @@ World *create(const WorldSettings &settings) {
 
 void destroy(World *world) {
     ccd::clear(world->ccd, world->bodies, world->temp_allocator);
-    islands::release(world->islands, world->temp_allocator);
     util::destroy(world);
 }
 

@@ -148,6 +148,7 @@ void test_update_islands_group_contacts_and_exclude_static(TestCtx &ctx) {
     RigidBody *body_3 = add_body(scene, shape, MotionType::DYNAMIC, {10.0f, 0.0f, 0.0f});
 
     step_world(*scene.world);
+    update::build_islands(*scene.world);
 
     CHECK(ctx, static_body->active_index == sleep::INACTIVE_BODY_INDEX);
     CHECK(ctx, static_body->island_index == -1);
@@ -175,6 +176,7 @@ void test_update_islands_join_dynamic_bodies_only(TestCtx &ctx) {
                 RigidBody *b2 = add_body(scene, box::create({.half_extents = vec3f::splat(1.0f)}), m2, {1.99f, 0.0f, 0.0f});
                 RigidBody *b3 = add_body(scene, box::create({.half_extents = vec3f::splat(1.0f)}), m3, {3.98f, 0.0f, 0.0f});
                 step_world(*scene.world);
+                update::build_islands(*scene.world);
 
                 const bool dynamic1 = m1 == MotionType::DYNAMIC, dynamic2 = m2 == MotionType::DYNAMIC, dynamic3 = m3 == MotionType::DYNAMIC;
                 if (dynamic1 && dynamic2) {
@@ -231,6 +233,7 @@ void test_update_island_index_cleared_on_sleep_and_reassigned_on_wake(TestCtx &c
     RigidBody *resting = add_unit_box(scene, {0.0f, 0.5f, 0.0f});
 
     step_world(*scene.world);
+    update::build_islands(*scene.world);
     CHECK(ctx, resting->island_index >= 0);
     CHECK(ctx, ground->island_index == -1);
 
@@ -243,6 +246,7 @@ void test_update_island_index_cleared_on_sleep_and_reassigned_on_wake(TestCtx &c
     rigid_body::set_linear_velocity(*scene.world, ball, vec3f::make(0.0f, -5.0f, 0.0f));
     for (uint32_t i = 0; i < 30 && rigid_body::is_sleeping(*resting); i++) step_world(*scene.world);
     CHECK(ctx, !rigid_body::is_sleeping(*resting));
+    update::build_islands(*scene.world);
     CHECK(ctx, resting->island_index >= 0);
     CHECK(ctx, resting->island_index == ball->island_index);
     CHECK(ctx, ground->island_index == -1);

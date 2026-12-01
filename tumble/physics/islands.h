@@ -34,26 +34,31 @@ struct Islands {
     };
 
     /** union-find parent per active body (active index to active index) */
-    collections::Span<uint32_t> body_links;
+    collections::Array<uint32_t> body_links;
     /** island per active body after finalize */
-    collections::Span<uint32_t> body_islands;
+    collections::Array<uint32_t> body_islands;
     /** contact index to the lowest active body index it links */
-    collections::Span<uint32_t> contact_links;
+    collections::Array<uint32_t> contact_links;
     /** active constraint index to the lowest active body index it links */
-    collections::Span<uint32_t> constraint_links;
+    collections::Array<uint32_t> constraint_links;
     /** the active constraints in order, parallel to constraint_links */
-    collections::Span<ConstraintId> constraint_ids;
-    uint32_t constraint_capacity;
+    collections::Array<ConstraintId> constraint_ids;
     /** after finalize */
-    collections::Span<Island> islands;
+    collections::Array<Island> islands;
     /** after finalize: the active body indices, contact indices and constraint ids by island, each in index order */
-    collections::Span<uint32_t> island_bodies;
-    collections::Span<uint32_t> island_contacts;
-    collections::Span<ConstraintId> island_constraints;
+    collections::Array<uint32_t> island_bodies;
+    collections::Array<uint32_t> island_contacts;
+    collections::Array<ConstraintId> island_constraints;
     /** after finalize: island indices, the most constraints first, the order the step solves and finishes them in */
-    collections::Span<uint32_t> sorted;
+    collections::Array<uint32_t> sorted;
     /** after finalize, by sorted island: whether a body in it stayed awake this step */
-    collections::Span<uint8_t> awake;
+    collections::Array<uint8_t> awake;
+    /** the user constraints the step solves, enabled with a body active and a body dynamic, in creation order */
+    collections::Array<ConstraintId> joints;
+    /** by active index, after the finish: whether the body keeps its island awake */
+    collections::Array<uint8_t> body_awake;
+    /** the dynamic bodies the finish found ready to sleep */
+    uint32_t num_sleepy;
 };
 
 namespace islands {
@@ -78,14 +83,16 @@ inline collections::Span<ConstraintId> constraints_of(const Islands &islands, co
 Islands create();
 
 /** the links for this step's active bodies, contact constraints and constraints, every body its own root */
-void prepare(Islands &islands, TempAllocator &temp, const Bodies &bodies, const Constraints &constraints, uint32_t num_contact_constraints);
-void release(Islands &islands, TempAllocator &temp);
+void prepare(Islands &islands, const Bodies &bodies, const Constraints &constraints, uint32_t num_contact_constraints);
+void release(Islands &islands);
 void link_bodies(Islands &islands, const Bodies &bodies, uint32_t active_index_a, uint32_t active_index_b);
 void link_contact(Islands &islands, uint32_t contact_index, const RigidBody &body_a, const RigidBody &body_b);
 void link_constraint(Islands &islands, const Bodies &bodies, ConstraintId id, const RigidBody &body_a,
                      const RigidBody &body_b);
 void link_contact_constraints(Islands &islands, const ContactConstraints &contact_constraints, const Contacts &contacts, const Bodies &bodies);
 void link_user_constraints(Islands &islands, const Constraints &constraints, const Bodies &bodies);
+/** links the step's joints */
+void link_joints(Islands &islands, const Constraints &constraints, const Bodies &bodies);
 /** groups the roots into islands, each with its bodies, contacts, constraints and iteration counts */
 void finalize(Islands &islands, TempAllocator &temp, const Bodies &bodies, const Constraints &constraints,
               const WorldSettings &settings);
@@ -95,8 +102,12 @@ void finalize(Islands &islands, TempAllocator &temp, const Bodies &bodies, const
  * to the broadphase, its forces cleared and its sleep test run; when every body can sleep the island's dynamic bodies go
  * to sleep
  */
+/** every active body keeping its island awake until finish_body runs its sleep test */
+void begin_finish(Islands &islands, const Bodies &bodies);
 /** a moved active body into the broadphase, its forces cleared and its sleep test advanced, which keeps its island awake or not */
 void finish_body(Islands &islands, RigidBody *body, Broadphase &broadphase, Pairs &pairs, const WorldSettings &settings, float delta_time);
+/** marks awake each island a body kept awake, a body that finish_body never reached keeping its island awake */
+void mark_awake(Islands &islands);
 /** puts to sleep every island no body kept awake */
 void sleep_islands(const Islands &islands, Bodies &bodies, const WorldSettings &settings);
 
