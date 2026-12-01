@@ -524,12 +524,22 @@ static void wake_bodies_in_user_constraints(World &world) {
     }
 }
 
-/** the joints to solve, in creation order, each joint's sleeping flag updated; whether one asks for its own iteration counts */
-static bool collect_joints(World &world) {
+static bool wakes_a_body(const RigidBody &body_a, const RigidBody &body_b) {
+    return (body_a.motion_type == MotionType::DYNAMIC && rigid_body::is_sleeping(body_a)) ||
+           (body_b.motion_type == MotionType::DYNAMIC && rigid_body::is_sleeping(body_b));
+}
+
+/**
+ * the joints to solve, in creation order, each joint's sleeping flag updated; whether one asks for its own iteration
+ * counts. with may_wake, a joint that would wake a body stops the collection: the bodies of every user constraint are
+ * woken, `woke` is set, and the caller collects again without waking
+ */
+static bool collect_joints(World &world, bool may_wake, bool &woke) {
     collections::Array<ConstraintId> &joints = world.islands.joints;
     joints.length = 0;
     joints.reserve(world.constraints.list.length);
     uint32_t overrides = 0;
+    woke = false;
     for (uint32_t i = 0; i < world.constraints.list.length; i++) {
         ConstraintBase &constraint = *constraints::get(world.constraints, world.constraints.list[i]);
         const RigidBody &body_a = *world.bodies.pool[constraint.body_index_a];
@@ -538,6 +548,11 @@ static bool collect_joints(World &world) {
         constraint.sleeping = !has_active_body;
         if (!constraint.enabled || !has_active_body) continue;
         if (body_a.motion_type != MotionType::DYNAMIC && body_b.motion_type != MotionType::DYNAMIC) continue;
+        if (may_wake && wakes_a_body(body_a, body_b)) {
+            wake_bodies_in_user_constraints(world);
+            woke = true;
+            return false;
+        }
         joints.data[joints.length++] = constraint.id;
         overrides |= constraint.num_velocity_steps_override | constraint.num_position_steps_override;
     }
@@ -1048,7 +1063,7 @@ static void colour_joints(World &world, SolveSet &set, collections::Span<Constra
                           collections::Span<Constraints::JointRef> joints_by_group) {
     for (uint32_t i = set.first_joint; i < set.first_joint + set.num_joints; i++) {
         const ConstraintBase &joint = *constraints::get(world.constraints, joints_in_set_order[i]);
-        joint_groups[i] = contact_solver::colour_group(set.contacts, *world.bodies.pool[joint.body_index_a], *world.bodies.pool[joint.body_index_b]);
+        joint_groups[i] = contact_solver::colour_group(set.contacts, joint.body_a, joint.body_b);
         set.group_joint_start[joint_groups[i] + 1]++;
     }
     for (uint32_t group = 0; group < contact_solver::GRAPH_GROUP_COUNT; group++) set.group_joint_start[group + 1] += set.group_joint_start[group];
@@ -1064,8 +1079,9 @@ static void colour_joints(World &world, SolveSet &set, collections::Span<Constra
     const float delta_time = world.delta_time;
     if (delta_time <= 0.0f) return;
 
-    wake_bodies_in_user_constraints(world);
-    const bool joints_overridden = collect_joints(world);
+    bool woke;
+    bool joints_overridden = collect_joints(world, true, woke);
+    if (woke) joints_overridden = collect_joints(world, false, woke);
 
     const WorldSettings::Solver &solver_settings = world.settings.solver;
     const float warm_start_ratio = solver_settings.warm_starting ? 1.0f : 0.0f;

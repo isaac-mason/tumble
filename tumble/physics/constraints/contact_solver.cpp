@@ -9,6 +9,7 @@
 #include "tumble/physics/body/motion_properties.h"
 #include "tumble/physics/body/rigid_body.h"
 #include "tumble/physics/body/sleep.h"
+#include "tumble/physics/constraints/joint_solver.h"
 #include "tumble/physics/manifold/manifold.h"
 
 TUMBLE_NAMESPACE_BEGIN
@@ -592,6 +593,20 @@ void begin_colouring(ContactSolver &solver, TempAllocator &temp, const Bodies &b
 
 uint32_t colour_group(ContactSolver &solver, const RigidBody &body_a, const RigidBody &body_b) {
     return group_of(assign_colour(solver.body_colours.data, body_a, body_b));
+}
+
+struct ColourBody {
+    MotionType motion_type;
+    uint32_t active_index;
+};
+
+static ColourBody colour_body(const JointBody &body, uint32_t active_body_count) {
+    return {body.dynamic ? MotionType::DYNAMIC : MotionType::STATIC, body.slot < active_body_count ? body.slot : sleep::INACTIVE_BODY_INDEX};
+}
+
+uint32_t colour_group(ContactSolver &solver, const JointBody &body_a, const JointBody &body_b) {
+    const uint32_t count = solver.body_colours.length;
+    return group_of(assign_colour(solver.body_colours.data, colour_body(body_a, count), colour_body(body_b, count)));
 }
 
 [[gnu::noinline]] void prepare(ContactSolver &solver, TempAllocator &temp, ContactConstraints &contact_constraints, Contacts &contacts, Bodies &bodies,
