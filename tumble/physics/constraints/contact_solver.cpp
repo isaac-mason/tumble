@@ -194,18 +194,20 @@ bool translation_locked(const RigidBody &body) {
     return body.motion_type == MotionType::DYNAMIC && (body.motion_properties.allowed_degrees_of_freedom & 0b111u) != 0b111u;
 }
 
-SolverBody read_body(const RigidBody &body) {
-    const MotionProperties &motion_properties = body.motion_properties;
+static SolverBody read_body(const RigidBody &body, const Mat4f &inv_inertia) {
     SolverBody out;
-    const Mat4f inv_inertia = body.motion_type == MotionType::DYNAMIC
-                                  ? motion_properties::get_inverse_inertia_for_rotation(motion_properties, mat4f::from_quat(body.quaternion))
-                                  : mat4f::zero();
     out.inv_inertia_x = {v4f::shuffle2<0, 1, 4, 5>(v4f::shuffle2<0, 4, 0, 4>(inv_inertia.c[0], inv_inertia.c[1]), inv_inertia.c[2])};
     out.inv_inertia_yz = {v4f::shuffle2<1, 5, 6, 6>(inv_inertia.c[1], inv_inertia.c[2])};
     out.motion_type = body.motion_type;
     out.active_index = body.active_index;
     out.translation_locked = translation_locked(body);
     return out;
+}
+
+SolverBody read_body(const RigidBody &body) {
+    return read_body(body, body.motion_type == MotionType::DYNAMIC
+                               ? motion_properties::get_inverse_inertia_for_rotation(body.motion_properties, mat4f::from_quat(body.quaternion))
+                               : mat4f::zero());
 }
 
 uint32_t slot_of(const SolverBodies &solver_bodies, uint32_t body_index) { return solver_bodies.slots[body_index]; }
@@ -555,6 +557,14 @@ void read_inactive_bodies(SolverBodies &out, TempAllocator &temp, Bodies &bodies
 
 void read_solver_body(SolverBodies &out, uint32_t slot, const RigidBody &body) {
     out.bodies[slot] = read_body(body);
+    out.states[slot] = {body.motion_properties.linear_velocity, body.motion_properties.angular_velocity, vec3f::zero(), quatf::identity()};
+    out.allowed_dofs[slot] = body.motion_properties.allowed_degrees_of_freedom;
+}
+
+void read_solver_body(SolverBodies &out, uint32_t slot, RigidBody &body, uint32_t step_stamp) {
+    out.bodies[slot] = read_body(body, body.motion_type == MotionType::DYNAMIC
+                                           ? motion_properties::get_world_inverse_inertia(body.motion_properties, body.quaternion, step_stamp)
+                                           : mat4f::zero());
     out.states[slot] = {body.motion_properties.linear_velocity, body.motion_properties.angular_velocity, vec3f::zero(), quatf::identity()};
     out.allowed_dofs[slot] = body.motion_properties.allowed_degrees_of_freedom;
 }

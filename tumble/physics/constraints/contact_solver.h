@@ -119,6 +119,8 @@ void read_bodies(SolverBodies &out, TempAllocator &temp, Bodies &bodies, const C
 void read_inactive_bodies(SolverBodies &out, TempAllocator &temp, Bodies &bodies, const ContactConstraints &contact_constraints, const Contacts &contacts);
 /** a body's solver state into a slot */
 void read_solver_body(SolverBodies &out, uint32_t slot, const RigidBody &body);
+/** as above, the world inverse inertia memoised on the body for the step's joints */
+void read_solver_body(SolverBodies &out, uint32_t slot, RigidBody &body, uint32_t step_stamp);
 /** the solved velocities back to every body that is not static */
 void write_velocities(const SolverBodies &solver_bodies, Bodies &bodies);
 /** write_velocities without the active bodies */

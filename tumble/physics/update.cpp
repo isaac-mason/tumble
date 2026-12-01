@@ -47,9 +47,14 @@ static bool read_motions(World &world, SolverBodies &solver_bodies, BodyMotion *
     const float gravity_enabled = world.settings.gravity_enabled ? 1.0f : 0.0f;
     const Vec3f gravity = world.settings.gravity;
     uint32_t overrides = 0;
+    const bool memo_inertia = world.islands.joints.length > 0;
     for (uint32_t i = 0; i < world.bodies.active_body_count; i++) {
         RigidBody *body = world.bodies.pool[world.bodies.active_body_indices[i]];
-        contact_solver::read_solver_body(solver_bodies, i, *body);
+        if (memo_inertia) {
+            contact_solver::read_solver_body(solver_bodies, i, *body, world.bodies.step_stamp);
+        } else {
+            contact_solver::read_solver_body(solver_bodies, i, *body);
+        }
         const MotionProperties &mp = body->motion_properties;
         BodyMotion &motion = motions[i];
         const bool dynamic = body->motion_type == MotionType::DYNAMIC;
