@@ -2,7 +2,7 @@
 set -e
 cd "$(dirname "$0")/.."
 
-(cd js && pnpm install --frozen-lockfile && pnpm run build)
+(cd js && pnpm install --frozen-lockfile && pnpm run build:wasm && pnpm run build)
 (cd js/examples && npm ci --no-audit --no-fund && npm run typecheck && npm run build)
 (cd website && npm ci --no-audit --no-fund && npm run build)
 cmake --preset samples-web
