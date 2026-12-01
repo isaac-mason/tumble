@@ -56,6 +56,8 @@ export type Common = {
     torqueThreshold?: number;
     /** given back with its joint events */
     userData?: number;
+    /** whether the two bodies collide with each other; false (the default) makes no pair between them */
+    collideConnected?: boolean;
 };
 
 /** float pi, the bound the C++ holds angles to */

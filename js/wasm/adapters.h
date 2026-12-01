@@ -410,6 +410,9 @@ bool set_force_threshold(tumble::World *world, tumble::ConstraintId id, float th
 float get_force_threshold(tumble::World *world, tumble::ConstraintId id);
 bool set_torque_threshold(tumble::World *world, tumble::ConstraintId id, float threshold);
 float get_torque_threshold(tumble::World *world, tumble::ConstraintId id);
+/** off drops the pair between the bodies; on finds it again by the next step unless another constraint between them is off */
+bool set_collide_connected(tumble::World *world, tumble::ConstraintId id, bool collide_connected);
+bool get_collide_connected(tumble::World *world, tumble::ConstraintId id);
 
 }  // namespace constraint
 

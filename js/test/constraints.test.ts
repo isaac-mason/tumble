@@ -464,6 +464,91 @@ describe('constraints', () => {
         releaseParts(parts);
     });
 
+    test('joined bodies make no pair unless a constraint between them has collideConnected', async () => {
+        const scene = await makeScene((settings) => {
+            settings.gravity = [0, 0, 0];
+        });
+        const parts = makeParts();
+        const { world } = scene;
+        const pairs: [number, number][] = [];
+        const listener = {
+            onBodyPairValidate: (a: number, b: number) => {
+                pairs.push([a, b]);
+                return true;
+            },
+        };
+        const heard = (a: number, b: number): boolean => {
+            pairs.length = 0;
+            updateWorld(world, listener, 1 / 60);
+            return pairs.some(([x, y]) => (x === a && y === b) || (x === b && y === a));
+        };
+        const creates = [
+            (a: number, b: number, collideConnected?: boolean) => pointConstraint.create(world, a, b, { collideConnected }),
+            (a: number, b: number, collideConnected?: boolean) => distanceConstraint.create(world, a, b, { collideConnected }),
+            (a: number, b: number, collideConnected?: boolean) => hingeConstraint.create(world, a, b, { collideConnected }),
+            (a: number, b: number, collideConnected?: boolean) => sliderConstraint.create(world, a, b, { collideConnected }),
+            (a: number, b: number, collideConnected?: boolean) => fixedConstraint.create(world, a, b, { collideConnected }),
+            (a: number, b: number, collideConnected?: boolean) => coneConstraint.create(world, a, b, { collideConnected }),
+            (a: number, b: number, collideConnected?: boolean) => swingTwistConstraint.create(world, a, b, { collideConnected }),
+            (a: number, b: number, collideConnected?: boolean) => sixDOFConstraint.create(world, a, b, { collideConnected }),
+        ];
+        creates.forEach((create, i) => {
+            const a = dynamic(scene, parts.ball, [3 * i, 5, 0]);
+            const b = dynamic(scene, parts.ball, [3 * i + 0.4, 5, 0]);
+            const joint = create(a, b);
+            expect(constraints.getCollideConnected(world, joint)).toBe(false);
+            expect(heard(a, b)).toBe(false);
+            const c = dynamic(scene, parts.ball, [3 * i, 8, 0]);
+            const d = dynamic(scene, parts.ball, [3 * i + 0.4, 8, 0]);
+            expect(constraints.getCollideConnected(world, create(c, d, true))).toBe(true);
+            expect(heard(c, d)).toBe(true);
+        });
+        releaseScene(scene);
+        releaseParts(parts);
+    });
+
+    test('collideConnected set on a live joint drops or finds the pair, and removing the joint finds it', async () => {
+        const scene = await makeScene((settings) => {
+            settings.gravity = [0, 0, 0];
+        });
+        const parts = makeParts();
+        const { world } = scene;
+        let paired = false;
+        const a = dynamic(scene, parts.ball, [0, 5, 0]);
+        const b = dynamic(scene, parts.ball, [0.4, 5, 0]);
+        const listener = {
+            onBodyPairValidate: (x: number, y: number) => {
+                if ((x === a && y === b) || (x === b && y === a)) paired = true;
+                return true;
+            },
+        };
+        const heard = (): boolean => {
+            paired = false;
+            updateWorld(world, listener, 1 / 60);
+            return paired;
+        };
+        expect(heard()).toBe(true);
+        const joint = hingeConstraint.create(world, a, b);
+        expect(heard()).toBe(false);
+        expect(constraints.setCollideConnected(world, joint, true)).toBe(true);
+        expect(heard()).toBe(true);
+        // a second joint with it off keeps them apart
+        const second = pointConstraint.create(world, a, b);
+        expect(heard()).toBe(false);
+        expect(constraints.setCollideConnected(world, second, true)).toBe(true);
+        expect(heard()).toBe(true);
+        expect(constraints.setCollideConnected(world, joint, false)).toBe(true);
+        expect(constraints.getCollideConnected(world, joint)).toBe(false);
+        expect(heard()).toBe(false);
+        constraints.remove(world, joint);
+        expect(heard()).toBe(true);
+        constraints.remove(world, second);
+        expect(constraints.setCollideConnected(world, joint, true)).toBe(false);
+        expect(constraints.getCollideConnected(world, joint)).toBe(false);
+        releaseScene(scene);
+        releaseParts(parts);
+    });
+
     test('a world with constraints, destroyed, leaves the heap as it was', async () => {
         await init();
         const before = Low.allocatedBytes();

@@ -76,3 +76,15 @@ export function setTorqueThreshold(world: World, constraint: ConstraintId, thres
 export function getTorqueThreshold(world: World, constraint: ConstraintId): number {
     return Low.Constraint.getTorqueThreshold(world, constraint);
 }
+
+/**
+ * whether the constraint's bodies collide with each other. false drops the pair between them and its contacts; true
+ * finds it again by the next step unless another constraint between them is false. false when the id names no constraint
+ */
+export function setCollideConnected(world: World, constraint: ConstraintId, collideConnected: boolean): boolean {
+    return Low.Constraint.setCollideConnected(world, constraint, collideConnected);
+}
+
+export function getCollideConnected(world: World, constraint: ConstraintId): boolean {
+    return Low.Constraint.getCollideConnected(world, constraint);
+}

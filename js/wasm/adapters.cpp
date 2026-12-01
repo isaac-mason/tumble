@@ -722,6 +722,14 @@ float get_torque_threshold(tumble::World *world, ConstraintId id) {
     return found(constraints::get(world->constraints, id)) == nullptr ? 0.0f : constraints::get_torque_threshold(world->constraints, id);
 }
 
+bool set_collide_connected(tumble::World *world, ConstraintId id, bool collide_connected) {
+    return found(constraints::get(world->constraints, id)) != nullptr && constraints::set_collide_connected(*world, id, collide_connected);
+}
+
+bool get_collide_connected(tumble::World *world, ConstraintId id) {
+    return found(constraints::get(world->constraints, id)) != nullptr && constraints::get_collide_connected(world->constraints, id);
+}
+
 }  // namespace constraint
 
 namespace point_constraint {

@@ -564,6 +564,8 @@ TUMBLE_BINDINGS {
     bind::fn(b, BIND(adapters::constraint::get_force_threshold), names("world", "constraint"));
     bind::fn(b, BIND(adapters::constraint::set_torque_threshold), names("world", "constraint", "threshold"));
     bind::fn(b, BIND(adapters::constraint::get_torque_threshold), names("world", "constraint"));
+    bind::fn(b, BIND(adapters::constraint::set_collide_connected), names("world", "constraint", "collideConnected"));
+    bind::fn(b, BIND(adapters::constraint::get_collide_connected), names("world", "constraint"));
 
     VALUE_AS(PointConstraintSettings, "PointConstraintSettings")
         .field(FIELD(PointConstraintSettings, point_a))
@@ -575,7 +577,8 @@ TUMBLE_BINDINGS {
         .field(FIELD(PointConstraintSettings, constraint_damping_ratio))
         .field(FIELD(PointConstraintSettings, force_threshold))
         .field(FIELD(PointConstraintSettings, torque_threshold))
-        .field(FIELD(PointConstraintSettings, user_data));
+        .field(FIELD(PointConstraintSettings, user_data))
+        .field(FIELD(PointConstraintSettings, collide_connected));
     bind::fn(b, BIND(adapters::point_constraint::default_settings), names("out"));
     bind::fn(b, BIND(adapters::point_constraint::create), names("world", "bodyA", "bodyB", "settings"), GROWS);
     bind::fn(b, BIND(adapters::point_constraint::get_total_lambda), names("out", "world", "constraint"));
@@ -593,7 +596,8 @@ TUMBLE_BINDINGS {
         .field(FIELD(DistanceConstraintSettings, constraint_damping_ratio))
         .field(FIELD(DistanceConstraintSettings, force_threshold))
         .field(FIELD(DistanceConstraintSettings, torque_threshold))
-        .field(FIELD(DistanceConstraintSettings, user_data));
+        .field(FIELD(DistanceConstraintSettings, user_data))
+        .field(FIELD(DistanceConstraintSettings, collide_connected));
     bind::fn(b, BIND(adapters::distance_constraint::default_settings), names("out"));
     bind::fn(b, BIND(adapters::distance_constraint::create), names("world", "bodyA", "bodyB", "settings"), GROWS);
     bind::fn(b, BIND(adapters::distance_constraint::get_total_lambda), names("world", "constraint"));
@@ -619,7 +623,8 @@ TUMBLE_BINDINGS {
         .field(FIELD(HingeConstraintSettings, constraint_damping_ratio))
         .field(FIELD(HingeConstraintSettings, force_threshold))
         .field(FIELD(HingeConstraintSettings, torque_threshold))
-        .field(FIELD(HingeConstraintSettings, user_data));
+        .field(FIELD(HingeConstraintSettings, user_data))
+        .field(FIELD(HingeConstraintSettings, collide_connected));
     bind::fn(b, BIND(adapters::hinge_constraint::default_settings), names("out"));
     bind::fn(b, BIND(adapters::hinge_constraint::create), names("world", "bodyA", "bodyB", "settings"), GROWS);
     bind::fn(b, BIND(adapters::hinge_constraint::set_limits), names("world", "constraint", "min", "max"));
@@ -652,7 +657,8 @@ TUMBLE_BINDINGS {
         .field(FIELD(SliderConstraintSettings, constraint_damping_ratio))
         .field(FIELD(SliderConstraintSettings, force_threshold))
         .field(FIELD(SliderConstraintSettings, torque_threshold))
-        .field(FIELD(SliderConstraintSettings, user_data));
+        .field(FIELD(SliderConstraintSettings, user_data))
+        .field(FIELD(SliderConstraintSettings, collide_connected));
     bind::fn(b, BIND(adapters::slider_constraint::default_settings), names("out"));
     bind::fn(b, BIND(adapters::slider_constraint::create), names("world", "bodyA", "bodyB", "settings"), GROWS);
     bind::fn(b, BIND(adapters::slider_constraint::get_current_position), names("world", "constraint"));
@@ -685,7 +691,8 @@ TUMBLE_BINDINGS {
         .field(FIELD(FixedConstraintSettings, constraint_damping_ratio))
         .field(FIELD(FixedConstraintSettings, force_threshold))
         .field(FIELD(FixedConstraintSettings, torque_threshold))
-        .field(FIELD(FixedConstraintSettings, user_data));
+        .field(FIELD(FixedConstraintSettings, user_data))
+        .field(FIELD(FixedConstraintSettings, collide_connected));
     bind::fn(b, BIND(adapters::fixed_constraint::default_settings), names("out"));
     bind::fn(b, BIND(adapters::fixed_constraint::create), names("world", "bodyA", "bodyB", "settings"), GROWS);
     bind::fn(b, BIND(adapters::fixed_constraint::get_total_lambda_position), names("out", "world", "constraint"));
@@ -704,7 +711,8 @@ TUMBLE_BINDINGS {
         .field(FIELD(ConeConstraintSettings, constraint_damping_ratio))
         .field(FIELD(ConeConstraintSettings, force_threshold))
         .field(FIELD(ConeConstraintSettings, torque_threshold))
-        .field(FIELD(ConeConstraintSettings, user_data));
+        .field(FIELD(ConeConstraintSettings, user_data))
+        .field(FIELD(ConeConstraintSettings, collide_connected));
     bind::fn(b, BIND(adapters::cone_constraint::default_settings), names("out"));
     bind::fn(b, BIND(adapters::cone_constraint::create), names("world", "bodyA", "bodyB", "settings"), GROWS);
     bind::fn(b, BIND(adapters::cone_constraint::set_half_cone_angle), names("world", "constraint", "halfConeAngle"));
@@ -735,7 +743,8 @@ TUMBLE_BINDINGS {
         .field(FIELD(SwingTwistConstraintSettings, constraint_damping_ratio))
         .field(FIELD(SwingTwistConstraintSettings, force_threshold))
         .field(FIELD(SwingTwistConstraintSettings, torque_threshold))
-        .field(FIELD(SwingTwistConstraintSettings, user_data));
+        .field(FIELD(SwingTwistConstraintSettings, user_data))
+        .field(FIELD(SwingTwistConstraintSettings, collide_connected));
     bind::fn(b, BIND(adapters::swing_twist_constraint::default_settings), names("out"));
     bind::fn(b, BIND(adapters::swing_twist_constraint::create), names("world", "bodyA", "bodyB", "settings"), GROWS);
     bind::fn(b, BIND(adapters::swing_twist_constraint::set_normal_half_cone_angle), names("world", "constraint", "angle"));
@@ -779,7 +788,8 @@ TUMBLE_BINDINGS {
         .field(FIELD(SixDOFConstraintSettings, constraint_damping_ratio))
         .field(FIELD(SixDOFConstraintSettings, force_threshold))
         .field(FIELD(SixDOFConstraintSettings, torque_threshold))
-        .field(FIELD(SixDOFConstraintSettings, user_data));
+        .field(FIELD(SixDOFConstraintSettings, user_data))
+        .field(FIELD(SixDOFConstraintSettings, collide_connected));
     bind::fn(b, BIND(adapters::six_dof_constraint::default_settings), names("out"));
     bind::fn(b, BIND(adapters::six_dof_constraint::create), names("world", "bodyA", "bodyB", "settings"), GROWS);
     bind::fn(b, BIND(adapters::six_dof_constraint::set_translation_limits), names("world", "constraint", "limitMin", "limitMax"));

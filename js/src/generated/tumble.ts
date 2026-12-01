@@ -7,9 +7,9 @@
 import type { Instance } from '../module.js';
 
 /** fnv-1a of the description the manifest produced; the wasm carries the same and the loader refuses a mismatch. */
-export const SCHEMA_HASH = 0x9965c1ff;
+export const SCHEMA_HASH = 0xe43ec4e8;
 /** bytes of scratch the loader allocates for value params: the most any one call needs. */
-export const SCRATCH_BYTES = 416;
+export const SCRATCH_BYTES = 432;
 
 /** the address of an object the wasm owns, typed by what it is; 0 never occurs, null stands for no object. */
 export type Handle<Name extends string> = number & { readonly [HANDLE_OF]: Name };
@@ -3060,6 +3060,7 @@ export type PointConstraintSettings = {
     forceThreshold: number;
     torqueThreshold: number;
     userData: number;
+    collideConnected: boolean;
 };
 export const PointConstraintSettings = {
     size: 80,
@@ -3075,6 +3076,7 @@ export const PointConstraintSettings = {
             forceThreshold: 0,
             torqueThreshold: 0,
             userData: 0,
+            collideConnected: false,
         };
     },
     /** reads the value at a byte address of the wasm's memory into out, and returns out. */
@@ -3094,6 +3096,7 @@ export const PointConstraintSettings = {
         out.forceThreshold = mem.f32[(address + 52) >> 2]!;
         out.torqueThreshold = mem.f32[(address + 56) >> 2]!;
         out.userData = mem.u32[(address + 64) >> 2]! + mem.u32[(address + 64 + 4) >> 2]! * 0x100000000;
+        out.collideConnected = mem.u8[address + 72]! !== 0;
         return out;
     },
     /** writes the value at a byte address of the wasm's memory. */
@@ -3116,6 +3119,7 @@ export const PointConstraintSettings = {
         mem.f32[(address + 56) >> 2] = value.torqueThreshold;
         mem.u32[(address + 64) >> 2] = value.userData >>> 0;
         mem.u32[(address + 64 + 4) >> 2] = Math.floor(value.userData / 0x100000000);
+        mem.u8[address + 72] = value.collideConnected ? 1 : 0;
     },
     /** writes it at a byte offset of any buffer (little-endian), laid out as in the wasm's memory. */
     writeTo(view: DataView, offset: number, value: PointConstraintSettings): void {
@@ -3136,6 +3140,7 @@ export const PointConstraintSettings = {
         view.setFloat32(offset + 56, value.torqueThreshold, true);
         view.setUint32(offset + 64, value.userData >>> 0, true);
         view.setUint32(offset + 68, Math.floor(value.userData / 0x100000000), true);
+        view.setUint8(offset + 72, value.collideConnected ? 1 : 0);
     },
     /** reads it at a byte offset of any buffer (little-endian) into out, and returns out. */
     readFrom(out: PointConstraintSettings, view: DataView, offset: number): PointConstraintSettings {
@@ -3153,6 +3158,7 @@ export const PointConstraintSettings = {
         out.forceThreshold = view.getFloat32(offset + 52, true);
         out.torqueThreshold = view.getFloat32(offset + 56, true);
         out.userData = view.getUint32(offset + 64, true) + view.getUint32(offset + 68, true) * 0x100000000;
+        out.collideConnected = view.getUint8(offset + 72) !== 0;
         return out;
     },
 };
@@ -3171,6 +3177,7 @@ export type DistanceConstraintSettings = {
     forceThreshold: number;
     torqueThreshold: number;
     userData: number;
+    collideConnected: boolean;
 };
 export const DistanceConstraintSettings = {
     size: 96,
@@ -3189,6 +3196,7 @@ export const DistanceConstraintSettings = {
             forceThreshold: 0,
             torqueThreshold: 0,
             userData: 0,
+            collideConnected: false,
         };
     },
     /** reads the value at a byte address of the wasm's memory into out, and returns out. */
@@ -3213,6 +3221,7 @@ export const DistanceConstraintSettings = {
         out.forceThreshold = mem.f32[(address + 72) >> 2]!;
         out.torqueThreshold = mem.f32[(address + 76) >> 2]!;
         out.userData = mem.u32[(address + 80) >> 2]! + mem.u32[(address + 80 + 4) >> 2]! * 0x100000000;
+        out.collideConnected = mem.u8[address + 88]! !== 0;
         return out;
     },
     /** writes the value at a byte address of the wasm's memory. */
@@ -3240,6 +3249,7 @@ export const DistanceConstraintSettings = {
         mem.f32[(address + 76) >> 2] = value.torqueThreshold;
         mem.u32[(address + 80) >> 2] = value.userData >>> 0;
         mem.u32[(address + 80 + 4) >> 2] = Math.floor(value.userData / 0x100000000);
+        mem.u8[address + 88] = value.collideConnected ? 1 : 0;
     },
     /** writes it at a byte offset of any buffer (little-endian), laid out as in the wasm's memory. */
     writeTo(view: DataView, offset: number, value: DistanceConstraintSettings): void {
@@ -3265,6 +3275,7 @@ export const DistanceConstraintSettings = {
         view.setFloat32(offset + 76, value.torqueThreshold, true);
         view.setUint32(offset + 80, value.userData >>> 0, true);
         view.setUint32(offset + 84, Math.floor(value.userData / 0x100000000), true);
+        view.setUint8(offset + 88, value.collideConnected ? 1 : 0);
     },
     /** reads it at a byte offset of any buffer (little-endian) into out, and returns out. */
     readFrom(out: DistanceConstraintSettings, view: DataView, offset: number): DistanceConstraintSettings {
@@ -3287,6 +3298,7 @@ export const DistanceConstraintSettings = {
         out.forceThreshold = view.getFloat32(offset + 72, true);
         out.torqueThreshold = view.getFloat32(offset + 76, true);
         out.userData = view.getUint32(offset + 80, true) + view.getUint32(offset + 84, true) * 0x100000000;
+        out.collideConnected = view.getUint8(offset + 88) !== 0;
         return out;
     },
 };
@@ -3311,6 +3323,7 @@ export type HingeConstraintSettings = {
     forceThreshold: number;
     torqueThreshold: number;
     userData: number;
+    collideConnected: boolean;
 };
 export const HingeConstraintSettings = {
     size: 192,
@@ -3335,6 +3348,7 @@ export const HingeConstraintSettings = {
             forceThreshold: 0,
             torqueThreshold: 0,
             userData: 0,
+            collideConnected: false,
         };
     },
     /** reads the value at a byte address of the wasm's memory into out, and returns out. */
@@ -3379,6 +3393,7 @@ export const HingeConstraintSettings = {
         out.forceThreshold = mem.f32[(address + 168) >> 2]!;
         out.torqueThreshold = mem.f32[(address + 172) >> 2]!;
         out.userData = mem.u32[(address + 176) >> 2]! + mem.u32[(address + 176 + 4) >> 2]! * 0x100000000;
+        out.collideConnected = mem.u8[address + 184]! !== 0;
         return out;
     },
     /** writes the value at a byte address of the wasm's memory. */
@@ -3430,6 +3445,7 @@ export const HingeConstraintSettings = {
         mem.f32[(address + 172) >> 2] = value.torqueThreshold;
         mem.u32[(address + 176) >> 2] = value.userData >>> 0;
         mem.u32[(address + 176 + 4) >> 2] = Math.floor(value.userData / 0x100000000);
+        mem.u8[address + 184] = value.collideConnected ? 1 : 0;
     },
     /** writes it at a byte offset of any buffer (little-endian), laid out as in the wasm's memory. */
     writeTo(view: DataView, offset: number, value: HingeConstraintSettings): void {
@@ -3479,6 +3495,7 @@ export const HingeConstraintSettings = {
         view.setFloat32(offset + 172, value.torqueThreshold, true);
         view.setUint32(offset + 176, value.userData >>> 0, true);
         view.setUint32(offset + 180, Math.floor(value.userData / 0x100000000), true);
+        view.setUint8(offset + 184, value.collideConnected ? 1 : 0);
     },
     /** reads it at a byte offset of any buffer (little-endian) into out, and returns out. */
     readFrom(out: HingeConstraintSettings, view: DataView, offset: number): HingeConstraintSettings {
@@ -3521,6 +3538,7 @@ export const HingeConstraintSettings = {
         out.forceThreshold = view.getFloat32(offset + 168, true);
         out.torqueThreshold = view.getFloat32(offset + 172, true);
         out.userData = view.getUint32(offset + 176, true) + view.getUint32(offset + 180, true) * 0x100000000;
+        out.collideConnected = view.getUint8(offset + 184) !== 0;
         return out;
     },
 };
@@ -3546,9 +3564,10 @@ export type SliderConstraintSettings = {
     forceThreshold: number;
     torqueThreshold: number;
     userData: number;
+    collideConnected: boolean;
 };
 export const SliderConstraintSettings = {
-    size: 192,
+    size: 208,
     create(): SliderConstraintSettings {
         return {
             pointA: Vec3f.create(),
@@ -3571,6 +3590,7 @@ export const SliderConstraintSettings = {
             forceThreshold: 0,
             torqueThreshold: 0,
             userData: 0,
+            collideConnected: false,
         };
     },
     /** reads the value at a byte address of the wasm's memory into out, and returns out. */
@@ -3616,6 +3636,7 @@ export const SliderConstraintSettings = {
         out.forceThreshold = mem.f32[(address + 172) >> 2]!;
         out.torqueThreshold = mem.f32[(address + 176) >> 2]!;
         out.userData = mem.u32[(address + 184) >> 2]! + mem.u32[(address + 184 + 4) >> 2]! * 0x100000000;
+        out.collideConnected = mem.u8[address + 192]! !== 0;
         return out;
     },
     /** writes the value at a byte address of the wasm's memory. */
@@ -3668,6 +3689,7 @@ export const SliderConstraintSettings = {
         mem.f32[(address + 176) >> 2] = value.torqueThreshold;
         mem.u32[(address + 184) >> 2] = value.userData >>> 0;
         mem.u32[(address + 184 + 4) >> 2] = Math.floor(value.userData / 0x100000000);
+        mem.u8[address + 192] = value.collideConnected ? 1 : 0;
     },
     /** writes it at a byte offset of any buffer (little-endian), laid out as in the wasm's memory. */
     writeTo(view: DataView, offset: number, value: SliderConstraintSettings): void {
@@ -3718,6 +3740,7 @@ export const SliderConstraintSettings = {
         view.setFloat32(offset + 176, value.torqueThreshold, true);
         view.setUint32(offset + 184, value.userData >>> 0, true);
         view.setUint32(offset + 188, Math.floor(value.userData / 0x100000000), true);
+        view.setUint8(offset + 192, value.collideConnected ? 1 : 0);
     },
     /** reads it at a byte offset of any buffer (little-endian) into out, and returns out. */
     readFrom(out: SliderConstraintSettings, view: DataView, offset: number): SliderConstraintSettings {
@@ -3761,6 +3784,7 @@ export const SliderConstraintSettings = {
         out.forceThreshold = view.getFloat32(offset + 172, true);
         out.torqueThreshold = view.getFloat32(offset + 176, true);
         out.userData = view.getUint32(offset + 184, true) + view.getUint32(offset + 188, true) * 0x100000000;
+        out.collideConnected = view.getUint8(offset + 192) !== 0;
         return out;
     },
 };
@@ -3781,6 +3805,7 @@ export type FixedConstraintSettings = {
     forceThreshold: number;
     torqueThreshold: number;
     userData: number;
+    collideConnected: boolean;
 };
 export const FixedConstraintSettings = {
     size: 144,
@@ -3801,6 +3826,7 @@ export const FixedConstraintSettings = {
             forceThreshold: 0,
             torqueThreshold: 0,
             userData: 0,
+            collideConnected: false,
         };
     },
     /** reads the value at a byte address of the wasm's memory into out, and returns out. */
@@ -3833,6 +3859,7 @@ export const FixedConstraintSettings = {
         out.forceThreshold = mem.f32[(address + 120) >> 2]!;
         out.torqueThreshold = mem.f32[(address + 124) >> 2]!;
         out.userData = mem.u32[(address + 128) >> 2]! + mem.u32[(address + 128 + 4) >> 2]! * 0x100000000;
+        out.collideConnected = mem.u8[address + 136]! !== 0;
         return out;
     },
     /** writes the value at a byte address of the wasm's memory. */
@@ -3872,6 +3899,7 @@ export const FixedConstraintSettings = {
         mem.f32[(address + 124) >> 2] = value.torqueThreshold;
         mem.u32[(address + 128) >> 2] = value.userData >>> 0;
         mem.u32[(address + 128 + 4) >> 2] = Math.floor(value.userData / 0x100000000);
+        mem.u8[address + 136] = value.collideConnected ? 1 : 0;
     },
     /** writes it at a byte offset of any buffer (little-endian), laid out as in the wasm's memory. */
     writeTo(view: DataView, offset: number, value: FixedConstraintSettings): void {
@@ -3909,6 +3937,7 @@ export const FixedConstraintSettings = {
         view.setFloat32(offset + 124, value.torqueThreshold, true);
         view.setUint32(offset + 128, value.userData >>> 0, true);
         view.setUint32(offset + 132, Math.floor(value.userData / 0x100000000), true);
+        view.setUint8(offset + 136, value.collideConnected ? 1 : 0);
     },
     /** reads it at a byte offset of any buffer (little-endian) into out, and returns out. */
     readFrom(out: FixedConstraintSettings, view: DataView, offset: number): FixedConstraintSettings {
@@ -3939,6 +3968,7 @@ export const FixedConstraintSettings = {
         out.forceThreshold = view.getFloat32(offset + 120, true);
         out.torqueThreshold = view.getFloat32(offset + 124, true);
         out.userData = view.getUint32(offset + 128, true) + view.getUint32(offset + 132, true) * 0x100000000;
+        out.collideConnected = view.getUint8(offset + 136) !== 0;
         return out;
     },
 };
@@ -3957,6 +3987,7 @@ export type ConeConstraintSettings = {
     forceThreshold: number;
     torqueThreshold: number;
     userData: number;
+    collideConnected: boolean;
 };
 export const ConeConstraintSettings = {
     size: 112,
@@ -3975,6 +4006,7 @@ export const ConeConstraintSettings = {
             forceThreshold: 0,
             torqueThreshold: 0,
             userData: 0,
+            collideConnected: false,
         };
     },
     /** reads the value at a byte address of the wasm's memory into out, and returns out. */
@@ -4001,6 +4033,7 @@ export const ConeConstraintSettings = {
         out.forceThreshold = mem.f32[(address + 88) >> 2]!;
         out.torqueThreshold = mem.f32[(address + 92) >> 2]!;
         out.userData = mem.u32[(address + 96) >> 2]! + mem.u32[(address + 96 + 4) >> 2]! * 0x100000000;
+        out.collideConnected = mem.u8[address + 104]! !== 0;
         return out;
     },
     /** writes the value at a byte address of the wasm's memory. */
@@ -4032,6 +4065,7 @@ export const ConeConstraintSettings = {
         mem.f32[(address + 92) >> 2] = value.torqueThreshold;
         mem.u32[(address + 96) >> 2] = value.userData >>> 0;
         mem.u32[(address + 96 + 4) >> 2] = Math.floor(value.userData / 0x100000000);
+        mem.u8[address + 104] = value.collideConnected ? 1 : 0;
     },
     /** writes it at a byte offset of any buffer (little-endian), laid out as in the wasm's memory. */
     writeTo(view: DataView, offset: number, value: ConeConstraintSettings): void {
@@ -4061,6 +4095,7 @@ export const ConeConstraintSettings = {
         view.setFloat32(offset + 92, value.torqueThreshold, true);
         view.setUint32(offset + 96, value.userData >>> 0, true);
         view.setUint32(offset + 100, Math.floor(value.userData / 0x100000000), true);
+        view.setUint8(offset + 104, value.collideConnected ? 1 : 0);
     },
     /** reads it at a byte offset of any buffer (little-endian) into out, and returns out. */
     readFrom(out: ConeConstraintSettings, view: DataView, offset: number): ConeConstraintSettings {
@@ -4085,6 +4120,7 @@ export const ConeConstraintSettings = {
         out.forceThreshold = view.getFloat32(offset + 88, true);
         out.torqueThreshold = view.getFloat32(offset + 92, true);
         out.userData = view.getUint32(offset + 96, true) + view.getUint32(offset + 100, true) * 0x100000000;
+        out.collideConnected = view.getUint8(offset + 104) !== 0;
         return out;
     },
 };
@@ -4112,6 +4148,7 @@ export type SwingTwistConstraintSettings = {
     forceThreshold: number;
     torqueThreshold: number;
     userData: number;
+    collideConnected: boolean;
 };
 export const SwingTwistConstraintSettings = {
     size: 224,
@@ -4139,6 +4176,7 @@ export const SwingTwistConstraintSettings = {
             forceThreshold: 0,
             torqueThreshold: 0,
             userData: 0,
+            collideConnected: false,
         };
     },
     /** reads the value at a byte address of the wasm's memory into out, and returns out. */
@@ -4190,6 +4228,7 @@ export const SwingTwistConstraintSettings = {
         out.forceThreshold = mem.f32[(address + 196) >> 2]!;
         out.torqueThreshold = mem.f32[(address + 200) >> 2]!;
         out.userData = mem.u32[(address + 208) >> 2]! + mem.u32[(address + 208 + 4) >> 2]! * 0x100000000;
+        out.collideConnected = mem.u8[address + 216]! !== 0;
         return out;
     },
     /** writes the value at a byte address of the wasm's memory. */
@@ -4248,6 +4287,7 @@ export const SwingTwistConstraintSettings = {
         mem.f32[(address + 200) >> 2] = value.torqueThreshold;
         mem.u32[(address + 208) >> 2] = value.userData >>> 0;
         mem.u32[(address + 208 + 4) >> 2] = Math.floor(value.userData / 0x100000000);
+        mem.u8[address + 216] = value.collideConnected ? 1 : 0;
     },
     /** writes it at a byte offset of any buffer (little-endian), laid out as in the wasm's memory. */
     writeTo(view: DataView, offset: number, value: SwingTwistConstraintSettings): void {
@@ -4304,6 +4344,7 @@ export const SwingTwistConstraintSettings = {
         view.setFloat32(offset + 200, value.torqueThreshold, true);
         view.setUint32(offset + 208, value.userData >>> 0, true);
         view.setUint32(offset + 212, Math.floor(value.userData / 0x100000000), true);
+        view.setUint8(offset + 216, value.collideConnected ? 1 : 0);
     },
     /** reads it at a byte offset of any buffer (little-endian) into out, and returns out. */
     readFrom(out: SwingTwistConstraintSettings, view: DataView, offset: number): SwingTwistConstraintSettings {
@@ -4353,6 +4394,7 @@ export const SwingTwistConstraintSettings = {
         out.forceThreshold = view.getFloat32(offset + 196, true);
         out.torqueThreshold = view.getFloat32(offset + 200, true);
         out.userData = view.getUint32(offset + 208, true) + view.getUint32(offset + 212, true) * 0x100000000;
+        out.collideConnected = view.getUint8(offset + 216) !== 0;
         return out;
     },
 };
@@ -4378,9 +4420,10 @@ export type SixDOFConstraintSettings = {
     forceThreshold: number;
     torqueThreshold: number;
     userData: number;
+    collideConnected: boolean;
 };
 export const SixDOFConstraintSettings = {
-    size: 416,
+    size: 432,
     create(): SixDOFConstraintSettings {
         return {
             pointA: Vec3f.create(),
@@ -4403,6 +4446,7 @@ export const SixDOFConstraintSettings = {
             forceThreshold: 0,
             torqueThreshold: 0,
             userData: 0,
+            collideConnected: false,
         };
     },
     /** reads the value at a byte address of the wasm's memory into out, and returns out. */
@@ -4504,6 +4548,7 @@ export const SixDOFConstraintSettings = {
         out.forceThreshold = mem.f32[(address + 396) >> 2]!;
         out.torqueThreshold = mem.f32[(address + 400) >> 2]!;
         out.userData = mem.u32[(address + 408) >> 2]! + mem.u32[(address + 408 + 4) >> 2]! * 0x100000000;
+        out.collideConnected = mem.u8[address + 416]! !== 0;
         return out;
     },
     /** writes the value at a byte address of the wasm's memory. */
@@ -4612,6 +4657,7 @@ export const SixDOFConstraintSettings = {
         mem.f32[(address + 400) >> 2] = value.torqueThreshold;
         mem.u32[(address + 408) >> 2] = value.userData >>> 0;
         mem.u32[(address + 408 + 4) >> 2] = Math.floor(value.userData / 0x100000000);
+        mem.u8[address + 416] = value.collideConnected ? 1 : 0;
     },
     /** writes it at a byte offset of any buffer (little-endian), laid out as in the wasm's memory. */
     writeTo(view: DataView, offset: number, value: SixDOFConstraintSettings): void {
@@ -4718,6 +4764,7 @@ export const SixDOFConstraintSettings = {
         view.setFloat32(offset + 400, value.torqueThreshold, true);
         view.setUint32(offset + 408, value.userData >>> 0, true);
         view.setUint32(offset + 412, Math.floor(value.userData / 0x100000000), true);
+        view.setUint8(offset + 416, value.collideConnected ? 1 : 0);
     },
     /** reads it at a byte offset of any buffer (little-endian) into out, and returns out. */
     readFrom(out: SixDOFConstraintSettings, view: DataView, offset: number): SixDOFConstraintSettings {
@@ -4817,6 +4864,7 @@ export const SixDOFConstraintSettings = {
         out.forceThreshold = view.getFloat32(offset + 396, true);
         out.torqueThreshold = view.getFloat32(offset + 400, true);
         out.userData = view.getUint32(offset + 408, true) + view.getUint32(offset + 412, true) * 0x100000000;
+        out.collideConnected = view.getUint8(offset + 416) !== 0;
         return out;
     },
 };
@@ -8505,6 +8553,16 @@ export const Constraint = {
         const r = wasm.exports.tumble_constraint_get_torque_threshold(world, constraint);
         return r;
     },
+
+    setCollideConnected(world: World, constraint: number, collideConnected: boolean): boolean {
+        const r = wasm.exports.tumble_constraint_set_collide_connected(world, constraint, collideConnected ? 1 : 0);
+        return r !== 0;
+    },
+
+    getCollideConnected(world: World, constraint: number): boolean {
+        const r = wasm.exports.tumble_constraint_get_collide_connected(world, constraint);
+        return r !== 0;
+    },
 };
 
 export const PointConstraint = {
@@ -9902,6 +9960,8 @@ export type WasmExports = {
     tumble_constraint_get_force_threshold(world: number, constraint: number): number;
     tumble_constraint_set_torque_threshold(world: number, constraint: number, threshold: number): number;
     tumble_constraint_get_torque_threshold(world: number, constraint: number): number;
+    tumble_constraint_set_collide_connected(world: number, constraint: number, collideConnected: number): number;
+    tumble_constraint_get_collide_connected(world: number, constraint: number): number;
     tumble_point_constraint_default_settings(out: number): void;
     tumble_point_constraint_create(world: number, bodyA: number, bodyB: number, settings: number): number;
     tumble_point_constraint_get_total_lambda(out: number, world: number, constraint: number): number;
