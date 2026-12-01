@@ -281,38 +281,42 @@ static void each_joint(Constraints &constraints, collections::Span<const Constra
     }
 }
 
+static void prepare_joint(ConstraintType type, ConstraintBase &base, Bodies &bodies, const JointContext &context) {
+    prepare_base(base, bodies, context);
+    switch (type) {
+        case ConstraintType::HINGE:
+            hinge_constraint::prepare(record_of<HingeConstraint>(base), bodies, context);
+            break;
+        case ConstraintType::SLIDER:
+            slider_constraint::prepare(record_of<SliderConstraint>(base), bodies, context);
+            break;
+        case ConstraintType::POINT:
+            point_constraint::prepare(record_of<PointConstraint>(base), bodies, context);
+            break;
+        case ConstraintType::FIXED:
+            fixed_constraint::prepare(record_of<FixedConstraint>(base), bodies, context);
+            break;
+        case ConstraintType::DISTANCE:
+            distance_constraint::prepare(record_of<DistanceConstraint>(base), bodies, context);
+            break;
+        case ConstraintType::CONE:
+            cone_constraint::prepare(record_of<ConeConstraint>(base), bodies, context);
+            break;
+        case ConstraintType::SWING_TWIST:
+            swing_twist_constraint::prepare(record_of<SwingTwistConstraint>(base), bodies, context);
+            break;
+        case ConstraintType::SIX_DOF:
+            six_dof_constraint::prepare(record_of<SixDOFConstraint>(base), bodies, context);
+            break;
+        default:
+            break;
+    }
+}
+
+void prepare_joint(Bodies &bodies, ConstraintBase &base, const JointContext &context) { prepare_joint(constraint_id::type(base.id), base, bodies, context); }
+
 void prepare_joints(Constraints &constraints, Bodies &bodies, collections::Span<const ConstraintId> ids, const JointContext &context) {
-    each_joint(constraints, ids, [&](ConstraintType type, Constraints::Pool &pool, uint32_t index) {
-        prepare_base(*base_at(pool, index), bodies, context);
-        switch (type) {
-            case ConstraintType::HINGE:
-                hinge_constraint::prepare(record_at<HingeConstraint>(pool, index), bodies, context);
-                break;
-            case ConstraintType::SLIDER:
-                slider_constraint::prepare(record_at<SliderConstraint>(pool, index), bodies, context);
-                break;
-            case ConstraintType::POINT:
-                point_constraint::prepare(record_at<PointConstraint>(pool, index), bodies, context);
-                break;
-            case ConstraintType::FIXED:
-                fixed_constraint::prepare(record_at<FixedConstraint>(pool, index), bodies, context);
-                break;
-            case ConstraintType::DISTANCE:
-                distance_constraint::prepare(record_at<DistanceConstraint>(pool, index), bodies, context);
-                break;
-            case ConstraintType::CONE:
-                cone_constraint::prepare(record_at<ConeConstraint>(pool, index), bodies, context);
-                break;
-            case ConstraintType::SWING_TWIST:
-                swing_twist_constraint::prepare(record_at<SwingTwistConstraint>(pool, index), bodies, context);
-                break;
-            case ConstraintType::SIX_DOF:
-                six_dof_constraint::prepare(record_at<SixDOFConstraint>(pool, index), bodies, context);
-                break;
-            default:
-                break;
-        }
-    });
+    each_joint(constraints, ids, [&](ConstraintType type, Constraints::Pool &pool, uint32_t index) { prepare_joint(type, *base_at(pool, index), bodies, context); });
 }
 
 static void warm_start_joint(ConstraintType type, ConstraintBase &base, const JointContext &context) {

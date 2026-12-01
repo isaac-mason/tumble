@@ -535,11 +535,11 @@ static bool wakes_a_body(const RigidBody &body_a, const RigidBody &body_b) {
 }
 
 /**
- * the joints to solve, in creation order, each joint's sleeping flag updated; whether one asks for its own iteration
- * counts. with may_wake, a joint that would wake a body stops the collection: the bodies of every user constraint are
- * woken, `woke` is set, and the caller collects again without waking
+ * the joints to solve, in creation order, each prepared and its sleeping flag updated; whether one asks for its own
+ * iteration counts. with may_wake, a joint that would wake a body stops the collection: the bodies of every user
+ * constraint are woken, `woke` is set, and the caller collects again without waking
  */
-static bool collect_joints(World &world, bool may_wake, bool &woke) {
+static bool collect_joints(World &world, const JointContext &context, bool may_wake, bool &woke) {
     collections::Array<ConstraintId> &joints = world.islands.joints;
     joints.length = 0;
     joints.reserve(world.constraints.list.length);
@@ -560,6 +560,7 @@ static bool collect_joints(World &world, bool may_wake, bool &woke) {
         }
         joints.data[joints.length++] = constraint.id;
         overrides |= constraint.num_velocity_steps_override | constraint.num_position_steps_override;
+        constraints::prepare_joint(world.bodies, constraint, context);
     }
     return overrides != 0;
 }
@@ -1085,10 +1086,6 @@ static void colour_joints(World &world, SolveSet &set, collections::Span<Constra
     const float delta_time = world.delta_time;
     if (delta_time <= 0.0f) return;
 
-    bool woke;
-    bool joints_overridden = collect_joints(world, true, woke);
-    if (woke) joints_overridden = collect_joints(world, false, woke);
-
     const WorldSettings::Solver &solver_settings = world.settings.solver;
     const float warm_start_ratio = solver_settings.warm_starting ? 1.0f : 0.0f;
     world.previous_time_step = delta_time;
@@ -1097,6 +1094,15 @@ static void colour_joints(World &world, SolveSet &set, collections::Span<Constra
     const float substep_time = delta_time / (float)substeps;
     const float inv_substep_time = 1.0f / substep_time;
     world.constraints.inv_substep_time = inv_substep_time;
+
+    JointContext joint_context = {nullptr, world.bodies.active_body_count, world.bodies.step_stamp, substep_time, inv_substep_time,
+                                  solver_settings.warm_starting};
+    bool woke;
+    bool joints_overridden = collect_joints(world, joint_context, true, woke);
+    if (woke) {
+        joint_context.static_slot = world.bodies.active_body_count;
+        joints_overridden = collect_joints(world, joint_context, false, woke);
+    }
 
     world.ccd.ccd_body_capacity = world.bodies.active_body_count;
     world.ccd.ccd_bodies = {temp_allocator::allocate<CCD::Body>(world.temp_allocator, world.ccd.ccd_body_capacity), 0};
@@ -1160,9 +1166,7 @@ static void colour_joints(World &world, SolveSet &set, collections::Span<Constra
     const Softness contact_softness = softness::make(contact_hertz, solver_settings.contact_damping_ratio, substep_time);
     const Softness static_softness = softness::make(2.0f * contact_hertz, 0.5f * solver_settings.contact_damping_ratio, substep_time);
 
-    const JointContext joint_context = {states, active_body_count, world.bodies.step_stamp, substep_time, inv_substep_time,
-                                        solver_settings.warm_starting};
-    constraints::prepare_joints(world.constraints, world.bodies, joints_in_set_order, joint_context);
+    joint_context.states = states;
 
     collections::Span<uint32_t> joint_groups = temp_allocator::allocate_span<uint32_t>(world.temp_allocator, total_joints);
     collections::Span<Constraints::JointRef> joints_by_group = temp_allocator::allocate_span<Constraints::JointRef>(world.temp_allocator, total_joints);

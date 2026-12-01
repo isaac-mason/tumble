@@ -172,6 +172,7 @@ void sort_constraint_ids(const Constraints &constraints, collections::Span<Const
 /** marks each constraint sleeping when both its bodies are */
 void update_sleeping(Constraints &constraints, const Bodies &bodies);
 void prepare_joints(Constraints &constraints, Bodies &bodies, collections::Span<const ConstraintId> ids, const JointContext &context);
+void prepare_joint(Bodies &bodies, ConstraintBase &base, const JointContext &context);
 void warm_start_joints(Constraints &constraints, collections::Span<const ConstraintId> ids, const JointContext &context);
 void warm_start_joints(collections::Span<const Constraints::JointRef> joints, const JointContext &context);
 /** with use_bias, marks threshold_reached on each joint whose reaction reaches its force or torque threshold */
