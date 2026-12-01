@@ -154,11 +154,5 @@ static void ui(App &app) {
     app::label(app, {18.0f, 10.0f, 0.0f}, "Powered Slider", {8.0f, 2.0f, 0.375f});
 }
 
-/** crashcat's listener: bodies held by a constraint between them do not collide */
-static void step_world(App &app, float delta_time) {
-    World &world = *app.world;
-    app::step_without_jointed_pairs(world, delta_time);
-}
-
-static const Example EXAMPLE_CONSTRAINTS_MOTORS = {"Constraint Motors", init, step, nullptr, ui, nullptr, step_world};
+static const Example EXAMPLE_CONSTRAINTS_MOTORS = {"Constraint Motors", init, step, nullptr, ui, nullptr, nullptr};
 static const examples::Registration REGISTERED(EXAMPLE_CONSTRAINTS_MOTORS);

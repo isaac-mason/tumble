@@ -349,16 +349,10 @@ static void update_frame(App &app, float) {
 
 static void ui(App &) { ImGui::TextUnformatted(state.dragging ? "click to let go" : "click a ragdoll to grab it"); }
 
-/** world::step, rejecting the pairs of bodies a constraint joins: the joined parts of a ragdoll pass through each other */
-static void step_world(App &app, float delta_time) {
-    World &world = *app.world;
-    app::step_without_jointed_pairs(world, delta_time);
-}
-
 static void shutdown(App &) {
     state.collector = {};
     state.filter = {};
 }
 
-static const Example EXAMPLE_RAGDOLL = {"Ragdoll", init, step, update_frame, ui, shutdown, step_world};
+static const Example EXAMPLE_RAGDOLL = {"Ragdoll", init, step, update_frame, ui, shutdown, nullptr};
 static const examples::Registration REGISTERED(EXAMPLE_RAGDOLL);

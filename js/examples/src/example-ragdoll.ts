@@ -17,7 +17,6 @@ import {
     emptyShape,
     enableCollision,
     init,
-    type Listener,
     type MassProperties,
     MotionType,
     rigidBody,
@@ -307,9 +306,6 @@ function tangent(axis: Vec3): Vec3 {
     return vec3.normalize([0, 0, 0], [-y, x, 0]);
 }
 
-// the joined parts overlap at their joints, so the pairs a constraint joins are kept from colliding
-const listener: Listener = { onBodyPairValidate: (a, b) => !rigidBody.bodiesShareConstraint(world, a, b) };
-
 function createRagdoll(offset: Vec3, color: string): void {
     const ragdoll = parts.map((part, i) => {
         const body = rigidBody.create(world, {
@@ -415,7 +411,7 @@ const heldColor = debugColor(palette.light);
 loop(
     stepTime,
     (deltaTime) => {
-        updateWorld(world, listener, deltaTime);
+        updateWorld(world, undefined, deltaTime);
         readBodies(bodies);
     },
     (alpha) => {

@@ -103,9 +103,6 @@ tumble::World *create_world(Layers &out, tumble::Float3 gravity = {0.0f, -9.81f,
  */
 void clear_world(App &app);
 
-/** a step in which bodies held by a constraint between them do not collide */
-void step_without_jointed_pairs(tumble::World &world, float delta_time);
-
 /** the shape, of a built-in type, freed with the example's world: a shape and the shapes it wraps are kept separately */
 tumble::Shape *keep(App &app, tumble::Shape *shape);
 

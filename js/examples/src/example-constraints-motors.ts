@@ -10,7 +10,6 @@ import {
     enableCollision,
     hingeConstraint,
     init,
-    type Listener,
     MotionType,
     MotorState,
     rigidBody,
@@ -38,9 +37,6 @@ enableCollision(worldSettings, moving, notMoving);
 const world = createWorld(worldSettings);
 const bodies = createBodies(renderer, world);
 const overlay = createOverlay(renderer, world);
-
-// the windmill's wings turn through its hub, and the slider's box through the target it is joined to
-const listener: Listener = { onBodyPairValidate: (a, b) => !rigidBody.bodiesShareConstraint(world, a, b) };
 
 function addStatic(halfExtents: [number, number, number], position: [number, number, number], color?: string): BodyId {
     const body = rigidBody.create(world, {
@@ -164,7 +160,7 @@ loop(
     stepTime,
     (deltaTime) => {
         nextMarker();
-        updateWorld(world, listener, deltaTime);
+        updateWorld(world, undefined, deltaTime);
         readBodies(bodies);
     },
     (alpha) => {

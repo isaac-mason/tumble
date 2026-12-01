@@ -13,7 +13,6 @@ import {
     fixedConstraint,
     hingeConstraint,
     init,
-    type Listener,
     MotionType,
     pointConstraint,
     rigidBody,
@@ -51,9 +50,6 @@ const ground = rigidBody.create(world, {
     restitution: 0,
 });
 addBody(bodies, ground);
-
-// joined bodies overlap at their joints, so the pairs a constraint joins are kept from colliding
-const listener: Listener = { onBodyPairValidate: (a, b) => !rigidBody.bodiesShareConstraint(world, a, b) };
 
 // a chain of ten boxes for each kind of constraint, hung from a static first box along z and knocked sideways by an
 // impulse on the last. world space: every point and axis is given in the world
@@ -185,7 +181,7 @@ createInfo('a chain of boxes for each kind of constraint, hanging from a static 
 loop(
     stepTime,
     (deltaTime) => {
-        updateWorld(world, listener, deltaTime);
+        updateWorld(world, undefined, deltaTime);
         readBodies(bodies);
     },
     (alpha) => {

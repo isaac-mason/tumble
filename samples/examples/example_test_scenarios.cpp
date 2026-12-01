@@ -37,8 +37,6 @@ struct Scene {
 static struct {
     uint32_t moving;
     uint32_t not_moving;
-    /** contacts between bodies that share a constraint are skipped, as crashcat's constraint scenes' listener does */
-    bool skip_constrained_pairs;
     /** a scene to load at the next update, -1 for none */
     int pending_scene;
     bool previous_left;
@@ -447,7 +445,6 @@ static void point_constraint_chain(App &app) {
         rigid_body::set_linear_velocity(*app.world, link, vec3f::make(1.0f, 0.0f, 0.0f));
         previous = link;
     }
-    state.skip_constrained_pairs = true;
 }
 
 static void distance_constraint_chain(App &app) {
@@ -464,7 +461,6 @@ static void distance_constraint_chain(App &app) {
         distance_constraint::create(*app.world, previous, link, {.point_a = previous->center_of_mass_position, .point_b = link->center_of_mass_position});
         previous = link;
     }
-    state.skip_constrained_pairs = true;
 }
 
 static void distance_constraint_rope_bridge(App &app) {
@@ -494,7 +490,6 @@ static void distance_constraint_rope_bridge(App &app) {
     ball.restitution = 0.3f;
     ball.friction = 0.5f;
     add(app, ball);
-    state.skip_constrained_pairs = true;
 }
 
 static void distance_constraint_spring(App &app) {
@@ -520,7 +515,6 @@ static void distance_constraint_spring(App &app) {
     for (int i = 0; i < 5; i++) hang(5.0f + (float)i * 5.0f, 12.0f, 0.2f + (float)i * 0.2f, 0.0f);
     // damping ratios of 0 to 1
     for (int i = 0; i < 5; i++) hang(35.0f + (float)i * 5.0f, 12.0f, 0.5f, (float)i * 0.25f);
-    state.skip_constrained_pairs = true;
 }
 
 static void hinge_constraint_scene(App &app) {
@@ -536,7 +530,6 @@ static void hinge_constraint_scene(App &app) {
                               .hinge_axis_b = vec3f::axis_z(),
                               .normal_axis_a = vec3f::axis_x(),
                               .normal_axis_b = vec3f::axis_x()});
-    state.skip_constrained_pairs = true;
 }
 
 static void fixed_constraint_scene(App &app) {
@@ -547,7 +540,6 @@ static void fixed_constraint_scene(App &app) {
     RigidBody *b = add(app, dynamic_body(cube, vec3f::make(1.5f, 11.0f, 0.0f)));
     // welded: they fall and tumble as one
     fixed_constraint::create(*app.world, a, b, {.auto_detect_point = true});
-    state.skip_constrained_pairs = true;
 }
 
 static void swing_twist_constraint_chain(App &app) {
@@ -581,7 +573,6 @@ static void swing_twist_constraint_chain(App &app) {
         }
         previous = body;
     }
-    state.skip_constrained_pairs = true;
 }
 
 static void swing_twist_ragdoll_shoulder(App &app) {
@@ -602,7 +593,6 @@ static void swing_twist_ragdoll_shoulder(App &app) {
                                     .twist_min_angle = -PI / 3.0f,
                                     .twist_max_angle = PI / 2.0f,
                                     .max_friction_torque = 1.0f});
-    state.skip_constrained_pairs = true;
 }
 
 static void slider_constraint_scene(App &app) {
@@ -620,7 +610,6 @@ static void slider_constraint_scene(App &app) {
                                .normal_axis_b = vec3f::axis_y(),
                                .limits_min = -4.0f,
                                .limits_max = 4.0f});
-    state.skip_constrained_pairs = true;
 }
 
 static void cone_constraint_scene(App &app) {
@@ -638,7 +627,6 @@ static void cone_constraint_scene(App &app) {
                              .twist_axis_b = down,
                              .half_cone_angle = PI / 4.0f});
     rigid_body::set_angular_velocity(*app.world, arm, vec3f::make(2.0f, 0.0f, 1.0f));
-    state.skip_constrained_pairs = true;
 }
 
 /** limits per axis, translation x y z then rotation x y z */
@@ -697,7 +685,6 @@ static void six_dof_constraint_scene(App &app) {
     six_dof_constraint::create(*app.world, anchor_5, body_5,
                                six_dof(vec3f::make(2.0f * spacing, 5.0f, 0.0f), vec3f::make(2.0f * spacing, 4.5f, 0.0f),
                                        {0, 0, 0, -max_swing, 0, -max_swing}, {0, 0, 0, max_swing, 0, max_swing}));
-    state.skip_constrained_pairs = true;
 }
 
 /* body scenes */
@@ -909,7 +896,6 @@ static constexpr int SCENE_COUNT = (int)(sizeof(SCENES) / sizeof(SCENES[0]));
 
 static void load_scene(App &app, int index) {
     current_scene = index;
-    state.skip_constrained_pairs = false;
     state.random = {1};
     SCENES[index].build(app);
 }
@@ -923,15 +909,6 @@ static void init(App &app) {
     app.drawing.grid = false;
     load_scene(app, current_scene);
     camera::look_at(app.camera, {0.0f, 5.0f, 15.0f}, {0.0f, 0.0f, 0.0f});
-}
-
-static void step_world(App &app, float delta_time) {
-    World &world = *app.world;
-    if (state.skip_constrained_pairs) {
-        app::step_without_jointed_pairs(world, delta_time);
-    } else {
-        world::step(world, delta_time);
-    }
 }
 
 /** true the frame a key goes down */
@@ -966,5 +943,5 @@ static void ui(App &) {
     if (ImGui::Button("restart (space)")) state.pending_scene = current_scene;
 }
 
-static const Example EXAMPLE_TEST_SCENARIOS = {"Test Scenarios", init, nullptr, switch_scenes, ui, nullptr, step_world};
+static const Example EXAMPLE_TEST_SCENARIOS = {"Test Scenarios", init, nullptr, switch_scenes, ui, nullptr, nullptr};
 static const examples::Registration REGISTERED(EXAMPLE_TEST_SCENARIOS);

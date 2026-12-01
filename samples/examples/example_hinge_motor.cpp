@@ -152,11 +152,5 @@ static void ui(App &app) {
     }
 }
 
-/** crashcat's listener: bodies held by a constraint between them do not collide */
-static void step_world(App &app, float delta_time) {
-    World &world = *app.world;
-    app::step_without_jointed_pairs(world, delta_time);
-}
-
-static const Example EXAMPLE_HINGE_MOTOR = {"Hinge Motor", init, nullptr, follow_robot, ui, nullptr, step_world};
+static const Example EXAMPLE_HINGE_MOTOR = {"Hinge Motor", init, nullptr, follow_robot, ui, nullptr, nullptr};
 static const examples::Registration REGISTERED(EXAMPLE_HINGE_MOTOR);

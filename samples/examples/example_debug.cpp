@@ -240,11 +240,5 @@ static void update(App &app, float) {
     for (int i = 0; i < state.label_count; i++) app::label(app, state.labels[i].position, state.labels[i].text, {4.0f, 1.0f, 0.375f});
 }
 
-/** joined bodies' pairs rejected, so the links of a chain pass through each other */
-static void step_world(App &app, float delta_time) {
-    World &world = *app.world;
-    app::step_without_jointed_pairs(world, delta_time);
-}
-
-static const Example EXAMPLE_DEBUG = {"Debug Renderer", init, nullptr, ::update, nullptr, nullptr, step_world};
+static const Example EXAMPLE_DEBUG = {"Debug Renderer", init, nullptr, ::update, nullptr, nullptr, nullptr};
 static const examples::Registration REGISTERED(EXAMPLE_DEBUG);
