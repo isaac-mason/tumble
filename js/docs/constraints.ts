@@ -224,6 +224,36 @@ for (let i = 0; i < 120; i++) {
 /* SNIPPET_END: breaking */
 check(!constraints.isEnabled(world, rope) && positionOf(weight)[1] < 3, 'snapped by the pull, the weight fallen');
 
+/* SNIPPET_START: collide-connected */
+// a lid hinged to the box it rests on. bodies a constraint joins do not collide unless it has collideConnected, so
+// without it the lid would swing down through the box
+const crate = rigidBody.create(world, {
+    shape: blockShape,
+    objectLayer: notMoving,
+    motionType: MotionType.STATIC,
+    position: [70, 0.9, 0],
+});
+const lid = dynamic(blockShape, [70, 1.1, 0]);
+const lidHinge = hingeConstraint.create(world, crate, lid, {
+    pointA: [69.5, 1, 0],
+    pointB: [69.5, 1, 0],
+    hingeAxisA: [0, 0, 1],
+    hingeAxisB: [0, 0, 1],
+    normalAxisA: [1, 0, 0],
+    normalAxisB: [1, 0, 0],
+    collideConnected: true,
+});
+/* SNIPPET_END: collide-connected */
+steps(60);
+check(Math.abs(positionOf(lid)[1] - 1.1) < 0.02, 'resting on the box it is hinged to');
+/* SNIPPET_START: collide-connected-off */
+// turned off, the pair between them and its contacts are dropped at once. it wakes neither body
+constraints.setCollideConnected(world, lidHinge, false);
+rigidBody.wake(world, lid);
+/* SNIPPET_END: collide-connected-off */
+steps(60);
+check(positionOf(lid)[0] < 69.9 && !constraints.getCollideConnected(world, lidHinge), 'swung down through the box');
+
 destroyWorld(world);
 releaseShape(nothing);
 releaseShape(doorShape);

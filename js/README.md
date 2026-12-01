@@ -93,6 +93,7 @@ tumble is also a C++ library, with its own guide at
   - [Six degrees of freedom](#six-degrees-of-freedom)
   - [Motors and springs](#motors-and-springs)
   - [Forces and breaking](#forces-and-breaking)
+  - [Joined bodies colliding](#joined-bodies-colliding)
 - [Character controller](#character-controller)
   - [Policy](#policy)
   - [Changing shape](#changing-shape)
@@ -712,9 +713,6 @@ const listener: Listener = {
 updateWorld(world, listener, 1 / 60);
 ```
 
-Bodies joined by a constraint often overlap at the joint. Return `!rigidBody.bodiesShareConstraint(world, bodyA, bodyB)`
-from `onBodyPairValidate` to keep them from colliding.
-
 ```ts
 // hook events are reused, so copy what you keep. the world is mid step while hooks run. read it, but do not change it.
 // if a hook throws, no more hooks run. the step finishes, then throws the error
@@ -1054,6 +1052,41 @@ for (let i = 0; i < 120; i++) {
 
 `constraintHertz` and `constraintDampingRatio` set how stiffly a constraint holds, 60 and 2 by default.
 `constraints.setTuning` changes them. A lower hertz lets the constraint stretch, which can calm a heavy chain.
+
+### Joined bodies colliding
+
+Two bodies a constraint joins do not collide with each other. No pair is made between them, and creating the
+constraint drops the contacts they had. Set `collideConnected: true` in its settings to let them collide.
+`constraints.setCollideConnected` changes it later: false drops their contacts at once, and true finds them again in
+the next step. While any constraint between two bodies has it false, they do not collide. Removing that constraint lets
+them collide again.
+
+```ts
+// a lid hinged to the box it rests on. bodies a constraint joins do not collide unless it has collideConnected, so
+// without it the lid would swing down through the box
+const crate = rigidBody.create(world, {
+    shape: blockShape,
+    objectLayer: notMoving,
+    motionType: MotionType.STATIC,
+    position: [70, 0.9, 0],
+});
+const lid = dynamic(blockShape, [70, 1.1, 0]);
+const lidHinge = hingeConstraint.create(world, crate, lid, {
+    pointA: [69.5, 1, 0],
+    pointB: [69.5, 1, 0],
+    hingeAxisA: [0, 0, 1],
+    hingeAxisB: [0, 0, 1],
+    normalAxisA: [1, 0, 0],
+    normalAxisB: [1, 0, 0],
+    collideConnected: true,
+});
+```
+
+```ts
+// turned off, the pair between them and its contacts are dropped at once. it wakes neither body
+constraints.setCollideConnected(world, lidHinge, false);
+rigidBody.wake(world, lid);
+```
 
 ## Character controller
 

@@ -564,6 +564,18 @@ sleeping constraint reports nothing. `constraints::set_force_threshold` and `set
 `constraints::set_constraint_tuning` changes them. A lower hertz lets the constraint stretch, which can calm a heavy
 chain.
 
+### Joined bodies colliding
+
+Two bodies a constraint joins do not collide with each other. No pair is made between them, and creating the
+constraint drops the contacts they had. Set `collide_connected = true` in its settings to let them collide.
+`constraints::set_collide_connected(world, id, on)` changes it later: off drops their contacts at once, and on finds
+them again in the next step. While any constraint between two bodies has it off, they do not collide. Removing that
+constraint lets them collide again.
+
+<Snippet source="./cpp/constraints.cpp" select="collide-connected" />
+
+<Snippet source="./cpp/constraints.cpp" select="collide-connected-off" />
+
 ## Character controller
 
 `kcc` moves a character through the world with sweeps. It walks up slopes and stairs, slides along walls, sticks to the

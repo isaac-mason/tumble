@@ -273,9 +273,6 @@ back.
 
 <Snippet source="../js/docs/events.ts" select="listener" />
 
-Bodies joined by a constraint often overlap at the joint. Return `!rigidBody.bodiesShareConstraint(world, bodyA, bodyB)`
-from `onBodyPairValidate` to keep them from colliding.
-
 <Snippet source="../js/docs/events.ts" select="rules" />
 
 ## Contact pairs
@@ -385,6 +382,18 @@ constraint reports nothing. `constraints.setForceThreshold` and `setTorqueThresh
 
 `constraintHertz` and `constraintDampingRatio` set how stiffly a constraint holds, 60 and 2 by default.
 `constraints.setTuning` changes them. A lower hertz lets the constraint stretch, which can calm a heavy chain.
+
+### Joined bodies colliding
+
+Two bodies a constraint joins do not collide with each other. No pair is made between them, and creating the
+constraint drops the contacts they had. Set `collideConnected: true` in its settings to let them collide.
+`constraints.setCollideConnected` changes it later: false drops their contacts at once, and true finds them again in
+the next step. While any constraint between two bodies has it false, they do not collide. Removing that constraint lets
+them collide again.
+
+<Snippet source="../js/docs/constraints.ts" select="collide-connected" />
+
+<Snippet source="../js/docs/constraints.ts" select="collide-connected-off" />
 
 ## Character controller
 

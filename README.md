@@ -417,6 +417,7 @@ This README is the guide. Every code block comes from a program in `docs/cpp/`, 
   - [Six degrees of freedom](#six-degrees-of-freedom)
   - [Motors and springs](#motors-and-springs)
   - [Forces and breaking](#forces-and-breaking)
+  - [Joined bodies colliding](#joined-bodies-colliding)
 - [Character controller](#character-controller)
   - [Changing shape](#changing-shape)
   - [Listeners and policies](#listeners-and-policies)
@@ -2119,6 +2120,46 @@ for (int i = 0; i < 120; i++) {
 `constraint_hertz` and `constraint_damping_ratio` set how stiffly a constraint holds, 60 and 2 by default.
 `constraints::set_constraint_tuning` changes them. A lower hertz lets the constraint stretch, which can calm a heavy
 chain.
+
+### Joined bodies colliding
+
+Two bodies a constraint joins do not collide with each other. No pair is made between them, and creating the
+constraint drops the contacts they had. Set `collide_connected = true` in its settings to let them collide.
+`constraints::set_collide_connected(world, id, on)` changes it later: off drops their contacts at once, and on finds
+them again in the next step. While any constraint between two bodies has it off, they do not collide. Removing that
+constraint lets them collide again.
+
+```cpp
+// a lid hinged to the box it rests on. bodies a constraint joins do not collide unless it has
+// collide_connected, so without it the lid would swing down through the box
+RigidBody *crate = rigid_body::create(*world, {
+    .shape = block_shape,
+    .object_layer = not_moving,
+    .motion_type = MotionType::STATIC,
+    .position = vec3f::make(70.0f, 0.9f, 0.0f),
+});
+RigidBody *lid = rigid_body::create(*world, {
+    .shape = block_shape,
+    .object_layer = moving,
+    .motion_type = MotionType::DYNAMIC,
+    .position = vec3f::make(70.0f, 1.1f, 0.0f),
+});
+const ConstraintId lid_hinge = hinge_constraint::create(*world, crate, lid, {
+    .point_a = vec3f::make(69.5f, 1.0f, 0.0f),
+    .point_b = vec3f::make(69.5f, 1.0f, 0.0f),
+    .hinge_axis_a = vec3f::axis_z(),
+    .hinge_axis_b = vec3f::axis_z(),
+    .normal_axis_a = vec3f::axis_x(),
+    .normal_axis_b = vec3f::axis_x(),
+    .collide_connected = true,
+});
+```
+
+```cpp
+// turned off, the pair between them and its contacts are dropped at once. it wakes neither body
+constraints::set_collide_connected(*world, lid_hinge, false);
+rigid_body::wake(*world, lid);
+```
 
 ## Character controller
 

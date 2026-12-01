@@ -337,6 +337,43 @@ int main() {
         /* HIDE_END */
     }
 
+    {
+        /* SNIPPET_START: collide-connected */
+        // a lid hinged to the box it rests on. bodies a constraint joins do not collide unless it has
+        // collide_connected, so without it the lid would swing down through the box
+        RigidBody *crate = rigid_body::create(*world, {
+            .shape = block_shape,
+            .object_layer = not_moving,
+            .motion_type = MotionType::STATIC,
+            .position = vec3f::make(70.0f, 0.9f, 0.0f),
+        });
+        RigidBody *lid = rigid_body::create(*world, {
+            .shape = block_shape,
+            .object_layer = moving,
+            .motion_type = MotionType::DYNAMIC,
+            .position = vec3f::make(70.0f, 1.1f, 0.0f),
+        });
+        const ConstraintId lid_hinge = hinge_constraint::create(*world, crate, lid, {
+            .point_a = vec3f::make(69.5f, 1.0f, 0.0f),
+            .point_b = vec3f::make(69.5f, 1.0f, 0.0f),
+            .hinge_axis_a = vec3f::axis_z(),
+            .hinge_axis_b = vec3f::axis_z(),
+            .normal_axis_a = vec3f::axis_x(),
+            .normal_axis_b = vec3f::axis_x(),
+            .collide_connected = true,
+        });
+        /* SNIPPET_END: collide-connected */
+        steps(*world, 60);
+        if (!near(vec3f::y(lid->position), 1.1f, 0.02f)) return 1;
+        /* SNIPPET_START: collide-connected-off */
+        // turned off, the pair between them and its contacts are dropped at once. it wakes neither body
+        constraints::set_collide_connected(*world, lid_hinge, false);
+        rigid_body::wake(*world, lid);
+        /* SNIPPET_END: collide-connected-off */
+        steps(*world, 60);
+        if (vec3f::x(lid->position) > 69.9f || constraints::get_collide_connected(world->constraints, lid_hinge)) return 1;
+    }
+
     world::destroy(world);
     block_shape = nullptr;
     ball_shape = nullptr;

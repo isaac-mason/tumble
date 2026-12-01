@@ -42,7 +42,8 @@ int main() {
         .motion_type = MotionType::DYNAMIC,
         .position = vec3f::make(0.0f, 0.5f, 0.0f),
     });
-    point_constraint::create(*world, ground, ball, {.point_a = vec3f::make(0.0f, 1.0f, 0.0f), .point_b = vec3f::make(0.0f, 1.0f, 0.0f)});
+    point_constraint::create(*world, ground, ball,
+                             {.point_a = vec3f::make(0.0f, 1.0f, 0.0f), .point_b = vec3f::make(0.0f, 1.0f, 0.0f), .collide_connected = true});
     world::step(*world, 1.0f / 60.0f);
 
     /* SNIPPET_START: draw */
