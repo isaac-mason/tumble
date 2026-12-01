@@ -73,6 +73,7 @@ struct QuadTree {
     collections::Array<uint32_t> build_order;
     collections::Array<Vec3f> build_centers;
     collections::Array<BuildEntry> build_stack;
+    collections::Array<uint32_t> refit_order;
 };
 
 namespace quad_tree {
@@ -112,6 +113,10 @@ void remove(QuadTree &tree, RigidBody *body);
  * and the ancestors widened to fit and marked changed. false when the fat box still holds the body.
  */
 bool update(QuadTree &tree, const RigidBody *body);
+/** as update, but the ancestors are only marked: refit fits them before the tree is next read */
+bool escape(QuadTree &tree, const RigidBody *body);
+/** each node on a moved path fitted to its children, deepest first */
+void refit(QuadTree &tree);
 
 /** the changed part rebuilt, then the nodes it replaced freed */
 void rebuild(QuadTree &tree, const Bodies &bodies);

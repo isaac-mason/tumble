@@ -160,8 +160,7 @@ static uint32_t child_slot(const QuadTree::Node &parent, uint32_t index) {
     return 0;
 }
 
-static void widen_and_mark_moved(QuadTree &tree, uint32_t index, uint32_t child_index, const AABox &new_bounds) {
-    bool widening = true;
+static void widen_and_mark_moved(QuadTree &tree, uint32_t index, uint32_t child_index, const AABox &new_bounds, bool widening) {
     for (;;) {
         QuadTree::Node &node = tree.nodes[index];
         const bool was_changed = node.is_changed != 0;
@@ -184,7 +183,7 @@ static bool try_insert_leaf(QuadTree &tree, uint32_t node_index, RigidBody *body
         node.child_node_id[child_index] = body->index;
         set_body_location(*body, node_index, child_index);
         set_child_bounds(node, child_index, leaf_bounds);
-        widen_and_mark_moved(tree, node_index, child_index, leaf_bounds);
+        widen_and_mark_moved(tree, node_index, child_index, leaf_bounds, true);
         tree.num_bodies++;
         return true;
     }
@@ -244,7 +243,7 @@ void remove(QuadTree &tree, RigidBody *body) {
     tree.num_bodies--;
 }
 
-bool update(QuadTree &tree, const RigidBody *body) {
+static bool replace_escaped_leaf(QuadTree &tree, const RigidBody *body, bool widening) {
     if (body->broadphase_node == -1) return false;
     uint32_t node_index, child_index;
     get_body_location(*body, node_index, child_index);
@@ -257,9 +256,34 @@ bool update(QuadTree &tree, const RigidBody *body) {
     // the fat box is replaced, so the persistent pairs see where the body is now, then the ancestors widen to fit
     const AABox new_bounds = aabox::expand_by_margin(aabb, leaf_margin(tree, *body));
     set_child_bounds(node, child_index, new_bounds);
-    widen_and_mark_moved(tree, node_index, child_index, new_bounds);
+    widen_and_mark_moved(tree, node_index, child_index, new_bounds, widening);
     tree.dirty = true;
     return true;
+}
+
+bool update(QuadTree &tree, const RigidBody *body) { return replace_escaped_leaf(tree, body, true); }
+
+bool escape(QuadTree &tree, const RigidBody *body) { return replace_escaped_leaf(tree, body, false); }
+
+void refit(QuadTree &tree) {
+    if (tree.nodes[tree.root_node].moved_children == 0) return;
+    collections::Array<uint32_t> &order = tree.refit_order;
+    order.length = 0;
+    order.push(tree.root_node);
+    for (uint32_t i = 0; i < order.length; i++) {
+        const QuadTree::Node &node = tree.nodes[order[i]];
+        uint32_t mask = node.moved_children;
+        while (mask != 0) {
+            const uint32_t lane = bits::count_trailing_zeros(mask);
+            mask &= mask - 1;
+            if (is_node(node.child_node_id[lane])) order.push(node_index(node.child_node_id[lane]));
+        }
+    }
+    for (uint32_t i = order.length; i-- > 1;) {
+        const QuadTree::Node &node = tree.nodes[order[i]];
+        QuadTree::Node &parent = tree.nodes[node.parent_node_index];
+        set_child_bounds(parent, child_slot(parent, order[i]), get_node_bounds(node));
+    }
 }
 
 

@@ -323,8 +323,9 @@ void begin_finish(Islands &islands, const Bodies &bodies) {
     islands.num_sleepy = 0;
 }
 
-void finish_body(Islands &islands, RigidBody *body, Broadphase &broadphase, Pairs &pairs, const WorldSettings &settings, float delta_time) {
-    if (broadphase::update_body(broadphase, body)) pairs::mark_moved(pairs, *body);
+void finish_body(Islands &islands, RigidBody *body, Broadphase &broadphase, Pairs &pairs, const WorldSettings &settings, float delta_time,
+                 bool refit_after) {
+    if (refit_after ? broadphase::escape_body(broadphase, body) : broadphase::update_body(broadphase, body)) pairs::mark_moved(pairs, *body);
     rigid_body::clear_forces(body);
 
     if (settings.sleeping.allow_sleeping && body->motion_type == MotionType::DYNAMIC) {

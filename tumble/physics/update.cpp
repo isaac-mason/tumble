@@ -620,8 +620,9 @@ static void integrate_positions(uint32_t count, const BodyMotion *motions, BodyS
         body->quaternion = rotated;
         rigid_body_step::add_position_step(body, displacement);
         rigid_body_step::derive_transform(body);
-        islands::finish_body(world.islands, body, world.broadphase, world.pairs, world.settings, world.delta_time);
+        islands::finish_body(world.islands, body, world.broadphase, world.pairs, world.settings, world.delta_time, true);
     }
+    broadphase::refit(world.broadphase);
 }
 
 /** a body's motion still to come this step: a dynamic linear cast body has not moved yet, anything else (kinematic too) has */
@@ -1234,7 +1235,7 @@ static void colour_joints(World &world, SolveSet &set, collections::Span<Constra
     for (uint32_t i = 0; i < world.ccd.ccd_bodies.length; i++) {
         RigidBody *body = world.bodies.pool[world.ccd.ccd_bodies[i].body_index];
         rigid_body_step::derive_transform(body);
-        islands::finish_body(world.islands, body, world.broadphase, world.pairs, world.settings, delta_time);
+        islands::finish_body(world.islands, body, world.broadphase, world.pairs, world.settings, delta_time, false);
     }
     if (world.settings.sleeping.allow_sleeping && world.islands.num_sleepy > 0) {
         build_step_islands(world);

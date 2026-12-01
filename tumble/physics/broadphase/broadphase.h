@@ -36,6 +36,10 @@ void optimize(Broadphase &broadphase, const Bodies &bodies);
 
 /** updates a body's aabb in the broadphase; returns true iff the body escaped its fat leaf aabb */
 bool update_body(Broadphase &broadphase, const RigidBody *body);
+/** as update_body, the tree's ancestors left for refit */
+bool escape_body(Broadphase &broadphase, const RigidBody *body);
+/** fits every tree's ancestors to the escapes since the last discovery */
+void refit(Broadphase &broadphase);
 
 /** removes and re-adds a body in the broadphase when its layer changes */
 void reinsert_body(Broadphase &broadphase, const Bodies &bodies, RigidBody *body, const Layers &layers);

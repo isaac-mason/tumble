@@ -104,8 +104,12 @@ void finalize(Islands &islands, TempAllocator &temp, const Bodies &bodies, const
  */
 /** every active body keeping its island awake until finish_body runs its sleep test */
 void begin_finish(Islands &islands, const Bodies &bodies);
-/** a moved active body into the broadphase, its forces cleared and its sleep test advanced, which keeps its island awake or not */
-void finish_body(Islands &islands, RigidBody *body, Broadphase &broadphase, Pairs &pairs, const WorldSettings &settings, float delta_time);
+/**
+ * a moved active body into the broadphase, its forces cleared and its sleep test advanced, which keeps its island awake or
+ * not. with `refit_after`, an escape only marks the tree and the caller refits the broadphase once its bodies are finished
+ */
+void finish_body(Islands &islands, RigidBody *body, Broadphase &broadphase, Pairs &pairs, const WorldSettings &settings, float delta_time,
+                 bool refit_after);
 /** marks awake each island a body kept awake, a body that finish_body never reached keeping its island awake */
 void mark_awake(Islands &islands);
 /** puts to sleep every island no body kept awake */
