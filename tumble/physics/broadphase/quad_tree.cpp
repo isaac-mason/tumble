@@ -213,8 +213,15 @@ static void create_new_root(QuadTree &tree, RigidBody *body, const AABox &leaf_b
     tree.num_bodies++;
 }
 
+static constexpr float MARGIN_PER_REACH = 0.125f;
+
+/** the expansion margin, at most an eighth of how far a convex shape reaches */
+static float leaf_margin(const QuadTree &tree, const RigidBody &body) {
+    return body.convex_reach >= 0.0f ? scalar::min(tree.expansion_margin, MARGIN_PER_REACH * body.convex_reach) : tree.expansion_margin;
+}
+
 void add(QuadTree &tree, RigidBody *body) {
-    const AABox leaf_bounds = aabox::expand_by_margin(body->aabb, tree.expansion_margin);
+    const AABox leaf_bounds = aabox::expand_by_margin(body->aabb, leaf_margin(tree, *body));
     tree.dirty = true;
     if (!try_insert_leaf(tree, tree.root_node, body, leaf_bounds)) create_new_root(tree, body, leaf_bounds);
 }
@@ -248,7 +255,7 @@ bool update(QuadTree &tree, const RigidBody *body) {
     if (aabox::contains(get_child_bounds(node, child_index), aabb)) return false;
 
     // the fat box is replaced, so the persistent pairs see where the body is now, then the ancestors widen to fit
-    const AABox new_bounds = aabox::expand_by_margin(aabb, tree.expansion_margin);
+    const AABox new_bounds = aabox::expand_by_margin(aabb, leaf_margin(tree, *body));
     set_child_bounds(node, child_index, new_bounds);
     widen_and_mark_moved(tree, node_index, child_index, new_bounds);
     tree.dirty = true;

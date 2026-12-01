@@ -63,7 +63,7 @@ struct QuadTree {
     uint32_t num_bodies_at_rebuild;
     /** any add, remove or escape since the last rebuild */
     bool dirty;
-    /** the fat-leaf margin, world units */
+    /** the most fat-leaf margin, world units */
     float expansion_margin;
 
     collections::Array<NodeId> node_stack;
