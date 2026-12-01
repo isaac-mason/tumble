@@ -4,6 +4,7 @@
 #include "tumble/physics/body/sleep.h"
 #include "tumble/physics/constraints/distance_constraint.h"
 #include "tumble/physics/constraints/point_constraint.h"
+#include "tumble/physics/shapes/convex_hull.h"
 #include "tumble/physics/shapes/triangle_mesh.h"
 #include "tumble/physics/shapes/utils/triangle_mesh_builder.h"
 #include "world_test_scene.h"
@@ -578,6 +579,26 @@ void test_update_box_on_tessellated_mesh_prunes_to_quad(TestCtx &ctx) {
     CHECK_NEAR(ctx, vec3f::y(box_body->position), 0.5f, 0.05f);
     CHECK(ctx, scalar::abs(vec3f::x(box_body->position)) < 0.01f);
     CHECK(ctx, scalar::abs(vec3f::z(box_body->position)) < 0.01f);
+    release_world_scene(scene);
+}
+
+void test_update_hull_off_its_origin_rests_on_mesh(TestCtx &ctx) {
+    WorldScene scene = make_world_scene(ctx);
+    static const float FLOOR_POSITIONS[] = {-4.0f, 0.0f, -4.0f, 4.0f, 0.0f, -4.0f, 4.0f, 0.0f, 4.0f, -4.0f, 0.0f, 4.0f};
+    static const uint32_t FLOOR_INDICES[] = {0, 2, 1, 0, 3, 2};
+    add_body(scene, make_mesh(FLOOR_POSITIONS, 4, FLOOR_INDICES, 6), MotionType::STATIC, {0.0f, 0.0f, 0.0f});
+    // a unit cube whose points sit 1 to 2 above its origin, so the origin is below the hull
+    Vec3f points[8];
+    for (uint32_t i = 0; i < 8; i++) {
+        points[i] = vec3f::make(i & 1 ? 0.5f : -0.5f, i & 2 ? 2.0f : 1.0f, i & 4 ? 0.5f : -0.5f);
+    }
+    ConvexHullShapeSettings hull;
+    hull.positions = points;
+    hull.num_positions = 8;
+    RigidBody *body = add_body(scene, convex_hull::create(hull), MotionType::DYNAMIC, {0.0f, -0.5f, 0.0f});
+
+    for (uint32_t i = 0; i < 120; i++) step_world(*scene.world);
+    CHECK_NEAR(ctx, vec3f::y(body->position), -1.0f, 0.02f);
     release_world_scene(scene);
 }
 

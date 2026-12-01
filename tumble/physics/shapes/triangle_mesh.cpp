@@ -577,6 +577,7 @@ struct ConvexTriangleQuery {
     Mat4f b_to_a;
     Mat4f a_to_world;
     Vec3f scale_a;
+    Vec3f center_a;
     float scale_sign;
 };
 
@@ -596,7 +597,7 @@ static bool collide_convex_and_triangle(const ConvexTriangleQuery &query, uint32
 
     // the front is the side shape a is on, a back face's taken as the front when back faces collide
     const Vec3f normal = vec3f::scale(vec3f::cross(vec3f::subtract(b, a), vec3f::subtract(c, a)), query.scale_sign);
-    const bool back_facing = vec3f::dot(normal, a) > 0.0f;
+    const bool back_facing = vec3f::dot(normal, vec3f::subtract(a, query.center_a)) > 0.0f;
     if (!settings.collide_with_backfaces && back_facing) return false;
     const bool reversed = (query.scale_sign < 0.0f) != back_facing;
 
@@ -710,7 +711,7 @@ void collide_convex_vs_triangle_mesh(CollideShapeCollector &collector, const Col
 
     static thread_local PolytopeScratch scratch;
     ConvexTriangleQuery query = {&collector, &settings, &data, shape_a, sub_shape_id_a.value, &sub_shape_id_b, {}, bounds_of_1, b_to_a, a_to_world,
-                                 scale_a, scale_sign};
+                                 scale_a, vec3f::multiply(shape_a->center_of_mass, scale_a), scale_sign};
     if (!convex::get_convex_geometry(query.geometry, shape_a, scale_a, scratch)) return;
 
     MeshContactCache *cache = settings.mesh_cache;
