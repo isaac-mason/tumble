@@ -42,6 +42,8 @@ struct QuadTree {
         /** this part of the tree changed since the last rebuild; if not, a rebuild grafts it as one unit */
         uint32_t is_changed;
         uint32_t moved_children;
+        /** moved_children holds only while this is the tree's moved_stamp */
+        uint32_t moved_stamp;
     };
 
     struct BuildEntry {
@@ -63,6 +65,8 @@ struct QuadTree {
     uint32_t num_bodies_at_rebuild;
     /** any add, remove or escape since the last rebuild */
     bool dirty;
+    /** clear_moved advances it, which empties every node's moved_children at once */
+    uint32_t moved_stamp;
     /** the most fat-leaf margin, world units */
     float expansion_margin;
 

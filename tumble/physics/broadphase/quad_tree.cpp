@@ -28,6 +28,13 @@ static void init_node(QuadTree::Node &node, bool is_changed) {
     node.moved_children = 0;
 }
 
+static uint32_t moved_lanes(const QuadTree &tree, const QuadTree::Node &node) { return node.moved_stamp == tree.moved_stamp ? node.moved_children : 0u; }
+
+static void set_moved_lanes(const QuadTree &tree, QuadTree::Node &node, uint32_t lanes) {
+    node.moved_children = lanes;
+    node.moved_stamp = tree.moved_stamp;
+}
+
 static AABox get_child_bounds(const QuadTree::Node &node, uint32_t child_index) {
     return {vec3f::make(node.bounds_min_x[child_index], node.bounds_min_y[child_index], node.bounds_min_z[child_index]),
             vec3f::make(node.bounds_max_x[child_index], node.bounds_max_y[child_index], node.bounds_max_z[child_index])};
@@ -103,6 +110,7 @@ static uint32_t allocate_node(QuadTree &tree, bool is_changed) {
         tree.nodes.push({});
     }
     init_node(tree.nodes[index], is_changed);
+    tree.nodes[index].moved_stamp = tree.moved_stamp;
     return index;
 }
 
@@ -164,9 +172,9 @@ static void widen_and_mark_moved(QuadTree &tree, uint32_t index, uint32_t child_
     for (;;) {
         QuadTree::Node &node = tree.nodes[index];
         const bool was_changed = node.is_changed != 0;
-        const uint32_t was_moved = node.moved_children;
+        const uint32_t was_moved = moved_lanes(tree, node);
         node.is_changed = 1;
-        node.moved_children = was_moved | (1u << child_index);
+        set_moved_lanes(tree, node, was_moved | (1u << child_index));
         const uint32_t parent_index = node.parent_node_index;
         if (parent_index == INVALID_NODE_INDEX || (!widening && was_changed && was_moved != 0)) return;
         QuadTree::Node &parent = tree.nodes[parent_index];
@@ -208,7 +216,7 @@ static void create_new_root(QuadTree &tree, RigidBody *body, const AABox &leaf_b
     tree.root_node = new_root_index;
     set_body_location(*body, new_root_index, 1);
     root.parent_node_index = new_root_index;
-    new_root.moved_children = (root.moved_children != 0 ? 1u : 0u) | 2u;
+    new_root.moved_children = (moved_lanes(tree, root) != 0 ? 1u : 0u) | 2u;
     tree.num_bodies++;
 }
 
@@ -266,13 +274,13 @@ bool update(QuadTree &tree, const RigidBody *body) { return replace_escaped_leaf
 bool escape(QuadTree &tree, const RigidBody *body) { return replace_escaped_leaf(tree, body, false); }
 
 void refit(QuadTree &tree) {
-    if (tree.nodes[tree.root_node].moved_children == 0) return;
+    if (moved_lanes(tree, tree.nodes[tree.root_node]) == 0) return;
     collections::Array<uint32_t> &order = tree.refit_order;
     order.length = 0;
     order.push(tree.root_node);
     for (uint32_t i = 0; i < order.length; i++) {
         const QuadTree::Node &node = tree.nodes[order[i]];
-        uint32_t mask = node.moved_children;
+        uint32_t mask = moved_lanes(tree, node);
         while (mask != 0) {
             const uint32_t lane = bits::count_trailing_zeros(mask);
             mask &= mask - 1;
@@ -411,7 +419,7 @@ static QuadTree::NodeId build_tree(QuadTree &tree, const Bodies &bodies, int32_t
             tree.nodes[cur.node_index].parent_node_index = prev.node_index;
             QuadTree::Node &parent = tree.nodes[prev.node_index];
             parent.child_node_id[prev.child_index] = from_node_index(cur.node_index);
-            if (tree.nodes[cur.node_index].moved_children != 0) parent.moved_children |= 1u << prev.child_index;
+            if (moved_lanes(tree, tree.nodes[cur.node_index]) != 0) parent.moved_children |= 1u << prev.child_index;
             set_child_bounds(parent, (uint32_t)prev.child_index, {cur.node_bounds_min, cur.node_bounds_max});
             stack.length--;
             continue;
@@ -430,7 +438,7 @@ static QuadTree::NodeId build_tree(QuadTree &tree, const Bodies &bodies, int32_t
             set_child_bounds(node, (uint32_t)cur.child_index, b);
             if (is_node(child)) {
                 tree.nodes[node_index(child)].parent_node_index = cur.node_index;
-                if (tree.nodes[node_index(child)].moved_children != 0) node.moved_children |= 1u << cur.child_index;
+                if (moved_lanes(tree, tree.nodes[node_index(child)]) != 0) node.moved_children |= 1u << cur.child_index;
             } else {
                 RigidBody &body = *bodies.pool[child];
                 set_body_location(body, cur.node_index, (uint32_t)cur.child_index);
@@ -745,23 +753,8 @@ void intersect_aabb_fat_leaves(const Bodies &bodies, QuadTree &tree, const AABox
 }
 
 void clear_moved(QuadTree &tree) {
-    if (tree.nodes[tree.root_node].moved_children == 0) return;
-    WalkStack<QuadTree::NodeId> walk_stack;
-    QuadTree::NodeId *stack = reserve_stack(walk_stack, 0);
-    int32_t top = 0;
-    stack[0] = tree.root_node;
-    do {
-        QuadTree::Node &node = tree.nodes[stack[top--]];
-        uint32_t mask = node.moved_children;
-        node.moved_children = 0;
-        stack = reserve_stack(walk_stack, (uint32_t)(top + 1));
-        while (mask != 0) {
-            const uint32_t lane = bits::count_trailing_zeros(mask);
-            mask &= mask - 1;
-            const QuadTree::NodeId child = node.child_node_id[lane];
-            if (is_node(child)) stack[++top] = node_index(child);
-        }
-    } while (top >= 0);
+    if (++tree.moved_stamp != 0) return;
+    for (uint32_t i = 0; i < tree.nodes.length; i++) set_moved_lanes(tree, tree.nodes[i], 0);
 }
 
 static SplatBox splat_child(const QuadTree::Node &node, uint32_t child_index, float margin) {
@@ -787,7 +780,7 @@ static void collide_body_and_subtree(const QuadTree &tree, uint32_t subtree, con
     stack[0] = subtree;
     do {
         const QuadTree::Node &node = tree.nodes[stack[top--]];
-        uint32_t mask = overlap4(node, box) & (body_moved ? 0xfu : node.moved_children);
+        uint32_t mask = overlap4(node, box) & (body_moved ? 0xfu : moved_lanes(tree, node));
         stack = reserve_stack(walk_stack, (uint32_t)(top + 1));
         while (mask != 0) {
             const uint32_t lane = bits::count_trailing_zeros(mask);
@@ -810,7 +803,7 @@ static void collide_moved_and_still(const QuadTree &moved_tree, uint32_t moved_s
     stack[0] = moved_subtree;
     do {
         const QuadTree::Node &node = moved_tree.nodes[stack[top--]];
-        uint32_t mask = overlap4(node, still_box) & node.moved_children;
+        uint32_t mask = overlap4(node, still_box) & moved_lanes(moved_tree, node);
         stack = reserve_stack(walk_stack, (uint32_t)(top + 1));
         while (mask != 0) {
             const uint32_t lane = bits::count_trailing_zeros(mask);
@@ -857,8 +850,8 @@ static inline void collide_children(const QuadTree &tree_a, const QuadTree::Node
                                     collections::Array<uint32_t> &out) {
     const QuadTree::NodeId child_a = node_a.child_node_id[i];
     const QuadTree::NodeId child_b = node_b.child_node_id[j];
-    const bool moved_a = ((node_a.moved_children >> i) & 1u) != 0;
-    const bool moved_b = ((node_b.moved_children >> j) & 1u) != 0;
+    const bool moved_a = ((moved_lanes(tree_a, node_a) >> i) & 1u) != 0;
+    const bool moved_b = ((moved_lanes(tree_b, node_b) >> j) & 1u) != 0;
     if (is_body(child_a)) {
         if (is_body(child_b)) {
             push_pair(out, child_a, child_b);
@@ -883,8 +876,8 @@ static void collide_subtrees(const QuadTree &tree_a, const QuadTree &tree_b, flo
         const QuadTree::Node &node_b = tree_b.nodes[pair.b];
         const NodeLanes lanes_a = node_lanes(node_a, margin);
         const NodeLanes lanes_b = node_lanes(node_b, 0.0f);
-        const uint32_t moved_a = node_a.moved_children;
-        const uint32_t moved_b = node_b.moved_children;
+        const uint32_t moved_a = moved_lanes(tree_a, node_a);
+        const uint32_t moved_b = moved_lanes(tree_b, node_b);
         const uint32_t overlaps[4] = {
             overlap_rotated<0, 1, 2, 3>(lanes_a, lanes_b) & (moved_a | moved_b),
             overlap_rotated<1, 2, 3, 0>(lanes_a, lanes_b) & (moved_a | rotate_bits(moved_b, 1)),
@@ -903,7 +896,7 @@ static void collide_subtrees(const QuadTree &tree_a, const QuadTree &tree_b, flo
 }
 
 void find_moved_pairs(const QuadTree &tree, float margin, collections::Array<uint32_t> &out) {
-    if (tree.nodes[tree.root_node].moved_children == 0) return;
+    if (moved_lanes(tree, tree.nodes[tree.root_node]) == 0) return;
     PairStack pair_stack;
     WalkStack<QuadTree::NodeId> walk_stack;
     QuadTree::NodeId *stack = reserve_stack(walk_stack, 0);
@@ -911,7 +904,7 @@ void find_moved_pairs(const QuadTree &tree, float margin, collections::Array<uin
     stack[0] = tree.root_node;
     do {
         const QuadTree::Node &node = tree.nodes[stack[top--]];
-        const uint32_t moved = node.moved_children;
+        const uint32_t moved = moved_lanes(tree, node);
         for (uint32_t i = 0; i < 3; i++) {
             if (!is_valid(node.child_node_id[i])) continue;
             const bool moved_a = ((moved >> i) & 1u) != 0;
@@ -938,13 +931,15 @@ void find_moved_pairs(const QuadTree &tree_a, const QuadTree &tree_b, float marg
     if (tree_a.num_bodies == 0 || tree_b.num_bodies == 0) return;
     const QuadTree::Node &root_a = tree_a.nodes[tree_a.root_node];
     const QuadTree::Node &root_b = tree_b.nodes[tree_b.root_node];
-    if ((root_a.moved_children | root_b.moved_children) == 0) return;
+    const uint32_t moved_a = moved_lanes(tree_a, root_a);
+    const uint32_t moved_b = moved_lanes(tree_b, root_b);
+    if ((moved_a | moved_b) == 0) return;
     const AABox bounds_a = aabox::expand_by_margin(get_node_bounds(root_a), margin);
     const AABox bounds_b = get_node_bounds(root_b);
     if (!aabox::intersects(bounds_a, bounds_b)) return;
-    if (root_b.moved_children == 0) {
+    if (moved_b == 0) {
         collide_moved_and_still(tree_a, tree_a.root_node, tree_b, tree_b.root_node, splat_box(aabox::expand_by_margin(bounds_b, margin)), margin, out);
-    } else if (root_a.moved_children == 0) {
+    } else if (moved_a == 0) {
         collide_moved_and_still(tree_b, tree_b.root_node, tree_a, tree_a.root_node, splat_box(bounds_a), margin, out);
     } else {
         PairStack pair_stack;
