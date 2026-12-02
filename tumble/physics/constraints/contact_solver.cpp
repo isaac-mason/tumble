@@ -320,7 +320,9 @@ void fill_batch(ContactBatch &batch, ContactPointBlock *points, const LaneInput 
         block.relative_velocity = zero;
         block.base_separation = v4f::bit_and(v4f::sub(separation, dot(sub(anchor_b, anchor_a), normal)), mask);
 
-        const V128 weight = v4f::fmin(v4f::fmax(v4f::sub(two, v4f::mul(separation, inv_tau)), min_weight), one);
+        // At zero range use the positive-distance limit: touching points retain full weight.
+        const V128 weight = inv_speculative_distance == 0.0f ? v4f::select(min_weight, one, v4f::gt(separation, zero))
+            : v4f::fmin(v4f::fmax(v4f::sub(two, v4f::mul(separation, inv_tau)), min_weight), one);
         centre_a = add(scale(anchor_a, weight), centre_a);
         centre_b = add(scale(anchor_b, weight), centre_b);
         total_weight = v4f::add(total_weight, weight);
@@ -679,7 +681,7 @@ uint32_t colour_group(ContactSolver &solver, const JointBody &body_a, const Join
     solver.batches = temp_allocator::allocate_span<ContactBatch>(temp, num_batches);
     solver.points = temp_allocator::allocate_span<ContactPointBlock>(temp, num_points);
 
-    const float inv_speculative_distance = 1.0f / speculative_distance;
+    const float inv_speculative_distance = speculative_distance > 0.0f ? 1.0f / speculative_distance : 0.0f;
     const uint32_t padding_slot = bodies.active_body_count + 1;
     uint32_t batch_index = 0;
     uint32_t point_index = 0;

@@ -627,3 +627,94 @@ void test_contact_combine_materials(TestCtx &ctx) {
     contact_constraints::combine_materials(settings, table, body_a, 0, body_b, 3);
     CHECK(ctx, settings.combined_friction == 0.0f);
 }
+
+void test_recycled_contact_keeps_normal_under_passive_reporting(TestCtx &ctx) {
+    for (int mode = 0; mode < 3; ++mode) {
+        ContactScene scene = make_contact_scene();
+        BoxOnGround pair = make_box_on_ground(scene);
+        if (mode != 1) world::set_contact_listener(*scene.world, nullptr);
+        pair.box->observes_contacts = mode == 2;
+        begin_contact_step(scene);
+        CHECK(ctx, add_contact(scene, pair.ground, pair.box, pair.manifold));
+        Contacts::Contact &contact = scene.world->contacts.contacts[scene.world->contact_constraints.contact_indices[0]];
+        begin_contact_step(scene);
+        rigid_body::set_transform(*scene.world, pair.box, pair.box->position, quatf::set_axis_angle(vec3f::make(0, 0, 1), 0.002f), false);
+        CHECK(ctx, contact_constraints::add_contact_constraint_from_cache(scene.world->contact_constraints, scene.world->contacts,
+                                                                          *pair.ground, *pair.box, contact, scene.world->events));
+        CHECK(ctx, vec3f::exact_equals(vec3f::load(contact.constraint.normal), pair.manifold.world_space_normal));
+        if (mode == 1) CHECK(ctx, step_events(*scene.world).contacts_persisted.length == 1);
+        if (mode == 2) CHECK(ctx, scene.world->events.observed_contacts.length > 0);
+        release_contact_scene(scene);
+    }
+}
+
+void test_zero_speculative_distance_friction_centre(TestCtx &ctx) {
+    ContactScene scene = make_contact_scene();
+    scene.world->settings.narrowphase.speculative_contact_distance = 0.0f;
+    BoxOnGround pair = make_box_on_ground(scene);
+    begin_contact_step(scene);
+    CHECK(ctx, add_contact(scene, pair.ground, pair.box, pair.manifold));
+    ContactConstraint &row = contact_constraints::constraint_at(scene.world->contact_constraints, scene.world->contacts, 0);
+    // The two left corners touch. The two right corners lie outside speculative range.
+    row.contact_points[1].separation = row.contact_points[2].separation = 0.01f;
+    begin_contact_solve(scene);
+    CHECK_NEAR(ctx, v4f::lane<0>(scene.solver.batches[0].centre_a[0]), -0.5f, 1e-6f);
+    CHECK_NEAR(ctx, v4f::lane<0>(scene.solver.batches[0].centre_a[2]), 0.0f, 1e-6f);
+    end_contact_solve(scene);
+    release_contact_scene(scene);
+}
+
+void test_passive_contact_reporting_preserves_stack_motion(TestCtx &ctx) {
+    struct State {
+        Vec3f position;
+        Quatf rotation;
+        Vec3f linear_velocity;
+        Vec3f angular_velocity;
+    };
+    State reference[20][8];
+    for (int mode = 0; mode < 3; ++mode) {
+        dispatch::init();
+        WorldSettings settings = world_settings::create();
+        settings.solver.contact_hertz = 30.0f;
+        settings.solver.substeps = 4;
+        settings.solver.velocity_iterations = settings.solver.position_iterations = 1;
+        settings.sleeping.allow_sleeping = false;
+        settings.gravity = vec3f::make(0.1f, -9.81f, 0.0f);
+        const auto layer = world_settings::add_object_layer(settings, world_settings::add_broadphase_layer(settings));
+        world_settings::enable_collision(settings, layer, layer);
+        World *world = world::create(settings);
+        ContactListener listener{};
+        listener.on_contact_persisted = [](ContactListener &, const ContactEvent &, ContactSettings &) {};
+        if (mode == 1) world::set_contact_listener(*world, &listener);
+        Ref<Shape> floor = box::create({.half_extents = vec3f::make(128, 1, 128)});
+        Ref<Shape> cube = box::create({.half_extents = vec3f::splat(0.5f)});
+        rigid_body::create(*world, {.shape = floor, .object_layer = layer, .motion_type = MotionType::STATIC,
+                                    .position = vec3f::make(0, -1, 0), .friction = 0.8f});
+        RigidBody *bodies[8];
+        for (int i = 0; i < 8; ++i) {
+            RigidBodySettings body{.shape = cube, .object_layer = layer, .motion_type = MotionType::DYNAMIC};
+            body.mass = i == 7 ? 100.0f : 1.0f;
+            body.friction = 0.8f;
+            body.position = vec3f::make((i & 1) ? 0.001f : -0.001f, 0.5f + i, 0);
+            body.observes_contacts = mode == 2;
+            bodies[i] = rigid_body::create(*world, body);
+        }
+        for (int frame = 0; frame < 20; ++frame) {
+            world::step(*world, 1.0f / 60.0f);
+            for (int i = 0; i < 8; ++i) {
+                const RigidBody &body = *bodies[i];
+                State state{body.position, body.quaternion, body.motion_properties.linear_velocity, body.motion_properties.angular_velocity};
+                if (mode == 0) reference[frame][i] = state;
+                else {
+                    const State &expected = reference[frame][i];
+                    CHECK(ctx, vec3f::exact_equals(state.position, expected.position));
+                    CHECK(ctx, vec3f::exact_equals(quatf::xyz(state.rotation), quatf::xyz(expected.rotation)) &&
+                               quatf::w(state.rotation) == quatf::w(expected.rotation));
+                    CHECK(ctx, vec3f::exact_equals(state.linear_velocity, expected.linear_velocity));
+                    CHECK(ctx, vec3f::exact_equals(state.angular_velocity, expected.angular_velocity));
+                }
+            }
+        }
+        world::destroy(world);
+    }
+}

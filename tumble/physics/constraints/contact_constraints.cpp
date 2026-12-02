@@ -367,88 +367,37 @@ bool add_contact_constraint_from_cache(ContactConstraints &contact_constraints, 
 
     const bool reports = events::reports_contacts(events);
     const bool observed = body_a.observes_contacts || body_b.observes_contacts;
-    if (contact.has_solved && !reports && !observed && !body_a.sensor && !body_b.sensor) {
-        // the constraint of the last solve with its normal, anchors and impulses; the separations follow the cached
-        // body-local points under the current rotations
-        contact_constraints.contact_indices.push((uint32_t)contact.contact_index);
-        ContactConstraints::Constraint &constraint = cached;
-        constraint.friction = contact.combined_friction;
-        constraint.restitution = contact.combined_restitution;
-        constraint.inv_mass_a = body_a.motion_type == MotionType::DYNAMIC ? body_a.motion_properties.inv_mass : 0.0f;
-        constraint.inv_mass_b = body_b.motion_type == MotionType::DYNAMIC ? body_b.motion_properties.inv_mass : 0.0f;
-        constraint.inv_inertia_scale_a = 1.0f;
-        constraint.inv_inertia_scale_b = 1.0f;
-        constraint.surface_velocity_1 = constraint.surface_velocity_2 = constraint.surface_twist = 0.0f;
-        const Vec3f normal = vec3f::load(constraint.normal);
-        const Vec3f normal_a = vec3f::transform_quat(normal, quatf::conjugate(body_a.quaternion));
-        const Vec3f normal_b = vec3f::transform_quat(normal, quatf::conjugate(body_b.quaternion));
-        const float centre_separation = vec3f::dot(vec3f::subtract(body_b.center_of_mass_position, body_a.center_of_mass_position), normal);
-        for (uint32_t i = 0; i < num_points; i++) {
-            constraint.contact_points[i].separation = centre_separation + vec3f::dot(normal_b, vec3f::load(contact.local_points_b[i])) -
-                                                      vec3f::dot(normal_a, vec3f::load(contact.local_points_a[i]));
-        }
-        return true;
+    // Recycled solver anchors and their tangent basis keep their orientation until narrowphase replaces the manifold.
+    // A previously unconstrained manifold (e.g. a sensor) has only its body-local normal.
+    const Vec3f world_space_normal = contact.has_solved ? vec3f::load(cached.normal)
+        : vec3f::normalize(mat4f::multiply3x3_vec(mat4f::from_quat(body_b.quaternion), vec3f::load(contact.contact_normal)));
+    const Vec3f normal_a = vec3f::transform_quat(world_space_normal, quatf::conjugate(body_a.quaternion));
+    const Vec3f normal_b = vec3f::transform_quat(world_space_normal, quatf::conjugate(body_b.quaternion));
+    const float centre_separation = vec3f::dot(vec3f::subtract(body_b.center_of_mass_position, body_a.center_of_mass_position), world_space_normal);
+    for (uint32_t i = 0; i < num_points; i++) {
+        cached.contact_points[i].separation = centre_separation + vec3f::dot(normal_b, vec3f::load(contact.local_points_b[i])) -
+                                              vec3f::dot(normal_a, vec3f::load(contact.local_points_a[i]));
     }
-    contact.has_solved = false;
-
-    const Mat4f rotation_a = mat4f::from_quat(body_a.quaternion);
-    const Mat4f rotation_b = mat4f::from_quat(body_b.quaternion);
-
-    // the normal is cached in b's local space
-    const Vec3f world_space_normal = vec3f::normalize(mat4f::multiply3x3_vec(rotation_b, vec3f::load(contact.contact_normal)));
-    const Vec3f cached_friction = friction_impulse(cached);
-    const float cached_twist = cached.twist_lambda;
 
     ContactSettings contact_settings = {};
     contact_settings.combined_friction = contact.combined_friction;
     contact_settings.combined_restitution = contact.combined_restitution;
     contact_settings.is_sensor = body_a.sensor || body_b.sensor;
-
-    // the anchors keep their world orientation from the last narrowphase, and the separation follows the cached
-    // body-local points under the current transforms
-    const Vec3f centre_offset = vec3f::subtract(body_b.center_of_mass_position, body_a.center_of_mass_position);
-    if (!reports && !observed) {
-        if (contact_settings.is_sensor || !has_dynamic_mass(body_a, body_b, contact_settings)) {
-            zero_lambdas(cached, num_points);
-            return false;
-        }
-        ContactConstraints::Constraint &constraint =
-            *begin_contact_constraint(contact_constraints, body_a, body_b, contact, world_space_normal, contact_settings);
-        Vec3f r_as[manifold::MAX_CONTACT_POINTS];
-        for (uint32_t i = 0; i < num_points; i++) {
-            ContactConstraints::WorldContactPoint &point = constraint.contact_points[i];
-            r_as[i] = mat4f::multiply3x3_vec(rotation_a, vec3f::load(contact.local_points_a[i]));
-            const Vec3f r_b = mat4f::multiply3x3_vec(rotation_b, vec3f::load(contact.local_points_b[i]));
-            point.separation = vec3f::dot(vec3f::add(centre_offset, vec3f::subtract(r_b, r_as[i])), world_space_normal);
-        }
-        constraint.num_contact_points = num_points;
-        set_friction(constraint, contact_settings, r_as, vec3f::dot(cached_friction, vec3f::load(constraint.tangent_1)),
-                     vec3f::dot(cached_friction, vec3f::load(constraint.tangent_2)), cached_twist);
-        contact.has_solved = true;
-        return true;
-    }
-
-    Float3 positions_a[manifold::MAX_CONTACT_POINTS];
-    Float3 positions_b[manifold::MAX_CONTACT_POINTS];
-    float separations[manifold::MAX_CONTACT_POINTS];
-    Vec3f r_as[manifold::MAX_CONTACT_POINTS];
-    for (uint32_t i = 0; i < num_points; i++) {
-        const ContactConstraints::WorldContactPoint &point = cached.contact_points[i];
-        r_as[i] = mat4f::multiply3x3_vec(rotation_a, vec3f::load(contact.local_points_a[i]));
-        const Vec3f r_b = mat4f::multiply3x3_vec(rotation_b, vec3f::load(contact.local_points_b[i]));
-        separations[i] = vec3f::dot(vec3f::add(centre_offset, vec3f::subtract(r_b, r_as[i])), world_space_normal);
-        const Vec3f anchored_a = vec3f::add(vec3f::load(point.anchor_a), body_a.center_of_mass_position);
-        const Vec3f anchored_b = vec3f::add(vec3f::load(point.anchor_b), body_b.center_of_mass_position);
-        const float shift = vec3f::dot(vec3f::subtract(anchored_b, anchored_a), world_space_normal) - separations[i];
-        vec3f::store(positions_a[i], vec3f::scale_and_add(anchored_a, world_space_normal, shift));
-        vec3f::store(positions_b[i], anchored_b);
-    }
-
     bool kept = true;
-    {
+    if (reports || observed) {
+        Float3 positions_a[manifold::MAX_CONTACT_POINTS];
+        Float3 positions_b[manifold::MAX_CONTACT_POINTS];
+        for (uint32_t i = 0; i < num_points; i++) {
+            const ContactConstraints::WorldContactPoint &point = cached.contact_points[i];
+            const Vec3f anchored_a = vec3f::add(vec3f::load(point.anchor_a), body_a.center_of_mass_position);
+            const Vec3f anchored_b = vec3f::add(vec3f::load(point.anchor_b), body_b.center_of_mass_position);
+            const float shift = vec3f::dot(vec3f::subtract(anchored_b, anchored_a), world_space_normal) - cached.contact_points[i].separation;
+            vec3f::store(positions_a[i], vec3f::scale_and_add(anchored_a, world_space_normal, shift));
+            vec3f::store(positions_b[i], anchored_b);
+        }
         // we don't have the penetration depth anymore: estimate it as the deepest of the points
         float max_penetration = -scalar::FLOAT_MAX;
-        for (uint32_t i = 0; i < num_points; i++) max_penetration = scalar::max(max_penetration, -separations[i]);
+        for (uint32_t i = 0; i < num_points; i++) max_penetration = scalar::max(max_penetration, -cached.contact_points[i].separation);
         const float penetration = num_points == 0 ? 0.0f : max_penetration;
         if (reports) {
             const int32_t material_id_a = shapes::get_shape_material(body_a.shape, contact.sub_shape_id_a);
@@ -469,18 +418,27 @@ bool add_contact_constraint_from_cache(ContactConstraints &contact_constraints, 
     const bool constrained = kept && !contact_settings.is_sensor && has_dynamic_mass(body_a, body_b, contact_settings);
 
     if (constrained) {
-        ContactConstraints::Constraint &constraint =
-            *begin_contact_constraint(contact_constraints, body_a, body_b, contact, world_space_normal, contact_settings);
-        for (uint32_t i = 0; i < num_points; i++) constraint.contact_points[i].separation = separations[i];
-        constraint.num_contact_points = num_points;
-        set_friction(constraint, contact_settings, r_as, vec3f::dot(cached_friction, vec3f::load(constraint.tangent_1)),
-                     vec3f::dot(cached_friction, vec3f::load(constraint.tangent_2)), cached_twist);
+        if (contact.has_solved) {
+            contact_constraints.contact_indices.push((uint32_t)contact.contact_index);
+            set_constraint_settings(cached, body_a, body_b, contact_settings);
+        } else {
+            begin_contact_constraint(contact_constraints, body_a, body_b, contact, world_space_normal, contact_settings);
+            cached.num_contact_points = num_points;
+        }
+        Vec3f r_as[manifold::MAX_CONTACT_POINTS];
+        if (!vec3f::exact_equals(contact_settings.relative_angular_surface_velocity, vec3f::zero()) ||
+            !vec3f::exact_equals(contact_settings.relative_linear_surface_velocity, vec3f::zero())) {
+            const Mat4f rotation_a = mat4f::from_quat(body_a.quaternion);
+            for (uint32_t i = 0; i < num_points; i++) r_as[i] = mat4f::multiply3x3_vec(rotation_a, vec3f::load(contact.local_points_a[i]));
+        }
+        set_friction(cached, contact_settings, r_as, cached.friction_lambda_1, cached.friction_lambda_2, cached.twist_lambda);
         contact.has_solved = true;
         return true;
     }
 
     // no constraint: the points carried over are kept for persisted semantics, but nothing solves, so the
     // lambdas read zero
+    contact.has_solved = false;
     zero_lambdas(cached, num_points);
     return false;
 }
