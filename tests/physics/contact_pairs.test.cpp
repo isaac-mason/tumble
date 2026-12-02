@@ -1,3 +1,4 @@
+#include "tumble/physics/shapes/compound.h"
 #include "tumble/physics/contact_pairs.h"
 #include "physics/event_log.h"
 
@@ -348,5 +349,77 @@ void test_listener_sensor_contact_expires_after_return_to_separated_pose(TestCtx
     step_world(*scene.world);
     CHECK(ctx, pair_contact_count(*scene.world, *a, *b) == 0);
     CHECK(ctx, step_events(*scene.world).contacts_removed.length == 1);
+    release_world_scene(scene);
+}
+
+void test_mixed_compound_contacts_follow_listener_per_child(TestCtx &ctx) {
+    for (int cache = 0; cache <= 1; ++cache) {
+        WorldScene scene = make_world_scene(ctx);
+        World &world = *scene.world;
+        world.settings.narrowphase.use_body_pair_contact_cache = cache;
+        world.settings.narrowphase.use_manifold_reduction = false;
+        add_body(scene, box::create({.half_extents = vec3f::make(4, 0.5f, 4)}), MotionType::STATIC, {0,-0.5f,0});
+        Ref<Shape> ball = sphere::create({.radius = 0.5f});
+        CompoundShapeSettings::Child children[] = {{vec3f::make(-1,0,0), quatf::identity(), ball},
+                                                   {vec3f::make(1,0,0), quatf::identity(), ball}};
+        RigidBody *body = add_body(scene, compound::create({.children = children, .num_children = 2}), MotionType::DYNAMIC, {0,0.49f,0});
+        EventLog &log = step_events(world);
+        log.change_contact = [](EventLog &, const ContactEvent &e, ContactSettings &s) { s.is_sensor = vec3f::x(e.points_b[0]) > 0; };
+        step_world(world);
+        CHECK(ctx, log.contacts_added.length == 2);
+        if (log.contacts_added.length == 2) {
+            const auto &first = log.contacts_added[0];
+            const bool right_first = vec3f::x(first.points_b[0]) > 0;
+            const auto right = log.contacts_added[right_first ? 0 : 1].sub_shape_id_b;
+            const auto left = log.contacts_added[right_first ? 1 : 0].sub_shape_id_b;
+            CHECK(ctx, right != left);
+            auto check_solid = [&](SubShapeId expected) {
+                CHECK(ctx, world.contact_constraints.contact_indices.length == 1);
+                if (world.contact_constraints.contact_indices.length != 1) return;
+                const auto &contact = world.contacts.contacts[world.contact_constraints.contact_indices[0]];
+                CHECK(ctx, contact.sub_shape_id_b == expected);
+                CHECK(ctx, contact.constraint.contact_points[0].normal_lambda > 0);
+                CHECK(ctx, !rigid_body::is_sleeping(*body));
+            };
+            check_solid(left);
+            log.change_contact = nullptr;
+            log.reject_contact = [](EventLog &, const ContactEvent &e) { return vec3f::x(e.points_b[0]) < 0; };
+            step_world(world);
+            CHECK(ctx, log.contacts_persisted.length == 1 && log.contacts_persisted[0].sub_shape_id_b == right);
+            check_solid(right);
+            rigid_body::set_position(world, body, vec3f::make(0,5,0), true);
+            step_world(world);
+            CHECK(ctx, log.contacts_removed.length == 2);
+            if (log.contacts_removed.length == 2) {
+                const auto a = log.contacts_removed[0].sub_shape_id_b, b = log.contacts_removed[1].sub_shape_id_b;
+                CHECK(ctx, (a == left && b == right) || (a == right && b == left));
+            }
+        }
+        release_world_scene(scene);
+    }
+}
+
+void test_stationary_pair_tracks_layer_and_mask_changes(TestCtx &ctx) {
+    WorldScene scene = make_world_scene(ctx, [](WorldSettings &settings) { settings.gravity_enabled = false; });
+    World &world = *scene.world;
+    Ref<Shape> ball = sphere::create({.radius = 0.5f});
+    auto sensor = body_settings(ball, scene.not_moving, MotionType::STATIC, {0,0,0});
+    sensor.sensor = true;
+    RigidBody *a = rigid_body::create(world, sensor);
+    RigidBody *b = add_body(scene, ball, MotionType::DYNAMIC, {0.5f,0,0});
+    auto step_and_check = [&](uint32_t contacts) {
+        step_world(world);
+        CHECK(ctx, pair_contact_count(world, *a, *b) == contacts);
+    };
+    step_and_check(1);
+    rigid_body::set_object_layer(world, b, scene.not_moving);
+    step_and_check(0);
+    rigid_body::set_object_layer(world, b, scene.moving);
+    step_and_check(1);
+    const uint32_t mask = b->collision_mask;
+    b->collision_mask = 0;
+    step_and_check(0);
+    b->collision_mask = mask;
+    step_and_check(1);
     release_world_scene(scene);
 }
