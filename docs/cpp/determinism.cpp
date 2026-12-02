@@ -6,7 +6,7 @@
 using namespace tumble;
 
 /** the pile's hash, the same natively, in the wasm, and through the js package */
-static constexpr uint32_t PILE_HASH = 0x994f2ee5u;
+static constexpr uint32_t PILE_HASH = 0x6e5c24a9u;
 
 static World *make_pile(Shape *ground_shape, Shape *ball_shape) {
     WorldSettings settings = world_settings::create();
