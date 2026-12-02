@@ -734,13 +734,11 @@ void collide_convex_vs_triangle_mesh(CollideShapeCollector &collector, const Col
 
     int32_t stack_nodes[STACK_SIZE];
     int32_t stack_size = 0;
-    push_node(stack_nodes, stack_size, 0);  // root always visited
+    if (!bvh::node_intersects_box(nodes, 0, bounds_of_1_in_space_of_2)) return;
+    push_node(stack_nodes, stack_size, 0);
 
     while (stack_size > 0) {
         const int32_t node = stack_nodes[--stack_size];
-
-        // skip if node bounds don't intersect query
-        if (!bvh::node_intersects_box(nodes, node, bounds_of_1_in_space_of_2)) continue;
 
         if (bvh::node_is_leaf(nodes, node)) {
             const uint32_t tri_start = triangle_mesh_bvh::node_tri_start(nodes, node);
@@ -749,10 +747,17 @@ void collide_convex_vs_triangle_mesh(CollideShapeCollector &collector, const Col
                 if (collide_convex_and_triangle(query, tri_start + i, nullptr)) return;
             }
         } else {
-            // internal node: push the child whose centre is farther from the query centre first
             const int32_t left = bvh::node_left(node);
             const int32_t right = bvh::node_right(nodes, node);
 
+            const bool left_overlaps = bvh::node_intersects_box(nodes, left, bounds_of_1_in_space_of_2);
+            const bool right_overlaps = bvh::node_intersects_box(nodes, right, bounds_of_1_in_space_of_2);
+            if (!left_overlaps || !right_overlaps) {
+                if (left_overlaps) push_node(stack_nodes, stack_size, left);
+                if (right_overlaps) push_node(stack_nodes, stack_size, right);
+                continue;
+            }
+            // Only overlapping siblings need a traversal order. Visit the nearer centre first.
             const float left_dist = vec3f::squared_distance(query_center, bvh::node_get_center(nodes, left));
             const float right_dist = vec3f::squared_distance(query_center, bvh::node_get_center(nodes, right));
 
