@@ -380,9 +380,10 @@ static bool narrowphase_pair(World &world, RigidBody &body_a, RigidBody &body_b,
 
 /**
  * the pair from last step's cached manifolds instead of the narrowphase: true when neither body moved enough relative to
- * the other since the pair's last narrowphase and every contact of its chain was rebuilt into a constraint
+ * the other since the pair's last narrowphase. A handled manifold may produce no constraint (e.g. a sensor).
  */
-static bool get_contacts_from_cache(World &world, const RigidBody &body_a, const RigidBody &body_b, int32_t pair_record) {
+static bool get_contacts_from_cache(World &world, const RigidBody &body_a, const RigidBody &body_b, int32_t pair_record,
+                                    bool &any_constraints_created) {
     // a pair whose last contact died must not cache-hit into reconstructing zero contacts: on wake the record survives
     // with its pose cache valid but its chain emptied, so the narrowphase must run clean
     if (world.pairs.first_contact[(uint32_t)pair_record] == contacts::INVALID_CONTACT_KEY) return false;
@@ -400,8 +401,8 @@ static bool get_contacts_from_cache(World &world, const RigidBody &body_a, const
             // the contact stores body a's id at most b's; passing the bodies that way round makes the build's swap a no-op
             RigidBody &ordered_a = *world.bodies.pool[contact.body_index_a];
             RigidBody &ordered_b = *world.bodies.pool[contact.body_index_b];
-            contact_constraints::add_contact_constraint_from_cache(world.contact_constraints, world.contacts, ordered_a, ordered_b, contact,
-                                                                   world.events);
+            any_constraints_created |= contact_constraints::add_contact_constraint_from_cache(
+                world.contact_constraints, world.contacts, ordered_a, ordered_b, contact, world.events);
         }
 
         contact_index = next_index;
@@ -460,13 +461,14 @@ static PairEvent make_pair_event(const RigidBody &more_active, const RigidBody &
         // the body pair contact cache: a pair that barely moved relative to itself since the last narrowphase reuses its
         // manifolds, skipping the collision (and the per step jitter of the penetration axis that perturbs friction in stacks)
         bool pair_handled = false;
+        bool any_constraints_created = false;
         const bool pair_cacheable = use_body_pair_cache && body_a->caches_pairs && body_b->caches_pairs;
         const Pairs::PoseCache &pose_cache = world.pairs.pose_cache[(uint32_t)pair_record];
         const bool has_contacts = world.pairs.first_contact[(uint32_t)pair_record] != contacts::INVALID_CONTACT_KEY;
         const bool senses = body_a->sensor || body_b->sensor;
         if (pair_cacheable && pose_cache.valid) {
             if (has_contacts) {
-                pair_handled = get_contacts_from_cache(world, *body_a, *body_b, pair_record);
+                pair_handled = get_contacts_from_cache(world, *body_a, *body_b, pair_record, any_constraints_created);
             } else if (!pose_cache.touching && !senses) {
                 // a pair the last narrowphase found apart stays apart while it moves less than the speculative distance
                 const float recycle_distance = scalar::min(world.settings.narrowphase.contact_recycle_distance,
@@ -475,7 +477,7 @@ static PairEvent make_pair_event(const RigidBody &more_active, const RigidBody &
             }
         }
 
-        const bool any_constraints_created = pair_handled ? true : narrowphase_pair(world, *body_a, *body_b, pair_record);
+        if (!pair_handled) any_constraints_created = narrowphase_pair(world, *body_a, *body_b, pair_record);
 
         // the cache keeps the relative pose of the last fresh narrowphase, refreshed only when the narrowphase ran: a hit
         // carries the old pose forward so the threshold measures the total drift since then, not since the last step

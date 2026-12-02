@@ -305,3 +305,25 @@ void test_contact_pairs_a_character_records_only_when_a_side_observes(TestCtx &c
     bodiless = nullptr;
     release_scene(s);
 }
+
+void test_recycling_separated_pair_keeps_body_asleep(TestCtx &ctx) {
+    WorldScene scene = make_world_scene(ctx, [](WorldSettings &settings) { settings.gravity_enabled = false; });
+    // Parallel thin boxes have overlapping AABBs but a gap larger than the speculative distance.
+    Ref<Shape> slab = box::create({.half_extents = vec3f::make(1.0f, 0.1f, 0.5f)});
+    auto settings = body_settings(slab, scene.moving, MotionType::DYNAMIC, {0, 0, 0});
+    settings.quaternion = quatf::set_axis_angle(vec3f::make(0, 0, 1), 0.75f);
+    RigidBody *awake = rigid_body::create(*scene.world, settings);
+    settings.position = vec3f::transform_quat(vec3f::make(0, 0.25f, 0), settings.quaternion);
+    RigidBody *asleep = rigid_body::create(*scene.world, settings);
+    rigid_body::sleep(*scene.world, asleep);
+    step_world(*scene.world);
+    const int32_t record = pairs::find_pair_record(scene.world->pairs, *awake, *asleep);
+    CHECK(ctx, record != pairs::INVALID_PAIR_KEY);
+    if (record != pairs::INVALID_PAIR_KEY) {
+        CHECK(ctx, scene.world->pairs.pose_cache[record].valid && !scene.world->pairs.pose_cache[record].touching);
+        CHECK(ctx, rigid_body::is_sleeping(*asleep));
+        step_world(*scene.world);
+        CHECK(ctx, rigid_body::is_sleeping(*asleep));
+    }
+    release_world_scene(scene);
+}
