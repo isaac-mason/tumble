@@ -1225,6 +1225,9 @@ ConvexHullBuilder::MaxError &determine_max_error(ConvexHullBuilder::MaxError &ou
             const Vec3f v_minus_centroid = vec3f::subtract(v, face.centroid);
             const float plane_dist = vec3f::dot(face.normal, v_minus_centroid) / normal_len;
             if (plane_dist > -COPLANAR_SLOP_FACTOR * coplanar_distance) {
+                // Once a face contains the point, only a larger plane error can change the result.
+                if (min_edge_dist_sq == 0.0f && plane_dist <= max_error) continue;
+
                 // check distance to the edges of this face
                 const float edge_dist_sq = get_distance_to_edge_sq(builder, v, f);
                 if (edge_dist_sq < min_edge_dist_sq) {
