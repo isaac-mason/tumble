@@ -1,4 +1,5 @@
 #include "tumble/physics/ccd.h"
+#include "tumble/physics/shapes/compound.h"
 #include "physics/event_log.h"
 #include "tumble/math/aabox.h"
 
@@ -60,6 +61,42 @@ void test_ccd_fast_sphere_stopped_by_thin_wall(TestCtx &ctx) {
     // and it stays on the near side
     for (uint32_t i = 0; i < 30; i++) step_world(*scene.world);
     CHECK(ctx, vec3f::x(bullet->position) < -0.1f);
+    release_world_scene(scene);
+}
+
+void test_ccd_rotation_preserves_center_of_mass_trajectory(TestCtx &ctx) {
+    WorldScene scene = make_world_scene(ctx);
+    CompoundShapeSettings::Child child = {vec3f::make(0, 3, 0), quatf::identity(), sphere::create({.radius = 0.5f})};
+    Shape *shape = compound::create({.children = &child, .num_children = 1});
+    RigidBodySettings settings = body_settings(shape, scene.moving, MotionType::DYNAMIC, {0, 0, 0});
+    settings.motion_quality = MotionQuality::LINEAR_CAST;
+    RigidBody *body = rigid_body::create(*scene.world, settings);
+    body->motion_properties.angular_velocity = vec3f::make(0, 0, 5);
+    body->motion_properties.linear_velocity = vec3f::make(0, 0, 30);
+
+    // Translation is along Z. Spinning around Z must leave the centre of mass at its initial X.
+    const float initial_x = vec3f::x(body->center_of_mass_position);
+    step_world(*scene.world);
+    CHECK(ctx, scene.world->ccd.ccd_bodies.length == 1);
+    CHECK_NEAR(ctx, vec3f::x(body->center_of_mass_position), initial_x, 1.0e-5f);
+    release_world_scene(scene);
+}
+
+void test_ccd_starting_overlap_uses_remaining_penetration_allowance(TestCtx &ctx) {
+    WorldScene scene = make_world_scene(ctx, [](WorldSettings &settings) {
+        // Isolate the sweep from the discrete contact solver.
+        settings.gravity_enabled = false;
+        settings.solver.velocity_iterations = 0;
+        settings.solver.position_iterations = 0;
+    });
+    add_thin_wall(scene);
+    RigidBody *bullet = add_bullet(scene, -0.285f);
+    step_world(*scene.world);
+    CHECK(ctx, scene.world->ccd.ccd_bodies.length == 1);
+    if (scene.world->ccd.ccd_bodies.length == 1) {
+        const float allowed = scene.world->ccd.ccd_bodies[0].max_penetration;
+        CHECK(ctx, vec3f::x(bullet->position) <= -0.3f + scalar::max(0.015f, allowed) + 1.0e-4f);
+    }
     release_world_scene(scene);
 }
 

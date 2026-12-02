@@ -618,7 +618,9 @@ static void integrate_positions(uint32_t count, const BodyMotion *motions, BodyS
                 world.ccd.ccd_bodies.data[world.ccd.ccd_bodies.length++] = ccd_body;
                 body->ccd_body_index = (int32_t)(world.ccd.ccd_bodies.length - 1);
 
-                rigid_body::set_quaternion(world, body, rotated, false);
+                // Rotate around the centre of mass before casting its pending translation.
+                const Vec3f offset = vec3f::transform_quat(body->shape->center_of_mass, rotated);
+                rigid_body::set_transform(world, body, vec3f::subtract(body->center_of_mass_position, offset), rotated, false);
                 continue;
             }
         }
@@ -660,10 +662,11 @@ static void ccd_add_hit(CastShapeCollector &collector, const CastShapeHit &hit) 
 
     const Vec3f normal = vec3f::normalize(hit.penetration_axis);
 
-    // the penetration allowance as a fraction; skips a near-zero denominator
+    // A cast starting in contact has already spent part of its penetration allowance.
     const float denominator = vec3f::dot(normal, ccd_body.delta_position);
-    if (denominator <= ccd_body.max_penetration) return;
-    const float fraction_plus_slop = fraction + ccd_body.max_penetration / denominator;
+    const float allowance = fraction == 0.0f ? scalar::max(0.0f, ccd_body.max_penetration - hit.penetration_depth) : ccd_body.max_penetration;
+    if (denominator <= allowance) return;
+    const float fraction_plus_slop = fraction + allowance / denominator;
 
     // only the earliest hit
     if (fraction_plus_slop >= ccd_body.fraction_plus_slop) return;
@@ -739,12 +742,7 @@ static void visit_ccd_body(BodyVisitor *visitor, RigidBody *body_b) {
     // starts from the visitor's best so far
     collector.early_out_fraction = visitor->early_out_fraction;
 
-    // faces for the manifold, the deepest point of a start overlap, back faces ignored, active edges by the world
-    // setting along the relative displacement
-    sweep.cast_settings.collect_faces = true;
-    sweep.cast_settings.return_deepest_point = true;
     sweep.cast_settings.collide_with_backfaces_triangles = world.settings.narrowphase.collide_with_backfaces;
-    sweep.cast_settings.collide_with_backfaces_convex = false;
     sweep.cast_settings.collide_only_with_active_edges = world.settings.narrowphase.collide_only_with_active_edges;
     sweep.cast_settings.active_edge_movement_direction = relative_displacement;
 
@@ -831,20 +829,22 @@ static bool on_ccd_contact_added(World &world, RigidBody &body_a, RigidBody &bod
 [[gnu::noinline]] static void find_ccd_contacts(World &world, float delta_time) {
     Filter &body_filter = world.ccd.body_filter;
 
+    CCDSweep sweep;
+    sweep.world = &world;
+    sweep.delta_time = delta_time;
+    sweep.cast_settings = cast_shape::default_settings();
+    sweep.cast_settings.collect_faces = true;
+    sweep.cast_settings.return_deepest_point = true;
+    sweep.cast_settings.collide_with_backfaces_convex = false;
+
     for (uint32_t i = 0; i < world.ccd.ccd_bodies.length; i++) {
         CCD::Body &ccd_body = world.ccd.ccd_bodies[i];
         RigidBody &body_a = *world.bodies.pool[ccd_body.body_index];
 
         const AABox swept_aabb = ccd::compute_swept_aabb(body_a, ccd_body.delta_position);
 
-        CCDSweep sweep;
-        sweep.world = &world;
         sweep.ccd_body = &ccd_body;
         sweep.body_a = &body_a;
-        sweep.body_b = nullptr;
-        sweep.delta_time = delta_time;
-        sweep.cast_settings = cast_shape::default_settings();
-        sweep.hit = cast_shape::create_hit();
 
         BodyVisitor visitor = body_visitor::create(visit_ccd_body, &sweep);
         visitor.early_out_fraction = ccd_body.fraction_plus_slop;

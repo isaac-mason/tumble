@@ -552,6 +552,7 @@ void cast_shape(GjkCastShapeResult &out, const Mat4f &transform_a_to_b, Support 
     // keeps track of separating axis of the previous iteration.
     // initialized at zero as we don't know if our first v is actually a separating axis.
     Vec3f prev_v = vec3f::zero();
+    Vec3f advance_axis = vec3f::zero();
 
     uint32_t iterations = 0;
     while (iterations < GJK_MAX_ITERATIONS) {
@@ -587,6 +588,7 @@ void cast_shape(GjkCastShapeResult &out, const Mat4f &transform_a_to_b, Support 
             }
 
             // update the lower bound for lambda
+            advance_axis = vec3f::negate(v);
             const float delta = v_dot_w / v_dot_r;
             const float old_lambda = lambda;
             lambda -= delta;
@@ -714,6 +716,9 @@ void cast_shape(GjkCastShapeResult &out, const Mat4f &transform_a_to_b, Support 
     // use current v if we have a radius, otherwise use previous v as approximation
     // (when there is no radius, the current v might be inaccurate due to numerical rounding)
     out.separating_axis = vec3f::negate(sum_radius > 0.0f ? v : prev_v);
+    // At impact the simplex can collapse and its rounded axis can point away from the target.
+    // The last plane that advanced lambda was approached along the cast.
+    if (lambda > 0.0f && vec3f::dot(out.separating_axis, displacement) <= 0.0f) out.separating_axis = advance_axis;
 }
 
 void closest_points(GjkClosestPoints &out, Support &support_a, Support &support_b, float tolerance,

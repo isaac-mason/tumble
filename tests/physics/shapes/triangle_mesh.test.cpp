@@ -750,6 +750,25 @@ void test_triangle_mesh_box_sliding_on_grid(TestCtx &ctx) {
     drop(floor);
 }
 
+// The thin box reaches this sloped mesh face on step 52 of mesh_drop.
+void test_triangle_mesh_thin_box_cast_axis(TestCtx &ctx) {
+    dispatch::init();
+    const float vertices[] = {-34, 0.452254385f, 3, -34, 0.452254623f, 2, -35, 6.42469672e-7f, 2};
+    const uint32_t indices[] = {0, 1, 2};
+    Ref<Shape> floor = mesh(vertices, indices);
+    Ref<Shape> box_shape = box::create({.half_extents = vec3f::make(0.02f, 0.2f, 0.04f)});
+    const Transform start = pose({-34.319046f, 0.433465481f, 2.67575073f}, {-0.629246414f, 0.59764123f, -0.255053103f, 0.426405758f});
+    const Float3 travel = {-0.0157521293f, -0.161429137f, 0.00337992515f};
+    CastShapeCollector closest = cast_shape::create_collector(CollectorKind::CLOSEST);
+    cast(closest, cast_shape::default_settings(), box_shape, start, travel, floor, pose({0, 0, 0}));
+    CHECK(ctx, closest.has_hit);
+    if (closest.has_hit) {
+        const CastShapeHit &hit = *cast_shape::hit(closest);
+        CHECK_NEAR(ctx, hit.fraction, 0.227f, 0.001f);
+        CHECK(ctx, vec3f::dot(hit.penetration_axis, vec3f::load(travel)) > 0.0f);
+    }
+}
+
 void test_triangle_mesh_active_edges_ported(TestCtx &ctx) {
     dispatch::init();
     // xy grids laid in xz with y up
