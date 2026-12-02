@@ -1550,19 +1550,92 @@ struct TriangleDistance {
     TriangleFeature feature;
 };
 
-TriangleDistance triangle_segment_distance(const V3 *t, const V3 segment[2], PlaneV plane) {
-    TriangleDistance best;
-    best.distance = FLT_MAX;
+TriangleFeature edge_feature(int edge, float fraction) {
+    if (fraction <= 0.0f) return (TriangleFeature)((int)TriangleFeature::VERTEX_1 + edge);
+    if (fraction >= 1.0f) return (TriangleFeature)((int)TriangleFeature::VERTEX_1 + (edge + 1) % 3);
+    return EDGE_FEATURES[edge];
+}
+
+#ifndef TUMBLE_SIMD_NONE
+/** Three segment_distance queries against the same axis, with each triangle edge in its own lane. */
+bool closest_triangle_edge_wide(TriangleDistance &best, const V3 *t, const V3 segment[2]) {
+    const V3 axis = sub(segment[1], segment[0]);
+    const float axis_squared = length_squared(axis);
+    if (axis_squared < 100.0f * FLT_EPSILON) return false;
+
+    // Lane three repeats edge zero.
+    const V3W start = {v4f::make(t[0].x, t[1].x, t[2].x, t[0].x), v4f::make(t[0].y, t[1].y, t[2].y, t[0].y),
+                       v4f::make(t[0].z, t[1].z, t[2].z, t[0].z)};
+    const auto edge_component = [](V128 v) { return v4f::sub(v4f::shuffle<1, 2, 0, 1>(v), v); };
+    const V3W edge = {edge_component(start.x), edge_component(start.y), edge_component(start.z)};
+    const V128 a = dot_w(edge, edge);
+    if (v4f::bitmask(v4f::lt(a, v4f::splat(100.0f * FLT_EPSILON)))) return false;
+
+    const V3W base = splat_w(segment[0]);
+    const V3W offset = {v4f::sub(start.x, base.x), v4f::sub(start.y, base.y), v4f::sub(start.z, base.z)};
+    const V3W direction = splat_w(axis);
+    const V128 b = dot_w(edge, direction);
+    const V128 c = dot_w(edge, offset);
+    const V128 e = v4f::splat(axis_squared);
+    const V128 f = dot_w(direction, offset);
+    const V128 zero = v4f::splat(0.0f), one = v4f::splat(1.0f);
+    const auto clamp_fraction = [&](V128 v) {
+        // Match scalar::clamp at signed zero; unordered values pass through.
+        v = v4f::select(zero, v, v4f::le(v, zero));
+        return v4f::select(one, v, v4f::gt(v, one));
+    };
+
+    const V128 denom = v4f::sub(v4f::mul(a, e), v4f::mul(b, b));
+    const V128 nonparallel = v4f::gt(denom, v4f::splat(1000.0f * FLT_MIN));
+    const V128 numerator = v4f::sub(v4f::mul(b, f), v4f::mul(c, e));
+    V128 s = v4f::select(clamp_fraction(v4f::div(numerator, v4f::select(denom, one, nonparallel))), zero, nonparallel);
+    V128 u = v4f::div(v4f::add(v4f::mul(b, s), f), e);
+    const V128 low = v4f::lt(u, zero), high = v4f::gt(u, one);
+    if (v4f::bitmask(low)) s = v4f::select(clamp_fraction(v4f::div(v4f::neg(c), a)), s, low);
+    if (v4f::bitmask(high)) s = v4f::select(clamp_fraction(v4f::div(v4f::sub(b, c), a)), s, high);
+    u = v4f::select(one, v4f::select(zero, u, low), high);
+
+    const auto difference = [&](V128 origin, V128 side, V128 axis_origin, V128 axis_direction) {
+        return v4f::sub(v4f::add(origin, v4f::mul(s, side)), v4f::add(axis_origin, v4f::mul(u, axis_direction)));
+    };
+    const V3W delta = {difference(start.x, edge.x, base.x, direction.x), difference(start.y, edge.y, base.y, direction.y),
+                       difference(start.z, edge.z, base.z, direction.z)};
+    float distances[4];
+    v4f::store4(distances, v4f::sqrt(dot_w(delta, delta)));
+    int closest = -1;
+    for (int i = 0; i < 3; ++i) {
+        if (distances[i] < best.distance) {
+            best.distance = distances[i];
+            closest = i;
+        }
+    }
+    if (closest >= 0) {
+        float edge_fractions[4], axis_fractions[4];
+        v4f::store4(edge_fractions, s);
+        v4f::store4(axis_fractions, u);
+        best.point_a = mul_add(t[closest], edge_fractions[closest], sub(t[(closest + 1) % 3], t[closest]));
+        best.point_b = mul_add(segment[0], axis_fractions[closest], axis);
+        best.feature = edge_feature(closest, edge_fractions[closest]);
+    }
+    return true;
+}
+#endif
+
+void closest_triangle_edge(TriangleDistance &best, const V3 *t, const V3 segment[2]) {
+#ifndef TUMBLE_SIMD_NONE
+    if (closest_triangle_edge_wide(best, t, segment)) return;
+#endif
     for (int i = 0; i < 3; ++i) {
         const SegmentDistance d = segment_distance(t[i], t[(i + 1) % 3], segment[0], segment[1]);
         const float dist = distance(d.point1, d.point2);
-        if (dist < best.distance) {
-            TriangleFeature feature = EDGE_FEATURES[i];
-            if (d.fraction1 <= 0.0f) feature = (TriangleFeature)((int)TriangleFeature::VERTEX_1 + i);
-            if (d.fraction1 >= 1.0f) feature = (TriangleFeature)((int)TriangleFeature::VERTEX_1 + (i + 1) % 3);
-            best = {d.point1, d.point2, dist, feature};
-        }
+        if (dist < best.distance) best = {d.point1, d.point2, dist, edge_feature(i, d.fraction1)};
     }
+}
+
+TriangleDistance triangle_segment_distance(const V3 *t, const V3 segment[2], PlaneV plane) {
+    TriangleDistance best;
+    best.distance = FLT_MAX;
+    closest_triangle_edge(best, t, segment);
     for (int k = 0; k < 2; ++k) {
         const TrianglePoint closest = closest_point_on_triangle(t[0], t[1], t[2], segment[k]);
         if (closest.feature != TriangleFeature::FACE) continue;

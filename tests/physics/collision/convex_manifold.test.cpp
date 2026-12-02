@@ -125,6 +125,17 @@ void test_convex_manifold_box_on_triangle(TestCtx &ctx) {
     convex_manifold::collide_triangle_and_capsule(m, triangle, capsule, SPECULATIVE);
     CHECK(ctx, m.count == 2);
     CHECK_NEAR(ctx, m.normal.y, 1.0f, 1e-5f);
+
+    // Each edge can win, including the closing edge. The closest point on the capsule axis is its first endpoint.
+    const Float3 corner[3] = {{0, 0, 0}, {2, 0, 0}, {0, 2, 0}};
+    const Float3 outside[3] = {{1, -0.25f, 0}, {1.125f, 1.125f, 0}, {-0.25f, 1, 0}};
+    const convex_manifold::TriangleFeature edges[3] = {convex_manifold::TriangleFeature::EDGE_1, convex_manifold::TriangleFeature::EDGE_2,
+                                                       convex_manifold::TriangleFeature::EDGE_3};
+    for (int i = 0; i < 3; ++i) {
+        const CapsuleGeometry upright = {outside[i], {outside[i].x, outside[i].y, 1.0f}, 0.5f};
+        convex_manifold::collide_triangle_and_capsule(m, corner, upright, SPECULATIVE);
+        CHECK(ctx, m.count == 1 && m.triangle_feature == edges[i]);
+    }
     polytope::destroy(box);
 }
 
