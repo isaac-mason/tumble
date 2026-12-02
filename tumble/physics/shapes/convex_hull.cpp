@@ -263,6 +263,18 @@ static bool build(ConvexHullShape::Data &data, const ConvexHullShapeSettings &se
     return true;
 }
 
+static float calculate_inner_radius(const Shape *shape) {
+    const ConvexHullShape::Data &data = *shapes::as<ConvexHullShape>(shape).data;
+
+    // calculate the inner radius by getting the minimum distance from the center of mass to the planes of the hull
+    // (the planes are in input space, not relative to the center of mass)
+    const Vec3f center_of_mass = shape->center_of_mass;
+    float inner_radius = scalar::FLOAT_MAX;
+    for (uint32_t i = 0; i < data.planes.length; i++) inner_radius = scalar::min(inner_radius, -plane3f::distance_to_point(data.planes[i], center_of_mass));
+    // clamp against zero for numerical stability (flat convex hulls may have round-off issues)
+    return scalar::max(0.0f, inner_radius);
+}
+
 Shape *create(const ConvexHullShapeSettings &settings, ConvexHullShape::BuildResult *out_result) {
     ConvexHullShape::Data built = {};
     if (!build(built, settings, out_result)) return nullptr;
@@ -275,6 +287,7 @@ Shape *create(const ConvexHullShapeSettings &settings, ConvexHullShape::BuildRes
     shape->aabb = data->aabb;
     shape->center_of_mass = data->center_of_mass;
     shape->volume = data->volume;
+    shape->inner_radius = data->polytope.inner_radius;
     return shape;
 }
 
@@ -289,6 +302,7 @@ void update(Shape *shape) {
     AABox bounds = aabox::empty();
     for (uint32_t p = 0; p < data.points.length; p++) bounds = aabox::expand_by_point(bounds, data.points[p]);
     shape->aabb = bounds;
+    shapes::as<ConvexHullShape>(shape).inner_radius = calculate_inner_radius(shape);
 }
 
 void compute_mass_properties(MassProperties &out, const Shape *shape) {
@@ -393,17 +407,7 @@ void get_supporting_face(SupportingFaceResult &io, Vec3f direction, const Shape 
     face::transform_with_mat4_scale(face, io.transform, scale);
 }
 
-float get_inner_radius(const Shape *shape) {
-    const ConvexHullShape::Data &data = *shapes::as<ConvexHullShape>(shape).data;
-
-    // calculate the inner radius by getting the minimum distance from the center of mass to the planes of the hull
-    // (the planes are in input space, not relative to the center of mass)
-    const Vec3f center_of_mass = shape->center_of_mass;
-    float inner_radius = scalar::FLOAT_MAX;
-    for (uint32_t i = 0; i < data.planes.length; i++) inner_radius = scalar::min(inner_radius, -plane3f::distance_to_point(data.planes[i], center_of_mass));
-    // clamp against zero for numerical stability (flat convex hulls may have round-off issues)
-    return scalar::max(0.0f, inner_radius);
-}
+float get_inner_radius(const Shape *shape) { return shapes::as<ConvexHullShape>(shape).inner_radius; }
 
 void set_support(Support &out, const Shape *shape, Vec3f scale) {
     const ConvexHullShape::Data &data = *shapes::as<ConvexHullShape>(shape).data;

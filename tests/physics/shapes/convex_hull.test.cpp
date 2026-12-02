@@ -430,6 +430,9 @@ void test_convex_hull_as_box_mass_and_radius(TestCtx &ctx) {
     h = make({.positions = shifted, .num_positions = 8});
     CHECK(ctx, near3(h->center_of_mass, 10, 0, 0, 1e-5f));
     CHECK_NEAR(ctx, convex_hull::get_inner_radius(h), 1.0f, 1e-5f);
+    h->center_of_mass = vec3f::make(10.25f, 0, 0);
+    convex_hull::update(h);
+    CHECK_NEAR(ctx, convex_hull::get_inner_radius(h), 0.75f, 1e-5f);
     drop(h);
 
     // a skewed tetrahedron: the shortest centre of mass to plane distance

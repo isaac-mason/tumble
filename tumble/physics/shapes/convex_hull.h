@@ -86,6 +86,8 @@ struct ConvexHullShape : Shape {
     static constexpr ShapeType TYPE = ShapeType::CONVEX_HULL;
     Data *data;
     float density;
+    /** distance from the centre of mass to the nearest hull plane, cached for CCD */
+    float inner_radius;
 };
 
 struct ConvexHullShapeSettings {
@@ -106,7 +108,7 @@ namespace convex_hull {
 
 /** a shape over the hull of the points, which it builds; null when the points make no hull, `out_result`, when given, saying why */
 Shape *create(const ConvexHullShapeSettings &settings, ConvexHullShape::BuildResult *out_result = nullptr);
-/** recomputes the bounds from the hull's points */
+/** refreshes the bounds and inner radius from the hull geometry */
 void update(Shape *shape);
 
 void compute_mass_properties(MassProperties &out, const Shape *shape);
