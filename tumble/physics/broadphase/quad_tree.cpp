@@ -783,8 +783,14 @@ static inline uint32_t overlap4(const QuadTree::Node &node, const SplatBox &box)
 }
 
 static void push_pair(collections::Array<uint32_t> &out, QuadTree::NodeId body_a, QuadTree::NodeId body_b) {
-    out.push(body_a);
-    out.push(body_b);
+    if (out.capacity - out.length < 2) {
+        out.push(body_a);
+        out.push(body_b);
+        return;
+    }
+    out.data[out.length] = body_a;
+    out.data[out.length + 1] = body_b;
+    out.length += 2;
 }
 
 static void collide_body_and_subtree(const QuadTree &tree, uint32_t subtree, const SplatBox &box, bool body_moved,
