@@ -98,7 +98,8 @@ void test_allocations_box_pile_steps_without_allocating(TestCtx &ctx) {
 
 void test_allocations_constraint_chain_steps_without_allocating(TestCtx &ctx) {
     WorldScene scene = make_world_scene(ctx, no_sleeping);
-    add_floor(scene);
+    scene.world->settings.gravity_enabled = false;
+    RigidBody *floor = add_floor(scene);
     RigidBody *previous = add_body(scene, box::create({.half_extents = vec3f::splat(0.1f)}), MotionType::STATIC, {-8.0f, 9.0f, 0.0f});
     for (uint32_t i = 0; i < 24; i++) {
         RigidBody *link = add_body(scene, box::create({.half_extents = vec3f::splat(0.1f)}), MotionType::DYNAMIC, {-8.0f, 9.0f - (float)(i + 1) * 0.3f, 0.0f});
@@ -108,9 +109,30 @@ void test_allocations_constraint_chain_steps_without_allocating(TestCtx &ctx) {
         previous = link;
     }
     add_box_pile(scene);
-    allocations_over_steps(*scene.world, WARM_UP_STEPS);
-    CHECK(ctx, allocations_over_steps(*scene.world, MEASURED_STEPS) == 0);
-    CHECK(ctx, scene.world->events.joints.length == 24);
+    // Move the floor out of reach and back. Gravity is off so the same awake bodies
+    // supply the same workload on every cycle, including removal and re-creation of contacts.
+    World &world = *scene.world;
+    const auto step_floor = [&](float height) {
+        rigid_body::set_position(world, floor, vec3f::make(0, height, 0), false);
+        step_world(world);
+        CHECK(ctx, world.events.joints.length == 24);
+        return world.pairs.colliding_pairs.length;
+    };
+    const uint32_t separated_pairs = step_floor(-1.5f);
+    const uint32_t touching_pairs = step_floor(-0.5f);
+    CHECK(ctx, touching_pairs == separated_pairs + 16); // bottom layer of the 4-by-4 pile
+    // Exercise removal once before measuring, so its event storage is warm too.
+    CHECK(ctx, step_floor(-1.5f) == separated_pairs);
+    CHECK(ctx, step_floor(-0.5f) == touching_pairs);
+
+    const size_t before = util::allocation_count();
+    for (uint32_t cycle = 0; cycle < MEASURED_STEPS / 2; ++cycle) {
+        CHECK(ctx, step_floor(-1.5f) == separated_pairs);
+        CHECK(ctx, step_events(world).contacts_removed.length == 16);
+        CHECK(ctx, step_floor(-0.5f) == touching_pairs);
+        CHECK(ctx, step_events(world).contacts_added.length == 16);
+    }
+    CHECK(ctx, util::allocation_count() == before);
     release_world_scene(scene);
 }
 
