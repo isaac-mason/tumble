@@ -1551,7 +1551,7 @@ struct TriangleDistance {
     TriangleFeature feature;
 };
 
-TriangleDistance triangle_segment_distance(const V3 *t, const V3 segment[2]) {
+TriangleDistance triangle_segment_distance(const V3 *t, const V3 segment[2], PlaneV plane) {
     TriangleDistance best;
     best.distance = FLT_MAX;
     for (int i = 0; i < 3; ++i) {
@@ -1564,7 +1564,6 @@ TriangleDistance triangle_segment_distance(const V3 *t, const V3 segment[2]) {
             best = {d.point1, d.point2, dist, feature};
         }
     }
-    const PlaneV plane = plane_from_points(t[0], t[1], t[2]);
     for (int k = 0; k < 2; ++k) {
         const TrianglePoint closest = closest_point_on_triangle(t[0], t[1], t[2], segment[k]);
         if (closest.feature != TriangleFeature::FACE) continue;
@@ -2045,7 +2044,7 @@ void collide_triangle_and_capsule(LocalManifold &out, const Float3 *triangle, co
     if (plane_separation(plane, lerp(points[0], points[1], 0.5f)) < 0.0f) return;
 
     const float radius = capsule.radius;
-    const TriangleDistance d = triangle_segment_distance(t, points);
+    const TriangleDistance d = triangle_segment_distance(t, points, plane);
     if (d.distance > radius + speculative_distance) return;
 
     if (d.distance > 100.0f * FLT_EPSILON) {
