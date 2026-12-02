@@ -783,14 +783,8 @@ static inline uint32_t overlap4(const QuadTree::Node &node, const SplatBox &box)
 }
 
 static void push_pair(collections::Array<uint32_t> &out, QuadTree::NodeId body_a, QuadTree::NodeId body_b) {
-    if (out.capacity - out.length < 2) {
-        out.push(body_a);
-        out.push(body_b);
-        return;
-    }
-    out.data[out.length] = body_a;
-    out.data[out.length + 1] = body_b;
-    out.length += 2;
+    out.push(body_a);
+    out.push(body_b);
 }
 
 static void collide_body_and_subtree(const QuadTree &tree, uint32_t subtree, const SplatBox &box, bool body_moved,
@@ -1063,7 +1057,6 @@ void walk(const Bodies &bodies, QuadTree &tree, BodyVisitor &visitor) {
  * slab_entry for the four children at once: each lane's entry t of the segment into the child grown by
  * expand, in [0, t_max], or infinity when it misses, lies behind the origin, or the child is empty
  */
-template <bool HasParallelAxis>
 static inline V128 slab_entry4(const SlabRay &ray, V128 expand, const QuadTree::Node &node) {
     const V128 ex = v4f::shuffle<0, 0, 0, 0>(expand), ey = v4f::shuffle<1, 1, 1, 1>(expand), ez = v4f::shuffle<2, 2, 2, 2>(expand);
     const V128 min_x = v4f::sub(v4f::load4(node.bounds_min_x), ex), max_x = v4f::add(v4f::load4(node.bounds_max_x), ex);
@@ -1077,20 +1070,12 @@ static inline V128 slab_entry4(const SlabRay &ray, V128 expand, const QuadTree::
     V128 far = seg_max;
     const auto slab = [&](V128 origin, V128 inv, V128 parallel, V128 lo, V128 hi) {
         // parallel to the slab: the segment stays at the origin there, which must lie inside it
-        if constexpr (HasParallelAxis) {
-            miss = v4f::bit_or(miss, v4f::bit_and(parallel, v4f::bit_or(v4f::lt(origin, lo), v4f::gt(origin, hi))));
-        }
+        miss = v4f::bit_or(miss, v4f::bit_and(parallel, v4f::bit_or(v4f::lt(origin, lo), v4f::gt(origin, hi))));
         const V128 t0 = v4f::mul(v4f::sub(lo, origin), inv);
         const V128 t1 = v4f::mul(v4f::sub(hi, origin), inv);
         const V128 ordered = v4f::lt(t0, t1);
-        V128 entry = v4f::select(t0, t1, ordered);
-        V128 slab_exit = v4f::select(t1, t0, ordered);
-        if constexpr (HasParallelAxis) {
-            entry = v4f::select(zero, entry, parallel);
-            slab_exit = v4f::select(seg_max, slab_exit, parallel);
-        }
-        near = v4f::max(near, entry);
-        far = v4f::min(far, slab_exit);
+        near = v4f::max(near, v4f::select(zero, v4f::select(t0, t1, ordered), parallel));
+        far = v4f::min(far, v4f::select(seg_max, v4f::select(t1, t0, ordered), parallel));
     };
     slab(v4f::shuffle<0, 0, 0, 0>(ray.origin), v4f::shuffle<0, 0, 0, 0>(ray.inv), v4f::shuffle<0, 0, 0, 0>(ray.parallel), min_x, max_x);
     slab(v4f::shuffle<1, 1, 1, 1>(ray.origin), v4f::shuffle<1, 1, 1, 1>(ray.inv), v4f::shuffle<1, 1, 1, 1>(ray.parallel), min_y, max_y);
@@ -1104,8 +1089,7 @@ static inline V128 slab_entry4(const SlabRay &ray, V128 expand, const QuadTree::
  * hit so far culled. children are grown by expand (a cast shape's half extents, zero for a ray); the body's own box is
  * tested at the leaf
  */
-template <bool HasParallelAxis>
-static void cast_walk_impl(const Bodies &bodies, const QuadTree &tree, const SlabRay &ray, V128 expand, const Filter &query_filter,
+static void cast_walk(const Bodies &bodies, const QuadTree &tree, const SlabRay &ray, V128 expand, const Filter &query_filter,
                       BodyVisitor &visitor) {
     WalkStack<QuadTree::NodeId> walk_stack;
     WalkStack<float> fraction_stack;
@@ -1135,7 +1119,7 @@ static void cast_walk_impl(const Bodies &bodies, const QuadTree &tree, const Sla
             fraction_stack.grow_preserving(walk_stack.capacity);
             fractions = fraction_stack.data();
             const QuadTree::Node &node = tree.nodes[node_index(id)];
-            const V128 entry = slab_entry4<HasParallelAxis>(ray, expand, node);
+            const V128 entry = slab_entry4(ray, expand, node);
             float lane_fraction[4];
             v4f::store4(lane_fraction, entry);
 
@@ -1161,16 +1145,6 @@ static void cast_walk_impl(const Bodies &bodies, const QuadTree &tree, const Sla
             --top;
         } while (top >= 0 && !(fractions[top] < best_fraction));
     } while (top >= 0);
-}
-
-static void cast_walk(const Bodies &bodies, const QuadTree &tree, const SlabRay &ray, V128 expand, const Filter &query_filter,
-                      BodyVisitor &visitor) {
-    // The same axes are parallel at every node of this cast.
-    if ((v4f::bitmask(ray.parallel) & 7u) != 0) {
-        cast_walk_impl<true>(bodies, tree, ray, expand, query_filter, visitor);
-    } else {
-        cast_walk_impl<false>(bodies, tree, ray, expand, query_filter, visitor);
-    }
 }
 
 void cast_ray(const Bodies &bodies, QuadTree &tree, const Rayf &ray, const Filter &query_filter, BodyVisitor &visitor) {

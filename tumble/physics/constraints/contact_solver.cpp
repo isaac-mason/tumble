@@ -888,11 +888,9 @@ uint32_t colour_group(ContactSolver &solver, const JointBody &body_a, const Join
             const V128 max_impulse = v4f::mul(batch.friction, total_normal_impulse);
             const V128 length_squared = v4f::add(v4f::mul(total_1, total_1), v4f::mul(total_2, total_2));
             const V128 over = v4f::gt(length_squared, v4f::mul(max_impulse, max_impulse));
-            if (v4f::any_true(over)) {
-                const V128 clamp = v4f::select(v4f::div(max_impulse, v4f::add(v4f::sqrt(length_squared), epsilon)), one, over);
-                total_1 = v4f::mul(clamp, total_1);
-                total_2 = v4f::mul(clamp, total_2);
-            }
+            const V128 clamp = v4f::select(v4f::div(max_impulse, v4f::add(v4f::sqrt(length_squared), epsilon)), one, over);
+            total_1 = v4f::mul(clamp, total_1);
+            total_2 = v4f::mul(clamp, total_2);
             const V128 applied_1 = v4f::sub(total_1, batch.friction_impulse_1);
             const V128 applied_2 = v4f::sub(total_2, batch.friction_impulse_2);
             batch.friction_impulse_1 = total_1;
