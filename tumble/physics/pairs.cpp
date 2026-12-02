@@ -342,21 +342,11 @@ static void add_found_pairs(Pairs &pairs, const Layers &layers, Bodies &bodies, 
     collections::Array<uint32_t> &found = pairs.found_pairs;
     collections::Array<uint64_t> &keys = pairs.new_pair_keys;
     keys.length = 0;
-    uint32_t run_end = 0;
-    bool stamped = false;
     for (uint32_t i = 0; i < found.length; i += 2) {
-        RigidBody &body = *bodies.pool[found[i]];
-        RigidBody &other = *bodies.pool[found[i + 1]];
-        if (i >= run_end) {
-            run_end = i + 2;
-            while (run_end < found.length && found[run_end] == found[i]) run_end += 2;
-            stamped = run_end - i > 2;
-            if (stamped) stamp_pair_partners(pairs, bodies, body);
-        }
+        const RigidBody &body = *bodies.pool[found[i]];
+        const RigidBody &other = *bodies.pool[found[i + 1]];
         if (!bodies_can_collide(body, other)) continue;
         if (!layers::object_layer_collides_with_object_layer(layers, body.object_layer, other.object_layer)) continue;
-        if (stamped ? other.pair_discovery_stamp == pairs.pair_discovery_stamp : find_pair_record(pairs, body, other) != INVALID_PAIR_KEY) continue;
-        if (!constraints::should_bodies_collide(constraints, body, other)) continue;
         keys.push(body.index < other.index ? ((uint64_t)body.index << 32) | other.index : ((uint64_t)other.index << 32) | body.index);
     }
     const uint32_t count = keys.length;
@@ -369,9 +359,22 @@ static void add_found_pairs(Pairs &pairs, const Layers &layers, Bodies &bodies, 
         scratch.reserve(count);
         sorted = sort::radix_sort(keys.data, scratch.data, count);
     }
-    for (uint32_t i = 0; i < count; i++) {
-        if (i > 0 && sorted[i] == sorted[i - 1]) continue;
-        add_pair_record(pairs, *bodies.pool[(uint32_t)(sorted[i] >> 32)], *bodies.pool[(uint32_t)sorted[i]]);
+    // Sorted keys group each body's candidates and keep new records in deterministic order.
+    uint32_t i = 0;
+    while (i < count) {
+        const uint32_t body_index = (uint32_t)(sorted[i] >> 32);
+        RigidBody &body = *bodies.pool[body_index];
+        uint32_t end = i + 1;
+        while (end < count && (sorted[end] >> 32) == body_index) ++end;
+        const bool stamped = end - i > 1;
+        if (stamped) stamp_pair_partners(pairs, bodies, body);
+        for (; i < end; ++i) {
+            if (i > 0 && sorted[i] == sorted[i - 1]) continue;
+            RigidBody &other = *bodies.pool[(uint32_t)sorted[i]];
+            if (stamped ? other.pair_discovery_stamp == pairs.pair_discovery_stamp
+                        : find_pair_record(pairs, body, other) != INVALID_PAIR_KEY) continue;
+            if (constraints::should_bodies_collide(constraints, body, other)) add_pair_record(pairs, body, other);
+        }
     }
 }
 
