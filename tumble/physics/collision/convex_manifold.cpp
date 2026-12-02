@@ -671,8 +671,7 @@ inline int test_edge_candidate(float a1, float a2, float c, float bound) {
 }
 
 inline void face_plane_separations(const Polytope &p, V3 other_center, float *separations) {
-    face_dots(p, other_center, separations);
-    for (uint32_t i = 0; i < p.face_count; i++) separations[i] -= p.planes[i].w;
+    for (uint32_t i = 0; i < p.face_count; i++) separations[i] = plane_separation(plane_at(p, (int)i), other_center);
 }
 
 int filter_edge_candidates(const Polytope &p, const float *plane_separations, float bound, int *edge_indices, int count) {
