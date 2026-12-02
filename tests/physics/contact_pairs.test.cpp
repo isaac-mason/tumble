@@ -327,3 +327,26 @@ void test_recycling_separated_pair_keeps_body_asleep(TestCtx &ctx) {
     }
     release_world_scene(scene);
 }
+
+void test_listener_sensor_contact_expires_after_return_to_separated_pose(TestCtx &ctx) {
+    WorldScene scene = make_world_scene(ctx, [](WorldSettings &settings) { settings.gravity_enabled = false; });
+    Ref<Shape> slab = box::create({.half_extents = vec3f::make(1.0f, 0.1f, 0.5f)});
+    auto settings = body_settings(slab, scene.moving, MotionType::DYNAMIC, {0, 0, 0});
+    settings.quaternion = quatf::set_axis_angle(vec3f::make(0, 0, 1), 0.75f);
+    RigidBody *a = rigid_body::create(*scene.world, settings);
+    const Vec3f separated = vec3f::transform_quat(vec3f::make(0, 0.30f, 0), settings.quaternion);
+    settings.position = separated;
+    RigidBody *b = rigid_body::create(*scene.world, settings);
+    step_events(*scene.world).change_contact = [](EventLog &, const ContactEvent &, ContactSettings &contact) { contact.is_sensor = true; };
+    step_world(*scene.world);
+    CHECK(ctx, pair_contact_count(*scene.world, *a, *b) == 0);
+    rigid_body::set_position(*scene.world, b, vec3f::scale(separated, 0.5f), false);
+    step_world(*scene.world);
+    CHECK(ctx, step_events(*scene.world).contacts_added.length == 1);
+    CHECK(ctx, scene.world->contact_constraints.contact_indices.length == 0);
+    rigid_body::set_position(*scene.world, b, separated, false);
+    step_world(*scene.world);
+    CHECK(ctx, pair_contact_count(*scene.world, *a, *b) == 0);
+    CHECK(ctx, step_events(*scene.world).contacts_removed.length == 1);
+    release_world_scene(scene);
+}

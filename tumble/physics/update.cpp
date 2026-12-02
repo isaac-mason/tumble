@@ -477,7 +477,11 @@ static PairEvent make_pair_event(const RigidBody &more_active, const RigidBody &
             }
         }
 
-        if (!pair_handled) any_constraints_created = narrowphase_pair(world, *body_a, *body_b, pair_record);
+        if (!pair_handled) {
+            // Fresh manifolds replace the geometry associated with the old pose, even if a listener makes them sensors.
+            world.pairs.pose_cache[(uint32_t)pair_record].valid = false;
+            any_constraints_created = narrowphase_pair(world, *body_a, *body_b, pair_record);
+        }
 
         // the cache keeps the relative pose of the last fresh narrowphase, refreshed only when the narrowphase ran: a hit
         // carries the old pose forward so the threshold measures the total drift since then, not since the last step
