@@ -752,12 +752,17 @@ static void add_point(ConvexHullBuilder &builder, int32_t facing_face, int32_t i
     }
 }
 
-/** frees every face marked removed and drops it from the hull, keeping the order of the rest. */
-static void garbage_collect_faces(ConvexHullBuilder &builder) {
+/** redistributes the points of removed faces before freeing them, keeping the surviving faces in order. */
+static void garbage_collect_faces(ConvexHullBuilder &builder, float tolerance_sq) {
+    const collections::Array<int32_t> &new_faces = builder.new_faces;
     uint32_t kept = 0;
     for (uint32_t i = 0; i < builder.faces.length; i++) {
         const int32_t f = builder.faces[i];
-        if (face_at(builder, f).removed) {
+        const ConvexHullBuilder::Face &face = face_at(builder, f);
+        if (face.removed) {
+            for (uint32_t j = 0; j < face.conflict_list.length; j++) {
+                assign_point_to_face(builder, face.conflict_list[j], new_faces.data, new_faces.length, tolerance_sq);
+            }
             free_face(builder, f);
         } else {
             builder.faces[kept++] = f;
@@ -1052,18 +1057,7 @@ ConvexHullBuilder::Result initialize(ConvexHullBuilder &builder, int32_t max_ver
         collections::Array<int32_t> &new_faces = builder.new_faces;
         add_point(builder, face_with_furthest_point, furthest_point_idx, coplanar_tolerance_sq, new_faces);
 
-        // redistribute points on conflict lists belonging to removed faces
-        for (uint32_t i = 0; i < builder.faces.length; i++) {
-            const ConvexHullBuilder::Face &face = face_at(builder, builder.faces[i]);
-            if (face.removed) {
-                for (uint32_t j = 0; j < face.conflict_list.length; j++) {
-                    assign_point_to_face(builder, face.conflict_list[j], new_faces.data, new_faces.length, tolerance_sq);
-                }
-            }
-        }
-
-        // permanently delete faces that we removed in add_point()
-        garbage_collect_faces(builder);
+        garbage_collect_faces(builder, tolerance_sq);
     }
 
     // check if we are left with a hull. it is possible that hull building fails if the points are nearly coplanar.
