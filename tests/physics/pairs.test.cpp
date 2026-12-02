@@ -169,6 +169,9 @@ void test_pairs_cluster_records_and_events(TestCtx &ctx) {
     RigidBody *far = add_body(world, shape, layer, {20, 0, 0}, {.user_data = 104});
     CHECK(ctx, world.pairs.moved.length == 4 && a->in_move_set && far->in_move_set);
 
+    // Existing marks from an earlier cycle must not hide a new pair when the discovery stamp wraps.
+    world.pairs.pair_discovery_stamp = UINT32_MAX;
+    c->pair_discovery_stamp = 1;
     find_pairs(world);
 
     // one record and one emitted pair per overlapping pair; the move set consumed

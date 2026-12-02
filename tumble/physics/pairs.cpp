@@ -322,7 +322,13 @@ void purge_body_pairs(Pairs &pairs, Contacts &contacts, Bodies &bodies, RigidBod
 }
 
 static void stamp_pair_partners(Pairs &pairs, Bodies &bodies, const RigidBody &body) {
-    pairs.pair_discovery_stamp++;
+    if (++pairs.pair_discovery_stamp == 0) {
+        // Clear marks from the previous cycle before reusing stamp 1. New bodies start unmarked at 0.
+        for (uint32_t i = 0; i < bodies.pool.length; ++i) {
+            if (bodies.sequences[i] != bodies::SLOT_FREE) bodies.pool[i]->pair_discovery_stamp = 0;
+        }
+        pairs.pair_discovery_stamp = 1;
+    }
     int32_t edge_key = body.head_pair_key;
     while (edge_key != INVALID_PAIR_KEY) {
         const int32_t side = get_pair_edge_side(edge_key);
