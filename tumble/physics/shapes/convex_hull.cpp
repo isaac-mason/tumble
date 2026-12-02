@@ -86,6 +86,7 @@ static bool build(ConvexHullShape::Data &data, const ConvexHullShapeSettings &se
 
     const collections::Array<int32_t> &faces = builder.faces;
     const collections::Array<ConvexHullBuilder::Edge> &edges = builder.edge_pool;
+    uint32_t total_face_vertices = 0;
     Mat4f covariance_temp, covariance_transposed, covariance_result;
     for (uint32_t fi = 0; fi < faces.length; fi++) {
         const int32_t first_edge = builder.face_pool[faces[fi]].first_edge;
@@ -100,8 +101,11 @@ static bool build(ConvexHullShape::Data &data, const ConvexHullShapeSettings &se
         edge = edges[edge].next_edge;
         tetrahedron_vertex2 = vec3f::subtract(input_points[edges[edge].start_idx], center_of_mass);
 
+        total_face_vertices += 2;
+
         // loop over triangle fan
         for (edge = edges[edge].next_edge; edge != first_edge; edge = edges[edge].next_edge) {
+            ++total_face_vertices;
             tetrahedron_vertex3 = vec3f::subtract(input_points[edges[edge].start_idx], center_of_mass);
             const Vec3f v1 = tetrahedron_vertex1;
             const Vec3f v2 = tetrahedron_vertex2;
@@ -133,15 +137,6 @@ static bool build(ConvexHullShape::Data &data, const ConvexHullShapeSettings &se
     data.inertia = mat4f::subtract(mat4f::multiply_scalar(mat4f::identity(), trace), covariance_matrix);
 
     // convert polygons from the builder into the shape's flat vertex arrays
-    uint32_t total_face_vertices = 0;
-    for (uint32_t fi = 0; fi < faces.length; fi++) {
-        const int32_t first_edge = builder.face_pool[faces[fi]].first_edge;
-        int32_t edge = first_edge;
-        do {
-            total_face_vertices++;
-            edge = edges[edge].next_edge;
-        } while (edge != first_edge);
-    }
     // a vertex appears on at least one face, so the face vertex count bounds the point count
     const uint32_t max_points = total_face_vertices < num_input_points ? total_face_vertices : num_input_points;
     scratch.vertex_map.reserve(num_input_points);
