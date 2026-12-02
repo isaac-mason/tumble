@@ -1,3 +1,4 @@
+#include "tumble/physics/shapes/triangle_mesh.h"
 #include "tumble/physics/shapes/compound.h"
 #include "tumble/physics/contact_pairs.h"
 #include "physics/event_log.h"
@@ -422,4 +423,78 @@ void test_stationary_pair_tracks_layer_and_mask_changes(TestCtx &ctx) {
     b->collision_mask = mask;
     step_and_check(1);
     release_world_scene(scene);
+}
+
+void test_mesh_replacement_refreshes_triangle_and_material(TestCtx &ctx) {
+    // Swapping triangle indices preserves the mesh bounds and both body transforms.
+    const float vertices[] = {-4,0,-4, 0,0,4, 4,0,-4, 12,0,-4, 16,0,4, 20,0,-4};
+    const uint32_t original[] = {0,1,2, 3,4,5};
+    const uint32_t swapped[] = {3,4,5, 0,1,2};
+    const int32_t ids[] = {0,1};
+    for (int cache = 0; cache <= 1; ++cache) {
+        WorldScene scene = make_world_scene(ctx, [](WorldSettings &settings) { settings.gravity_enabled = false; });
+        World &world = *scene.world;
+        world.settings.narrowphase.use_body_pair_contact_cache = cache;
+        WorldMaterial materials[] = {{0.25f,0}, {1,0}};
+        world::set_materials(world, materials, 2);
+        auto mesh = [&](const uint32_t *indices) {
+            return triangle_mesh::create({.positions = vertices, .num_positions = 6, .indices = indices, .num_indices = 6, .material_ids = ids});
+        };
+        RigidBody *floor = add_body(scene, mesh(original), MotionType::STATIC, {0,0,0});
+        RigidBody *ball = add_body(scene, sphere::create({.radius = 0.5f}), MotionType::DYNAMIC, {0,0.5f,0});
+        rigid_body::set_friction(world, ball, 1);
+        auto check = [&](float friction) {
+            step_world(world);
+            CHECK(ctx, world.contact_constraints.contact_indices.length == 1);
+            if (world.contact_constraints.contact_indices.length == 1)
+                CHECK_NEAR(ctx, contact_constraints::constraint_at(world.contact_constraints, world.contacts, 0).friction, friction, 1e-6f);
+        };
+        check(0.5f);
+        check(0.5f);
+        rigid_body::set_shape(world, floor, mesh(swapped), false);
+        check(1.0f);
+        materials[1].friction = 0.0625f;
+        world::set_materials(world, materials, 2);
+        check(0.25f);
+        release_world_scene(scene);
+    }
+}
+
+void test_moving_sensors_match_exhaustive_overlap(TestCtx &ctx) {
+    constexpr int count = 12;
+    uint32_t order[24] = {};
+    for (int replay = 0; replay < 2; ++replay) {
+        WorldScene scene = make_world_scene(ctx, [](WorldSettings &settings) { settings.gravity_enabled = false; });
+        World &world = *scene.world;
+        Ref<Shape> ball = sphere::create({.radius = 0.5f});
+        RigidBody *bodies[count];
+        for (int i = 0; i < count; ++i) {
+            auto settings = body_settings(ball, scene.moving, MotionType::DYNAMIC, {float(i),0,0});
+            settings.sensor = true;
+            bodies[i] = rigid_body::create(world, settings);
+        }
+        for (int frame = 0; frame < 24; ++frame) {
+            for (int i = 0; i < count; ++i) {
+                const int x = (i * 7 + frame * (1 + i % 3)) % 17;
+                const int z = (i * 5 + frame * (1 + i % 2)) % 9;
+                rigid_body::set_position(world, bodies[i], vec3f::make(x * 0.38f, 0, z * 0.31f), false);
+            }
+            step_world(world);
+            for (int a = 0; a < count; ++a) {
+                for (int b = a + 1; b < count; ++b) {
+                    const bool overlap = vec3f::squared_distance(bodies[a]->position, bodies[b]->position) < 1.0f;
+                    CHECK(ctx, pair_contact_count(world, *bodies[a], *bodies[b]) == uint32_t(overlap));
+                }
+            }
+            uint32_t hash = 2166136261u;
+            for (uint32_t i = 0; i < world.pairs.colliding_pairs.length; ++i) {
+                const auto &pair = world.pairs.colliding_pairs[i];
+                hash = (hash ^ pair.body_index_a) * 16777619u;
+                hash = (hash ^ pair.body_index_b) * 16777619u;
+            }
+            if (replay == 0) order[frame] = hash;
+            else CHECK(ctx, order[frame] == hash);
+        }
+        release_world_scene(scene);
+    }
 }

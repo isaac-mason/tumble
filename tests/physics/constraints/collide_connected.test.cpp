@@ -186,3 +186,26 @@ void test_collide_connected_off_keeps_a_body_off_a_static_one_it_is_joined_to(Te
     CHECK(ctx, paired(world, *ground, *ball) && pair_contact_count(world, *ground, *ball) > 0);
     release_world_scene(scene);
 }
+
+void test_wake_after_joint_chain_splits(TestCtx &ctx) {
+    WorldScene scene = make_world_scene(ctx, [](WorldSettings &s) { s.gravity_enabled = false; });
+    World &world = *scene.world;
+    Ref<Shape> ball = sphere::create({.radius = 0.25f});
+    RigidBody *a = add_body(scene, ball, MotionType::DYNAMIC, {0,0,0});
+    RigidBody *b = add_body(scene, ball, MotionType::DYNAMIC, {2,0,0});
+    RigidBody *c = add_body(scene, ball, MotionType::DYNAMIC, {4,0,0});
+    auto connect = [&](RigidBody *left, RigidBody *right) {
+        const Vec3f midpoint = vec3f::scale(vec3f::add(left->position, right->position), 0.5f);
+        return point_constraint::create(world, left, right, {.point_a = midpoint, .point_b = midpoint});
+    };
+    connect(a, b);
+    const ConstraintId bridge = connect(b, c);
+    for (int i = 0; i < 180; ++i) step_world(world);
+    CHECK(ctx, rigid_body::is_sleeping(*a) && rigid_body::is_sleeping(*b) && rigid_body::is_sleeping(*c));
+    CHECK(ctx, constraints::remove(world, bridge));
+    rigid_body::wake(world, a);
+    step_world(world);
+    CHECK(ctx, !rigid_body::is_sleeping(*a) && !rigid_body::is_sleeping(*b));
+    CHECK(ctx, rigid_body::is_sleeping(*c));
+    release_world_scene(scene);
+}
