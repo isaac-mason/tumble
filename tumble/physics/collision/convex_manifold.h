@@ -71,6 +71,8 @@ struct LocalManifold {
     Float3 normal;
     uint32_t count;
     convex_manifold::TriangleFeature triangle_feature;
+    /** Triangle clipping can emit the witness on the convex shape (side B). */
+    bool points_on_b = false;
     ManifoldPoint points[convex_manifold::MAX_TRIANGLE_POINTS];
 };
 

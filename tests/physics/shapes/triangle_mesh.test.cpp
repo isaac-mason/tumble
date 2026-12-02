@@ -1359,3 +1359,19 @@ void test_triangle_mesh_material(TestCtx &ctx) {
     CHECK(ctx, collector.has_hit && shapes::get_shape_material(painted, collector.hits[0].sub_shape_id) == 4);
     drop(painted);
 }
+
+void test_mesh_deepest_box_cast_reports_surface_witnesses(TestCtx &ctx) {
+    dispatch::init();
+    Ref<Shape> land = grid(2,2);
+    Ref<Shape> crate = box::create({.half_extents = vec3f::make(.25f,.2578125f,.25f)});
+    CastShapeSettings settings = cast_shape::default_settings();
+    settings.return_deepest_point = true;
+    auto collector = cast_shape::create_collector(CollectorKind::CLOSEST);
+    cast(collector, settings, crate, pose({1.25f,.25f,1.25f}), {0,-1,0}, land, pose({0,0,0}));
+    const auto *hit = cast_shape::hit(collector);
+    CHECK(ctx, hit != nullptr);
+    if (hit) {
+        CHECK_NEAR(ctx, vec3f::y(hit->point_a), -.0078125f, 1e-7f);
+        CHECK_NEAR(ctx, vec3f::y(hit->point_b), 0, 1e-7f);
+    }
+}

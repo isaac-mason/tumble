@@ -45,6 +45,7 @@ struct Pairs {
 
     /** at the pair's last narrowphase: body b's origin and rotation in a's frame, and each body's rotation */
     struct PoseCache {
+        bool reduced;
         bool valid;
         /** whether that narrowphase made contacts; a pair without may keep having none while it moves less */
         bool touching;

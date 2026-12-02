@@ -40,6 +40,11 @@ struct CollideShapeHit {
     BodyId body_id_b;
     /** the contact points the shapes made, world space, pairs on a and b; none for a hit whose faces are to be clipped */
     uint32_t num_points;
+    /** Internal relative witness arrays. The representative point and faces stay in world space. */
+    Vec3f points_origin = vec3f::zero();
+    bool has_features = false;
+    uint32_t features[collide_shape::MAX_HIT_POINTS] = {};
+    uint32_t primitives[collide_shape::MAX_HIT_POINTS] = {};
     Vec3f points_a[collide_shape::MAX_HIT_POINTS];
     Vec3f points_b[collide_shape::MAX_HIT_POINTS];
 };
@@ -66,7 +71,13 @@ inline void copy_hit(CollideShapeHit &out, const CollideShapeHit &h) {
     face::copy(out.face_b, h.face_b);
     out.body_id_b = h.body_id_b;
     out.num_points = h.num_points;
+    out.points_origin = h.points_origin;
+    out.has_features = h.has_features;
     for (uint32_t i = 0; i < h.num_points; i++) {
+        if (h.has_features) {
+            out.features[i] = h.features[i];
+            out.primitives[i] = h.primitives[i];
+        }
         out.points_a[i] = h.points_a[i];
         out.points_b[i] = h.points_b[i];
     }
@@ -91,6 +102,7 @@ struct CollideShapeSettings {
     float internal_edge_removal_vertex_tolerance_sq;
     /** a convex shape against a triangle mesh starts from and keeps the pair's triangles here; null for none */
     MeshContactCache *mesh_cache;
+    bool relative_witnesses = false;
 };
 
 namespace collide_shape {

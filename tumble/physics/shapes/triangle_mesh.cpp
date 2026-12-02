@@ -348,11 +348,12 @@ static void resolve_starting_overlap(GjkCastShapeResult &result, const CastShape
             if (manifold.points[i].separation < manifold.points[deepest].separation) deepest = i;
         }
         const Vec3f n = vec3f::load(manifold.normal);
-        const Vec3f middle = vec3f::load(manifold.points[deepest].point);
-        const float half = 0.5f * manifold.points[deepest].separation;
+        Vec3f on_convex, on_triangle;
+        convex::surface_witnesses(on_convex, on_triangle, vec3f::load(manifold.points[deepest].point), vec3f::negate(n),
+                                  manifold.points[deepest].separation, manifold.points_on_b);
         result.separating_axis = mat4f::multiply3x3_vec(a_to_b, vec3f::negate(n));
-        result.point_b = vec3f::transform_mat4(vec3f::scale_and_add(middle, n, -half), a_to_b);
-        result.point_a = vec3f::transform_mat4(vec3f::scale_and_add(middle, n, half), a_to_b);
+        result.point_a = vec3f::transform_mat4(on_convex, a_to_b);
+        result.point_b = vec3f::transform_mat4(on_triangle, a_to_b);
         return;
     }
     if (axis_invalid) result.separating_axis = displacement;
@@ -620,7 +621,7 @@ static bool collide_convex_and_triangle(const ConvexTriangleQuery &query, uint32
     SubShapeIdBuilder triangle_sub_shape_id;
     sub_shape::push_index(triangle_sub_shape_id, *query.sub_shape_id_b, triangle_index, data.triangle_count);
     convex::add_triangle_hit(*query.collector, settings, manifold, query.shape_a, query.sub_shape_id_a, triangle, triangle_sub_shape_id.value,
-                             query.a_to_world, query.scale_a);
+                             query.a_to_world, query.scale_a, 0);
     return collide_shape::should_early_out(*query.collector);
 }
 

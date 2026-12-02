@@ -16,6 +16,10 @@ void swap_shapes(ContactManifold &m) {
     m.sub_shape_id_b = sub_shape_id;
 
     for (uint32_t i = 0; i < m.num_contact_points; i++) {
+        ContactPointSource &source = m.sources[i];
+        SubShapeId leaf = source.leaf_a;
+        source.leaf_a = source.leaf_b;
+        source.leaf_b = leaf;
         const Vec3f point = m.relative_contact_points_on_a[i];
         m.relative_contact_points_on_a[i] = m.relative_contact_points_on_b[i];
         m.relative_contact_points_on_b[i] = point;
@@ -96,10 +100,12 @@ void prune_contact_points(ContactManifold &m, Vec3f penetration_axis) {
     }
 
     // step 5: gather the kept points in winding order [p1, p3, p2, p4] so they form a polygon, then copy them back
+    ContactPointSource kept_sources[MAX_CONTACT_POINTS];
     Vec3f kept_on_a[MAX_CONTACT_POINTS];
     Vec3f kept_on_b[MAX_CONTACT_POINTS];
     uint32_t num_kept = 0;
     const auto keep = [&](uint32_t index) {
+        kept_sources[num_kept] = m.sources[index];
         kept_on_a[num_kept] = m.relative_contact_points_on_a[index];
         kept_on_b[num_kept] = m.relative_contact_points_on_b[index];
         num_kept++;
@@ -113,6 +119,7 @@ void prune_contact_points(ContactManifold &m, Vec3f penetration_axis) {
     }
 
     for (uint32_t i = 0; i < num_kept; i++) {
+        m.sources[i] = kept_sources[i];
         m.relative_contact_points_on_a[i] = kept_on_a[i];
         m.relative_contact_points_on_b[i] = kept_on_b[i];
     }

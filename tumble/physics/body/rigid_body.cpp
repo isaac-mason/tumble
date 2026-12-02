@@ -322,6 +322,16 @@ void set_shape(World &world, RigidBody *body, Shape *shape, bool wake) {
     update_body_shape(body);
     // the pair cache would rebuild last step's contacts, made with the old shape
     pairs::invalidate_body_cache(world.pairs, *body);
+    // The same leaf and feature numbers can name different geometry after an edit.
+    for (int32_t edge = body->head_pair_key; edge != pairs::INVALID_PAIR_KEY;) {
+        const int32_t record = pairs::get_pair_edge_record(edge);
+        for (int32_t index = world.pairs.first_contact[record]; index != contacts::INVALID_CONTACT_KEY;) {
+            Contacts::Contact &contact = world.contacts.contacts[index];
+            contact.has_solved = false;
+            index = contact.next_in_pair;
+        }
+        edge = world.pairs.records[record].edges[pairs::get_pair_edge_side(edge)].next;
+    }
     constraints::notify_shape_changed(world.constraints, *body, vec3f::subtract(body->shape->center_of_mass, previous_center_of_mass));
     notify_bounds_changed(world, body);
     if (wake) sleep::wake(world.bodies, body);

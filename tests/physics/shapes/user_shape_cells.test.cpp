@@ -170,10 +170,7 @@ void collide_shape_vs_cells(CollideShapeCollector &collector, const CollideShape
             LocalManifold manifolds[2];
             Float3 triangles[6];
             convex::collide_geometry_and_cell_face(manifolds, triangles, geometry, corners, faces[f].active_edges, settings.max_separation_distance);
-            for (uint32_t t = 0; t < 2; t++) {
-                convex::add_triangle_hit(collector, settings, manifolds[t], shape_a, sub_shape_id_a.value, triangles + 3 * t, cell_id.value,
-                                         a_in_world, transform_a.scale);
-            }
+            convex::add_cell_face_hit(collector, settings, manifolds, shape_a, sub_shape_id_a.value, triangles, cell_id.value, a_in_world, transform_a.scale);
             if (collide_shape::should_early_out(collector)) return;
         }
     }
@@ -531,5 +528,121 @@ void test_user_shape_cells_bodies_slide_over_cell_seams_without_bumping(TestCtx 
         slide_over_seams(ctx, speed, rise, c.shape, c.rest_height);
         CHECK(ctx, speed < 0.05f);
         CHECK(ctx, rise < 0.005f);
+    }
+}
+
+void test_user_shape_unreduced_cell_triangles_survive_recycling_and_edit(TestCtx &ctx) {
+    Ref<Shape> cube = box::create({.half_extents = vec3f::splat(0.5f)});
+    Floor floor;
+    make_floor(floor, cube);
+    WorldScene scene = make_world_scene(ctx);
+    init_cells();
+    World &world = *scene.world;
+    world.settings.gravity_enabled = false;
+    world.settings.narrowphase.use_manifold_reduction = false;
+    RigidBody *terrain = add_floor_body(scene, floor.shape);
+    RigidBody *box = add_awake_body(scene, box::create({.half_extents = vec3f::splat(0.125f)}), {0.5f, 0.125f, 0.5f});
+    for (int frame = 0; frame < 3; ++frame) {
+        if (frame == 2) rigid_body::set_position(world, box, vec3f::make(.75f, .125f, .25f), false);
+        step_world(world);
+        const EventLog &log = step_events(world);
+        CHECK(ctx, world.contact_constraints.contact_indices.length == 1);
+        CHECK(ctx, log.contacts_added.length == (frame == 0 ? 1u : 0u));
+        CHECK(ctx, log.contacts_persisted.length == (frame == 0 ? 0u : 1u));
+        CHECK(ctx, log.contacts_removed.length == 0);
+    }
+    floor.solid[3 + 6 * 3] = 0;
+    rigid_body::set_shape(world, terrain, floor.shape, false);
+    step_world(world);
+    CHECK(ctx, world.contact_constraints.contact_indices.length == 0);
+    CHECK(ctx, step_events(world).contacts_removed.length == 1);
+    release_world_scene(scene);
+}
+
+void test_user_shape_live_reduction_toggle_regroups_stationary_cells(TestCtx &ctx) {
+    Ref<Shape> cube = box::create({.half_extents = vec3f::splat(.5f)});
+    Floor floor;
+    make_floor(floor, cube);
+    WorldScene scene = make_world_scene(ctx);
+    init_cells();
+    World &world = *scene.world;
+    world.settings.gravity_enabled = false;
+    auto *terrain = add_floor_body(scene, floor.shape);
+    add_awake_body(scene, box::create({.half_extents = vec3f::splat(.25f)}), {0, .25f, .5f});
+    for (int frame = 0; frame < 3; ++frame) {
+        terrain->use_manifold_reduction = frame != 1;
+        step_world(world);
+        CHECK(ctx, world.contact_constraints.contact_indices.length == (frame == 1 ? 2u : 1u));
+    }
+    release_world_scene(scene);
+}
+
+void test_user_shape_exact_contacts_reuse_overflow_manifolds(TestCtx &ctx) {
+    Ref<Shape> cube = box::create({.half_extents = vec3f::splat(.5f)});
+    Floor floor;
+    make_floor(floor, cube);
+    WorldScene scene = make_world_scene(ctx);
+    init_cells();
+    World &world = *scene.world;
+    world.settings.gravity_enabled = false;
+    world.settings.narrowphase.use_body_pair_contact_cache = false;
+    auto *terrain = add_floor_body(scene, floor.shape);
+    add_awake_body(scene, box::create({.half_extents = vec3f::make(2.95f, .25f, 2.95f)}), {0, .25f, 0});
+    const ContactManifold *storage = nullptr;
+    for (int frame = 0; frame < 3; ++frame) {
+        terrain->use_manifold_reduction = frame == 1;
+        step_world(world);
+        const auto &rows = world.contact_constraints.contact_indices;
+        CHECK(ctx, rows.length == (frame == 1 ? 1u : 36u));
+        if (frame != 1) {
+            bool seen[36] = {};
+            for (uint32_t j = 0; j < rows.length; ++j) {
+                const auto &contact = world.contacts.contacts[rows[j]];
+                uint32_t cell;
+                SubShapeId remainder;
+                if (pop_cell(cell, remainder, cells_of(floor.shape), contact.sub_shape_id_a) && cell < 36) seen[cell] = true;
+            }
+            for (bool found : seen) CHECK(ctx, found);
+        }
+        if (frame == 0) storage = world.narrowphase_scratch.overflow_manifolds.data;
+        CHECK(ctx, storage != nullptr && world.narrowphase_scratch.overflow_manifolds.data == storage);
+    }
+    release_world_scene(scene);
+}
+
+void test_user_shape_material_overrides_follow_reported_manifold(TestCtx &ctx) {
+    for (int reduce = 0; reduce < 2; ++reduce) {
+        Ref<Shape> cube = box::create({.half_extents = vec3f::splat(.5f)});
+        Floor floor;
+        make_floor(floor, cube);
+        WorldScene scene = make_world_scene(ctx);
+        init_cells();
+        World &world = *scene.world;
+        world.settings.gravity_enabled = false;
+        auto *ground = add_floor_body(scene, floor.shape);
+        ground->use_manifold_reduction = reduce;
+        add_awake_body(scene, box::create({.half_extents = vec3f::splat(.25f)}), {0,.25f,.5f});
+        EventLog &log = step_events(world);
+        int32_t sensor_material = -1;
+        log.user = &sensor_material;
+        log.change_contact = [](EventLog &log, const ContactEvent &e, ContactSettings &settings) {
+            auto &selected = *static_cast<int32_t *>(log.user);
+            if (selected == -1) selected = e.material_id_a;
+            settings.is_sensor = e.material_id_a == selected;
+            settings.combined_friction = .875f;
+        };
+        for (int frame = 0; frame < 2; ++frame) {
+            step_world(world);
+            const auto &events = frame == 0 ? log.contacts_added : log.contacts_persisted;
+            CHECK(ctx, events.length == (reduce ? 1u : 2u));
+            const auto &rows = world.contact_constraints.contact_indices;
+            CHECK(ctx, rows.length == (reduce ? 0u : 1u));
+            if (!reduce && rows.length == 1) {
+                const auto &c = world.contacts.contacts[rows[0]];
+                CHECK(ctx, shapes::get_shape_material(ground->shape, c.sub_shape_id_a) != sensor_material);
+                CHECK(ctx, c.constraint.friction == .875f);
+            }
+        }
+        release_world_scene(scene);
     }
 }

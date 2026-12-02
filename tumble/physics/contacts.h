@@ -55,6 +55,7 @@ struct Contacts {
         /** in body b's local space */
         Float3 contact_normal;
         /** in body a's local centre of mass space */
+        ContactPointSource sources[manifold::MAX_CONTACT_POINTS];
         Float3 local_points_a[manifold::MAX_CONTACT_POINTS];
         /** in body b's local centre of mass space */
         Float3 local_points_b[manifold::MAX_CONTACT_POINTS];

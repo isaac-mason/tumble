@@ -220,6 +220,11 @@ bool add_contact_constraint(ContactConstraints &contact_constraints, Contacts &c
     // pair, so matching sub-shape ids is enough after the swap above)
     Contacts::Contact *existing_contact =
         contacts::find_contact_in_pair(contacts, pairs, pair_record, contact_manifold.sub_shape_id_a, contact_manifold.sub_shape_id_b);
+    // Independent manifolds must have distinct public keys in this step.
+    if (existing_contact && existing_contact->last_processed_frame == contacts.frame_stamp) {
+        TUMBLE_ASSERT(false && "duplicate contact manifold for the same body and subshape pair");
+        return false;
+    }
     Contacts::Contact *contact = existing_contact;
     if (contact == nullptr) {
         contact = contacts::create_contact(contacts, pairs, pair_record, body_a, body_b, contact_manifold.sub_shape_id_a,
@@ -230,8 +235,10 @@ bool add_contact_constraint(ContactConstraints &contact_constraints, Contacts &c
     // stamp contact as processed this frame (for stale contact cleanup)
     contact->last_processed_frame = contacts.frame_stamp;
 
+    const bool reuse_impulses = persisted && contact->has_solved &&
+        vec3f::dot(vec3f::load(contact->constraint.normal), contact_manifold.world_space_normal) >= settings.narrowphase.normal_cos_max_delta_rotation;
     PreviousManifold read;
-    if (persisted) {
+    if (reuse_impulses) {
         const ContactConstraints::Constraint &previous = contact->constraint;
         read.num_contact_points = previous.num_contact_points;
         for (uint32_t j = 0; j < previous.num_contact_points; j++) {
@@ -300,34 +307,51 @@ bool add_contact_constraint(ContactConstraints &contact_constraints, Contacts &c
 
     if (constraint != nullptr) {
         Vec3f r_as[manifold::MAX_CONTACT_POINTS];
-        const float threshold = settings.contacts.contact_point_preserve_lambda_max_dist_sq;
-
+        int matches[manifold::MAX_CONTACT_POINTS] = {-1, -1, -1, -1};
+        if (reuse_impulses) {
+            int trial[manifold::MAX_CONTACT_POINTS];
+            int best_count = -1;
+            float best_cost = scalar::FLOAT_MAX;
+            const float threshold = settings.contacts.contact_point_preserve_lambda_max_dist_sq;
+            // At most four rows. Maximize eligible matches, then minimize total witness displacement.
+            const auto assign = [&](auto &self, uint32_t i, uint32_t used, int count, float cost) -> void {
+                if (count + (int)(num_points - i) < best_count || (count + (int)(num_points - i) == best_count && cost >= best_cost)) return;
+                if (i == num_points) {
+                    best_count = count;
+                    best_cost = cost;
+                    for (uint32_t k = 0; k < num_points; ++k) matches[k] = trial[k];
+                    return;
+                }
+                const ContactPointSource &source = contact_manifold.sources[i];
+                for (uint32_t j = 0; j < read.num_contact_points; ++j) {
+                    if ((used & (1u << j)) || !(source == contact->sources[j])) continue;
+                    const float da = vec3f::squared_distance(vec3f::load(local_positions_a[i]), vec3f::load(read.local_points_a[j]));
+                    const float db = vec3f::squared_distance(vec3f::load(local_positions_b[i]), vec3f::load(read.local_points_b[j]));
+                    if (da > threshold || db > threshold) continue;
+                    const float distance = da + db;
+                    trial[i] = (int)j;
+                    self(self, i + 1, used | (1u << j), count + 1, cost + distance);
+                }
+                trial[i] = -1;
+                self(self, i + 1, used, count, cost);
+            };
+            assign(assign, 0, 0, 0, 0.0f);
+        }
         for (uint32_t i = 0; i < num_points; i++) {
             ContactConstraints::WorldContactPoint &point = constraint->contact_points[i];
             constraint->num_contact_points++;
-            const Vec3f position_a = vec3f::load(positions_a[i]);
-            const Vec3f position_b = vec3f::load(positions_b[i]);
-            vec3f::store(point.anchor_a, vec3f::subtract(position_a, body_a.center_of_mass_position));
-            vec3f::store(point.anchor_b, vec3f::subtract(position_b, body_b.center_of_mass_position));
+            const Vec3f position_a = contact_manifold.relative_contact_points_on_a[i];
+            const Vec3f position_b = contact_manifold.relative_contact_points_on_b[i];
+            vec3f::store(point.anchor_a, vec3f::subtract(position_a, com_minus_base_a));
+            vec3f::store(point.anchor_b, vec3f::subtract(position_b, com_minus_base_b));
             point.separation = vec3f::dot(vec3f::subtract(position_b, position_a), world_space_normal);
 
-            // a close contact point from last update carries its lambda over (first match wins, both points within the
-            // threshold); friction lambdas carry over at manifold level below
-            point.normal_lambda = 0.0f;
-            if (persisted) {
-                for (uint32_t j = 0; j < read.num_contact_points; j++) {
-                    if (vec3f::squared_distance(vec3f::load(local_positions_a[i]), vec3f::load(read.local_points_a[j])) <= threshold &&
-                        vec3f::squared_distance(vec3f::load(local_positions_b[i]), vec3f::load(read.local_points_b[j])) <= threshold) {
-                        point.normal_lambda = read.normal_lambdas[j];
-                        break;
-                    }
-                }
-            }
+            point.normal_lambda = matches[i] >= 0 ? read.normal_lambdas[matches[i]] : 0.0f;
 
             r_as[i] = vec3f::subtract(contact_manifold.relative_contact_points_on_a[i], com_minus_base_a);
         }
 
-        if (persisted) {
+        if (reuse_impulses) {
             set_friction(*constraint, contact_settings, r_as, vec3f::dot(read.friction_impulse, vec3f::load(constraint->tangent_1)),
                          vec3f::dot(read.friction_impulse, vec3f::load(constraint->tangent_2)), read.twist_lambda);
         } else {
@@ -335,6 +359,7 @@ bool add_contact_constraint(ContactConstraints &contact_constraints, Contacts &c
         }
 
         for (uint32_t i = 0; i < num_points; i++) {
+            contact->sources[i] = contact_manifold.sources[i];
             contact->local_points_a[i] = local_positions_a[i];
             contact->local_points_b[i] = local_positions_b[i];
         }
@@ -348,10 +373,11 @@ bool add_contact_constraint(ContactConstraints &contact_constraints, Contacts &c
     ContactConstraints::Constraint &cached = contact->constraint;
     cached.num_contact_points = num_points;
     for (uint32_t i = 0; i < num_points; i++) {
+        contact->sources[i] = contact_manifold.sources[i];
         contact->local_points_a[i] = local_positions_a[i];
         contact->local_points_b[i] = local_positions_b[i];
-        vec3f::store(cached.contact_points[i].anchor_a, vec3f::subtract(vec3f::load(positions_a[i]), body_a.center_of_mass_position));
-        vec3f::store(cached.contact_points[i].anchor_b, vec3f::subtract(vec3f::load(positions_b[i]), body_b.center_of_mass_position));
+        vec3f::store(cached.contact_points[i].anchor_a, vec3f::subtract(contact_manifold.relative_contact_points_on_a[i], com_minus_base_a));
+        vec3f::store(cached.contact_points[i].anchor_b, vec3f::subtract(contact_manifold.relative_contact_points_on_b[i], com_minus_base_b));
     }
     zero_lambdas(cached, num_points);
     return false;
@@ -388,12 +414,10 @@ bool add_contact_constraint_from_cache(ContactConstraints &contact_constraints, 
         Float3 positions_a[manifold::MAX_CONTACT_POINTS];
         Float3 positions_b[manifold::MAX_CONTACT_POINTS];
         for (uint32_t i = 0; i < num_points; i++) {
-            const ContactConstraints::WorldContactPoint &point = cached.contact_points[i];
-            const Vec3f anchored_a = vec3f::add(vec3f::load(point.anchor_a), body_a.center_of_mass_position);
-            const Vec3f anchored_b = vec3f::add(vec3f::load(point.anchor_b), body_b.center_of_mass_position);
-            const float shift = vec3f::dot(vec3f::subtract(anchored_b, anchored_a), world_space_normal) - cached.contact_points[i].separation;
-            vec3f::store(positions_a[i], vec3f::scale_and_add(anchored_a, world_space_normal, shift));
-            vec3f::store(positions_b[i], anchored_b);
+            vec3f::store(positions_a[i], vec3f::add(body_a.center_of_mass_position,
+                                                     vec3f::transform_quat(vec3f::load(contact.local_points_a[i]), body_a.quaternion)));
+            vec3f::store(positions_b[i], vec3f::add(body_b.center_of_mass_position,
+                                                     vec3f::transform_quat(vec3f::load(contact.local_points_b[i]), body_b.quaternion)));
         }
         // we don't have the penetration depth anymore: estimate it as the deepest of the points
         float max_penetration = -scalar::FLOAT_MAX;

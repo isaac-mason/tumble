@@ -87,22 +87,32 @@ inline V3 column(V128 c) {
 inline Xf xf_of(const Mat4f &m) { return {{column(m.c[0]), column(m.c[1]), column(m.c[2])}, column(m.c[3])}; }
 
 struct FeaturePair {
-    uint8_t index1, index2;
+    uint16_t index1, index2;
     uint8_t owner1, owner2;
 };
 
 enum : uint8_t { OWNER_A = 0, OWNER_B = 1 };
 
 inline FeaturePair make_pair(uint8_t owner1, int index1, uint8_t owner2, int index2) {
-    return {(uint8_t)index1, (uint8_t)index2, owner1, owner2};
+    return {(uint16_t)index1, (uint16_t)index2, owner1, owner2};
 }
 
 inline FeaturePair flip_pair(FeaturePair pair) {
     return {pair.index2, pair.index1, (uint8_t)(1 - pair.owner2), (uint8_t)(1 - pair.owner1)};
 }
 
+// Keep the original owner bit at bit 8. Large hulls use the remaining seven bits for the upper index.
+static_assert(polytope::MAX_HALF_EDGES <= 32768);
+inline uint32_t pack_feature(uint16_t index, uint8_t owner) {
+    return (index & 255u) | ((uint32_t)owner << 8) | ((index & 0x7f00u) << 1);
+}
+
 inline uint32_t feature_id(FeaturePair pair) {
-    return ((uint32_t)pair.owner1 << 24) | ((uint32_t)pair.index1 << 16) | ((uint32_t)pair.owner2 << 8) | (uint32_t)pair.index2;
+    return (pack_feature(pair.index1, pair.owner1) << 16) | pack_feature(pair.index2, pair.owner2);
+}
+
+inline uint32_t flip_feature_id(uint32_t id) {
+    return ((id << 16) | (id >> 16)) ^ 0x01000100u;
 }
 
 constexpr uint32_t SINGLE_FEATURE = 0;
@@ -141,6 +151,7 @@ struct SegmentDistance {
 
 inline void clear(LocalManifold &m) {
     m.count = 0;
+    m.points_on_b = false;
     m.triangle_feature = TriangleFeature::NONE;
 }
 
@@ -400,7 +411,7 @@ int clip_polygon(ClipVertex *out, const ClipVertex *polygon, int count, PlaneV c
             vertex.separation = plane_separation(ref_plane, vertex.position);
             vertex.pair = vertex2.pair;
             vertex.pair.owner2 = OWNER_A;
-            vertex.pair.index2 = (uint8_t)edge;
+            vertex.pair.index2 = (uint16_t)edge;
             out[out_count++] = vertex;
         } else if (distance2 <= 0.0f && distance1 > 0.0f) {
             const float fraction = distance1 / (distance1 - distance2);
@@ -409,7 +420,7 @@ int clip_polygon(ClipVertex *out, const ClipVertex *polygon, int count, PlaneV c
             vertex.separation = plane_separation(ref_plane, vertex.position);
             vertex.pair = vertex1.pair;
             vertex.pair.owner1 = OWNER_A;
-            vertex.pair.index1 = (uint8_t)edge;
+            vertex.pair.index1 = (uint16_t)edge;
             out[out_count++] = vertex;
             out[out_count++] = vertex2;
         }
@@ -598,7 +609,7 @@ bool build_face_b_contact(LocalManifold &manifold, const Polytope &a, const Poly
         ManifoldPoint &pt = manifold.points[i];
         pt.point = f3(transform_point(b_to_a, v3(pt.point)));
         const uint32_t id = pt.feature_id;
-        pt.feature_id = feature_id(flip_pair({(uint8_t)(id >> 16), (uint8_t)id, (uint8_t)(id >> 24), (uint8_t)(id >> 8)}));
+        pt.feature_id = flip_feature_id(id);
     }
 
     cache.type = Axis::FACE_B;
@@ -1765,6 +1776,7 @@ float collide_polytope_face(LocalManifold &manifold, const TriangleData &t, cons
 
     manifold.count = (uint32_t)point_count;
     manifold.normal = f3(neg(ref_plane.normal));
+    manifold.points_on_b = true;
     manifold.triangle_feature = TriangleFeature::POLYTOPE_FACE;
     cache.separation = min_separation;
     cache.type = Axis::FACE_B;
@@ -1821,6 +1833,7 @@ float collide_triangle_face(LocalManifold &manifold, const TriangleData &t, cons
 
     manifold.count = (uint32_t)point_count;
     manifold.normal = f3(ref_plane.normal);
+    manifold.points_on_b = true;
     manifold.triangle_feature = TriangleFeature::FACE;
     cache.separation = min_separation;
     cache.type = Axis::FACE_A;
@@ -2277,6 +2290,7 @@ void collide_triangle_and_polytope(LocalManifold &out, const Float3 *triangle, c
             out.count = 1;
             out.triangle_feature = d.feature;
             out.normal = f3(mul(1.0f / d.distance, sub(d.point_b, d.point_a)));
+            out.points_on_b = true;
             set_point(out, 0, d.point_b, d.distance, SINGLE_FEATURE);
         }
         cache = create_sat_cache();
@@ -2383,7 +2397,7 @@ void flip(LocalManifold &manifold, const Mat4f &a_in_b) {
         ManifoldPoint &pt = manifold.points[i];
         pt.point = f3(transform_point(xf, v3(pt.point)));
         const uint32_t id = pt.feature_id;
-        pt.feature_id = feature_id(flip_pair({(uint8_t)(id >> 16), (uint8_t)id, (uint8_t)(id >> 24), (uint8_t)(id >> 8)}));
+        pt.feature_id = flip_feature_id(id);
     }
 }
 

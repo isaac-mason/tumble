@@ -1,3 +1,4 @@
+#include "tumble/physics/manifold/manifold.h"
 #include "tumble/physics/shapes/convex.h"
 
 #include "tumble/math/aabox.h"
@@ -254,15 +255,20 @@ void add_manifold_hit(CollideShapeCollector &collector, const CollideShapeSettin
 
     CollideShapeHit hit = collide_shape::create_hit();
     const uint32_t count = manifold.count < collide_shape::MAX_HIT_POINTS ? manifold.count : collide_shape::MAX_HIT_POINTS;
+    hit.points_origin = settings.relative_witnesses ? mat4f::get_translation(a_in_world) : vec3f::zero();
+    hit.has_features = settings.relative_witnesses;
     for (uint32_t i = 0; i < count; i++) {
-        const Vec3f middle = vec3f::transform_mat4(vec3f::load(manifold.points[i].point), a_in_world);
-        const float half = 0.5f * manifold.points[i].separation;
-        hit.points_a[i] = vec3f::scale_and_add(middle, normal, -half);
-        hit.points_b[i] = vec3f::scale_and_add(middle, normal, half);
+        const ManifoldPoint &point = manifold.points[i];
+        const Vec3f local = vec3f::load(point.point);
+        const Vec3f reference = settings.relative_witnesses ? mat4f::multiply3x3_vec(a_in_world, local) : vec3f::transform_mat4(local, a_in_world);
+        const float half = 0.5f * point.separation;
+        hit.points_a[i] = vec3f::scale_and_add(reference, normal, -half);
+        hit.points_b[i] = vec3f::scale_and_add(reference, normal, half);
+        hit.features[i] = point.feature_id;
     }
     hit.num_points = count;
-    hit.point_a = hit.points_a[deepest < count ? deepest : 0];
-    hit.point_b = hit.points_b[deepest < count ? deepest : 0];
+    hit.point_a = vec3f::add(hit.points_origin, hit.points_a[deepest < count ? deepest : 0]);
+    hit.point_b = vec3f::add(hit.points_origin, hit.points_b[deepest < count ? deepest : 0]);
     hit.penetration_axis = normal;
     hit.penetration = penetration;
     hit.sub_shape_id_a = sub_shape_id_a;
@@ -348,7 +354,7 @@ void collide_geometry_and_plane(LocalManifold &out, const ConvexGeometry &geomet
 
 void add_reversed_hit(CollideShapeCollector &collector, const CollideShapeSettings &settings, const LocalManifold &manifold,
                       const Shape *shape_a, SubShapeId sub_shape_id_a, SubShapeId sub_shape_id_b, const Mat4f &a_in_world, Vec3f scale_a,
-                      const SupportingFace *face_b) {
+                      const SupportingFace *face_b, uint32_t primitive) {
     if (manifold.count == 0) return;
 
     uint32_t deepest = 0;
@@ -363,15 +369,19 @@ void add_reversed_hit(CollideShapeCollector &collector, const CollideShapeSettin
 
     CollideShapeHit hit = collide_shape::create_hit();
     const uint32_t count = manifold.count < collide_shape::MAX_HIT_POINTS ? manifold.count : collide_shape::MAX_HIT_POINTS;
+    hit.points_origin = settings.relative_witnesses ? mat4f::get_translation(a_in_world) : vec3f::zero();
+    hit.has_features = settings.relative_witnesses && primitive != UINT32_MAX;
     for (uint32_t i = 0; i < count; i++) {
-        const Vec3f middle = vec3f::transform_mat4(vec3f::load(manifold.points[i].point), a_in_world);
-        const float half = 0.5f * manifold.points[i].separation;
-        hit.points_a[i] = vec3f::scale_and_add(middle, normal, -half);
-        hit.points_b[i] = vec3f::scale_and_add(middle, normal, half);
+        const ManifoldPoint &point = manifold.points[i];
+        const Vec3f local = vec3f::load(point.point);
+        const Vec3f reference = settings.relative_witnesses ? mat4f::multiply3x3_vec(a_in_world, local) : vec3f::transform_mat4(local, a_in_world);
+        surface_witnesses(hit.points_a[i], hit.points_b[i], reference, normal, point.separation, manifold.points_on_b);
+        hit.features[i] = point.feature_id;
+        hit.primitives[i] = primitive;
     }
     hit.num_points = count;
-    hit.point_a = hit.points_a[deepest < count ? deepest : 0];
-    hit.point_b = hit.points_b[deepest < count ? deepest : 0];
+    hit.point_a = vec3f::add(hit.points_origin, hit.points_a[deepest < count ? deepest : 0]);
+    hit.point_b = vec3f::add(hit.points_origin, hit.points_b[deepest < count ? deepest : 0]);
     hit.penetration_axis = normal;
     hit.penetration = penetration;
     hit.sub_shape_id_a = sub_shape_id_a;
@@ -388,14 +398,63 @@ void add_reversed_hit(CollideShapeCollector &collector, const CollideShapeSettin
 
 void add_triangle_hit(CollideShapeCollector &collector, const CollideShapeSettings &settings, const LocalManifold &manifold,
                       const Shape *shape_a, SubShapeId sub_shape_id_a, const Float3 *triangle, SubShapeId sub_shape_id_b,
-                      const Mat4f &a_in_world, Vec3f scale_a) {
+                      const Mat4f &a_in_world, Vec3f scale_a, uint32_t primitive) {
     SupportingFace face;
     face.num_vertices = 0;
     if (settings.collect_faces) {
         face.num_vertices = 3;
         for (uint32_t i = 0; i < 3; i++) face.vertices[i] = vec3f::transform_mat4(vec3f::load(triangle[i]), a_in_world);
     }
-    add_reversed_hit(collector, settings, manifold, shape_a, sub_shape_id_a, sub_shape_id_b, a_in_world, scale_a, &face);
+    add_reversed_hit(collector, settings, manifold, shape_a, sub_shape_id_a, sub_shape_id_b, a_in_world, scale_a, &face, primitive);
+}
+
+void add_cell_face_hit(CollideShapeCollector &collector, const CollideShapeSettings &settings, const LocalManifold (&manifolds)[2],
+                       const Shape *shape_a, SubShapeId leaf_a, const Float3 (&triangles)[6], SubShapeId face_id,
+                       const Mat4f &a_in_world, Vec3f scale_a) {
+    // Queries consume individual triangle hits. The rigid-body path needs one manifold for this public face.
+    if (!settings.relative_witnesses) {
+        for (uint32_t t = 0; t < 2; ++t)
+            add_triangle_hit(collector, settings, manifolds[t], shape_a, leaf_a, triangles + 3 * t, face_id, a_in_world, scale_a, t);
+        return;
+    }
+    ContactManifold patch = manifold::create();
+    CollideShapeHit representative = collide_shape::create_hit();
+    for (uint32_t t = 0; t < 2; ++t) {
+        CollideShapeHit hit;
+        CollideShapeCollector one = collide_shape::create_collector(CollectorKind::CUSTOM);
+        one.context = &hit;
+        one.custom_add_hit = [](CollideShapeCollector &out, const CollideShapeHit &value) {
+            *static_cast<CollideShapeHit *>(out.context) = value;
+            out.has_hit = true;
+        };
+        one.body_id_b = collector.body_id_b;
+        one.early_out_fraction = collector.early_out_fraction;
+        add_triangle_hit(one, settings, manifolds[t], shape_a, leaf_a, triangles + 3 * t, face_id, a_in_world, scale_a, t);
+        if (!one.has_hit) continue;
+        if (patch.num_contact_points == 0 || hit.penetration > representative.penetration) representative = hit;
+        for (uint32_t j = 0; j < hit.num_points; ++j) {
+            const uint32_t i = patch.num_contact_points++;
+            patch.relative_contact_points_on_a[i] = hit.points_a[j];
+            patch.relative_contact_points_on_b[i] = hit.points_b[j];
+            patch.sources[i] = {leaf_a, face_id, t, hit.features[j]};
+        }
+    }
+    if (patch.num_contact_points == 0) return;
+    if (patch.num_contact_points > manifold::MAX_CONTACT_POINTS)
+        manifold::prune_contact_points(patch, vec3f::normalize(representative.penetration_axis));
+    representative.num_points = patch.num_contact_points;
+    for (uint32_t i = 0; i < patch.num_contact_points; ++i) {
+        representative.points_a[i] = patch.relative_contact_points_on_a[i];
+        representative.points_b[i] = patch.relative_contact_points_on_b[i];
+        representative.primitives[i] = patch.sources[i].primitive;
+        representative.features[i] = patch.sources[i].feature;
+    }
+    if (settings.collect_faces) {
+        representative.face_b.num_vertices = 4;
+        for (uint32_t i = 0; i < 4; ++i)
+            representative.face_b.vertices[i] = vec3f::transform_mat4(vec3f::load(triangles[i == 3 ? 5 : i]), a_in_world);
+    }
+    collide_shape::add_hit(collector, representative);
 }
 
 uint32_t exposed_cell_faces(CellFace *out, int x, int y, int z, CellSolidFn solid, const void *context) {

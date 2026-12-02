@@ -158,7 +158,9 @@ struct RigidBody {
 
     /**
      * contacts of different sub shapes (a mesh's triangles, a compound's children) with similar normals merge. off when
-     * exactly which sub shapes touch matters, at a cost
+     * exactly which sub shapes touch matters, at a cost. The listener gets one representative subshape pair and
+     * one friction/sensor decision per manifold. With reduction off, each discrete hit supplies one manifold;
+     * a producer must give independently tracked manifolds distinct subshape pairs.
      */
     bool use_manifold_reduction;
 

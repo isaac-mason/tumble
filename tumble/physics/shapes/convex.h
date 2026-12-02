@@ -44,6 +44,14 @@ typedef bool (*CellSolidFn)(const void *context, int x, int y, int z);
 
 namespace convex {
 
+/** Triangle/convex results oriented from the convex shape towards the triangle. */
+inline void surface_witnesses(Vec3f &on_convex, Vec3f &on_triangle, Vec3f reference, Vec3f normal, float separation, bool on_convex_surface) {
+    const float offset = on_convex_surface ? 0.0f : -0.5f * separation;
+    on_convex = vec3f::scale_and_add(reference, normal, offset);
+    on_triangle = vec3f::scale_and_add(reference, normal, on_convex_surface ? separation : 0.5f * separation);
+}
+
+
 /** the shape's geometry at `scale` through its def, a scaled polytope made in `scratch`; false for a shape that has none */
 bool get_convex_geometry(ConvexGeometry &out, const Shape *shape, Vec3f scale, PolytopeScratch &scratch);
 
@@ -97,7 +105,12 @@ void collide_geometry_and_plane(LocalManifold &out, const ConvexGeometry &geomet
  */
 void add_reversed_hit(CollideShapeCollector &collector, const CollideShapeSettings &settings, const LocalManifold &manifold,
                       const Shape *shape_a, SubShapeId sub_shape_id_a, SubShapeId sub_shape_id_b, const Mat4f &a_in_world, Vec3f scale_a,
-                      const SupportingFace *face_b);
+                      const SupportingFace *face_b, uint32_t primitive = 0);
+
+/** Submit a cell face as one discrete contact while retaining the generating triangle of each witness. */
+void add_cell_face_hit(CollideShapeCollector &collector, const CollideShapeSettings &settings, const LocalManifold (&manifolds)[2],
+                       const Shape *shape_a, SubShapeId leaf_a, const Float3 (&triangles)[6], SubShapeId face_id,
+                       const Mat4f &a_in_world, Vec3f scale_a);
 
 /**
  * a triangle manifold from collide_geometry_and_triangle as a hit of shape a against the triangle, b: the normal reversed
@@ -106,7 +119,7 @@ void add_reversed_hit(CollideShapeCollector &collector, const CollideShapeSettin
  */
 void add_triangle_hit(CollideShapeCollector &collector, const CollideShapeSettings &settings, const LocalManifold &manifold,
                       const Shape *shape_a, SubShapeId sub_shape_id_a, const Float3 *triangle, SubShapeId sub_shape_id_b,
-                      const Mat4f &a_in_world, Vec3f scale_a);
+                      const Mat4f &a_in_world, Vec3f scale_a, uint32_t primitive = UINT32_MAX);
 
 /**
  * the faces of the solid cell at (x, y, z), spanning [x, x + 1) on each axis, that no solid cell covers, into `out` (room

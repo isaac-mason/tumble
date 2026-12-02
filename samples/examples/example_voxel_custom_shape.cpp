@@ -41,7 +41,7 @@ static constexpr float PI = 3.14159265f;
 
 static constexpr ShapeType SHAPE_VOXELS = ShapeType::USER_1;
 
-/** a voxel's six faces: a hit's sub shape id is the face it hit, which is all the shape's functions need */
+/** a voxel hit encodes a face direction followed by the cell within this terrain */
 enum VoxelFace : uint32_t { NEGATIVE_X, POSITIVE_X, NEGATIVE_Y, POSITIVE_Y, NEGATIVE_Z, POSITIVE_Z, VOXEL_FACE_COUNT };
 
 static const float FACE_NORMALS[VOXEL_FACE_COUNT][3] = {{-1, 0, 0}, {1, 0, 0}, {0, -1, 0}, {0, 1, 0}, {0, 0, -1}, {0, 0, 1}};
@@ -89,6 +89,7 @@ static struct {
     app::Layers layers;
     Voxels voxels;
     Ref<Shape> voxel_shape;
+    RigidBody *terrain_body;
     collections::Array<collections::Array<Quad>> chunk_quads;
     collections::Array<bool> dirty;
     Kind kinds[KIND_COUNT];
@@ -130,18 +131,20 @@ static bool get_voxel(const Voxels &voxels, int x, int y, int z) {
     return chunk != nullptr && chunk->voxels[voxel_index(x, y, z)] != 0;
 }
 
-static void set_voxel(Voxels &voxels, int x, int y, int z, bool filled) {
+static bool set_voxel(Voxels &voxels, int x, int y, int z, bool filled) {
     const int index = chunk_index(voxels, floor_div_chunk(x), floor_div_chunk(y), floor_div_chunk(z));
-    if (index < 0) return;
+    if (index < 0) return false;
     Chunk *&chunk = voxels.chunks[index];
     if (chunk == nullptr) {
+        if (!filled) return false;
         chunk = util::alloc<Chunk>();
         *chunk = {floor_div_chunk(x), floor_div_chunk(y), floor_div_chunk(z), 0, {}};
     }
     uint8_t &voxel = chunk->voxels[voxel_index(x, y, z)];
-    if (voxel != 0 && !filled) chunk->sum--;
-    if (voxel == 0 && filled) chunk->sum++;
+    if ((voxel != 0) == filled) return false;
+    chunk->sum += filled ? 1 : -1;
     voxel = filled ? 1 : 0;
+    return true;
 }
 
 static VoxelFace face_of(SubShapeId sub_shape_id) {
@@ -150,10 +153,13 @@ static VoxelFace face_of(SubShapeId sub_shape_id) {
     return (VoxelFace)popped.value;
 }
 
-static SubShapeId with_face(const SubShapeIdBuilder &parent, VoxelFace face) {
+static SubShapeId with_face(const SubShapeIdBuilder &parent, VoxelFace face, const Voxels &voxels, int x, int y, int z) {
     SubShapeIdBuilder out;
     sub_shape::push_index(out, parent, face, VOXEL_FACE_COUNT);
-    return out.value;
+    const uint32_t chunk = (uint32_t)chunk_index(voxels, floor_div_chunk(x), floor_div_chunk(y), floor_div_chunk(z));
+    SubShapeIdBuilder cell;
+    sub_shape::push_index(cell, out, chunk * CHUNK_VOXEL_COUNT + voxel_index(x, y, z), voxels.chunks.length * CHUNK_VOXEL_COUNT);
+    return cell.value;
 }
 
 /* the shape's functions */
@@ -168,22 +174,19 @@ static void voxels_surface_normal(SurfaceNormalResult &io, const Shape *, SubSha
 
 static int32_t voxels_material(const Shape *, SubShapeId) { return -1; }
 
-/** the voxel holding a point on its face: a point on a positive face sits on the boundary with the next voxel */
-static void voxel_at_face(int out[3], const float hit[3], VoxelFace face) {
-    for (int axis = 0; axis < 3; axis++) {
-        out[axis] = (int)floorf(hit[axis]);
-        if (face == (VoxelFace)(2 * axis + 1) && fabsf(hit[axis] - roundf(hit[axis])) < 1e-5f) out[axis] = (int)roundf(hit[axis]) - 1;
-    }
-}
-
-// the quad of the face named, about the voxel at the transform's translation
-static void voxels_supporting_face(SupportingFaceResult &io, Vec3f, const Shape *, SubShapeId sub_shape_id) {
-    const VoxelFace face = face_of(sub_shape_id);
-    const Vec3f at = mat4f::get_translation(io.transform);
-    const float hit[3] = {vec3f::x(at), vec3f::y(at), vec3f::z(at)};
-    int voxel[3];
-    voxel_at_face(voxel, hit, face);
-    const float x = (float)voxel[0], y = (float)voxel[1], z = (float)voxel[2];
+static void voxels_supporting_face(SupportingFaceResult &io, Vec3f, const Shape *shape, SubShapeId id) {
+    const Voxels &voxels = voxels_of(shape);
+    SubShapeIdBuilder::PopResult face_part, cell;
+    sub_shape::pop_index(face_part, id, VOXEL_FACE_COUNT);
+    sub_shape::pop_index(cell, face_part.remainder, voxels.chunks.length * CHUNK_VOXEL_COUNT);
+    const VoxelFace face = (VoxelFace)face_part.value;
+    const uint32_t chunk = cell.value / CHUNK_VOXEL_COUNT;
+    const int cx = chunk % voxels.chunk_count[0];
+    const int cy = (chunk / voxels.chunk_count[0]) % voxels.chunk_count[1];
+    const int cz = chunk / (voxels.chunk_count[0] * voxels.chunk_count[1]);
+    const float x = (float)((cx + voxels.chunk_bounds[0]) * CHUNK_SIZE + (int)(cell.value & CHUNK_MASK));
+    const float y = (float)((cy + voxels.chunk_bounds[1]) * CHUNK_SIZE + (int)((cell.value >> CHUNK_BITS) & CHUNK_MASK));
+    const float z = (float)((cz + voxels.chunk_bounds[2]) * CHUNK_SIZE + (int)((cell.value >> (2 * CHUNK_BITS)) & CHUNK_MASK));
     // counter clockwise seen from outside
     static const float CORNERS[VOXEL_FACE_COUNT][4][3] = {
         {{0, 0, 0}, {0, 1, 0}, {0, 1, 1}, {0, 0, 1}}, {{1, 0, 0}, {1, 0, 1}, {1, 1, 1}, {1, 1, 0}},
@@ -291,7 +294,7 @@ static bool cast_ray_dda(CastRayCollector &collector, const Rayf &ray, const Vox
             CastRayHit hit = cast_ray::create_hit();
             hit.status = CastRayStatus::COLLIDING;
             hit.fraction = fraction;
-            hit.sub_shape_id = with_face(sub_shape_id, face);
+            hit.sub_shape_id = with_face(sub_shape_id, face, voxels, v[0], v[1], v[2]);
             hit.body_id_b = collector.body_id_b;
             cast_ray::add_hit(collector, hit);
             return true;
@@ -328,7 +331,7 @@ static void voxels_collide_point(CollidePointCollector &collector, const Collide
     const int axis = distance[0] <= distance[1] && distance[0] <= distance[2] ? 0 : distance[1] <= distance[2] ? 1 : 2;
     const VoxelFace face = (VoxelFace)(2 * axis + (p[axis] - ((float)v[axis] + 0.5f) > 0.0f ? 1 : 0));
     CollidePointHit hit = collide_point::create_hit();
-    hit.sub_shape_id_b = with_face(sub_shape_id, face);
+    hit.sub_shape_id_b = with_face(sub_shape_id, face, voxels_of(shape), v[0], v[1], v[2]);
     hit.body_id_b = collector.body_id_b;
     collide_point::add_hit(collector, hit);
 }
@@ -373,11 +376,8 @@ static void collide_convex_vs_voxels(CollideShapeCollector &collector, const Col
                     Float3 triangles[6];
                     convex::collide_geometry_and_cell_face(manifolds, triangles, geometry, corners, faces[f].active_edges,
                                                            settings.max_separation_distance);
-                    const SubShapeId face_id = with_face(sub_shape_id_b, (VoxelFace)faces[f].direction);
-                    for (uint32_t t = 0; t < 2; t++) {
-                        convex::add_triangle_hit(collector, settings, manifolds[t], shape_a, sub_shape_id_a.value, triangles + 3 * t, face_id, a_in_world,
-                                                 transform_a.scale);
-                    }
+                    const SubShapeId face_id = with_face(sub_shape_id_b, (VoxelFace)faces[f].direction, voxels, x, y, z);
+                    convex::add_cell_face_hit(collector, settings, manifolds, shape_a, sub_shape_id_a.value, triangles, face_id, a_in_world, transform_a.scale);
                     if (collide_shape::should_early_out(collector)) return;
                 }
             }
@@ -607,14 +607,18 @@ static void edit(App &app, bool build) {
     const float along = build ? 0.5f : -0.01f;
     const Float3 at = vec::scale_and_add(state.hit_position, state.hit_normal, along);
     const int centre[3] = {(int)floorf(at.x), (int)floorf(at.y), (int)floorf(at.z)};
+    bool changed = false;
     for (int dx = -half; dx <= half; dx++) {
         for (int dy = -half; dy <= half; dy++) {
             for (int dz = -half; dz <= half; dz++) {
-                set_voxel(state.voxels, centre[0] + dx, centre[1] + dy, centre[2] + dz, build);
+                if (!set_voxel(state.voxels, centre[0] + dx, centre[1] + dy, centre[2] + dz, build)) continue;
+                changed = true;
                 mark_voxel_dirty(centre[0] + dx, centre[1] + dy, centre[2] + dz);
             }
         }
     }
+    if (!changed) return;
+    rigid_body::set_shape(*app.world, state.terrain_body, state.voxel_shape, false);
     const float reach = (float)(half + 1);
     const Vec3f middle = vec3f::make((float)centre[0], (float)centre[1], (float)centre[2]);
     const AABox around = aabox::make(vec3f::subtract(middle, vec3f::splat(reach)), vec3f::add(middle, vec3f::splat(reach)));
@@ -713,7 +717,7 @@ static void init(App &app) {
     terrain.shape = state.voxel_shape;
     terrain.object_layer = state.layers.not_moving;
     terrain.motion_type = MotionType::STATIC;
-    rigid_body::create(*app.world, terrain);
+    state.terrain_body = rigid_body::create(*app.world, terrain);
 
     state.chunk_quads.length = 0;
     state.dirty.length = 0;
@@ -766,6 +770,7 @@ static void ui(App &app) {
 static void shutdown(App &app) {
     // the world before the shape its terrain is made of
     app::clear_world(app);
+    state.terrain_body = nullptr;
     state.voxel_shape = nullptr;
     for (uint32_t i = 0; i < state.voxels.chunks.length; i++) {
         if (state.voxels.chunks[i] != nullptr) util::free(state.voxels.chunks[i]);
