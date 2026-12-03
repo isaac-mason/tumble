@@ -25,7 +25,7 @@ void add_body(Broadphase &broadphase, const Bodies &bodies, RigidBody *body, con
 
     // sets the body's broadphase_node
     QuadTree &tree = broadphase.trees[broadphase_layer];
-    quad_tree::add(tree, body);
+    quad_tree::add(tree, body, bodies::sim(bodies, *body));
     body->broadphase_layer = (int32_t)broadphase_layer;
     if (tree.num_bodies > 2 * tree.num_bodies_at_rebuild) quad_tree::rebuild(tree, bodies);
 }
@@ -52,16 +52,16 @@ void optimize(Broadphase &broadphase, const Bodies &bodies) {
     }
 }
 
-bool update_body(Broadphase &broadphase, const RigidBody *body) {
+bool update_body(Broadphase &broadphase, const RigidBody *body, const BodySim &sim) {
     if (body->broadphase_node == -1 || body->broadphase_layer == -1) return false;
     // an escape is a move event: the caller marks the body moved (pairs::mark_moved) so it
     // rediscovers its overlaps in the next find_colliding_pairs.
-    return quad_tree::update(broadphase.trees[body->broadphase_layer], body);
+    return quad_tree::update(broadphase.trees[body->broadphase_layer], body, sim);
 }
 
-bool escape_body(Broadphase &broadphase, const RigidBody *body) {
+bool escape_body(Broadphase &broadphase, const RigidBody *body, const BodySim &sim) {
     if (body->broadphase_node == -1 || body->broadphase_layer == -1) return false;
-    return quad_tree::escape(broadphase.trees[body->broadphase_layer], body);
+    return quad_tree::escape(broadphase.trees[body->broadphase_layer], body, sim);
 }
 
 void mark_body_moved(Broadphase &broadphase, const RigidBody *body) {

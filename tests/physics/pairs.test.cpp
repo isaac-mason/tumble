@@ -423,8 +423,8 @@ void test_pairs_pose_cache(TestCtx &ctx) {
     const Pairs::PoseCache &cache = world.pairs.pose_cache[(uint32_t)record];
     CHECK(ctx, !cache.valid && world.pairs.first_contact[(uint32_t)record] == contacts::INVALID_CONTACT_KEY);
 
-    bodies::get(world.bodies, a)->quaternion = quatf::make(0, 0, 0.6f, 0.8f);
-    pairs::set_cache(world.pairs, record, *bodies::get(world.bodies, a), *bodies::get(world.bodies, b), true);
+    bodies::sim(world.bodies, *bodies::get(world.bodies, a)).quaternion = quatf::make(0, 0, 0.6f, 0.8f);
+    pairs::set_cache(world.pairs, world.bodies, record, *bodies::get(world.bodies, a), *bodies::get(world.bodies, b), true);
     CHECK(ctx, cache.valid);
     CHECK(ctx, near3(cache.relative_position, 0.112f, -0.384f, 0.0f, 1e-5f));
     CHECK(ctx, cache.relative_rotation.z == -0.6f && cache.relative_rotation.w == 0.8f);
@@ -451,16 +451,16 @@ void test_pairs_recycle_within_the_distance(TestCtx &ctx) {
     const BodyId a = add_body(world, shape, layer, {0, 0, 0});
     const BodyId b = add_body(world, shape, layer, {1, 0, 0});
     const int32_t record = pairs::add_pair_record(world.pairs, *bodies::get(world.bodies, a), *bodies::get(world.bodies, b));
-    pairs::set_cache(world.pairs, record, *bodies::get(world.bodies, a), *bodies::get(world.bodies, b), true);
+    pairs::set_cache(world.pairs, world.bodies, record, *bodies::get(world.bodies, a), *bodies::get(world.bodies, b), true);
     const Pairs::PoseCache &cache = world.pairs.pose_cache[(uint32_t)record];
 
-    CHECK(ctx, pairs::can_recycle(cache, *bodies::get(world.bodies, a), *bodies::get(world.bodies, b), 0.05f));
-    bodies::get(world.bodies, b)->position = vec3f::make(1.04f, 0, 0);
-    CHECK(ctx, pairs::can_recycle(cache, *bodies::get(world.bodies, a), *bodies::get(world.bodies, b), 0.05f));
-    bodies::get(world.bodies, b)->position = vec3f::make(1, 0, 0);
-    bodies::get(world.bodies, b)->quaternion = turned(3.0f);
-    CHECK(ctx, pairs::can_recycle(cache, *bodies::get(world.bodies, a), *bodies::get(world.bodies, b), 0.05f));
-    CHECK(ctx, !pairs::can_recycle(cache, *bodies::get(world.bodies, a), *bodies::get(world.bodies, b), 0.0f));
+    CHECK(ctx, pairs::can_recycle(cache, world.bodies, *bodies::get(world.bodies, a), *bodies::get(world.bodies, b), 0.05f));
+    bodies::sim(world.bodies, *bodies::get(world.bodies, b)).position = vec3f::make(1.04f, 0, 0);
+    CHECK(ctx, pairs::can_recycle(cache, world.bodies, *bodies::get(world.bodies, a), *bodies::get(world.bodies, b), 0.05f));
+    bodies::sim(world.bodies, *bodies::get(world.bodies, b)).position = vec3f::make(1, 0, 0);
+    bodies::sim(world.bodies, *bodies::get(world.bodies, b)).quaternion = turned(3.0f);
+    CHECK(ctx, pairs::can_recycle(cache, world.bodies, *bodies::get(world.bodies, a), *bodies::get(world.bodies, b), 0.05f));
+    CHECK(ctx, !pairs::can_recycle(cache, world.bodies, *bodies::get(world.bodies, a), *bodies::get(world.bodies, b), 0.0f));
 
     release_world(world);
     shape = nullptr;
@@ -474,30 +474,30 @@ void test_pairs_recycle_rejects_translation_turn_and_slack(TestCtx &ctx) {
     const BodyId a = add_body(world, shape, layer, {0, 0, 0});
     const BodyId b = add_body(world, shape, layer, {1, 0, 0});
     const int32_t record = pairs::add_pair_record(world.pairs, *bodies::get(world.bodies, a), *bodies::get(world.bodies, b));
-    pairs::set_cache(world.pairs, record, *bodies::get(world.bodies, a), *bodies::get(world.bodies, b), true);
+    pairs::set_cache(world.pairs, world.bodies, record, *bodies::get(world.bodies, a), *bodies::get(world.bodies, b), true);
     const Pairs::PoseCache &cache = world.pairs.pose_cache[(uint32_t)record];
 
     // the relative translation past the distance
-    bodies::get(world.bodies, b)->position = vec3f::make(1.06f, 0, 0);
-    CHECK(ctx, !pairs::can_recycle(cache, *bodies::get(world.bodies, a), *bodies::get(world.bodies, b), 0.05f));
+    bodies::sim(world.bodies, *bodies::get(world.bodies, b)).position = vec3f::make(1.06f, 0, 0);
+    CHECK(ctx, !pairs::can_recycle(cache, world.bodies, *bodies::get(world.bodies, a), *bodies::get(world.bodies, b), 0.05f));
 
     // both bodies turned 11 degrees together: no relative motion, but each turned past 10 degrees
-    bodies::get(world.bodies, b)->position = vec3f::make(1, 0, 0);
-    bodies::get(world.bodies, a)->quaternion = turned(11.0f);
-    bodies::get(world.bodies, b)->quaternion = turned(11.0f);
-    bodies::get(world.bodies, b)->position = vec3f::transform_quat(vec3f::make(1, 0, 0), rigid_body::get_quaternion(world, a));
-    CHECK(ctx, !pairs::can_recycle(cache, *bodies::get(world.bodies, a), *bodies::get(world.bodies, b), 0.05f));
+    bodies::sim(world.bodies, *bodies::get(world.bodies, b)).position = vec3f::make(1, 0, 0);
+    bodies::sim(world.bodies, *bodies::get(world.bodies, a)).quaternion = turned(11.0f);
+    bodies::sim(world.bodies, *bodies::get(world.bodies, b)).quaternion = turned(11.0f);
+    bodies::sim(world.bodies, *bodies::get(world.bodies, b)).position = vec3f::transform_quat(vec3f::make(1, 0, 0), rigid_body::get_quaternion(world, a));
+    CHECK(ctx, !pairs::can_recycle(cache, world.bodies, *bodies::get(world.bodies, a), *bodies::get(world.bodies, b), 0.05f));
 
     // a turn that fits alone does not once the translation has used up the slack
-    bodies::get(world.bodies, a)->quaternion = quatf::identity();
-    bodies::get(world.bodies, b)->quaternion = turned(3.0f);
-    bodies::get(world.bodies, b)->position = vec3f::make(1.03f, 0, 0);
-    CHECK(ctx, !pairs::can_recycle(cache, *bodies::get(world.bodies, a), *bodies::get(world.bodies, b), 0.05f));
+    bodies::sim(world.bodies, *bodies::get(world.bodies, a)).quaternion = quatf::identity();
+    bodies::sim(world.bodies, *bodies::get(world.bodies, b)).quaternion = turned(3.0f);
+    bodies::sim(world.bodies, *bodies::get(world.bodies, b)).position = vec3f::make(1.03f, 0, 0);
+    CHECK(ctx, !pairs::can_recycle(cache, world.bodies, *bodies::get(world.bodies, a), *bodies::get(world.bodies, b), 0.05f));
 
     // a turn swept across the bodies' extents
-    bodies::get(world.bodies, b)->position = vec3f::make(1, 0, 0);
-    bodies::get(world.bodies, b)->quaternion = turned(5.0f);
-    CHECK(ctx, !pairs::can_recycle(cache, *bodies::get(world.bodies, a), *bodies::get(world.bodies, b), 0.05f));
+    bodies::sim(world.bodies, *bodies::get(world.bodies, b)).position = vec3f::make(1, 0, 0);
+    bodies::sim(world.bodies, *bodies::get(world.bodies, b)).quaternion = turned(5.0f);
+    CHECK(ctx, !pairs::can_recycle(cache, world.bodies, *bodies::get(world.bodies, a), *bodies::get(world.bodies, b), 0.05f));
 
     release_world(world);
     shape = nullptr;

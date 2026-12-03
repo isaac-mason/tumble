@@ -25,14 +25,18 @@ bool bits_equal(const void *a, const void *b, uint32_t bytes) {
 
 RigidBody &record_of(const World &world, BodyId body_id) { return *bodies::get(world.bodies, body_id); }
 
+BodySim &sim_of(World &world, BodyId body_id) { return bodies::sim(world.bodies, record_of(world, body_id)); }
+
+BodyState &state_of(World &world, BodyId body_id) { return bodies::state(world.bodies, record_of(world, body_id)); }
+
 /** the island holding the body's active index, or null */
 const Islands::Island *island_of(const World &world, BodyId body_id) {
     const RigidBody &body = record_of(world, body_id);
-    if (body.active_index == sleep::INACTIVE_BODY_INDEX) return nullptr;
+    if (bodies::active_index(body) == sleep::INACTIVE_BODY_INDEX) return nullptr;
     for (uint32_t i = 0; i < world.islands.islands.length; i++) {
         const Islands::Island &island = world.islands.islands[i];
         for (uint32_t j = 0; j < island.num_bodies; j++) {
-            if (islands::bodies_of(world.islands, island)[j] == body.active_index) return &island;
+            if (islands::bodies_of(world.islands, island)[j] == bodies::active_index(body)) return &island;
         }
     }
     return nullptr;
@@ -106,7 +110,7 @@ void test_update_forces_consumed_by_step_and_zero_step(TestCtx &ctx) {
     BodyId body = add_unit_box(scene, {0.0f, 10.0f, 0.0f});
     rigid_body::add_force(*scene.world, body, vec3f::make(3.0f, 0.0f, 0.0f), true);
     step_world(*scene.world);
-    CHECK(ctx, record_of(*scene.world, body).motion_properties.force.x == 0.0f && record_of(*scene.world, body).motion_properties.force.y == 0.0f && record_of(*scene.world, body).motion_properties.force.z == 0.0f);
+    CHECK(ctx, sim_of(*scene.world, body).motion.force.x == 0.0f && sim_of(*scene.world, body).motion.force.y == 0.0f && sim_of(*scene.world, body).motion.force.z == 0.0f);
     // a = F/m over one step (the unit box of density 1000 has m = 1000)
     float pushed = 0.0f;
     float x = 0.0f;
@@ -118,10 +122,10 @@ void test_update_forces_consumed_by_step_and_zero_step(TestCtx &ctx) {
     const Vec3f position = rigid_body::get_position(*scene.world, body);
     const float velocity = vec3f::x(rigid_body::get_linear_velocity(*scene.world, body));
     step_world(*scene.world, 0.0f);
-    CHECK(ctx, record_of(*scene.world, body).motion_properties.force.x == 3.0f);
+    CHECK(ctx, sim_of(*scene.world, body).motion.force.x == 3.0f);
     CHECK(ctx, vec3f::x(rigid_body::get_position(*scene.world, body)) == vec3f::x(position) && vec3f::y(rigid_body::get_position(*scene.world, body)) == vec3f::y(position));
     step_world(*scene.world);
-    CHECK(ctx, record_of(*scene.world, body).motion_properties.force.x == 0.0f);
+    CHECK(ctx, sim_of(*scene.world, body).motion.force.x == 0.0f);
     CHECK(ctx, vec3f::x(rigid_body::get_linear_velocity(*scene.world, body)) > velocity);
     release_world_scene(scene);
 }
@@ -154,7 +158,7 @@ void test_update_islands_group_contacts_and_exclude_static(TestCtx &ctx) {
     step_world(*scene.world);
     update::build_islands(*scene.world);
 
-    CHECK(ctx, record_of(*scene.world, static_body).active_index == sleep::INACTIVE_BODY_INDEX);
+    CHECK(ctx, bodies::active_index(record_of(*scene.world, static_body)) == sleep::INACTIVE_BODY_INDEX);
     CHECK(ctx, record_of(*scene.world, static_body).island_index == -1);
     CHECK(ctx, record_of(*scene.world, body_1).island_index >= 0 && record_of(*scene.world, body_1).island_index == record_of(*scene.world, body_2).island_index);
     CHECK(ctx, record_of(*scene.world, body_3).island_index >= 0 && record_of(*scene.world, body_3).island_index != record_of(*scene.world, body_1).island_index);
@@ -162,8 +166,8 @@ void test_update_islands_group_contacts_and_exclude_static(TestCtx &ctx) {
     CHECK(ctx, island_of(*scene.world, body_1) == island_of(*scene.world, body_2));
     CHECK(ctx, island_of(*scene.world, body_1)->num_contacts == 1);
     CHECK(ctx, island_of(*scene.world, body_3)->num_contacts == 0);
-    for (uint32_t i = 0; i < scene.world->bodies.active_body_count; i++) {
-        CHECK(ctx, scene.world->bodies.active_body_indices[i] != record_of(*scene.world, static_body).index);
+    for (uint32_t i = 0; i < bodies::awake_count(scene.world->bodies); i++) {
+        CHECK(ctx, bodies::awake_body(scene.world->bodies, i).index != record_of(*scene.world, static_body).index);
     }
     release_world_scene(scene);
 }
@@ -235,7 +239,7 @@ void test_update_sleeping_body_woken_by_collision(TestCtx &ctx) {
     BodyId sleeping_body = add_unit_box(scene, {0.0f, 0.5f, 0.0f});
     rigid_body::sleep(*scene.world, sleeping_body);
     BodyId active_body = add_unit_box(scene, {0.0f, 1.5f, 0.0f});
-    record_of(*scene.world, active_body).motion_properties.linear_velocity = vec3f::make(0.0f, -1.0f, 0.0f);
+    state_of(*scene.world, active_body).linear_velocity = vec3f::make(0.0f, -1.0f, 0.0f);
     CHECK(ctx, rigid_body::is_sleeping(*scene.world, sleeping_body) && !rigid_body::is_sleeping(*scene.world, active_body));
 
     step_world(*scene.world);
@@ -249,7 +253,7 @@ void test_update_sleeping_body_on_floor_woken_by_falling_body(TestCtx &ctx) {
     BodyId sleeping_body = add_unit_box(scene, {0.0f, 0.5f, 0.0f});
     rigid_body::sleep(*scene.world, sleeping_body);
     BodyId falling_body = add_unit_box(scene, {0.0f, 2.0f, 0.0f});
-    record_of(*scene.world, falling_body).motion_properties.linear_velocity = vec3f::make(0.0f, -5.0f, 0.0f);
+    state_of(*scene.world, falling_body).linear_velocity = vec3f::make(0.0f, -5.0f, 0.0f);
 
     for (uint32_t i = 0; i < 30 && rigid_body::is_sleeping(*scene.world, sleeping_body); i++) step_world(*scene.world);
     CHECK(ctx, !rigid_body::is_sleeping(*scene.world, sleeping_body));
@@ -818,7 +822,7 @@ void test_update_speculative_friction_acts_at_each_bodys_point(TestCtx &ctx) {
     // the sphere first, so it is body a
     BodyId ball = add_body(scene, sphere::create({.radius = radius}), MotionType::DYNAMIC, {0.0f, radius + gap, 0.0f});
     add_floor(scene);
-    record_of(*scene.world, ball).motion_properties.linear_velocity = vec3f::make(1.0f, 0.0f, 0.0f);
+    state_of(*scene.world, ball).linear_velocity = vec3f::make(1.0f, 0.0f, 0.0f);
 
     step_world(*scene.world);
 
@@ -939,15 +943,19 @@ void test_update_determinism_two_worlds_bit_identical(TestCtx &ctx) {
     for (uint32_t i = 0; i < bodies_a.pool.length; i++) {
         const RigidBody &a = *bodies_a.pool[i];
         const RigidBody &b = *bodies_b.pool[i];
-        identical = identical && bits_equal(&a.position, &b.position, sizeof(Float3)) &&
-                    bits_equal(&a.quaternion, &b.quaternion, sizeof(Float4)) &&
-                    bits_equal(&a.motion_properties.linear_velocity, &b.motion_properties.linear_velocity, sizeof(Float3));
-        any_moved = any_moved || vec3f::y(a.position) < 0.6f + 1.1f * (float)(i - 1) - 0.5f;
+        const BodySim &sim_a = bodies::sim(bodies_a, a);
+        const BodySim &sim_b = bodies::sim(bodies_b, b);
+        const Vec3f velocity_a = bodies::linear_velocity(bodies_a, a);
+        const Vec3f velocity_b = bodies::linear_velocity(bodies_b, b);
+        identical = identical && bits_equal(&sim_a.position, &sim_b.position, sizeof(Float3)) &&
+                    bits_equal(&sim_a.quaternion, &sim_b.quaternion, sizeof(Float4)) &&
+                    bits_equal(&velocity_a, &velocity_b, sizeof(Float3));
+        any_moved = any_moved || vec3f::y(sim_a.position) < 0.6f + 1.1f * (float)(i - 1) - 0.5f;
     }
     CHECK(ctx, identical);
     // the pile actually fell and collided
     CHECK(ctx, any_moved);
-    CHECK(ctx, vec3f::y(bodies_a.pool[12]->position) < 10.0f);
+    CHECK(ctx, vec3f::y(bodies::sim(bodies_a, *bodies_a.pool[12]).position) < 10.0f);
     release_world_scene(scene_a);
     release_world_scene(scene_b);
 }
@@ -975,7 +983,7 @@ void test_update_active_list_and_deactivations_name_the_bodies_that_moved(TestCt
     BodyId sleeping_box = add_unit_box(scene, {4.0f, 0.5f, 0.0f});
     rigid_body::sleep(*scene.world, sleeping_box);
     BodyId kinematic = add_body(scene, box::create({.half_extents = vec3f::splat(0.5f)}), MotionType::KINEMATIC, {-4.0f, 3.0f, 0.0f});
-    record_of(*scene.world, kinematic).motion_properties.linear_velocity = vec3f::make(1.0f, 0.0f, 0.0f);
+    state_of(*scene.world, kinematic).linear_velocity = vec3f::make(1.0f, 0.0f, 0.0f);
     BodyId all[4] = {floor, falling, sleeping_box, kinematic};
     body_activation::flush(recorder, nullptr);
 
@@ -997,8 +1005,8 @@ void test_update_active_list_and_deactivations_name_the_bodies_that_moved(TestCt
 
     // the step a body falls asleep in names it; the steps after do not
     scene.world->settings.gravity_enabled = false;
-    record_of(*scene.world, falling).motion_properties.linear_velocity = vec3f::zero();
-    record_of(*scene.world, kinematic).motion_properties.linear_velocity = vec3f::zero();
+    state_of(*scene.world, falling).linear_velocity = vec3f::zero();
+    state_of(*scene.world, kinematic).linear_velocity = vec3f::zero();
     rigid_body::set_motion_type(*scene.world, kinematic, MotionType::STATIC, false);
     body_activation::flush(recorder, nullptr);
     bool slept_listed = false;
@@ -1096,7 +1104,7 @@ void test_update_determinism_stack_60_steps(TestCtx &ctx) {
         make_pair_box(scene, {0.05f, 1.4f, 0.03f});
         make_pair_box(scene, {-0.03f, 2.6f, 0.02f});
         for (uint32_t i = 0; i < 60; i++) step_world(*scene.world);
-        for (uint32_t i = 0; i < 4; i++) vec3f::store(positions[run][i], scene.world->bodies.pool[i]->position);
+        for (uint32_t i = 0; i < 4; i++) vec3f::store(positions[run][i], bodies::sim(scene.world->bodies, *scene.world->bodies.pool[i]).position);
         release_world_scene(scene);
     }
     for (uint32_t i = 0; i < 4; i++) CHECK(ctx, bits_equal(&positions[0][i], &positions[1][i], sizeof(Float3)));

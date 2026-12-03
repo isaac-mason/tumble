@@ -200,7 +200,16 @@ void default_settings(BodySettings &out);
 tumble::BodyId create(tumble::World *world, const BodySettings &settings);
 bool remove(tumble::World *world, tumble::BodyId id);
 
-// the readers js cannot do from the body's fields: false (out unchanged) or -1 when the id names no body
+// the readers: false (out unchanged) or -1 when the id names no body
+bool get_position(tumble::Float3 &out, tumble::World *world, tumble::BodyId id);
+bool get_quaternion(tumble::Float4 &out, tumble::World *world, tumble::BodyId id);
+bool get_center_of_mass_position(tumble::Float3 &out, tumble::World *world, tumble::BodyId id);
+bool get_linear_velocity(tumble::Float3 &out, tumble::World *world, tumble::BodyId id);
+bool get_angular_velocity(tumble::Float3 &out, tumble::World *world, tumble::BodyId id);
+bool get_bounds(tumble::Box3f &out, tumble::World *world, tumble::BodyId id);
+float get_inverse_mass(tumble::World *world, tumble::BodyId id);
+/** a dynamic or kinematic body not awake; false too for an id naming no body */
+bool is_sleeping(tumble::World *world, tumble::BodyId id);
 bool get_velocity_at_point(tumble::Float3 &out, tumble::World *world, tumble::BodyId id, const tumble::Float3 &point);
 /** the material id of the part of the body's shape the sub shape id names; -1 for none or a body id naming no body */
 int32_t get_material(tumble::World *world, tumble::BodyId id, uint32_t sub_shape_id);

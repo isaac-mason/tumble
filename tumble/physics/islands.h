@@ -50,6 +50,8 @@ struct Islands {
     collections::Array<uint32_t> sorted;
     /** after finalize, by sorted island: whether a body in it stayed awake this step */
     collections::Array<uint8_t> awake;
+    /** in sleep_islands: per sleeping island, its dynamic body count, then those bodies' pool indices */
+    collections::Array<uint32_t> sleeping_bodies;
     /** the user constraints the step solves, enabled with a body active and a body dynamic, in creation order */
     collections::Array<ConstraintId> joints;
     /** by active index, after the finish: whether the body keeps its island awake */
@@ -104,12 +106,12 @@ void begin_finish(Islands &islands, const Bodies &bodies);
  * a moved active body into the broadphase, its forces cleared and its sleep test advanced, which keeps its island awake or
  * not. with `refit_after`, an escape only marks the tree and the caller refits the broadphase once its bodies are finished
  */
-void finish_body(Islands &islands, RigidBody *body, Broadphase &broadphase, Pairs &pairs, const WorldSettings &settings, float delta_time,
-                 bool refit_after);
+void finish_body(Islands &islands, RigidBody *body, BodySim &sim, Broadphase &broadphase, Pairs &pairs, const WorldSettings &settings,
+                 float delta_time, bool refit_after);
 /** marks awake each island a body kept awake, a body that finish_body never reached keeping its island awake */
 void mark_awake(Islands &islands);
 /** puts to sleep every island no body kept awake */
-void sleep_islands(const Islands &islands, Bodies &bodies, const WorldSettings &settings);
+void sleep_islands(Islands &islands, Bodies &bodies, const WorldSettings &settings);
 
 }  // namespace islands
 

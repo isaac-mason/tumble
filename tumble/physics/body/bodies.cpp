@@ -11,6 +11,8 @@
 
 TUMBLE_NAMESPACE_BEGIN
 
+Bodies::Bodies() { solver_sets::init(sets); }
+
 Bodies::~Bodies() {
     for (uint32_t i = 0; i < pool.length; i++) util::destroy(pool[i]);
 }
@@ -33,8 +35,6 @@ BodyId add_slot(Bodies &bodies) {
         bodies.pool.push(nullptr);
         bodies.sequences.push(SLOT_FREE);
         bodies.slot_sequences.push(0);
-        bodies.active_body_indices.push(0);
-        bodies.solver_slots.push(sleep::INACTIVE_BODY_INDEX);
         // reserved to the pool's capacity, so remove_slot never has to grow it
         bodies.free_indices.reserve(bodies.pool.capacity);
     }

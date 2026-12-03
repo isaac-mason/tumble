@@ -264,30 +264,27 @@ TUMBLE_BINDINGS {
         .field(FIELD(adapters::BodySettings, has_mass_properties))
         .field(FIELD(adapters::BodySettings, mass_properties));
 
-    RECORD(MotionProperties)
-        .field(FIELD(MotionProperties, linear_velocity))
-        .field(FIELD(MotionProperties, angular_velocity))
-        .field(FIELD(MotionProperties, inv_mass));
     // a body found by its id and its fields read where they lie, with no call
     RECORD(RigidBody)
         .id_lookup(&World::bodies, &Bodies::pool, &RigidBody::id, body_id::BODY_INDEX_MASK)
-        .field(FIELD(RigidBody, position))
-        .field(FIELD(RigidBody, quaternion))
-        .field(FIELD(RigidBody, center_of_mass_position))
         .field(FIELD(RigidBody, user_data), bind::WRITABLE)
         .field(FIELD(RigidBody, shape))
         .field(FIELD(RigidBody, motion_type))
-        .field(FIELD(RigidBody, motion_properties))
         .field(FIELD(RigidBody, friction))
         .field(FIELD(RigidBody, restitution))
-        .field(FIELD(RigidBody, aabb))
-        .field(FIELD(RigidBody, object_layer))
-        .field(FIELD(RigidBody, active_index));
-    bind::constant(b, "INACTIVE_BODY_INDEX", sleep::INACTIVE_BODY_INDEX, "a body's active index off the active list");
+        .field(FIELD(RigidBody, object_layer));
 
     bind::fn(b, BIND(adapters::rigid_body::default_settings), names("out"));
     bind::fn(b, BIND(adapters::rigid_body::create), names("world", "settings"), GROWS);
     bind::fn(b, BIND(adapters::rigid_body::remove), names("world", "body"));
+    bind::fn(b, BIND(adapters::rigid_body::get_position), names("out", "world", "body"));
+    bind::fn(b, BIND(adapters::rigid_body::get_quaternion), names("out", "world", "body"));
+    bind::fn(b, BIND(adapters::rigid_body::get_center_of_mass_position), names("out", "world", "body"));
+    bind::fn(b, BIND(adapters::rigid_body::get_linear_velocity), names("out", "world", "body"));
+    bind::fn(b, BIND(adapters::rigid_body::get_angular_velocity), names("out", "world", "body"));
+    bind::fn(b, BIND(adapters::rigid_body::get_bounds), names("out", "world", "body"));
+    bind::fn(b, BIND(adapters::rigid_body::get_inverse_mass), names("world", "body"));
+    bind::fn(b, BIND(adapters::rigid_body::is_sleeping), names("world", "body"));
     bind::fn(b, BIND(adapters::rigid_body::get_velocity_at_point), names("out", "world", "body", "point"));
     bind::fn(b, BIND(adapters::rigid_body::get_material), names("world", "body", "subShapeId"));
     bind::fn(b, BIND(adapters::rigid_body::get_surface_normal), names("out", "world", "body", "subShapeId", "position"));

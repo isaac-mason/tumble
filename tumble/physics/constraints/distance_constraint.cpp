@@ -81,12 +81,12 @@ ConstraintId create(World &world, BodyId body_id_a, BodyId body_id_b,
     Vec3f world_point_b;
     if (settings.space == ConstraintSpace::WORLD) {
         // local = quat^-1 * (world point - center of mass position)
-        const Quatf inv_quat_a = quatf::conjugate(body_a->quaternion);
-        const Quatf inv_quat_b = quatf::conjugate(body_b->quaternion);
+        const Quatf inv_quat_a = quatf::conjugate(bodies::sim(world.bodies, *body_a).quaternion);
+        const Quatf inv_quat_b = quatf::conjugate(bodies::sim(world.bodies, *body_b).quaternion);
 
-        constraint.local_space_position1 = vec3f::transform_quat(vec3f::subtract(settings.point_a, body_a->center_of_mass_position), inv_quat_a);
+        constraint.local_space_position1 = vec3f::transform_quat(vec3f::subtract(settings.point_a, bodies::sim(world.bodies, *body_a).center_of_mass_position), inv_quat_a);
 
-        constraint.local_space_position2 = vec3f::transform_quat(vec3f::subtract(settings.point_b, body_b->center_of_mass_position), inv_quat_b);
+        constraint.local_space_position2 = vec3f::transform_quat(vec3f::subtract(settings.point_b, bodies::sim(world.bodies, *body_b).center_of_mass_position), inv_quat_b);
 
         world_point_a = settings.point_a;
         world_point_b = settings.point_b;
@@ -94,8 +94,8 @@ ConstraintId create(World &world, BodyId body_id_a, BodyId body_id_b,
         constraint.local_space_position1 = settings.point_a;
         constraint.local_space_position2 = settings.point_b;
 
-        world_point_a = vec3f::add(vec3f::transform_quat(constraint.local_space_position1, body_a->quaternion), body_a->center_of_mass_position);
-        world_point_b = vec3f::add(vec3f::transform_quat(constraint.local_space_position2, body_b->quaternion), body_b->center_of_mass_position);
+        world_point_a = vec3f::add(vec3f::transform_quat(constraint.local_space_position1, bodies::sim(world.bodies, *body_a).quaternion), bodies::sim(world.bodies, *body_a).center_of_mass_position);
+        world_point_b = vec3f::add(vec3f::transform_quat(constraint.local_space_position2, bodies::sim(world.bodies, *body_b).quaternion), bodies::sim(world.bodies, *body_b).center_of_mass_position);
     }
 
     // the initial distance stands in for a limit given as negative
@@ -142,9 +142,9 @@ void prepare(DistanceConstraint &constraint, Bodies &bodies, const JointContext 
     const RigidBody &body_a = *bodies.pool[base.body_index_a];
     const RigidBody &body_b = *bodies.pool[base.body_index_b];
 
-    constraint.anchor_a = joint_solver::rotate(body_a.quaternion, constraint.local_space_position1);
-    constraint.anchor_b = joint_solver::rotate(body_b.quaternion, constraint.local_space_position2);
-    constraint.delta_center = vec3f::subtract(body_b.center_of_mass_position, body_a.center_of_mass_position);
+    constraint.anchor_a = joint_solver::rotate(bodies::sim(bodies, body_a).quaternion, constraint.local_space_position1);
+    constraint.anchor_b = joint_solver::rotate(bodies::sim(bodies, body_b).quaternion, constraint.local_space_position2);
+    constraint.delta_center = vec3f::subtract(bodies::sim(bodies, body_b).center_of_mass_position, bodies::sim(bodies, body_a).center_of_mass_position);
 
     const Vec3f r_a = constraint.anchor_a;
     const Vec3f r_b = constraint.anchor_b;

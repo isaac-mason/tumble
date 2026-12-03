@@ -91,18 +91,18 @@ ConstraintId create(World &world, BodyId body_id_a, BodyId body_id_b,
     const Vec3f normal_axis2 = vec3f::normalize(settings.normal_axis_b);
 
     if (settings.space == ConstraintSpace::WORLD) {
-        const Quatf inv_quat_a = quatf::conjugate(body_a->quaternion);
-        const Quatf inv_quat_b = quatf::conjugate(body_b->quaternion);
+        const Quatf inv_quat_a = quatf::conjugate(bodies::sim(world.bodies, *body_a).quaternion);
+        const Quatf inv_quat_b = quatf::conjugate(bodies::sim(world.bodies, *body_b).quaternion);
 
         if (settings.auto_detect_point) {
             // if either body is static, anchor on the other body's center of mass. otherwise weight the anchor
             // towards the lighter body (higher inv_mass = more influence)
-            const float inv_mass_a = body_a->motion_properties.inv_mass;
-            const float inv_mass_b = body_b->motion_properties.inv_mass;
+            const float inv_mass_a = bodies::sim(world.bodies, *body_a).motion.inv_mass;
+            const float inv_mass_b = bodies::sim(world.bodies, *body_b).motion.inv_mass;
             const float total_inv_mass = inv_mass_a + inv_mass_b;
 
-            const Vec3f center_of_mass_a = body_a->center_of_mass_position;
-            const Vec3f center_of_mass_b = body_b->center_of_mass_position;
+            const Vec3f center_of_mass_a = bodies::sim(world.bodies, *body_a).center_of_mass_position;
+            const Vec3f center_of_mass_b = bodies::sim(world.bodies, *body_b).center_of_mass_position;
             Vec3f anchor;
             if (body_a->motion_type == MotionType::STATIC) {
                 anchor = center_of_mass_b;
@@ -119,9 +119,9 @@ ConstraintId create(World &world, BodyId body_id_a, BodyId body_id_b,
             constraint.local_space_position_a = vec3f::transform_quat(vec3f::subtract(anchor, center_of_mass_a), inv_quat_a);
             constraint.local_space_position_b = vec3f::transform_quat(vec3f::subtract(anchor, center_of_mass_b), inv_quat_b);
         } else {
-            constraint.local_space_position_a = vec3f::transform_quat(vec3f::subtract(settings.point_a, body_a->center_of_mass_position), inv_quat_a);
+            constraint.local_space_position_a = vec3f::transform_quat(vec3f::subtract(settings.point_a, bodies::sim(world.bodies, *body_a).center_of_mass_position), inv_quat_a);
 
-            constraint.local_space_position_b = vec3f::transform_quat(vec3f::subtract(settings.point_b, body_b->center_of_mass_position), inv_quat_b);
+            constraint.local_space_position_b = vec3f::transform_quat(vec3f::subtract(settings.point_b, bodies::sim(world.bodies, *body_b).center_of_mass_position), inv_quat_b);
         }
 
         // slider axis and normal to local space
@@ -170,13 +170,13 @@ float get_current_position(const World &world, const SliderConstraint &constrain
     const RigidBody &body_a = *bodies.pool[constraint.base.body_index_a];
     const RigidBody &body_b = *bodies.pool[constraint.base.body_index_b];
 
-    const Quatf rotation_a = body_a.quaternion;
+    const Quatf rotation_a = bodies::sim(bodies, body_a).quaternion;
     const Vec3f r1 = vec3f::transform_quat(constraint.local_space_position_a, rotation_a);
-    const Vec3f r2 = vec3f::transform_quat(constraint.local_space_position_b, body_b.quaternion);
+    const Vec3f r2 = vec3f::transform_quat(constraint.local_space_position_b, bodies::sim(bodies, body_b).quaternion);
 
     // u = x2 + r2 - x1 - r1
     const Vec3f u = vec3f::subtract(
-        vec3f::add(vec3f::subtract(body_b.center_of_mass_position, body_a.center_of_mass_position), r2), r1);
+        vec3f::add(vec3f::subtract(bodies::sim(bodies, body_b).center_of_mass_position, bodies::sim(bodies, body_a).center_of_mass_position), r2), r1);
 
     return vec3f::dot(u, vec3f::transform_quat(constraint.local_space_slider_axis_a, rotation_a));
 }
@@ -222,11 +222,11 @@ void prepare(SliderConstraint &constraint, Bodies &bodies, const JointContext &c
     const RigidBody &body_a = *bodies.pool[base.body_index_a];
     const RigidBody &body_b = *bodies.pool[base.body_index_b];
 
-    constraint.frame_a = quatf::multiply(body_a.quaternion, constraint.local_space_frame_a);
-    constraint.frame_b = quatf::multiply(body_b.quaternion, constraint.local_space_frame_b);
-    constraint.anchor_a = joint_solver::rotate(body_a.quaternion, constraint.local_space_position_a);
-    constraint.anchor_b = joint_solver::rotate(body_b.quaternion, constraint.local_space_position_b);
-    constraint.delta_center = vec3f::subtract(body_b.center_of_mass_position, body_a.center_of_mass_position);
+    constraint.frame_a = quatf::multiply(bodies::sim(bodies, body_a).quaternion, constraint.local_space_frame_a);
+    constraint.frame_b = quatf::multiply(bodies::sim(bodies, body_b).quaternion, constraint.local_space_frame_b);
+    constraint.anchor_a = joint_solver::rotate(bodies::sim(bodies, body_a).quaternion, constraint.local_space_position_a);
+    constraint.anchor_b = joint_solver::rotate(bodies::sim(bodies, body_b).quaternion, constraint.local_space_position_b);
+    constraint.delta_center = vec3f::subtract(bodies::sim(bodies, body_b).center_of_mass_position, bodies::sim(bodies, body_a).center_of_mass_position);
 
     constraint.rotation_mass = joint_solver::invert_on_turning_axes(mat4f::add(base.inv_inertia_a, base.inv_inertia_b));
 

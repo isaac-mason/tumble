@@ -178,12 +178,12 @@ ConstraintId create(World &world, BodyId body_id_a, BodyId body_id_b,
     constraint.constraint_to_body2 = constraint_to_body(axis_x2, axis_y2);
 
     if (settings.space == ConstraintSpace::WORLD) {
-        const Quatf inv_quat_a = quatf::conjugate(body_a->quaternion);
-        const Quatf inv_quat_b = quatf::conjugate(body_b->quaternion);
+        const Quatf inv_quat_a = quatf::conjugate(bodies::sim(world.bodies, *body_a).quaternion);
+        const Quatf inv_quat_b = quatf::conjugate(bodies::sim(world.bodies, *body_b).quaternion);
 
-        constraint.local_space_position1 = vec3f::transform_quat(vec3f::subtract(settings.point_a, body_a->center_of_mass_position), inv_quat_a);
+        constraint.local_space_position1 = vec3f::transform_quat(vec3f::subtract(settings.point_a, bodies::sim(world.bodies, *body_a).center_of_mass_position), inv_quat_a);
 
-        constraint.local_space_position2 = vec3f::transform_quat(vec3f::subtract(settings.point_b, body_b->center_of_mass_position), inv_quat_b);
+        constraint.local_space_position2 = vec3f::transform_quat(vec3f::subtract(settings.point_b, bodies::sim(world.bodies, *body_b).center_of_mass_position), inv_quat_b);
 
         constraint.constraint_to_body1 = quatf::multiply(inv_quat_a, constraint.constraint_to_body1);
         constraint.constraint_to_body2 = quatf::multiply(inv_quat_b, constraint.constraint_to_body2);
@@ -316,12 +316,12 @@ void prepare(SixDOFConstraint &constraint, Bodies &bodies, const JointContext &c
     const bool point_locked = is_point_locked(constraint);
     const bool rotation_locked = is_rotation_fully_constrained(constraint);
 
-    constraint.frame_a = quatf::multiply(body_a.quaternion, constraint.local_space_frame1);
-    constraint.frame_b = quatf::multiply(body_b.quaternion, constraint.local_space_frame2);
+    constraint.frame_a = quatf::multiply(bodies::sim(bodies, body_a).quaternion, constraint.local_space_frame1);
+    constraint.frame_b = quatf::multiply(bodies::sim(bodies, body_b).quaternion, constraint.local_space_frame2);
     constraint.anchor_a =
-        joint_solver::rotate(body_a.quaternion, point_locked ? locked_local_space_position1(constraint) : constraint.local_space_position1);
-    constraint.anchor_b = joint_solver::rotate(body_b.quaternion, constraint.local_space_position2);
-    constraint.delta_center = vec3f::subtract(body_b.center_of_mass_position, body_a.center_of_mass_position);
+        joint_solver::rotate(bodies::sim(bodies, body_a).quaternion, point_locked ? locked_local_space_position1(constraint) : constraint.local_space_position1);
+    constraint.anchor_b = joint_solver::rotate(bodies::sim(bodies, body_b).quaternion, constraint.local_space_position2);
+    constraint.delta_center = vec3f::subtract(bodies::sim(bodies, body_b).center_of_mass_position, bodies::sim(bodies, body_a).center_of_mass_position);
 
     const Vec3f d = vec3f::add(constraint.delta_center, vec3f::subtract(constraint.anchor_b, constraint.anchor_a));
     const Vec3f r_a_plus_d = vec3f::add(constraint.anchor_a, d);

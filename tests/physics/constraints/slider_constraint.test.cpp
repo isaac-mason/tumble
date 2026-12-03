@@ -53,7 +53,7 @@ void test_slider_constraint_create(TestCtx &ctx) {
     // no limits by default; at rest the slide is 0
     CHECK(ctx, !constraint->has_limits);
     CHECK(ctx, scalar::abs(slider_constraint::get_current_position(*scene.world, *constraint)) < 1e-5f);
-    bodies::get(scene.world->bodies, b)->center_of_mass_position = vec3f::add(rigid_body::get_center_of_mass_position(*scene.world, b), vec3f::make(0.25f, 0.0f, 0.0f));
+    bodies::sim(scene.world->bodies, *bodies::get(scene.world->bodies, b)).center_of_mass_position = vec3f::add(rigid_body::get_center_of_mass_position(*scene.world, b), vec3f::make(0.25f, 0.0f, 0.0f));
     CHECK_NEAR(ctx, slider_constraint::get_current_position(*scene.world, *constraint), 0.25f, 1e-5f);
     // the rest orientation is the current one: both frames sit the same way in world space
     const Quatf frame_a = quatf::multiply(rigid_body::get_quaternion(*scene.world, a), constraint->local_space_frame_a);
@@ -114,8 +114,8 @@ void test_slider_constraint_holds_axis(TestCtx &ctx) {
     ConstraintScene scene = make_constraint_scene();
     BodyId ball = body_id::INVALID_BODY_ID;
     const SliderConstraint *constraint = make_rail(scene, ball, {});
-    bodies::get(scene.world->bodies, ball)->motion_properties.linear_velocity = vec3f::make(1.0f, 2.0f, 3.0f);
-    bodies::get(scene.world->bodies, ball)->motion_properties.angular_velocity = vec3f::make(1.0f, 2.0f, 3.0f);
+    bodies::state(scene.world->bodies, *bodies::get(scene.world->bodies, ball)).linear_velocity = vec3f::make(1.0f, 2.0f, 3.0f);
+    bodies::state(scene.world->bodies, *bodies::get(scene.world->bodies, ball)).angular_velocity = vec3f::make(1.0f, 2.0f, 3.0f);
 
     float worst_off_axis = 0.0f;
     float worst_rotation = 0.0f;
@@ -146,7 +146,7 @@ void test_slider_constraint_limits(TestCtx &ctx) {
     ConstraintScene scene = make_constraint_scene();
     BodyId ball = body_id::INVALID_BODY_ID;
     const SliderConstraint *constraint = make_rail(scene, ball, {.limits_min = -0.5f, .limits_max = 0.5f});
-    bodies::get(scene.world->bodies, ball)->motion_properties.linear_velocity = vec3f::make(3.0f, 0.0f, 0.0f);
+    bodies::state(scene.world->bodies, *bodies::get(scene.world->bodies, ball)).linear_velocity = vec3f::make(3.0f, 0.0f, 0.0f);
 
     float farthest = 0.0f;
     for (int i = 0; i < 60; i++) {
@@ -159,7 +159,7 @@ void test_slider_constraint_limits(TestCtx &ctx) {
     CHECK(ctx, scalar::abs(vec3f::x(rigid_body::get_linear_velocity(*scene.world, ball))) < 1e-2f);
     CHECK(ctx, slider_constraint::get_total_lambda_position_limits(*constraint) <= 0.0f);
 
-    bodies::get(scene.world->bodies, ball)->motion_properties.linear_velocity = vec3f::make(-3.0f, 0.0f, 0.0f);
+    bodies::state(scene.world->bodies, *bodies::get(scene.world->bodies, ball)).linear_velocity = vec3f::make(-3.0f, 0.0f, 0.0f);
     float nearest = 0.0f;
     for (int i = 0; i < 60; i++) {
         step_constraint_scene(scene, DT, vec3f::load(GRAVITY));
@@ -212,7 +212,7 @@ void test_slider_constraint_velocity_motor_and_friction(TestCtx &ctx) {
     // friction of m N with the motor off decelerates at 1 m/s^2 and stops it
     slider_constraint::set_motor_state(*constraint, MotorState::OFF);
     slider_constraint::set_max_friction_force(*constraint, SPHERE_MASS);
-    bodies::get(scene.world->bodies, ball)->motion_properties.linear_velocity = vec3f::make(2.0f, 0.0f, 0.0f);
+    bodies::state(scene.world->bodies, *bodies::get(scene.world->bodies, ball)).linear_velocity = vec3f::make(2.0f, 0.0f, 0.0f);
     for (int i = 0; i < 60; i++) step_constraint_scene(scene, DT, vec3f::load(GRAVITY));
     CHECK_NEAR(ctx, vec3f::x(rigid_body::get_linear_velocity(*scene.world, ball)), 1.0f, 1e-3f);
     for (int i = 0; i < 120; i++) step_constraint_scene(scene, DT, vec3f::load(GRAVITY));

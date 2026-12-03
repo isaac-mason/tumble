@@ -9,17 +9,20 @@
 #include "tumble/math/vec3f.h"
 #include "tumble/physics/body/bodies.h"
 #include "tumble/physics/body/body_id.h"
+#include "tumble/physics/body/body_sim.h"
 #include "tumble/physics/body/dof.h"
 #include "tumble/physics/body/mass_properties.h"
 #include "tumble/physics/body/motion_properties.h"
 #include "tumble/physics/body/motion_type.h"
 #include "tumble/physics/body/sleep.h"
+#include "tumble/physics/body/solver_set.h"
 #include "tumble/physics/body/sub_shape.h"
 #include "tumble/physics/constraints/combine_material.h"
 #include "tumble/physics/constraints/constraint_id.h"
 #include "tumble/physics/filter.h"
 #include "tumble/physics/layers.h"
 #include "tumble/physics/shapes/shapes.h"
+#include "tumble/util/assert.h"
 #include "tumble/util/collections.h"
 
 TUMBLE_NAMESPACE_BEGIN
@@ -118,14 +121,6 @@ struct RigidBody {
     /** held; set by set_shape */
     Ref<Shape> shape;
 
-    /** at the shape's origin, world space */
-    Vec3f position;
-
-    Quatf quaternion;
-
-    /** world space */
-    Vec3f center_of_mass_position;
-
     /**
      * the centre of mass its shape had when the body last took it, so set_shape with the same shape after the shape
      * changed in place keeps the constraints' anchors where they were on the body
@@ -175,15 +170,6 @@ struct RigidBody {
     /** read only: shapes::caches_pairs of its shape, worked out as the shape is set */
     bool caches_pairs;
 
-    /** read only: how far its shape reaches from the body's origin when it collides by the convex manifolds, -1 when it does not */
-    float convex_reach;
-
-    /** read only: per axis, how far its shape reaches from its centre of mass in its own frame */
-    Vec3f max_extent;
-
-    /** world space */
-    AABox aabb;
-
     uint32_t object_layer;
 
     /** -1 if none */
@@ -203,14 +189,13 @@ struct RigidBody {
     /** set by island building, -1 when in none */
     int32_t island_index;
 
-    /** its place in the active list (dynamic and kinematic bodies); INACTIVE_BODY_INDEX otherwise */
-    uint32_t active_index;
+    /** the solver set holding its sim: solver_set::STATIC or AWAKE, or a sleeping set */
+    uint32_t set_index;
 
-    /** its place in the step's ccd bodies, -1 when it has none */
-    int32_t ccd_body_index;
+    /** its place in that set's sims, and in its states when the set is the awake one */
+    uint32_t local_index;
 
-    MotionProperties motion_properties;
-
+    /** as given or from the shape; the body's sim holds what the step takes of it */
     MassProperties mass_properties;
 
     MassPropertiesOverride mass_properties_override;
@@ -221,28 +206,65 @@ struct RigidBody {
 
 namespace bodies {
 
-/** on the active list: a dynamic or kinematic body the step simulates */
-inline bool is_active(const RigidBody &body) { return body.active_index != sleep::INACTIVE_BODY_INDEX; }
+/** the body's sim in its solver set; invalidated by anything that moves a body between sets or removes one */
+inline BodySim &sim(Bodies &bodies, const RigidBody &body) { return bodies.sets.sets[body.set_index].sims[body.local_index]; }
+inline const BodySim &sim(const Bodies &bodies, const RigidBody &body) { return bodies.sets.sets[body.set_index].sims[body.local_index]; }
 
-/** a dynamic or kinematic body off the active list, out of the simulation until something activates it */
-inline bool is_sleeping(const RigidBody &body) { return body.motion_type != MotionType::STATIC && !is_active(body); }
+/** the state of an awake body, as sim */
+inline BodyState &state(Bodies &bodies, const RigidBody &body) {
+    TUMBLE_ASSERT(body.set_index == solver_set::AWAKE);
+    return bodies.sets.sets[solver_set::AWAKE].states[body.local_index];
+}
+inline const BodyState &state(const Bodies &bodies, const RigidBody &body) {
+    TUMBLE_ASSERT(body.set_index == solver_set::AWAKE);
+    return bodies.sets.sets[solver_set::AWAKE].states[body.local_index];
+}
+
+/** the awake solver set's sims: the bodies the step simulates */
+inline collections::Array<BodySim> &awake_sims(Bodies &bodies) { return bodies.sets.sets[solver_set::AWAKE].sims; }
+inline const collections::Array<BodySim> &awake_sims(const Bodies &bodies) { return bodies.sets.sets[solver_set::AWAKE].sims; }
+
+/** how many bodies the awake set holds */
+inline uint32_t awake_count(const Bodies &bodies) { return bodies.sets.sets[solver_set::AWAKE].sims.length; }
+
+/** the body at a place in the awake set */
+inline RigidBody &awake_body(const Bodies &bodies, uint32_t local_index) {
+    return *bodies.pool[bodies.sets.sets[solver_set::AWAKE].sims[local_index].body_index];
+}
+
+/** in the awake set: a dynamic or kinematic body the step simulates */
+inline bool is_active(const RigidBody &body) { return body.set_index == solver_set::AWAKE; }
+
+/** its place in the awake set, sleep::INACTIVE_BODY_INDEX for a body not in it, which orders after every awake body */
+inline uint32_t active_index(const RigidBody &body) { return is_active(body) ? body.local_index : sleep::INACTIVE_BODY_INDEX; }
+
+/** a dynamic or kinematic body in a sleeping set, out of the simulation until something wakes it */
+inline bool is_sleeping(const RigidBody &body) { return body.set_index >= solver_set::FIRST_SLEEPING && body.set_index != solver_set::NONE; }
+
+/** the velocity of a body: its state's when awake, otherwise none */
+inline Vec3f linear_velocity(const Bodies &bodies, const RigidBody &body) {
+    return is_active(body) ? state(bodies, body).linear_velocity : vec3f::zero();
+}
+inline Vec3f angular_velocity(const Bodies &bodies, const RigidBody &body) {
+    return is_active(body) ? state(bodies, body).angular_velocity : vec3f::zero();
+}
 
 /** world space; zero for a body that is not dynamic */
-Mat4f get_inverse_inertia(RigidBody &body);
+Mat4f get_inverse_inertia(const Bodies &bodies, const RigidBody &body);
 
 /** from the transform and the shape */
-void update_center_of_mass_position(RigidBody &body);
+void update_center_of_mass_position(const RigidBody &body, BodySim &sim);
 
 /** from the transform and the shape */
-void update_aabb(RigidBody &body);
+void update_aabb(const RigidBody &body, BodySim &sim);
 
-void clear_forces(RigidBody &body);
+void clear_forces(BodySim &sim);
 
 /** of a point relative to the centre of mass; zero for a static body */
-Vec3f get_velocity_at_point_com(const RigidBody &body, Vec3f point_relative_to_com);
+Vec3f get_velocity_at_point_com(const Bodies &bodies, const RigidBody &body, Vec3f point_relative_to_com);
 
 /** world space */
-Vec3f get_world_space_surface_normal(const RigidBody &body, SubShapeId sub_shape_id, Vec3f world_position);
+Vec3f get_world_space_surface_normal(const RigidBody &body, const BodySim &sim, SubShapeId sub_shape_id, Vec3f world_position);
 
 bool share_constraint(const RigidBody &body_a, const RigidBody &body_b);
 

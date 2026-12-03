@@ -77,8 +77,8 @@ void test_six_dof_constraint_holds_the_axis_a_partly_locked_body_turns_about(Tes
         settings.limit_max[i] = -__FLT_MAX__;
     }
     scene.ids.push(six_dof_constraint::create(*scene.world, base2, ball2, settings));
-    bodies::get(scene.world->bodies, ball)->motion_properties.angular_velocity = vec3f::make(0.0f, 5.0f, 0.0f);
-    bodies::get(scene.world->bodies, ball2)->motion_properties.angular_velocity = vec3f::make(0.0f, 5.0f, 0.0f);
+    bodies::state(scene.world->bodies, *bodies::get(scene.world->bodies, ball)).angular_velocity = vec3f::make(0.0f, 5.0f, 0.0f);
+    bodies::state(scene.world->bodies, *bodies::get(scene.world->bodies, ball2)).angular_velocity = vec3f::make(0.0f, 5.0f, 0.0f);
     for (uint32_t i = 0; i < 30; i++) step_constraint_scene(scene, DT, vec3f::load(GRAVITY));
     CHECK(ctx, scalar::abs(vec3f::y(rigid_body::get_angular_velocity(*scene.world, ball))) < 0.05f);
     CHECK(ctx, rotation_angle(rigid_body::get_quaternion(*scene.world, ball)) < 0.05f);
@@ -209,8 +209,8 @@ void test_six_dof_constraint_translation_locked_is_a_point_constraint(TestCtx &c
     CHECK(ctx, constraint->fixed_axis == 0b000111 && constraint->free_axis == 0b111000);
     const BodyId balls[2] = {ball, ball2};
     for (BodyId body : balls) {
-        bodies::get(scene.world->bodies, body)->motion_properties.linear_velocity = vec3f::make(0.0f, 1.0f, 3.0f);
-        bodies::get(scene.world->bodies, body)->motion_properties.angular_velocity = vec3f::make(1.0f, -2.0f, 0.5f);
+        bodies::state(scene.world->bodies, *bodies::get(scene.world->bodies, body)).linear_velocity = vec3f::make(0.0f, 1.0f, 3.0f);
+        bodies::state(scene.world->bodies, *bodies::get(scene.world->bodies, body)).angular_velocity = vec3f::make(1.0f, -2.0f, 0.5f);
     }
 
     float worst_position = 0.0f;
@@ -253,8 +253,8 @@ void test_six_dof_constraint_all_locked_is_a_fixed_constraint(TestCtx &ctx) {
     CHECK(ctx, constraint->fixed_axis == 0b111111 && constraint->free_axis == 0);
     const BodyId balls[2] = {ball, ball2};
     for (BodyId body : balls) {
-        bodies::get(scene.world->bodies, body)->motion_properties.linear_velocity = vec3f::make(2.0f, 1.0f, -1.0f);
-        bodies::get(scene.world->bodies, body)->motion_properties.angular_velocity = vec3f::make(3.0f, 0.0f, -2.0f);
+        bodies::state(scene.world->bodies, *bodies::get(scene.world->bodies, body)).linear_velocity = vec3f::make(2.0f, 1.0f, -1.0f);
+        bodies::state(scene.world->bodies, *bodies::get(scene.world->bodies, body)).angular_velocity = vec3f::make(3.0f, 0.0f, -2.0f);
     }
 
     float worst_position = 0.0f;
@@ -290,7 +290,7 @@ void test_six_dof_constraint_limited_translation(TestCtx &ctx) {
     }
     BodyId ball = body_id::INVALID_BODY_ID;
     const SixDOFConstraint *constraint = make_joint(scene, ball, settings);
-    bodies::get(scene.world->bodies, ball)->motion_properties.linear_velocity = vec3f::make(3.0f, 1.0f, 0.0f);
+    bodies::state(scene.world->bodies, *bodies::get(scene.world->bodies, ball)).linear_velocity = vec3f::make(3.0f, 1.0f, 0.0f);
 
     float farthest = 0.0f;
     for (int i = 0; i < 60; i++) {
@@ -303,7 +303,7 @@ void test_six_dof_constraint_limited_translation(TestCtx &ctx) {
     CHECK(ctx, scalar::abs(vec3f::y(rigid_body::get_center_of_mass_position(*scene.world, ball))) < 1e-2f && scalar::abs(vec3f::z(rigid_body::get_center_of_mass_position(*scene.world, ball))) < 1e-2f);
     CHECK(ctx, 2.0f * scalar::acos(scalar::min(1.0f, scalar::abs(quatf::w(rigid_body::get_quaternion(*scene.world, ball))))) < 1e-3f);
 
-    bodies::get(scene.world->bodies, ball)->motion_properties.linear_velocity = vec3f::make(-3.0f, 0.0f, 0.0f);
+    bodies::state(scene.world->bodies, *bodies::get(scene.world->bodies, ball)).linear_velocity = vec3f::make(-3.0f, 0.0f, 0.0f);
     float nearest = 0.0f;
     for (int i = 0; i < 60; i++) {
         step_constraint_scene(scene, DT, vec3f::load(GRAVITY));
@@ -323,7 +323,7 @@ void test_six_dof_constraint_swing_limits(TestCtx &ctx) {
     BodyId ball = body_id::INVALID_BODY_ID;
     const SixDOFConstraint *constraint = make_joint(scene, ball, settings);
     CHECK(ctx, constraint->free_axis == (1u << 3));
-    bodies::get(scene.world->bodies, ball)->motion_properties.angular_velocity = vec3f::make(2.0f, 0.0f, 3.0f);
+    bodies::state(scene.world->bodies, *bodies::get(scene.world->bodies, ball)).angular_velocity = vec3f::make(2.0f, 0.0f, 3.0f);
 
     float widest = 0.0f;
     for (int i = 0; i < 90; i++) {
@@ -380,10 +380,9 @@ static void solve_six_dof_biased(ConstraintScene &scene, SixDOFConstraint &const
     Bodies &bodies = scene.world->bodies;
     prepare_joint(scene, constraint.base.id);
     constraint.base.softness = softness;
-    collections::Array<BodyState> states = read_body_states(bodies);
-    const JointContext context = {states.data, bodies.active_body_count, bodies.step_stamp, DT, 1.0f / DT, false};
+    BodyState *states = contact_solver::prepare_states(bodies);
+    const JointContext context = {states, bodies::awake_count(bodies), bodies.step_stamp, DT, 1.0f / DT, false};
     six_dof_constraint::solve(constraint, context, true);
-    write_body_states(bodies, states);
 }
 
 static SixDOFConstraintSettings all_fixed_settings() {
@@ -399,14 +398,14 @@ void test_six_dof_constraint_velocity_solve_stops_a_fixed_body_and_leaves_a_free
     ConstraintScene scene = make_constraint_scene();
     BodyId ball = body_id::INVALID_BODY_ID;
     SixDOFConstraint *fixed = make_joint(scene, ball, all_fixed_settings());
-    bodies::get(scene.world->bodies, ball)->motion_properties.linear_velocity = vec3f::make(1.0f, 0.0f, 0.0f);
+    bodies::state(scene.world->bodies, *bodies::get(scene.world->bodies, ball)).linear_velocity = vec3f::make(1.0f, 0.0f, 0.0f);
     solve_six_dof_velocities(scene, *fixed);
     CHECK(ctx, vec3f::length(rigid_body::get_linear_velocity(*scene.world, ball)) < 1e-5f);
     CHECK(ctx, vec3f::x(fixed->linear_impulse) < 0.0f);
 
     BodyId free_ball = body_id::INVALID_BODY_ID;
     SixDOFConstraint *free_joint = make_joint(scene, free_ball, {});
-    bodies::get(scene.world->bodies, free_ball)->motion_properties.linear_velocity = vec3f::make(1.0f, 0.0f, 0.0f);
+    bodies::state(scene.world->bodies, *bodies::get(scene.world->bodies, free_ball)).linear_velocity = vec3f::make(1.0f, 0.0f, 0.0f);
     solve_six_dof_velocities(scene, *free_joint);
     CHECK(ctx, vec3f::exact_equals(rigid_body::get_linear_velocity(*scene.world, free_ball), vec3f::make(1.0f, 0.0f, 0.0f)));
     CHECK(ctx, vec3f::exact_equals(free_joint->linear_impulse, vec3f::zero()));
@@ -417,7 +416,7 @@ void test_six_dof_constraint_axis_set_change_clears_warm_start(TestCtx &ctx) {
     ConstraintScene scene = make_constraint_scene();
     BodyId ball = body_id::INVALID_BODY_ID;
     SixDOFConstraint *constraint = make_joint(scene, ball, all_fixed_settings());
-    bodies::get(scene.world->bodies, ball)->motion_properties.linear_velocity = vec3f::make(0.0f, -1.0f, 0.0f);
+    bodies::state(scene.world->bodies, *bodies::get(scene.world->bodies, ball)).linear_velocity = vec3f::make(0.0f, -1.0f, 0.0f);
     solve_six_dof_velocities(scene, *constraint);
     CHECK(ctx, vec3f::y(constraint->linear_impulse) != 0.0f);
 
@@ -438,7 +437,7 @@ void test_six_dof_constraint_runtime_fixed_and_free_axes(TestCtx &ctx) {
         ConstraintScene scene = make_constraint_scene();
         BodyId ball = body_id::INVALID_BODY_ID;
         SixDOFConstraint *constraint = make_joint(scene, ball, {});
-        bodies::get(scene.world->bodies, ball)->center_of_mass_position = vec3f::make(2.0f, vec3f::y(rigid_body::get_center_of_mass_position(*scene.world, ball)), vec3f::z(rigid_body::get_center_of_mass_position(*scene.world, ball)));
+        bodies::sim(scene.world->bodies, *bodies::get(scene.world->bodies, ball)).center_of_mass_position = vec3f::make(2.0f, vec3f::y(rigid_body::get_center_of_mass_position(*scene.world, ball)), vec3f::z(rigid_body::get_center_of_mass_position(*scene.world, ball)));
         six_dof_constraint::make_fixed_axis(*constraint, SixDOFConstraint::Axis::TRANSLATION_X);
         CHECK(ctx, constraint->limit_min[0] == 0.0f && constraint->limit_max[0] == 0.0f);
         for (uint32_t i = 0; i < 60; i++) step_constraint_scene(scene, DT, vec3f::zero());
@@ -480,8 +479,8 @@ void test_six_dof_constraint_soft_solve_point_takes_the_rotation_velocity(TestCt
     SixDOFConstraint *constraint = six_dof_constraint::get(*scene.world, id);
 
     // the ball's center is a unit from the joint; turn it 0.3 about z around the joint: no point error, a rotation error
-    bodies::get(scene.world->bodies, ball)->quaternion = axis_angle(vec3f::axis_z(), 0.3f);
-    bodies::get(scene.world->bodies, ball)->center_of_mass_position = vec3f::transform_quat(vec3f::axis_x(), rigid_body::get_quaternion(*scene.world, ball));
+    bodies::sim(scene.world->bodies, *bodies::get(scene.world->bodies, ball)).quaternion = axis_angle(vec3f::axis_z(), 0.3f);
+    bodies::sim(scene.world->bodies, *bodies::get(scene.world->bodies, ball)).center_of_mass_position = vec3f::transform_quat(vec3f::axis_x(), rigid_body::get_quaternion(*scene.world, ball));
     CHECK(ctx, vec3f::length(world_point(scene, ball, constraint->local_space_position2)) < 1e-6f);
 
     // the rotation block turns the ball back at its error 2 sin(0.15) rad/s, then the point block, splitting by
@@ -494,8 +493,8 @@ void test_six_dof_constraint_soft_solve_point_takes_the_rotation_velocity(TestCt
     CHECK_NEAR(ctx, vec3f::z(rigid_body::get_angular_velocity(*scene.world, ball)), -2.0f * scalar::sin(0.15f) / 11.0f, 1e-5f);
 
     // over real steps the two parts settle the turn and the point together
-    bodies::get(scene.world->bodies, ball)->motion_properties.linear_velocity = vec3f::zero();
-    bodies::get(scene.world->bodies, ball)->motion_properties.angular_velocity = vec3f::zero();
+    bodies::state(scene.world->bodies, *bodies::get(scene.world->bodies, ball)).linear_velocity = vec3f::zero();
+    bodies::state(scene.world->bodies, *bodies::get(scene.world->bodies, ball)).angular_velocity = vec3f::zero();
     for (int i = 0; i < 60; i++) step_constraint_scene(scene, DT, vec3f::zero());
     CHECK(ctx, rotation_angle(rigid_body::get_quaternion(*scene.world, ball)) < 1e-3f);
     CHECK(ctx, vec3f::length(world_point(scene, ball, constraint->local_space_position2)) < 1e-3f);
@@ -513,10 +512,10 @@ void test_six_dof_constraint_fixed_rotation_offsets_euler_zyx(TestCtx &ctx) {
 
     // the rest orientation composes the offsets z * y * x
     const Quatf rest = quatf::multiply(axis_angle(vec3f::make(0.0f, 1.0f, 0.0f), 0.3f), axis_angle(vec3f::make(1.0f, 0.0f, 0.0f), 0.4f));
-    bodies::get(scene.world->bodies, ball)->quaternion = rest;
+    bodies::sim(scene.world->bodies, *bodies::get(scene.world->bodies, ball)).quaternion = rest;
     for (int i = 0; i < 10; i++) step_constraint_scene(scene, DT, vec3f::zero());
     CHECK(ctx, rotation_angle(quatf::multiply(rigid_body::get_quaternion(*scene.world, ball), quatf::conjugate(rest))) < 1e-4f);
-    bodies::get(scene.world->bodies, ball)->quaternion = quatf::identity();
+    bodies::sim(scene.world->bodies, *bodies::get(scene.world->bodies, ball)).quaternion = quatf::identity();
     for (int i = 0; i < 60; i++) step_constraint_scene(scene, DT, vec3f::zero());
     CHECK(ctx, rotation_angle(quatf::multiply(rigid_body::get_quaternion(*scene.world, ball), quatf::conjugate(rest))) < 1e-3f);
     CHECK(ctx, constraint->fixed_axis == 0b111111);
@@ -539,8 +538,8 @@ void test_six_dof_constraint_motor_limits_and_targets(TestCtx &ctx) {
         six_dof_constraint::set_target_angular_velocity_cs(*constraint, vec3f::make(100.0f, 0.0f, 0.0f));
         six_dof_constraint::set_target_velocity_cs(*constraint, vec3f::make(100.0f, 0.0f, 0.0f));
         solve_six_dof_velocities(scene, *constraint);
-        const float expected_angular = 3.0f * DT * vec3f::x(bodies::get(scene.world->bodies, ball)->motion_properties.inv_inertia_diagonal);
-        const float expected_linear = 5.0f * DT * bodies::get(scene.world->bodies, ball)->motion_properties.inv_mass;
+        const float expected_angular = 3.0f * DT * vec3f::x(bodies::sim(scene.world->bodies, *bodies::get(scene.world->bodies, ball)).motion.inv_inertia_diagonal);
+        const float expected_linear = 5.0f * DT * bodies::sim(scene.world->bodies, *bodies::get(scene.world->bodies, ball)).motion.inv_mass;
         CHECK_NEAR(ctx, vec3f::x(rigid_body::get_angular_velocity(*scene.world, ball)), expected_angular, expected_angular * 1e-4f);
         CHECK_NEAR(ctx, vec3f::x(rigid_body::get_linear_velocity(*scene.world, ball)), expected_linear, expected_linear * 1e-4f);
         release_constraint_scene(scene);
@@ -613,8 +612,8 @@ void test_six_dof_constraint_one_free_translation_is_a_slider(TestCtx &ctx) {
     scene.ids.push(six_dof_constraint::create(*scene.world, base2, ball2, settings));
     const BodyId balls[2] = {ball, ball2};
     for (BodyId body : balls) {
-        bodies::get(scene.world->bodies, body)->motion_properties.linear_velocity = vec3f::make(1.0f, 2.0f, -1.0f);
-        bodies::get(scene.world->bodies, body)->motion_properties.angular_velocity = vec3f::make(1.0f, -0.5f, 2.0f);
+        bodies::state(scene.world->bodies, *bodies::get(scene.world->bodies, body)).linear_velocity = vec3f::make(1.0f, 2.0f, -1.0f);
+        bodies::state(scene.world->bodies, *bodies::get(scene.world->bodies, body)).angular_velocity = vec3f::make(1.0f, -0.5f, 2.0f);
     }
 
     float worst_position = 0.0f;
@@ -640,8 +639,8 @@ void test_six_dof_constraint_one_locked_translation_holds_its_plane(TestCtx &ctx
     settings.limit_max[1] = 0.25f;
     BodyId ball = body_id::INVALID_BODY_ID;
     make_joint(scene, ball, settings);
-    bodies::get(scene.world->bodies, ball)->motion_properties.linear_velocity = vec3f::make(1.0f, 3.0f, -2.0f);
-    bodies::get(scene.world->bodies, ball)->motion_properties.angular_velocity = vec3f::make(0.0f, 0.0f, 4.0f);
+    bodies::state(scene.world->bodies, *bodies::get(scene.world->bodies, ball)).linear_velocity = vec3f::make(1.0f, 3.0f, -2.0f);
+    bodies::state(scene.world->bodies, *bodies::get(scene.world->bodies, ball)).angular_velocity = vec3f::make(0.0f, 0.0f, 4.0f);
     for (int i = 0; i < 60; i++) step_constraint_scene(scene, DT, vec3f::load(GRAVITY));
     CHECK_NEAR(ctx, vec3f::y(rigid_body::get_center_of_mass_position(*scene.world, ball)), 0.25f, 1e-3f);
     CHECK_NEAR(ctx, vec3f::x(rigid_body::get_center_of_mass_position(*scene.world, ball)), 1.0f, 1e-3f);
@@ -666,7 +665,7 @@ void test_six_dof_constraint_soft_translation_limits(TestCtx &ctx) {
     }
     BodyId ball = body_id::INVALID_BODY_ID;
     make_joint(scene, ball, settings);
-    bodies::get(scene.world->bodies, ball)->motion_properties.linear_velocity = vec3f::make(3.0f, 3.0f, 0.0f);
+    bodies::state(scene.world->bodies, *bodies::get(scene.world->bodies, ball)).linear_velocity = vec3f::make(3.0f, 3.0f, 0.0f);
 
     float farthest_x = 0.0f;
     float farthest_y = 0.0f;
@@ -698,9 +697,9 @@ void test_six_dof_constraint_translation_position_drive(TestCtx &ctx) {
 
     six_dof_constraint::set_motor_state(*constraint, SixDOFConstraint::Axis::TRANSLATION_X, MotorState::OFF);
     six_dof_constraint::set_max_friction(*constraint, SixDOFConstraint::Axis::TRANSLATION_X, 1000.0f);
-    bodies::get(scene.world->bodies, ball)->motion_properties.linear_velocity = vec3f::make(2.0f, 0.0f, 0.0f);
+    bodies::state(scene.world->bodies, *bodies::get(scene.world->bodies, ball)).linear_velocity = vec3f::make(2.0f, 0.0f, 0.0f);
     step_constraint_scene(scene, DT, vec3f::zero());
-    const float friction_step = 1000.0f * DT * bodies::get(scene.world->bodies, ball)->motion_properties.inv_mass;
+    const float friction_step = 1000.0f * DT * bodies::sim(scene.world->bodies, *bodies::get(scene.world->bodies, ball)).motion.inv_mass;
     CHECK_NEAR(ctx, vec3f::x(rigid_body::get_linear_velocity(*scene.world, ball)), 2.0f - friction_step, 1e-4f);
     release_constraint_scene(scene);
 }
@@ -715,7 +714,7 @@ void test_six_dof_constraint_pyramid_limits_are_asymmetric(TestCtx &ctx) {
     make_joint(scene, ball, settings);
 
     float most = 0.0f;
-    bodies::get(scene.world->bodies, ball)->motion_properties.angular_velocity = vec3f::make(0.0f, 3.0f, 0.0f);
+    bodies::state(scene.world->bodies, *bodies::get(scene.world->bodies, ball)).angular_velocity = vec3f::make(0.0f, 3.0f, 0.0f);
     for (int i = 0; i < 60; i++) {
         step_constraint_scene(scene, DT, vec3f::zero());
         most = scalar::max(most, axis_angle_of_about(rigid_body::get_quaternion(*scene.world, ball), vec3f::axis_y()));
@@ -724,7 +723,7 @@ void test_six_dof_constraint_pyramid_limits_are_asymmetric(TestCtx &ctx) {
     CHECK_NEAR(ctx, axis_angle_of_about(rigid_body::get_quaternion(*scene.world, ball), vec3f::axis_y()), 0.5f, 2e-2f);
 
     float least = 0.0f;
-    bodies::get(scene.world->bodies, ball)->motion_properties.angular_velocity = vec3f::make(0.0f, -3.0f, 0.0f);
+    bodies::state(scene.world->bodies, *bodies::get(scene.world->bodies, ball)).angular_velocity = vec3f::make(0.0f, -3.0f, 0.0f);
     for (int i = 0; i < 60; i++) {
         step_constraint_scene(scene, DT, vec3f::zero());
         least = scalar::min(least, axis_angle_of_about(rigid_body::get_quaternion(*scene.world, ball), vec3f::axis_y()));

@@ -77,12 +77,12 @@ void test_cone_constraint_rotation_axis_from_a_tiny_cross(TestCtx &ctx) {
                                                     .twist_axis_b = vec3f::axis_x(),
                                                     .half_cone_angle = scalar::PI / 2.0f}));
     // b swung almost half a turn about y: its twist axis is (-1, 0, 5e-7), and twist1 x twist2 is -y of length 5e-7
-    bodies::get(scene.world->bodies, b)->quaternion = quatf::make(0.0f, 1.0f, 0.0f, -2.5e-7f);
+    bodies::sim(scene.world->bodies, *bodies::get(scene.world->bodies, b)).quaternion = quatf::make(0.0f, 1.0f, 0.0f, -2.5e-7f);
     prepare_joint(scene, constraint->base.id);
     CHECK(ctx, vec3f::distance(constraint->swing_axis, vec3f::make(0.0f, -1.0f, 0.0f)) < 1e-6f);
     CHECK(ctx, constraint->swing_mass > 0.0f);
 
-    bodies::get(scene.world->bodies, b)->quaternion = quatf::make(0.0f, 1.0f, 0.0f, 0.0f);
+    bodies::sim(scene.world->bodies, *bodies::get(scene.world->bodies, b)).quaternion = quatf::make(0.0f, 1.0f, 0.0f, 0.0f);
     prepare_joint(scene, constraint->base.id);
     CHECK_NEAR(ctx, vec3f::length(constraint->swing_axis), 1.0f, 1e-6f);
     CHECK(ctx, scalar::abs(vec3f::x(constraint->swing_axis)) < 1e-6f);
@@ -100,7 +100,7 @@ void test_cone_constraint_clamps_swing(TestCtx &ctx) {
         {.twist_axis_a = vec3f::axis_x(), .twist_axis_b = vec3f::axis_x(), .half_cone_angle = half_cone});
     scene.ids.push(id);
     const ConeConstraint *constraint = cone_constraint::get(*scene.world, id);
-    bodies::get(scene.world->bodies, ball)->motion_properties.angular_velocity = vec3f::make(0.0f, 0.0f, 3.0f);
+    bodies::state(scene.world->bodies, *bodies::get(scene.world->bodies, ball)).angular_velocity = vec3f::make(0.0f, 0.0f, 3.0f);
 
     float widest = 0.0f;
     const float dt = 1.0f / 60.0f;
@@ -125,7 +125,7 @@ void test_cone_constraint_leaves_twist_free(TestCtx &ctx) {
     const ConstraintId id = cone_constraint::create(*scene.world, base, ball,
                                                                    {.half_cone_angle = 0.1f});
     scene.ids.push(id);
-    bodies::get(scene.world->bodies, ball)->motion_properties.angular_velocity = vec3f::make(5.0f, 0.0f, 0.0f);
+    bodies::state(scene.world->bodies, *bodies::get(scene.world->bodies, ball)).angular_velocity = vec3f::make(5.0f, 0.0f, 0.0f);
     for (int i = 0; i < 60; i++) step_constraint_scene(scene, 1.0f / 60.0f, vec3f::zero());
     const ConeConstraint *constraint = cone_constraint::get(*scene.world, id);
     CHECK_NEAR(ctx, vec3f::x(rigid_body::get_angular_velocity(*scene.world, ball)), 5.0f, 1e-4f);
@@ -147,7 +147,7 @@ void test_cone_constraint_pendulum(TestCtx &ctx) {
         {.point_a = pivot_point, .twist_axis_a = down, .point_b = pivot_point, .twist_axis_b = down, .half_cone_angle = half_cone});
     scene.ids.push(id);
     const ConeConstraint *constraint = cone_constraint::get(*scene.world, id);
-    bodies::get(scene.world->bodies, ball)->motion_properties.linear_velocity = vec3f::make(5.0f, 0.0f, 2.0f);
+    bodies::state(scene.world->bodies, *bodies::get(scene.world->bodies, ball)).linear_velocity = vec3f::make(5.0f, 0.0f, 2.0f);
 
     const float dt = 1.0f / 60.0f;
     float widest = 0.0f;
@@ -178,7 +178,7 @@ void test_cone_constraint_clamps_a_cone_wider_than_a_hemisphere(TestCtx &ctx) {
     const ConstraintId id = cone_constraint::create(*scene.world, base, ball, {.half_cone_angle = half_cone});
     scene.ids.push(id);
     const ConeConstraint *constraint = cone_constraint::get(*scene.world, id);
-    bodies::get(scene.world->bodies, ball)->motion_properties.angular_velocity = vec3f::make(0.0f, 0.0f, 3.0f);
+    bodies::state(scene.world->bodies, *bodies::get(scene.world->bodies, ball)).angular_velocity = vec3f::make(0.0f, 0.0f, 3.0f);
 
     const float dt = 1.0f / 60.0f;
     float widest = 0.0f;
@@ -199,7 +199,7 @@ void test_cone_constraint_half_turn_cone_is_free(TestCtx &ctx) {
     const ConstraintId id = cone_constraint::create(*scene.world, base, ball, {.half_cone_angle = scalar::PI});
     scene.ids.push(id);
     const ConeConstraint *constraint = cone_constraint::get(*scene.world, id);
-    bodies::get(scene.world->bodies, ball)->motion_properties.angular_velocity = vec3f::make(0.0f, 0.0f, 3.0f);
+    bodies::state(scene.world->bodies, *bodies::get(scene.world->bodies, ball)).angular_velocity = vec3f::make(0.0f, 0.0f, 3.0f);
     for (int i = 0; i < 120; i++) step_constraint_scene(scene, 1.0f / 60.0f, vec3f::zero());
     CHECK_NEAR(ctx, vec3f::z(rigid_body::get_angular_velocity(*scene.world, ball)), 3.0f, 1e-4f);
     CHECK(ctx, constraint->swing_impulse == 0.0f);

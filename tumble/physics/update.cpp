@@ -27,9 +27,12 @@ namespace update {
 static constexpr uint32_t MAX_REDUCTION_MANIFOLDS = NarrowphaseScratch::MAX_REDUCTION_MANIFOLDS;
 
 /** the body's pose as the narrowphase takes it: the shape origin, unscaled */
-static Transform body_transform(const RigidBody &body) { return transform::make(body.position, body.quaternion); }
+static Transform body_transform(const Bodies &bodies, const RigidBody &body) {
+    const BodySim &sim = bodies::sim(bodies, body);
+    return transform::make(sim.position, sim.quaternion);
+}
 
-/** what integrating an active body reads each substep, gathered once a step */
+/** what integrating an awake body reads each substep, worked out once a step */
 struct BodyMotion {
     Vec3f linear_acceleration;
     Vec3f angular_acceleration;
@@ -42,21 +45,17 @@ struct BodyMotion {
     bool torqued;
 };
 
-static void read_motions(World &world, SolverBodies &solver_bodies, BodyMotion *motions, float substep_time) {
+static void read_motions(World &world, BodyMotion *motions, float substep_time) {
     const float gravity_enabled = world.settings.gravity_enabled ? 1.0f : 0.0f;
     const Vec3f gravity = world.settings.gravity;
-    const bool memo_inertia = world.islands.joints.length > 0;
-    for (uint32_t i = 0; i < world.bodies.active_body_count; i++) {
-        RigidBody *body = world.bodies.pool[world.bodies.active_body_indices[i]];
-        if (memo_inertia) {
-            contact_solver::read_solver_body(solver_bodies, i, *body, world.bodies.step_stamp);
-        } else {
-            contact_solver::read_solver_body(solver_bodies, i, *body);
-        }
-        const MotionProperties &mp = body->motion_properties;
+    const collections::Array<BodySim> &sims = bodies::awake_sims(world.bodies);
+    for (uint32_t i = 0; i < sims.length; i++) {
+        const BodySim &sim = sims[i];
+        const RigidBody *body = world.bodies.pool[sim.body_index];
+        const MotionProperties &mp = sim.motion;
         BodyMotion &motion = motions[i];
         const bool dynamic = body->motion_type == MotionType::DYNAMIC;
-        motion.accelerates = dynamic && !bodies::is_sleeping(*body);
+        motion.accelerates = dynamic;
         motion.max_linear_velocity = dynamic ? mp.max_linear_velocity : scalar::INF;
         motion.max_angular_velocity = dynamic ? mp.max_angular_velocity : scalar::INF;
         motion.allowed_degrees_of_freedom = mp.allowed_degrees_of_freedom;
@@ -70,7 +69,7 @@ static void read_motions(World &world, SolverBodies &solver_bodies, BodyMotion *
         // back without building the world inverse inertia
         motion.torqued = mp.torque.x != 0.0f || mp.torque.y != 0.0f || mp.torque.z != 0.0f;
         if (motion.torqued) {
-            motion.angular_acceleration = motion_properties::multiply_world_space_inverse_inertia_by_vector(mp, body->quaternion, vec3f::load(mp.torque));
+            motion.angular_acceleration = motion_properties::multiply_world_space_inverse_inertia_by_vector(mp, sim.quaternion, vec3f::load(mp.torque));
         }
     }
 }
@@ -200,7 +199,7 @@ static void reduction_add_hit(CollideShapeCollector &collector, const CollideSha
     NarrowphaseContext &context = *static_cast<NarrowphaseContext *>(collector.context);
     World &world = *context.world;
     NarrowphaseScratch &scratch = world.narrowphase_scratch;
-    const Vec3f base_offset = context.body_a->position;
+    const Vec3f base_offset = bodies::sim(world.bodies, *context.body_a).position;
     const float normal_threshold = world.settings.narrowphase.normal_cos_max_delta_rotation;
 
     Vec3f world_space_normal = vec3f::normalize(hit.penetration_axis);
@@ -277,7 +276,7 @@ static bool reduction_finalize_and_create_constraints(NarrowphaseContext &contex
                 m.penetration_depth = scalar::max(m.penetration_depth, vec3f::dot(gap, m.world_space_normal));
             }
             const bool created = contact_constraints::add_contact_constraint(
-                world.contact_constraints, world.contacts, world.pairs, context.pair_record, *context.body_a, *context.body_b, m,
+                world.contact_constraints, world.contacts, world.pairs, world.bodies, context.pair_record, *context.body_a, *context.body_b, m,
                 world.settings, world.events);
             constraints_created = constraints_created || created;
         }
@@ -299,7 +298,7 @@ static bool narrowphase_convex_pair(World &world, RigidBody &body_a, RigidBody &
     const Mat4f a_in_world = mat4f::from_rotation_translation(transform_a.quaternion, transform_a.position);
     ContactManifold &m = world.narrowphase_scratch.temp_manifold;
     const Vec3f normal = vec3f::normalize(mat4f::multiply3x3_vec(a_in_world, vec3f::load(local.normal)));
-    m.base_offset = body_a.position;
+    m.base_offset = bodies::sim(world.bodies, body_a).position;
     m.world_space_normal = normal;
     m.sub_shape_id_a = sub_shape::EMPTY_SUB_SHAPE_ID;
     m.sub_shape_id_b = sub_shape::EMPTY_SUB_SHAPE_ID;
@@ -317,7 +316,7 @@ static bool narrowphase_convex_pair(World &world, RigidBody &body_a, RigidBody &
     m.penetration_depth = -deepest;
     if (m.num_contact_points > manifold::MAX_CONTACT_POINTS) manifold::prune_contact_points(m, m.world_space_normal);
 
-    return contact_constraints::add_contact_constraint(world.contact_constraints, world.contacts, world.pairs, pair_record, body_a, body_b, m,
+    return contact_constraints::add_contact_constraint(world.contact_constraints, world.contacts, world.pairs, world.bodies, pair_record, body_a, body_b, m,
                                                        world.settings, world.events);
 }
 
@@ -333,7 +332,7 @@ static bool narrowphase_pair(World &world, RigidBody &body_a, RigidBody &body_b,
     const bool edge_removal = body_a.enhanced_internal_edge_removal || body_b.enhanced_internal_edge_removal;
     if (!edge_removal && shapes::collide_fn(body_a.shape->type, body_b.shape->type) == convex::collide_convex_vs_convex) {
         const float speculative_distance = body_a.sensor || body_b.sensor ? 0.0f : narrowphase_settings.speculative_contact_distance;
-        return narrowphase_convex_pair(world, body_a, body_b, body_transform(body_a), body_transform(body_b), speculative_distance, pair_record);
+        return narrowphase_convex_pair(world, body_a, body_b, body_transform(world.bodies, body_a), body_transform(world.bodies, body_b), speculative_distance, pair_record);
     }
 
     CollideShapeSettings settings = collide_shape::default_settings();
@@ -344,7 +343,8 @@ static bool narrowphase_pair(World &world, RigidBody &body_a, RigidBody &body_b,
     settings.collide_only_with_active_edges = narrowphase_settings.collide_only_with_active_edges;
     settings.internal_edge_removal_vertex_tolerance_sq = narrowphase_settings.internal_edge_removal_vertex_tolerance_sq;
     // the active edges direction from the relative linear velocity
-    settings.active_edge_movement_direction = vec3f::subtract(body_a.motion_properties.linear_velocity, body_b.motion_properties.linear_velocity);
+    settings.active_edge_movement_direction =
+        vec3f::subtract(bodies::linear_velocity(world.bodies, body_a), bodies::linear_velocity(world.bodies, body_b));
     settings.max_separation_distance = body_a.sensor || body_b.sensor ? 0.0f : narrowphase_settings.speculative_contact_distance;
     if (shapes::collide_fn(body_a.shape->type, body_b.shape->type) == triangle_mesh::collide_convex_vs_triangle_mesh) {
         settings.mesh_cache = &pairs::get_mesh_cache(world.pairs, pair_record);
@@ -359,8 +359,8 @@ static bool narrowphase_pair(World &world, RigidBody &body_a, RigidBody &body_b,
     collector.custom_add_hit = reduction_add_hit;
     collector.context = &context;
 
-    const Transform transform_a = body_transform(body_a);
-    const Transform transform_b = body_transform(body_b);
+    const Transform transform_a = body_transform(world.bodies, body_a);
+    const Transform transform_b = body_transform(world.bodies, body_b);
     if (edge_removal) {
         narrowphase::collide_shape_vs_shape_with_internal_edge_removal(collector, settings, body_a.shape, sub_shape::builder(), transform_a,
                                                                        body_b.shape, sub_shape::builder(), transform_b);
@@ -381,7 +381,7 @@ static bool get_contacts_from_cache(World &world, const RigidBody &body_a, const
     // a pair whose last contact died must not cache-hit into reconstructing zero contacts: on wake the record survives
     // with its pose cache valid but its chain emptied, so the narrowphase must run clean
     if (world.pairs.first_contact[(uint32_t)pair_record] == contacts::INVALID_CONTACT_KEY) return false;
-    if (!pairs::can_recycle(world.pairs.pose_cache[(uint32_t)pair_record], body_a, body_b, world.settings.narrowphase.contact_recycle_distance)) {
+    if (!pairs::can_recycle(world.pairs.pose_cache[(uint32_t)pair_record], world.bodies, body_a, body_b, world.settings.narrowphase.contact_recycle_distance)) {
         return false;
     }
 
@@ -396,7 +396,7 @@ static bool get_contacts_from_cache(World &world, const RigidBody &body_a, const
             RigidBody &ordered_a = *world.bodies.pool[contact.body_index_a];
             RigidBody &ordered_b = *world.bodies.pool[contact.body_index_b];
             any_constraints_created |= contact_constraints::add_contact_constraint_from_cache(
-                world.contact_constraints, world.contacts, ordered_a, ordered_b, contact, world.events);
+                world.contact_constraints, world.contacts, world.bodies, ordered_a, ordered_b, contact, world.events);
         }
 
         contact_index = next_index;
@@ -444,12 +444,16 @@ static PairEvent make_pair_event(const RigidBody &more_active, const RigidBody &
         }
 
         // a convex pair with no contacts whose shapes cannot reach each other has nothing to collide
-        if (world.pairs.first_contact[(uint32_t)pair_record] == contacts::INVALID_CONTACT_KEY && body_a->convex_reach >= 0.0f &&
-            body_b->convex_reach >= 0.0f && !body_a->enhanced_internal_edge_removal && !body_b->enhanced_internal_edge_removal &&
-            shapes::collide_fn(body_a->shape->type, body_b->shape->type) == convex::collide_convex_vs_convex) {
-            const float speculative_distance = body_a->sensor || body_b->sensor ? 0.0f : world.settings.narrowphase.speculative_contact_distance;
-            const float reach = body_a->convex_reach + body_b->convex_reach + speculative_distance;
-            if (vec3f::squared_length(vec3f::subtract(body_b->position, body_a->position)) > reach * reach) continue;
+        {
+            const BodySim &sim_a = bodies::sim(world.bodies, *body_a);
+            const BodySim &sim_b = bodies::sim(world.bodies, *body_b);
+            if (world.pairs.first_contact[(uint32_t)pair_record] == contacts::INVALID_CONTACT_KEY && sim_a.convex_reach >= 0.0f &&
+                sim_b.convex_reach >= 0.0f && !body_a->enhanced_internal_edge_removal && !body_b->enhanced_internal_edge_removal &&
+                shapes::collide_fn(body_a->shape->type, body_b->shape->type) == convex::collide_convex_vs_convex) {
+                const float speculative_distance = body_a->sensor || body_b->sensor ? 0.0f : world.settings.narrowphase.speculative_contact_distance;
+                const float reach = sim_a.convex_reach + sim_b.convex_reach + speculative_distance;
+                if (vec3f::squared_length(vec3f::subtract(sim_b.position, sim_a.position)) > reach * reach) continue;
+            }
         }
 
         // the body pair contact cache: a pair that barely moved relative to itself since the last narrowphase reuses its
@@ -468,7 +472,7 @@ static PairEvent make_pair_event(const RigidBody &more_active, const RigidBody &
                 // a pair the last narrowphase found apart stays apart while it moves less than the speculative distance
                 const float recycle_distance = scalar::min(world.settings.narrowphase.contact_recycle_distance,
                                                            world.settings.narrowphase.speculative_contact_distance);
-                pair_handled = pairs::can_recycle(pose_cache, *body_a, *body_b, recycle_distance);
+                pair_handled = pairs::can_recycle(pose_cache, world.bodies, *body_a, *body_b, recycle_distance);
             }
         }
 
@@ -481,7 +485,7 @@ static PairEvent make_pair_event(const RigidBody &more_active, const RigidBody &
 
         // the cache keeps the relative pose of the last fresh narrowphase, refreshed only when the narrowphase ran: a hit
         // carries the old pose forward so the threshold measures the total drift since then, not since the last step
-        if (pair_cacheable && !pair_handled && any_constraints_created) pairs::set_cache(world.pairs, pair_record, *body_a, *body_b, true);
+        if (pair_cacheable && !pair_handled && any_constraints_created) pairs::set_cache(world.pairs, world.bodies, pair_record, *body_a, *body_b, true);
 
         // a contact constraint wakes the sleeping dynamic bodies
         if (any_constraints_created) {
@@ -494,14 +498,14 @@ static PairEvent make_pair_event(const RigidBody &more_active, const RigidBody &
 
         if (pair_cacheable && !pair_handled && !any_constraints_created && !senses &&
             world.pairs.first_contact[(uint32_t)pair_record] == contacts::INVALID_CONTACT_KEY) {
-            pairs::set_cache(world.pairs, pair_record, *body_a, *body_b, false);
+            pairs::set_cache(world.pairs, world.bodies, pair_record, *body_a, *body_b, false);
         }
     }
 
     world.pairs.narrowphase_index = colliding_pair_count;
 
     // the bodies its contacts woke: the next find_pairs brings their pairs
-    const uint32_t active_body_count = world.bodies.active_body_count;
+    const uint32_t active_body_count = bodies::awake_count(world.bodies);
     world.events.woken = world.pairs.swept && active_body_count > world.pairs.active_read_index ? active_body_count - world.pairs.active_read_index : 0;
 }
 
@@ -591,15 +595,13 @@ static void integrate_positions(uint32_t count, const BodyMotion *motions, BodyS
  * rotates here and becomes a ccd body; the ccd resolution moves it
  */
 [[gnu::noinline]] static void finish_positions(World &world, const BodyState *states) {
-    for (uint32_t i = 0; i < world.bodies.active_body_count; i++) {
-        RigidBody *body = world.bodies.pool[world.bodies.active_body_indices[i]];
-        MotionProperties &mp = body->motion_properties;
-        mp.linear_velocity = states[i].linear_velocity;
-        mp.angular_velocity = states[i].angular_velocity;
+    for (uint32_t i = 0; i < bodies::awake_count(world.bodies); i++) {
+        BodySim &sim = bodies::awake_sims(world.bodies)[i];
+        RigidBody *body = world.bodies.pool[sim.body_index];
         const Vec3f displacement = states[i].position;
-        const Quatf rotated = quatf::normalize(quatf::multiply(states[i].rotation, body->quaternion));
+        const Quatf rotated = quatf::normalize(quatf::multiply(states[i].rotation, sim.quaternion));
 
-        if (mp.motion_quality == MotionQuality::LINEAR_CAST && body->motion_type == MotionType::DYNAMIC && !body->sensor) {
+        if (sim.motion.motion_quality == MotionQuality::LINEAR_CAST && body->motion_type == MotionType::DYNAMIC && !body->sensor) {
             const float inner_radius = shapes::get_shape_inner_radius(body->shape);
             const float threshold = world.settings.ccd.linear_cast_threshold * inner_radius;
             if (vec3f::squared_length(displacement) > threshold * threshold) {
@@ -614,27 +616,27 @@ static void integrate_positions(uint32_t count, const BodyMotion *motions, BodyS
                 ccd_body.max_penetration =
                     scalar::min(world.settings.solver.penetration_slop, world.settings.ccd.linear_cast_max_penetration * inner_radius);
                 world.ccd.ccd_bodies.data[world.ccd.ccd_bodies.length++] = ccd_body;
-                body->ccd_body_index = (int32_t)(world.ccd.ccd_bodies.length - 1);
+                sim.ccd_body_index = (int32_t)(world.ccd.ccd_bodies.length - 1);
 
                 // Rotate around the centre of mass before casting its pending translation.
                 const Vec3f offset = vec3f::transform_quat(body->shape->center_of_mass, rotated);
-                bodies::set_transform(world, *body, vec3f::subtract(body->center_of_mass_position, offset), rotated, false);
+                bodies::set_transform(world, *body, vec3f::subtract(sim.center_of_mass_position, offset), rotated, false);
                 continue;
             }
         }
 
-        body->quaternion = rotated;
-        rigid_body_step::add_position_step(body, displacement);
-        rigid_body_step::derive_transform(body);
-        islands::finish_body(world.islands, body, world.broadphase, world.pairs, world.settings, world.delta_time, true);
+        sim.quaternion = rotated;
+        rigid_body_step::add_position_step(sim, displacement);
+        rigid_body_step::derive_transform(*body, sim);
+        islands::finish_body(world.islands, body, sim, world.broadphase, world.pairs, world.settings, world.delta_time, true);
     }
     broadphase::refit(world.broadphase);
 }
 
 /** a body's motion still to come this step: a dynamic linear cast body has not moved yet, anything else (kinematic too) has */
-static void calculate_body_motion(Vec3f &out, const RigidBody &body, float delta_time) {
-    if (body.motion_type == MotionType::DYNAMIC && body.motion_properties.motion_quality == MotionQuality::LINEAR_CAST) {
-        out = vec3f::scale(body.motion_properties.linear_velocity, delta_time);
+static void calculate_body_motion(Vec3f &out, const Bodies &bodies, const RigidBody &body, float delta_time) {
+    if (body.motion_type == MotionType::DYNAMIC && bodies::sim(bodies, body).motion.motion_quality == MotionQuality::LINEAR_CAST) {
+        out = vec3f::scale(bodies::linear_velocity(bodies, body), delta_time);
         return;
     }
     out = vec3f::zero();
@@ -680,7 +682,7 @@ static void ccd_add_hit(CastShapeCollector &collector, const CastShapeHit &hit) 
 
     // the cast assumed body b still; a linear cast body b has not moved yet, so the hit moves with it to the impact
     Vec3f body_b_motion;
-    calculate_body_motion(body_b_motion, *sweep.body_b, sweep.delta_time);
+    calculate_body_motion(body_b_motion, sweep.world->bodies, *sweep.body_b, sweep.delta_time);
     body_b_motion = vec3f::scale(body_b_motion, fraction);
     if (vec3f::squared_length(body_b_motion) > 1e-12f) {
         sweep.hit.point_a = vec3f::add(sweep.hit.point_a, body_b_motion);
@@ -709,7 +711,7 @@ static void visit_ccd_body(BodyVisitor *visitor, RigidBody *body_b) {
     if (body_a.index == body_b->index) return;
 
     // two ccd bodies: the lower body index does the pair
-    const int32_t ccd_body_b_index = body_b->ccd_body_index;
+    const int32_t ccd_body_b_index = bodies::sim(world.bodies, *body_b).ccd_body_index;
     if (ccd_body_b_index >= 0 && ccd_body.body_index > world.ccd.ccd_bodies[(uint32_t)ccd_body_b_index].body_index) return;
 
     if (!filter::should_pair_collide(body_a.collision_groups, body_a.collision_mask, body_b->collision_groups, body_b->collision_mask)) return;
@@ -720,16 +722,18 @@ static void visit_ccd_body(BodyVisitor *visitor, RigidBody *body_b) {
 
     // every dynamic linear cast body counts as moving by velocity * dt, also one below its threshold that already moved
     Vec3f body_b_motion;
-    calculate_body_motion(body_b_motion, *body_b, sweep.delta_time);
+    calculate_body_motion(body_b_motion, world.bodies, *body_b, sweep.delta_time);
     const Vec3f relative_displacement = vec3f::subtract(ccd_body.delta_position, body_b_motion);
 
     if (vec3f::squared_length(relative_displacement) < ccd_body.linear_cast_threshold_sq) return;
 
     // a ray from a's position along the relative displacement against b's bounds grown by a's half extent. the ray's
     // length is 1, so the slab values and the cap are both sweep fractions
-    const Vec3f extent = vec3f::scale(aabox::size(body_a.aabb), 0.5f);
-    const AABox expanded = aabox::expand_by_extents(body_b->aabb, extent);
-    const Rayf ray = {body_a.position, relative_displacement, 1.0f};
+    const BodySim &sim_a = bodies::sim(world.bodies, body_a);
+    const BodySim &sim_b = bodies::sim(world.bodies, *body_b);
+    const Vec3f extent = vec3f::scale(aabox::size(sim_a.aabb), 0.5f);
+    const AABox expanded = aabox::expand_by_extents(sim_b.aabb, extent);
+    const Rayf ray = {sim_a.position, relative_displacement, 1.0f};
     if (!cast_utils::ray_hits_box3(ray, expanded)) return;
 
     sweep.body_b = body_b;
@@ -744,8 +748,8 @@ static void visit_ccd_body(BodyVisitor *visitor, RigidBody *body_b) {
     sweep.cast_settings.collide_only_with_active_edges = world.settings.narrowphase.collide_only_with_active_edges;
     sweep.cast_settings.active_edge_movement_direction = relative_displacement;
 
-    narrowphase::cast_shape_vs_shape(collector, sweep.cast_settings, body_a.shape, sub_shape::builder(), body_transform(body_a),
-                                     relative_displacement, body_b->shape, sub_shape::builder(), body_transform(*body_b));
+    narrowphase::cast_shape_vs_shape(collector, sweep.cast_settings, body_a.shape, sub_shape::builder(), body_transform(world.bodies, body_a),
+                                     relative_displacement, body_b->shape, sub_shape::builder(), body_transform(world.bodies, *body_b));
 
     visitor->early_out_fraction = scalar::min(visitor->early_out_fraction, collector.early_out_fraction);
 }
@@ -839,7 +843,7 @@ static bool on_ccd_contact_added(World &world, RigidBody &body_a, RigidBody &bod
         CCD::Body &ccd_body = world.ccd.ccd_bodies[i];
         RigidBody &body_a = *world.bodies.pool[ccd_body.body_index];
 
-        const AABox swept_aabb = ccd::compute_swept_aabb(body_a, ccd_body.delta_position);
+        const AABox swept_aabb = ccd::compute_swept_aabb(bodies::sim(world.bodies, body_a), ccd_body.delta_position);
 
         sweep.ccd_body = &ccd_body;
         sweep.body_a = &body_a;
@@ -858,7 +862,7 @@ static bool on_ccd_contact_added(World &world, RigidBody &body_a, RigidBody &bod
             // of mass at the start of the sweep
             ContactManifold &contact_manifold = world.narrowphase_scratch.manifolds[0];
             manifold::reset(contact_manifold);
-            contact_manifold.base_offset = body_a.center_of_mass_position;
+            contact_manifold.base_offset = bodies::sim(world.bodies, body_a).center_of_mass_position;
             manifold::manifold_between_two_faces(contact_manifold, hit.point_a, hit.point_b, hit.penetration_axis,
                                                  world.settings.narrowphase.manifold_tolerance, hit.face_a, hit.face_b);
             contact_manifold.sub_shape_id_a = hit.sub_shape_id_a;
@@ -889,9 +893,8 @@ static bool on_ccd_contact_added(World &world, RigidBody &body_a, RigidBody &bod
 }
 
 /** the world inverse inertia of a dynamic body at its rotation, scaled by a contact's inverse inertia scale */
-static Mat4f scaled_inverse_inertia(const RigidBody &body, float scale) {
-    const Mat4f inverse_inertia =
-        motion_properties::get_inverse_inertia_for_rotation(body.motion_properties, mat4f::from_quat(body.quaternion));
+static Mat4f scaled_inverse_inertia(const BodySim &sim, float scale) {
+    const Mat4f inverse_inertia = motion_properties::get_inverse_inertia_for_rotation(sim.motion, mat4f::from_quat(sim.quaternion));
     return scale == 1.0f ? inverse_inertia : mat4f::multiply_scalar(inverse_inertia, scale);
 }
 
@@ -902,17 +905,20 @@ static Mat4f scaled_inverse_inertia(const RigidBody &body, float scale) {
 template <MotionType TYPE_B>
 static void resolve_ccd_contact(World &world, const CCD::Body &ccd_body, RigidBody &body_a, RigidBody &body_b) {
     constexpr MotionType TYPE_A = MotionType::DYNAMIC;
+    Bodies &bodies = world.bodies;
+    const BodySim &sim_a = bodies::sim(bodies, body_a);
+    const BodySim &sim_b = bodies::sim(bodies, body_b);
 
     // r1 + u: the contact point relative to a's centre of mass at the impact
     const Vec3f contact_point = ccd_body.contact_point;
     const Vec3f contact_normal = ccd_body.contact_normal;
     const Vec3f body_a_position_at_hit =
-        vec3f::scale_and_add(body_a.center_of_mass_position, ccd_body.delta_position, ccd_body.fraction);
+        vec3f::scale_and_add(sim_a.center_of_mass_position, ccd_body.delta_position, ccd_body.fraction);
     const Vec3f r1_plus_u = vec3f::subtract(contact_point, body_a_position_at_hit);
-    const Vec3f r2 = vec3f::subtract(contact_point, body_b.center_of_mass_position);
+    const Vec3f r2 = vec3f::subtract(contact_point, sim_b.center_of_mass_position);
 
-    const Vec3f v1 = bodies::get_velocity_at_point_com(body_a, r1_plus_u);
-    const Vec3f v2 = TYPE_B != MotionType::STATIC ? bodies::get_velocity_at_point_com(body_b, r2) : vec3f::zero();
+    const Vec3f v1 = bodies::get_velocity_at_point_com(bodies, body_a, r1_plus_u);
+    const Vec3f v2 = TYPE_B != MotionType::STATIC ? bodies::get_velocity_at_point_com(bodies, body_b, r2) : vec3f::zero();
     const Vec3f relative_velocity = vec3f::subtract(v2, v1);
     const float normal_velocity = vec3f::dot(relative_velocity, contact_normal);
 
@@ -923,22 +929,23 @@ static void resolve_ccd_contact(World &world, const CCD::Body &ccd_body, RigidBo
         normal_velocity_bias = settings.combined_restitution * normal_velocity;
     }
 
-    const float inv_mass_a = settings.inv_mass_scale_1 * body_a.motion_properties.inv_mass;
-    const Mat4f inv_inertia_a = scaled_inverse_inertia(body_a, settings.inv_inertia_scale_1);
+    const float inv_mass_a = settings.inv_mass_scale_1 * sim_a.motion.inv_mass;
+    const Mat4f inv_inertia_a = scaled_inverse_inertia(sim_a, settings.inv_inertia_scale_1);
     float inv_mass_b = 0.0f;
     Mat4f inv_inertia_b = mat4f::zero();
     if constexpr (TYPE_B == MotionType::DYNAMIC) {
-        inv_mass_b = settings.inv_mass_scale_2 * body_b.motion_properties.inv_mass;
-        inv_inertia_b = scaled_inverse_inertia(body_b, settings.inv_inertia_scale_2);
+        inv_mass_b = settings.inv_mass_scale_2 * sim_b.motion.inv_mass;
+        inv_inertia_b = scaled_inverse_inertia(sim_b, settings.inv_inertia_scale_2);
     }
 
-    Vec3f linear_velocity_a = body_a.motion_properties.linear_velocity;
-    Vec3f angular_velocity_a = body_a.motion_properties.angular_velocity;
+    BodyState &state_a = bodies::state(bodies, body_a);
+    Vec3f linear_velocity_a = state_a.linear_velocity;
+    Vec3f angular_velocity_a = state_a.angular_velocity;
     Vec3f linear_velocity_b = vec3f::zero();
     Vec3f angular_velocity_b = vec3f::zero();
     if constexpr (TYPE_B != MotionType::STATIC) {
-        linear_velocity_b = body_b.motion_properties.linear_velocity;
-        angular_velocity_b = body_b.motion_properties.angular_velocity;
+        linear_velocity_b = bodies::linear_velocity(bodies, body_b);
+        angular_velocity_b = bodies::angular_velocity(bodies, body_b);
     }
 
     ContactConstraintPart normal_constraint = {};
@@ -968,14 +975,13 @@ static void resolve_ccd_contact(World &world, const CCD::Body &ccd_body, RigidBo
     }
 
     motion_properties::set_linear_velocity(
-        body_a.motion_properties,
-        motion_properties::apply_translation_dof_constraint(linear_velocity_a, body_a.motion_properties.allowed_degrees_of_freedom));
-    motion_properties::set_angular_velocity(body_a.motion_properties, angular_velocity_a);
+        sim_a.motion, state_a, motion_properties::apply_translation_dof_constraint(linear_velocity_a, sim_a.motion.allowed_degrees_of_freedom));
+    motion_properties::set_angular_velocity(sim_a.motion, state_a, angular_velocity_a);
     if constexpr (TYPE_B == MotionType::DYNAMIC) {
+        BodyState &state_b = bodies::state(bodies, body_b);
         motion_properties::set_linear_velocity(
-            body_b.motion_properties,
-            motion_properties::apply_translation_dof_constraint(linear_velocity_b, body_b.motion_properties.allowed_degrees_of_freedom));
-        motion_properties::set_angular_velocity(body_b.motion_properties, angular_velocity_b);
+            sim_b.motion, state_b, motion_properties::apply_translation_dof_constraint(linear_velocity_b, sim_b.motion.allowed_degrees_of_freedom));
+        motion_properties::set_angular_velocity(sim_b.motion, state_b, angular_velocity_b);
     }
 }
 
@@ -1025,7 +1031,8 @@ static void sort_ccd_bodies(CCD &ccd, TempAllocator &temp) {
 
         if (ccd_body.hit_body_index != ~0u) {
             RigidBody &body_b = *world.bodies.pool[ccd_body.hit_body_index];
-            CCD::Body *ccd_body_b = body_b.ccd_body_index >= 0 ? &world.ccd.ccd_bodies[(uint32_t)body_b.ccd_body_index] : nullptr;
+            const int32_t ccd_index_b = bodies::sim(world.bodies, body_b).ccd_body_index;
+            CCD::Body *ccd_body_b = ccd_index_b >= 0 ? &world.ccd.ccd_bodies[(uint32_t)ccd_index_b] : nullptr;
 
             // hitting a ccd body earlier than it hits anything itself cancels its own hit (we do the response) and shortens
             // its travel to the time of our impact
@@ -1037,15 +1044,17 @@ static void sort_ccd_bodies(CCD &ccd, TempAllocator &temp) {
             // a ccd body that stopped against something else before we reached it is not where we hit it, so there is no
             // response. we still only move to the impact, the last position known to be free
             if (ccd_body_b == nullptr || ccd_body_b->fraction >= ccd_body.fraction) {
-                apply_ccd(world, ccd_body, body_a, body_b);
+                // woken first: its velocity lives in its state, which only an awake body has
                 if (bodies::is_sleeping(body_b)) sleep::wake(world.bodies, &body_b);
+                apply_ccd(world, ccd_body, body_a, body_b);
             }
         }
 
         // to the impact with the penetration allowance, or as far as an earlier hit by another body allows (only dynamic
         // bodies make ccd bodies, kinematic ones already moved in velocity integration)
-        const Vec3f position = vec3f::scale_and_add(body_a.position, ccd_body.delta_position, ccd_body.fraction_plus_slop);
-        bodies::set_transform(world, body_a, position, body_a.quaternion, false);
+        const BodySim &sim_a = bodies::sim(world.bodies, body_a);
+        const Vec3f position = vec3f::scale_and_add(sim_a.position, ccd_body.delta_position, ccd_body.fraction_plus_slop);
+        bodies::set_transform(world, body_a, position, sim_a.quaternion, false);
     }
 }
 
@@ -1078,24 +1087,22 @@ static void colour_joints(World &world, ContactSolver &contacts, collections::Sp
     const float inv_substep_time = 1.0f / substep_time;
     world.constraints.inv_substep_time = inv_substep_time;
 
-    JointContext joint_context = {nullptr, world.bodies.active_body_count, world.bodies.step_stamp, substep_time, inv_substep_time,
+    JointContext joint_context = {nullptr, bodies::awake_count(world.bodies), world.bodies.step_stamp, substep_time, inv_substep_time,
                                   solver_settings.warm_starting};
     bool woke;
     collect_joints(world, joint_context, true, woke);
     if (woke) {
-        joint_context.static_slot = world.bodies.active_body_count;
+        joint_context.static_slot = bodies::awake_count(world.bodies);
         collect_joints(world, joint_context, false, woke);
     }
 
-    world.ccd.ccd_body_capacity = world.bodies.active_body_count;
+    world.ccd.ccd_body_capacity = bodies::awake_count(world.bodies);
     world.ccd.ccd_bodies = {temp_allocator::allocate<CCD::Body>(world.temp_allocator, world.ccd.ccd_body_capacity), 0};
 
-    const uint32_t active_body_count = world.bodies.active_body_count;
-    SolverBodies solver_bodies;
-    contact_solver::read_inactive_bodies(solver_bodies, world.temp_allocator, world.bodies, world.contact_constraints, world.contacts);
-    BodyState *states = solver_bodies.states.data;
+    const uint32_t active_body_count = bodies::awake_count(world.bodies);
+    BodyState *states = contact_solver::prepare_states(world.bodies);
     BodyMotion *motions = temp_allocator::allocate<BodyMotion>(world.temp_allocator, active_body_count);
-    read_motions(world, solver_bodies, motions, substep_time);
+    read_motions(world, motions, substep_time);
 
     const uint32_t total_contacts = world.contact_constraints.contact_indices.length;
     const uint32_t total_joints = world.islands.joints.length;
@@ -1117,7 +1124,7 @@ static void colour_joints(World &world, ContactSolver &contacts, collections::Sp
     uint32_t group_joint_start[contact_solver::GRAPH_GROUP_COUNT + 1] = {};
     contact_solver::begin_colouring(contacts, world.temp_allocator, world.bodies);
     colour_joints(world, contacts, joint_ids, joint_groups, joints_by_group, group_joint_start);
-    contact_solver::prepare(contacts, world.temp_allocator, world.contact_constraints, world.contacts, world.bodies, solver_bodies,
+    contact_solver::prepare(contacts, world.temp_allocator, world.contact_constraints, world.contacts, world.bodies,
                             collections::Span<const uint32_t>(contact_order.data, total_contacts), warm_start_ratio, contact_softness, static_softness,
                             world.settings.narrowphase.speculative_contact_distance);
     const auto joints_in_group = [&](uint32_t group) {
@@ -1159,7 +1166,6 @@ static void colour_joints(World &world, ContactSolver &contacts, collections::Sp
     contact_solver::store_impulses(contacts, world.contacts);
     constraints::append_joint_events(world.constraints, joint_ids, world.events.joints);
 
-    contact_solver::write_inactive_velocities(solver_bodies, world.bodies);
     contact_solver::release(contacts, world.temp_allocator);
     temp_allocator::free_span(world.temp_allocator, joints_by_group);
     temp_allocator::free_span(world.temp_allocator, joint_groups);
@@ -1168,7 +1174,6 @@ static void colour_joints(World &world, ContactSolver &contacts, collections::Sp
     islands::begin_finish(world.islands, world.bodies);
     finish_positions(world, states);
     temp_allocator::free(world.temp_allocator, motions, active_body_count);
-    contact_solver::release_bodies(solver_bodies, world.temp_allocator);
 
     find_ccd_contacts(world, delta_time);
     sort_ccd_bodies(world.ccd, world.temp_allocator);
@@ -1176,8 +1181,9 @@ static void colour_joints(World &world, ContactSolver &contacts, collections::Sp
 
     for (uint32_t i = 0; i < world.ccd.ccd_bodies.length; i++) {
         RigidBody *body = world.bodies.pool[world.ccd.ccd_bodies[i].body_index];
-        rigid_body_step::derive_transform(body);
-        islands::finish_body(world.islands, body, world.broadphase, world.pairs, world.settings, delta_time, false);
+        BodySim &sim = bodies::sim(world.bodies, *body);
+        rigid_body_step::derive_transform(*body, sim);
+        islands::finish_body(world.islands, body, sim, world.broadphase, world.pairs, world.settings, delta_time, false);
     }
     if (world.settings.sleeping.allow_sleeping && world.islands.num_sleepy > 0) {
         build_step_islands(world);

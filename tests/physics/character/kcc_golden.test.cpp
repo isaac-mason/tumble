@@ -208,10 +208,10 @@ void hash_frame(Hash &hash, const World &world, const KCC &character) {
         const RigidBody *body = bodies.pool[i];
         if (body == nullptr || bodies.sequences[i] == bodies::SLOT_FREE) continue;
         hash.word(body->id);
-        hash.vec3(body->position);
-        hash.quat(body->quaternion);
-        hash.vec3(body->motion_properties.linear_velocity);
-        hash.vec3(body->motion_properties.angular_velocity);
+        hash.vec3(bodies::sim(bodies, *body).position);
+        hash.quat(bodies::sim(bodies, *body).quaternion);
+        hash.vec3(bodies::linear_velocity(bodies, *body));
+        hash.vec3(bodies::angular_velocity(bodies, *body));
     }
 }
 

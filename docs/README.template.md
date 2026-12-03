@@ -248,8 +248,8 @@ A body removed between steps has its contacts reported removed by the next step.
 ### Active bodies
 
 The active list holds the dynamic and kinematic bodies that are awake. Read it with `world::get_num_active_bodies` and
-`world::get_active_bodies`. Entries are indices into `bodies.pool`, valid until the list next changes. After a step, the
-list names every body the step moved, except those it put to sleep.
+`world::get_active_body`, which gives the id of the body at a place in the list, valid until the list next changes. After a
+step, the list names every body the step moved, except those it put to sleep.
 
 An activation listener hears each body join or leave the list. It hears changes from the step, and from calls such as
 `rigid_body::wake`, as they happen:

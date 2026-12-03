@@ -14,7 +14,7 @@ BodyId add_bullet(WorldScene &scene, float x = -2.0f) {
     RigidBodySettings settings = body_settings(sphere::create({.radius = 0.2f}), scene.moving, MotionType::DYNAMIC, {x, 0.0f, 0.0f});
     settings.motion_quality = MotionQuality::LINEAR_CAST;
     const BodyId bullet = rigid_body::create(*scene.world, settings);
-    bodies::get(scene.world->bodies, bullet)->motion_properties.linear_velocity = vec3f::make(300.0f, 0.0f, 0.0f);
+    bodies::state(scene.world->bodies, *bodies::get(scene.world->bodies, bullet)).linear_velocity = vec3f::make(300.0f, 0.0f, 0.0f);
     return bullet;
 }
 
@@ -34,7 +34,7 @@ void test_ccd_reset_and_swept_aabb(TestCtx &ctx) {
     CHECK(ctx, ccd_body.contact_settings.inv_mass_scale_1 == 1.0f && ccd_body.contact_settings.combined_friction == 0.0f);
 
     // the union of the start bounds and the same moved by the displacement
-    RigidBody body = {};
+    BodySim body = {};
     body.aabb = aabox::make(vec3f::make(-1.0f, -2.0f, -3.0f), vec3f::make(1.0f, 2.0f, 3.0f));
     Box3f swept;
     aabox::store(swept, ccd::compute_swept_aabb(body, vec3f::make(4.0f, -1.0f, 0.5f)));
@@ -71,8 +71,8 @@ void test_ccd_rotation_preserves_center_of_mass_trajectory(TestCtx &ctx) {
     RigidBodySettings settings = body_settings(shape, scene.moving, MotionType::DYNAMIC, {0, 0, 0});
     settings.motion_quality = MotionQuality::LINEAR_CAST;
     const BodyId body = rigid_body::create(*scene.world, settings);
-    bodies::get(scene.world->bodies, body)->motion_properties.angular_velocity = vec3f::make(0, 0, 5);
-    bodies::get(scene.world->bodies, body)->motion_properties.linear_velocity = vec3f::make(0, 0, 30);
+    bodies::state(scene.world->bodies, *bodies::get(scene.world->bodies, body)).angular_velocity = vec3f::make(0, 0, 5);
+    bodies::state(scene.world->bodies, *bodies::get(scene.world->bodies, body)).linear_velocity = vec3f::make(0, 0, 30);
 
     // Translation is along Z. Spinning around Z must leave the centre of mass at its initial X.
     const float initial_x = vec3f::x(rigid_body::get_center_of_mass_position(*scene.world, body));
@@ -104,7 +104,7 @@ void test_ccd_without_linear_cast_tunnels(TestCtx &ctx) {
     WorldScene scene = make_world_scene(ctx);
     add_thin_wall(scene);
     const BodyId bullet = add_body(scene, sphere::create({.radius = 0.2f}), MotionType::DYNAMIC, {-2.0f, 0.0f, 0.0f});
-    bodies::get(scene.world->bodies, bullet)->motion_properties.linear_velocity = vec3f::make(300.0f, 0.0f, 0.0f);
+    bodies::state(scene.world->bodies, *bodies::get(scene.world->bodies, bullet)).linear_velocity = vec3f::make(300.0f, 0.0f, 0.0f);
     step_world(*scene.world);
     // the discrete step jumps the wall
     CHECK(ctx, scene.world->ccd.ccd_bodies.length == 0);
@@ -138,7 +138,7 @@ void test_ccd_sweeps_target_moved_into_path_this_step(TestCtx &ctx) {
     WorldScene scene = make_world_scene(ctx);
     // a kinematic plate whose bottom face starts at y = 0.245, above the bullet, and ends at y = 0.185, inside its path
     const BodyId plate = add_body(scene, box::create({.half_extents = vec3f::make(0.1f, 0.5f, 5.0f)}), MotionType::KINEMATIC, {0.0f, 0.745f, 0.0f});
-    bodies::get(scene.world->bodies, plate)->motion_properties.linear_velocity = vec3f::make(0.0f, -3.6f, 0.0f);
+    bodies::state(scene.world->bodies, *bodies::get(scene.world->bodies, plate)).linear_velocity = vec3f::make(0.0f, -3.6f, 0.0f);
     const BodyId bullet = add_bullet(scene);
 
     step_world(*scene.world);
@@ -191,9 +191,9 @@ void test_ccd_body_index_only_for_ccd_bodies(TestCtx &ctx) {
 
     // the fast body keeps its record until the next step clears it
     CHECK(ctx, scene.world->ccd.ccd_bodies.length == 1);
-    CHECK(ctx, bodies::get(scene.world->bodies, bullet)->ccd_body_index == 0);
-    CHECK(ctx, bodies::get(scene.world->bodies, bystander)->ccd_body_index == -1);
-    CHECK(ctx, bodies::get(scene.world->bodies, wall)->ccd_body_index == -1);
+    CHECK(ctx, bodies::sim(scene.world->bodies, *bodies::get(scene.world->bodies, bullet)).ccd_body_index == 0);
+    CHECK(ctx, bodies::sim(scene.world->bodies, *bodies::get(scene.world->bodies, bystander)).ccd_body_index == -1);
+    CHECK(ctx, bodies::sim(scene.world->bodies, *bodies::get(scene.world->bodies, wall)).ccd_body_index == -1);
     // no hit: the whole displacement
     float velocity = 200.0f;
     float x = 0.0f;
@@ -203,9 +203,9 @@ void test_ccd_body_index_only_for_ccd_bodies(TestCtx &ctx) {
     rigid_body::set_linear_velocity(*scene.world, bullet, vec3f::make(0.0f, 0.0f, 0.0f));
     step_world(*scene.world);
     CHECK(ctx, scene.world->ccd.ccd_bodies.length == 0);
-    CHECK(ctx, bodies::get(scene.world->bodies, bullet)->ccd_body_index == -1);
-    CHECK(ctx, bodies::get(scene.world->bodies, bystander)->ccd_body_index == -1);
-    CHECK(ctx, bodies::get(scene.world->bodies, wall)->ccd_body_index == -1);
+    CHECK(ctx, bodies::sim(scene.world->bodies, *bodies::get(scene.world->bodies, bullet)).ccd_body_index == -1);
+    CHECK(ctx, bodies::sim(scene.world->bodies, *bodies::get(scene.world->bodies, bystander)).ccd_body_index == -1);
+    CHECK(ctx, bodies::sim(scene.world->bodies, *bodies::get(scene.world->bodies, wall)).ccd_body_index == -1);
     release_world_scene(scene);
 }
 
@@ -217,16 +217,16 @@ void test_ccd_two_bullets_in_time_of_impact_order(TestCtx &ctx) {
     RigidBodySettings settings = body_settings(sphere::create({.radius = 0.2f}), scene.moving, MotionType::DYNAMIC, {-2.0f, 2.0f, 0.0f});
     settings.motion_quality = MotionQuality::LINEAR_CAST;
     const BodyId near_bullet = rigid_body::create(*scene.world, settings);
-    bodies::get(scene.world->bodies, near_bullet)->motion_properties.linear_velocity = vec3f::make(300.0f, 0.0f, 0.0f);
+    bodies::state(scene.world->bodies, *bodies::get(scene.world->bodies, near_bullet)).linear_velocity = vec3f::make(300.0f, 0.0f, 0.0f);
 
     step_world(*scene.world);
 
     CHECK(ctx, scene.world->ccd.ccd_bodies.length == 2);
-    CHECK(ctx, scene.world->ccd.ccd_bodies[(uint32_t)bodies::get(scene.world->bodies, far_bullet)->ccd_body_index].body_index == bodies::get(scene.world->bodies, far_bullet)->index);
-    CHECK(ctx, scene.world->ccd.ccd_bodies[(uint32_t)bodies::get(scene.world->bodies, near_bullet)->ccd_body_index].body_index == bodies::get(scene.world->bodies, near_bullet)->index);
-    CHECK(ctx, scene.world->ccd.ccd_bodies[(uint32_t)bodies::get(scene.world->bodies, near_bullet)->ccd_body_index].hit_body_index == bodies::get(scene.world->bodies, wall)->index);
-    CHECK(ctx, scene.world->ccd.ccd_bodies[(uint32_t)bodies::get(scene.world->bodies, near_bullet)->ccd_body_index].fraction <
-               scene.world->ccd.ccd_bodies[(uint32_t)bodies::get(scene.world->bodies, far_bullet)->ccd_body_index].fraction);
+    CHECK(ctx, scene.world->ccd.ccd_bodies[(uint32_t)bodies::sim(scene.world->bodies, *bodies::get(scene.world->bodies, far_bullet)).ccd_body_index].body_index == bodies::get(scene.world->bodies, far_bullet)->index);
+    CHECK(ctx, scene.world->ccd.ccd_bodies[(uint32_t)bodies::sim(scene.world->bodies, *bodies::get(scene.world->bodies, near_bullet)).ccd_body_index].body_index == bodies::get(scene.world->bodies, near_bullet)->index);
+    CHECK(ctx, scene.world->ccd.ccd_bodies[(uint32_t)bodies::sim(scene.world->bodies, *bodies::get(scene.world->bodies, near_bullet)).ccd_body_index].hit_body_index == bodies::get(scene.world->bodies, wall)->index);
+    CHECK(ctx, scene.world->ccd.ccd_bodies[(uint32_t)bodies::sim(scene.world->bodies, *bodies::get(scene.world->bodies, near_bullet)).ccd_body_index].fraction <
+               scene.world->ccd.ccd_bodies[(uint32_t)bodies::sim(scene.world->bodies, *bodies::get(scene.world->bodies, far_bullet)).ccd_body_index].fraction);
     // both stopped at the wall's near face
     CHECK_NEAR(ctx, vec3f::x(rigid_body::get_position(*scene.world, far_bullet)), -0.3f, 0.025f);
     CHECK_NEAR(ctx, vec3f::x(rigid_body::get_position(*scene.world, near_bullet)), -0.3f, 0.025f);
@@ -241,12 +241,12 @@ BodyId add_linear_cast_sphere(WorldScene &scene, float radius, float x, float y,
         body_settings(sphere::create({.radius = radius, .material_id = material_id}), scene.moving, MotionType::DYNAMIC, {x, y, 0.0f});
     settings.motion_quality = MotionQuality::LINEAR_CAST;
     const BodyId body = rigid_body::create(*scene.world, settings);
-    bodies::get(scene.world->bodies, body)->motion_properties.linear_velocity = vec3f::make(velocity_x, 0.0f, 0.0f);
+    bodies::state(scene.world->bodies, *bodies::get(scene.world->bodies, body)).linear_velocity = vec3f::make(velocity_x, 0.0f, 0.0f);
     return body;
 }
 
 const CCD::Body &ccd_body_of(const WorldScene &scene, const RigidBody &body) {
-    return scene.world->ccd.ccd_bodies[(uint32_t)body.ccd_body_index];
+    return scene.world->ccd.ccd_bodies[(uint32_t)bodies::sim(scene.world->bodies, body).ccd_body_index];
 }
 
 }  // namespace
@@ -294,7 +294,7 @@ void test_ccd_kinematic_linear_cast_target_does_not_shift_the_contact(TestCtx &c
         body_settings(box::create({.half_extents = vec3f::make(0.1f, 5.0f, 5.0f)}), scene.moving, MotionType::KINEMATIC, {0.0f, 0.0f, 0.0f});
     settings.motion_quality = MotionQuality::LINEAR_CAST;
     const BodyId wall = rigid_body::create(*scene.world, settings);
-    bodies::get(scene.world->bodies, wall)->motion_properties.linear_velocity = vec3f::make(0.0f, 60.0f, 0.0f);
+    bodies::state(scene.world->bodies, *bodies::get(scene.world->bodies, wall)).linear_velocity = vec3f::make(0.0f, 60.0f, 0.0f);
     add_bullet(scene);
 
     step_world(*scene.world);
@@ -365,7 +365,7 @@ void test_ccd_contact_whose_bodies_are_separating_is_still_solved(TestCtx &ctx) 
     // a small a keeps its allowed penetration (a quarter of its radius) small, so the grazing hit is kept
     const BodyId a = add_linear_cast_sphere(scene, 0.02f, 0.0f, 0.0f, 15.0f);
     const BodyId b = add_body(scene, sphere::create({.radius = 0.5f}), MotionType::DYNAMIC, {0.28f, 0.47f, 0.0f});
-    bodies::get(scene.world->bodies, b)->motion_properties.linear_velocity = vec3f::make(0.0f, 2.7f, 0.0f);
+    bodies::state(scene.world->bodies, *bodies::get(scene.world->bodies, b)).linear_velocity = vec3f::make(0.0f, 2.7f, 0.0f);
 
     step_world(*scene.world);
 
@@ -388,7 +388,7 @@ void test_ccd_linear_cast_target_below_its_threshold_still_shortens_the_sweep(Te
     step_world(*scene.world);
 
     // b's face ends at 1.07, a's leading point at 1.1 after a full step and 1.06 after the relative one
-    CHECK(ctx, bodies::get(scene.world->bodies, b)->ccd_body_index == -1);
+    CHECK(ctx, bodies::sim(scene.world->bodies, *bodies::get(scene.world->bodies, b)).ccd_body_index == -1);
     CHECK(ctx, ccd_body_of(scene, *bodies::get(scene.world->bodies, a)).hit_body_index == ~0u);
     CHECK_NEAR(ctx, vec3f::x(rigid_body::get_position(*scene.world, a)), 1.0f, 0.005f);
     CHECK(ctx, vec3f::x(rigid_body::get_linear_velocity(*scene.world, a)) > 59.0f);

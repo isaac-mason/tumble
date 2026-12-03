@@ -6,6 +6,7 @@
 #include "tumble/math/vec3f.h"
 #include "tumble/physics/body/motion_properties.h"
 #include "tumble/physics/body/motion_type.h"
+#include "tumble/physics/body/rigid_body.h"
 #include "tumble/physics/constraints/constraint_part/angular_friction_constraint_part.h"
 #include "tumble/physics/constraints/constraint_part/contact_constraint_part.h"
 
@@ -19,14 +20,14 @@ typedef ContactConstraintPart ContactPart;
 typedef AngularFrictionConstraintPart AngularPart;
 
 /** the body's world inverse inertia, scaled; zero unless it is dynamic */
-static Mat4f inverse_inertia_of(const RigidBody &body, float scale) {
+static Mat4f inverse_inertia_of(const Bodies &bodies, const RigidBody &body, float scale) {
     if (body.motion_type != MotionType::DYNAMIC) return mat4f::zero();
-    const Mat4f inverse_inertia =
-        motion_properties::get_inverse_inertia_for_rotation(body.motion_properties, mat4f::from_quat(body.quaternion));
+    const BodySim &sim = bodies::sim(bodies, body);
+    const Mat4f inverse_inertia = motion_properties::get_inverse_inertia_for_rotation(sim.motion, mat4f::from_quat(sim.quaternion));
     return mat4f::multiply_scalar(inverse_inertia, scale);
 }
 
-void estimate_collision_response(CollisionEstimationResult &result, const RigidBody &body_1, const RigidBody &body_2,
+void estimate_collision_response(CollisionEstimationResult &result, const Bodies &bodies, const RigidBody &body_1, const RigidBody &body_2,
                                  const ContactManifold &manifold, const ContactSettings &settings,
                                  float min_velocity_for_restitution, uint32_t num_iterations) {
     const uint32_t num_points = manifold.num_contact_points;
@@ -38,15 +39,15 @@ void estimate_collision_response(CollisionEstimationResult &result, const RigidB
 
     // the bodies' velocities, zero for a static body
     if (body_1.motion_type != MotionType::STATIC) {
-        result.linear_velocity_1 = body_1.motion_properties.linear_velocity;
-        result.angular_velocity_1 = body_1.motion_properties.angular_velocity;
+        result.linear_velocity_1 = bodies::linear_velocity(bodies, body_1);
+        result.angular_velocity_1 = bodies::angular_velocity(bodies, body_1);
     } else {
         result.linear_velocity_1 = vec3f::zero();
         result.angular_velocity_1 = vec3f::zero();
     }
     if (body_2.motion_type != MotionType::STATIC) {
-        result.linear_velocity_2 = body_2.motion_properties.linear_velocity;
-        result.angular_velocity_2 = body_2.motion_properties.angular_velocity;
+        result.linear_velocity_2 = bodies::linear_velocity(bodies, body_2);
+        result.angular_velocity_2 = bodies::angular_velocity(bodies, body_2);
     } else {
         result.linear_velocity_2 = vec3f::zero();
         result.angular_velocity_2 = vec3f::zero();
@@ -62,14 +63,14 @@ void estimate_collision_response(CollisionEstimationResult &result, const RigidB
     if (settings.is_sensor || num_points == 0) return;
 
     // the inverse masses and inertias, scaled for this contact
-    const float inv_m1 = body_1.motion_type == MotionType::DYNAMIC ? settings.inv_mass_scale_1 * body_1.motion_properties.inv_mass : 0.0f;
-    const float inv_m2 = body_2.motion_type == MotionType::DYNAMIC ? settings.inv_mass_scale_2 * body_2.motion_properties.inv_mass : 0.0f;
-    const Mat4f inv_i1 = inverse_inertia_of(body_1, settings.inv_inertia_scale_1);
-    const Mat4f inv_i2 = inverse_inertia_of(body_2, settings.inv_inertia_scale_2);
+    const float inv_m1 = body_1.motion_type == MotionType::DYNAMIC ? settings.inv_mass_scale_1 * bodies::sim(bodies, body_1).motion.inv_mass : 0.0f;
+    const float inv_m2 = body_2.motion_type == MotionType::DYNAMIC ? settings.inv_mass_scale_2 * bodies::sim(bodies, body_2).motion.inv_mass : 0.0f;
+    const Mat4f inv_i1 = inverse_inertia_of(bodies, body_1, settings.inv_inertia_scale_1);
+    const Mat4f inv_i2 = inverse_inertia_of(bodies, body_2, settings.inv_inertia_scale_2);
 
     // the centres of mass relative to the base offset
-    const Vec3f com_1 = vec3f::subtract(body_1.center_of_mass_position, manifold.base_offset);
-    const Vec3f com_2 = vec3f::subtract(body_2.center_of_mass_position, manifold.base_offset);
+    const Vec3f com_1 = vec3f::subtract(bodies::sim(bodies, body_1).center_of_mass_position, manifold.base_offset);
+    const Vec3f com_2 = vec3f::subtract(bodies::sim(bodies, body_2).center_of_mass_position, manifold.base_offset);
 
     // the non-penetration parts, and each body's friction point as the sum of its own contact points
     ContactPart contact_constraints[manifold::MAX_CLIPPING_CONTACT_POINTS];

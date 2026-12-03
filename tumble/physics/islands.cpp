@@ -1,6 +1,7 @@
 #include "tumble/physics/islands.h"
 
 #include "tumble/physics/body/motion_type.h"
+#include "tumble/physics/body/rigid_body.h"
 #include "tumble/physics/body/rigid_body_step.h"
 #include "tumble/physics/body/sleep.h"
 #include "tumble/util/assert.h"
@@ -29,7 +30,7 @@ void prepare(Islands &islands, const Bodies &bodies, const Constraints &constrai
     // (sleep::remove_body_from_active_bodies), so there is no pool-wide reset here
     release(islands);
 
-    const uint32_t num_active_bodies = bodies.active_body_count;
+    const uint32_t num_active_bodies = bodies::awake_count(bodies);
     islands.body_links.reserve(num_active_bodies);
     for (uint32_t i = 0; i < num_active_bodies; i++) islands.body_links.data[i] = i;
     islands.body_links.length = num_active_bodies;
@@ -55,6 +56,7 @@ void release(Islands &islands) {
     islands.island_constraints.length = 0;
     islands.sorted.length = 0;
     islands.awake.length = 0;
+    islands.sleeping_bodies.length = 0;
 }
 
 /** the lowest body index in an island chain; follows the chain without path compression, which link_bodies does */
@@ -66,7 +68,7 @@ static uint32_t get_lowest_body_index(const Islands &islands, uint32_t body_inde
 
 void link_bodies(Islands &islands, const Bodies &bodies, uint32_t active_index_a, uint32_t active_index_b) {
     // both need to be active, we don't want to create an island with static objects
-    const uint32_t max_active_bodies = bodies.active_body_count;
+    const uint32_t max_active_bodies = bodies::awake_count(bodies);
     if (active_index_a >= max_active_bodies || active_index_b >= max_active_bodies) return;
 
     // follow the chains until we get to the bodies with the lowest index
@@ -97,19 +99,19 @@ static const RigidBody &first_dynamic(const RigidBody &body_a, const RigidBody &
 
 void link_contact(Islands &islands, uint32_t contact_index, const RigidBody &body_a, const RigidBody &body_b) {
     // no union here: that is link_bodies'
-    islands.contact_links[contact_index] = first_dynamic(body_a, body_b).active_index;
+    islands.contact_links[contact_index] = bodies::active_index(first_dynamic(body_a, body_b));
 }
 
 void link_constraint(Islands &islands, const Bodies &bodies, ConstraintId id, const RigidBody &body_a, const RigidBody &body_b) {
     // the bodies go into one island only when both are dynamic: a constraint cannot change a kinematic body's velocity, so
     // one needs no island with what it is jointed to
     if (body_a.motion_type == MotionType::DYNAMIC && body_b.motion_type == MotionType::DYNAMIC) {
-        link_bodies(islands, bodies, body_a.active_index, body_b.active_index);
+        link_bodies(islands, bodies, bodies::active_index(body_a), bodies::active_index(body_b));
     }
 
     // the id and its dynamic body's active index, the two arrays grow together
     islands.constraint_ids.push(id);
-    islands.constraint_links.push(first_dynamic(body_a, body_b).active_index);
+    islands.constraint_links.push(bodies::active_index(first_dynamic(body_a, body_b)));
 }
 
 [[gnu::noinline]] void link_contact_constraints(Islands &islands, const ContactConstraints &contact_constraints, const Contacts &contacts,
@@ -122,7 +124,7 @@ void link_constraint(Islands &islands, const Bodies &bodies, ConstraintId id, co
         // the bodies go into one island only when both are dynamic: a contact cannot change a kinematic body's velocity,
         // so one needs no island with what it touches
         if (body_a.motion_type == MotionType::DYNAMIC && body_b.motion_type == MotionType::DYNAMIC) {
-            link_bodies(islands, bodies, body_a.active_index, body_b.active_index);
+            link_bodies(islands, bodies, bodies::active_index(body_a), bodies::active_index(body_b));
         }
 
         link_contact(islands, constraint_index, body_a, body_b);
@@ -194,7 +196,7 @@ static void group_by_island(collections::Span<Islands::Island> list, uint32_t Is
 
 [[gnu::noinline]] void finalize(Islands &islands, TempAllocator &temp, const Bodies &bodies,
               const WorldSettings &settings) {
-    const uint32_t num_active_bodies = bodies.active_body_count;
+    const uint32_t num_active_bodies = bodies::awake_count(bodies);
 
     // an island index for every active body from the union-find
     uint32_t num_islands = 0;
@@ -214,7 +216,7 @@ static void group_by_island(collections::Span<Islands::Island> list, uint32_t Is
     islands.islands.reserve(num_islands);
     islands.islands.length = num_islands;
     const collections::Span<Islands::Island> list = islands.islands;
-    // bodies by island, through the active list (which never holds a pooled slot)
+    // bodies by island, through the awake set (which never holds a pooled slot)
     const uint32_t *body_islands = islands.body_islands.data;
     group_by_island(list, &Islands::Island::first_body, &Islands::Island::num_bodies, islands.island_bodies, num_active_bodies,
                     [body_islands](uint32_t active_index) { return body_islands[active_index]; },
@@ -248,27 +250,27 @@ static void group_by_island(collections::Span<Islands::Island> list, uint32_t Is
     for (uint32_t i = 0; i < list.length; i++) {
         const collections::Span<uint32_t> island_bodies = bodies_of(islands, sorted_island(islands, i));
         for (uint32_t b = 0; b < island_bodies.length; b++) {
-            bodies.pool[bodies.active_body_indices[island_bodies[b]]]->island_index = (int32_t)i;
+            bodies::awake_body(bodies, island_bodies[b]).island_index = (int32_t)i;
         }
     }
     fill(islands.awake, list.length, (uint8_t)(settings.sleeping.allow_sleeping ? 0 : 1));
 }
 
 void begin_finish(Islands &islands, const Bodies &bodies) {
-    fill(islands.body_awake, bodies.active_body_count, (uint8_t)0);
+    fill(islands.body_awake, bodies::awake_count(bodies), (uint8_t)0);
     islands.num_sleepy = 0;
 }
 
-void finish_body(Islands &islands, RigidBody *body, Broadphase &broadphase, Pairs &pairs, const WorldSettings &settings, float delta_time,
-                 bool refit_after) {
-    if (refit_after ? broadphase::escape_body(broadphase, body) : broadphase::update_body(broadphase, body)) pairs::mark_moved(pairs, *body);
-    bodies::clear_forces(*body);
+void finish_body(Islands &islands, RigidBody *body, BodySim &sim, Broadphase &broadphase, Pairs &pairs, const WorldSettings &settings,
+                 float delta_time, bool refit_after) {
+    if (refit_after ? broadphase::escape_body(broadphase, body, sim) : broadphase::update_body(broadphase, body, sim)) pairs::mark_moved(pairs, *body);
+    bodies::clear_forces(sim);
 
     if (settings.sleeping.allow_sleeping && body->motion_type == MotionType::DYNAMIC) {
         const float time_before_sleep = settings.sleeping.time_before_sleep;
         const float max_movement = settings.sleeping.point_velocity_sleep_threshold * time_before_sleep;
-        const bool sleepy = sleep::update_sleep_state(body, delta_time, max_movement, time_before_sleep);
-        islands.body_awake[body->active_index] = sleepy ? 0 : 1;
+        const bool sleepy = sleep::update_sleep_state(*body, sim, delta_time, max_movement, time_before_sleep);
+        islands.body_awake[body->local_index] = sleepy ? 0 : 1;
         islands.num_sleepy += sleepy ? 1 : 0;
     }
 }
@@ -286,18 +288,30 @@ void mark_awake(Islands &islands) {
     }
 }
 
-void sleep_islands(const Islands &islands, Bodies &bodies, const WorldSettings &settings) {
+void sleep_islands(Islands &islands, Bodies &bodies, const WorldSettings &settings) {
     if (!settings.sleeping.allow_sleeping) return;
 
-    // sleep swap-removes from the active list the islands' indices point into, which holds because a slot is only
-    // overwritten when the body living in it is the one being slept, and islands own disjoint slots
+    collections::Array<uint32_t> &sleeping = islands.sleeping_bodies;
+    sleeping.length = 0;
     for (uint32_t i = 0; i < islands.islands.length; i++) {
         if (islands.awake[i]) continue;
         const collections::Span<uint32_t> island_bodies = bodies_of(islands, sorted_island(islands, i));
+        const uint32_t count_at = sleeping.length;
+        sleeping.push(0);
         for (uint32_t b = 0; b < island_bodies.length; b++) {
-            RigidBody *body = bodies.pool[bodies.active_body_indices[island_bodies[b]]];
-            if (body->motion_type == MotionType::DYNAMIC) sleep::sleep(bodies, body);
+            const uint32_t body_index = bodies::awake_sims(bodies).data[island_bodies[b]].body_index;
+            if (bodies.pool[body_index]->motion_type != MotionType::DYNAMIC) continue;
+            sleeping.push(body_index);
+            sleeping[count_at]++;
         }
+    }
+
+    for (uint32_t next = 0; next < sleeping.length;) {
+        const uint32_t count = sleeping[next++];
+        if (count == 0) continue;
+        const uint32_t set_index = solver_sets::acquire_sleeping_set(bodies.sets);
+        bodies.sets.sets[set_index].sims.reserve(count);
+        for (uint32_t b = 0; b < count; b++) sleep::sleep_into(bodies, bodies.pool[sleeping[next++]], set_index);
     }
 }
 

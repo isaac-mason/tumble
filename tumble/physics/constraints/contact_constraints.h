@@ -52,11 +52,11 @@ void combine_materials(ContactSettings &io_settings, const ContactConstraints &c
  * starting; tells the contact listener, which may reject it or change its settings. false when it made no constraint
  * (a sensor, or no points).
  */
-bool add_contact_constraint(ContactConstraints &contact_constraints, Contacts &contacts, Pairs &pairs, int32_t pair_record,
+bool add_contact_constraint(ContactConstraints &contact_constraints, Contacts &contacts, Pairs &pairs, const Bodies &bodies, int32_t pair_record,
                             RigidBody &body_a, RigidBody &body_b, const ContactManifold &manifold,
                             const WorldSettings &settings, WorldEvents &events);
 /** builds a constraint from last step's cached manifold when the pair barely moved; tells the listener it persisted */
-bool add_contact_constraint_from_cache(ContactConstraints &contact_constraints, Contacts &contacts, RigidBody &body_a,
+bool add_contact_constraint_from_cache(ContactConstraints &contact_constraints, Contacts &contacts, const Bodies &bodies, RigidBody &body_a,
                                        RigidBody &body_b, Contacts::Contact &contact, WorldEvents &events);
 
 /** the point on body a, or on b, in world space */

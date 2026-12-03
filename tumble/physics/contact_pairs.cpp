@@ -132,7 +132,7 @@ void record_world_contacts(World &world) {
         pair->point = contact.point;
         pair->normal = contact.normal;
         pair->penetration_depth = contact.penetration;
-        pair->relative_velocity = vec3f::subtract(body_b.motion_properties.linear_velocity, body_a.motion_properties.linear_velocity);
+        pair->relative_velocity = vec3f::subtract(bodies::linear_velocity(world.bodies, body_b), bodies::linear_velocity(world.bodies, body_a));
     }
 }
 

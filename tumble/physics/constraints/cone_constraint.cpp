@@ -82,13 +82,13 @@ ConstraintId create(World &world, BodyId body_id_a, BodyId body_id_b,
     set_half_cone_angle(constraint, settings.half_cone_angle);
 
     if (settings.space == ConstraintSpace::WORLD) {
-        const Quatf inv_quat_a = quatf::conjugate(body_a->quaternion);
-        const Quatf inv_quat_b = quatf::conjugate(body_b->quaternion);
+        const Quatf inv_quat_a = quatf::conjugate(bodies::sim(world.bodies, *body_a).quaternion);
+        const Quatf inv_quat_b = quatf::conjugate(bodies::sim(world.bodies, *body_b).quaternion);
 
         constraint.local_space_position1 =
-            vec3f::transform_quat(vec3f::subtract(settings.point_a, body_a->center_of_mass_position), inv_quat_a);
+            vec3f::transform_quat(vec3f::subtract(settings.point_a, bodies::sim(world.bodies, *body_a).center_of_mass_position), inv_quat_a);
         constraint.local_space_position2 =
-            vec3f::transform_quat(vec3f::subtract(settings.point_b, body_b->center_of_mass_position), inv_quat_b);
+            vec3f::transform_quat(vec3f::subtract(settings.point_b, bodies::sim(world.bodies, *body_b).center_of_mass_position), inv_quat_b);
 
         constraint.local_space_twist_axis1 = vec3f::transform_quat(twist_axis1, inv_quat_a);
         constraint.local_space_twist_axis2 = vec3f::transform_quat(twist_axis2, inv_quat_b);
@@ -127,11 +127,11 @@ void prepare(ConeConstraint &constraint, Bodies &bodies, const JointContext &con
     const RigidBody &body_a = *bodies.pool[base.body_index_a];
     const RigidBody &body_b = *bodies.pool[base.body_index_b];
 
-    constraint.frame_a = quatf::multiply(body_a.quaternion, constraint.local_space_frame1);
-    constraint.frame_b = quatf::multiply(body_b.quaternion, constraint.local_space_frame2);
-    constraint.anchor_a = joint_solver::rotate(body_a.quaternion, constraint.local_space_position1);
-    constraint.anchor_b = joint_solver::rotate(body_b.quaternion, constraint.local_space_position2);
-    constraint.delta_center = vec3f::subtract(body_b.center_of_mass_position, body_a.center_of_mass_position);
+    constraint.frame_a = quatf::multiply(bodies::sim(bodies, body_a).quaternion, constraint.local_space_frame1);
+    constraint.frame_b = quatf::multiply(bodies::sim(bodies, body_b).quaternion, constraint.local_space_frame2);
+    constraint.anchor_a = joint_solver::rotate(bodies::sim(bodies, body_a).quaternion, constraint.local_space_position1);
+    constraint.anchor_b = joint_solver::rotate(bodies::sim(bodies, body_b).quaternion, constraint.local_space_position2);
+    constraint.delta_center = vec3f::subtract(bodies::sim(bodies, body_b).center_of_mass_position, bodies::sim(bodies, body_a).center_of_mass_position);
 
     const Vec3f cone_axis = joint_solver::rotate(constraint.frame_a, vec3f::axis_z());
     const Vec3f twist_axis = joint_solver::rotate(constraint.frame_b, vec3f::axis_z());

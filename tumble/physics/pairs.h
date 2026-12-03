@@ -117,12 +117,12 @@ inline int32_t get_pair_edge_side(int32_t key) { return key & 1; }
 
 /** a new record for the pair, linked into both bodies' lists, its cache invalid and its chain empty */
 int32_t add_pair_record(Pairs &pairs, RigidBody &body_a, RigidBody &body_b);
-void set_cache(Pairs &pairs, int32_t record, const RigidBody &body_a, const RigidBody &body_b, bool touching);
+void set_cache(Pairs &pairs, const Bodies &bodies, int32_t record, const RigidBody &body_a, const RigidBody &body_b, bool touching);
 /**
  * whether the pair may keep the manifolds of the pose it cached: each body turned under 10 degrees since, and the
  * relative translation plus twice the relative turn across the larger of the moving bodies' extents within the distance
  */
-bool can_recycle(const Pairs::PoseCache &cache, const RigidBody &body_a, const RigidBody &body_b, float recycle_distance);
+bool can_recycle(const Pairs::PoseCache &cache, const Bodies &bodies, const RigidBody &body_a, const RigidBody &body_b, float recycle_distance);
 /** the record of the pair, or INVALID_PAIR_KEY */
 int32_t find_pair_record(const Pairs &pairs, const RigidBody &body_a, const RigidBody &body_b);
 /** every pair of the body runs the narrowphase next step instead of reusing its cached manifolds, and gjk from scratch: its shape changed */

@@ -103,10 +103,10 @@ uint32_t hash_bodies(const World &world) {
     for (uint32_t i = 0; i < world.bodies.pool.length; i++) {
         const RigidBody *body = world.bodies.pool[i];
         if (body == nullptr) continue;
-        hash.vec3(body->position);
-        hash.quat(body->quaternion);
-        hash.vec3(body->motion_properties.linear_velocity);
-        hash.vec3(body->motion_properties.angular_velocity);
+        hash.vec3(bodies::sim(world.bodies, *body).position);
+        hash.quat(bodies::sim(world.bodies, *body).quaternion);
+        hash.vec3(bodies::linear_velocity(world.bodies, *body));
+        hash.vec3(bodies::angular_velocity(world.bodies, *body));
     }
     return hash.value;
 }

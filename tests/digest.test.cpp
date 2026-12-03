@@ -187,10 +187,10 @@ void hash_pile(Hash &hash) {
         for (uint32_t i = 0; i < bodies.pool.length; i++) {
             const RigidBody *body = bodies.pool[i];
             if (body == nullptr) continue;
-            hash.vec3(body->position);
-            hash.quat(body->quaternion);
-            hash.vec3(body->motion_properties.linear_velocity);
-            hash.vec3(body->motion_properties.angular_velocity);
+            hash.vec3(bodies::sim(bodies, *body).position);
+            hash.quat(bodies::sim(bodies, *body).quaternion);
+            hash.vec3(bodies::linear_velocity(bodies, *body));
+            hash.vec3(bodies::angular_velocity(bodies, *body));
         }
     }
 }

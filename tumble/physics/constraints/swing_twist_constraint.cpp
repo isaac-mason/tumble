@@ -106,11 +106,11 @@ ConstraintId create(World &world, BodyId body_id_a, BodyId body_id_b,
     constraint.constraint_to_body2 = constraint_to_body(twist_axis2, plane_axis2);
 
     if (settings.space == ConstraintSpace::WORLD) {
-        const Quatf inv_quat_a = quatf::conjugate(body_a->quaternion);
-        const Quatf inv_quat_b = quatf::conjugate(body_b->quaternion);
+        const Quatf inv_quat_a = quatf::conjugate(bodies::sim(world.bodies, *body_a).quaternion);
+        const Quatf inv_quat_b = quatf::conjugate(bodies::sim(world.bodies, *body_b).quaternion);
 
-        constraint.local_space_position1 = vec3f::transform_quat(vec3f::subtract(settings.point_a, body_a->center_of_mass_position), inv_quat_a);
-        constraint.local_space_position2 = vec3f::transform_quat(vec3f::subtract(settings.point_b, body_b->center_of_mass_position), inv_quat_b);
+        constraint.local_space_position1 = vec3f::transform_quat(vec3f::subtract(settings.point_a, bodies::sim(world.bodies, *body_a).center_of_mass_position), inv_quat_a);
+        constraint.local_space_position2 = vec3f::transform_quat(vec3f::subtract(settings.point_b, bodies::sim(world.bodies, *body_b).center_of_mass_position), inv_quat_b);
 
         constraint.constraint_to_body1 = quatf::multiply(inv_quat_a, constraint.constraint_to_body1);
         constraint.constraint_to_body2 = quatf::multiply(inv_quat_b, constraint.constraint_to_body2);
@@ -205,8 +205,8 @@ Quatf get_rotation_in_constraint_space(const SwingTwistConstraint &constraint, c
     const RigidBody &body_a = *bodies.pool[constraint.base.body_index_a];
     const RigidBody &body_b = *bodies.pool[constraint.base.body_index_b];
 
-    const Quatf q1 = quatf::multiply(body_a.quaternion, constraint.constraint_to_body1);
-    const Quatf q2 = quatf::multiply(body_b.quaternion, constraint.constraint_to_body2);
+    const Quatf q1 = quatf::multiply(bodies::sim(bodies, body_a).quaternion, constraint.constraint_to_body1);
+    const Quatf q2 = quatf::multiply(bodies::sim(bodies, body_b).quaternion, constraint.constraint_to_body2);
     return quatf::multiply(quatf::conjugate(q1), q2);
 }
 
@@ -257,11 +257,11 @@ void prepare(SwingTwistConstraint &constraint, Bodies &bodies, const JointContex
     const RigidBody &body_a = *bodies.pool[base.body_index_a];
     const RigidBody &body_b = *bodies.pool[base.body_index_b];
 
-    constraint.frame_a = quatf::multiply(body_a.quaternion, constraint.local_space_frame1);
-    constraint.frame_b = quatf::multiply(body_b.quaternion, constraint.local_space_frame2);
-    constraint.anchor_a = joint_solver::rotate(body_a.quaternion, constraint.local_space_position1);
-    constraint.anchor_b = joint_solver::rotate(body_b.quaternion, constraint.local_space_position2);
-    constraint.delta_center = vec3f::subtract(body_b.center_of_mass_position, body_a.center_of_mass_position);
+    constraint.frame_a = quatf::multiply(bodies::sim(bodies, body_a).quaternion, constraint.local_space_frame1);
+    constraint.frame_b = quatf::multiply(bodies::sim(bodies, body_b).quaternion, constraint.local_space_frame2);
+    constraint.anchor_a = joint_solver::rotate(bodies::sim(bodies, body_a).quaternion, constraint.local_space_position1);
+    constraint.anchor_b = joint_solver::rotate(bodies::sim(bodies, body_b).quaternion, constraint.local_space_position2);
+    constraint.delta_center = vec3f::subtract(bodies::sim(bodies, body_b).center_of_mass_position, bodies::sim(bodies, body_a).center_of_mass_position);
 
     const Mat4f inv_inertia_sum = mat4f::add(base.inv_inertia_a, base.inv_inertia_b);
 

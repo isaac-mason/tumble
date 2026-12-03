@@ -46,6 +46,14 @@ WASM_EXPORT const uint32_t * tumble_active_bodies_rows(const World * world) { re
 WASM_EXPORT void tumble_rigid_body_default_settings(adapters::BodySettings * out) { adapters::rigid_body::default_settings(*out); }
 WASM_EXPORT uint32_t tumble_rigid_body_create(World * world, const adapters::BodySettings * settings) { return adapters::rigid_body::create(world, *settings); }
 WASM_EXPORT bool tumble_rigid_body_remove(World * world, uint32_t body) { return adapters::rigid_body::remove(world, body); }
+WASM_EXPORT bool tumble_rigid_body_get_position(Float3 * out, World * world, uint32_t body) { return adapters::rigid_body::get_position(*out, world, body); }
+WASM_EXPORT bool tumble_rigid_body_get_quaternion(Float4 * out, World * world, uint32_t body) { return adapters::rigid_body::get_quaternion(*out, world, body); }
+WASM_EXPORT bool tumble_rigid_body_get_center_of_mass_position(Float3 * out, World * world, uint32_t body) { return adapters::rigid_body::get_center_of_mass_position(*out, world, body); }
+WASM_EXPORT bool tumble_rigid_body_get_linear_velocity(Float3 * out, World * world, uint32_t body) { return adapters::rigid_body::get_linear_velocity(*out, world, body); }
+WASM_EXPORT bool tumble_rigid_body_get_angular_velocity(Float3 * out, World * world, uint32_t body) { return adapters::rigid_body::get_angular_velocity(*out, world, body); }
+WASM_EXPORT bool tumble_rigid_body_get_bounds(Box3f * out, World * world, uint32_t body) { return adapters::rigid_body::get_bounds(*out, world, body); }
+WASM_EXPORT float tumble_rigid_body_get_inverse_mass(World * world, uint32_t body) { return adapters::rigid_body::get_inverse_mass(world, body); }
+WASM_EXPORT bool tumble_rigid_body_is_sleeping(World * world, uint32_t body) { return adapters::rigid_body::is_sleeping(world, body); }
 WASM_EXPORT bool tumble_rigid_body_get_velocity_at_point(Float3 * out, World * world, uint32_t body, const Float3 * point) { return adapters::rigid_body::get_velocity_at_point(*out, world, body, *point); }
 WASM_EXPORT int32_t tumble_rigid_body_get_material(World * world, uint32_t body, uint32_t subShapeId) { return adapters::rigid_body::get_material(world, body, subShapeId); }
 WASM_EXPORT bool tumble_rigid_body_get_surface_normal(Float3 * out, World * world, uint32_t body, uint32_t subShapeId, const Float3 * position) { return adapters::rigid_body::get_surface_normal(*out, world, body, subShapeId, *position); }

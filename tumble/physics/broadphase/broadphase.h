@@ -35,9 +35,9 @@ void remove_body(Broadphase &broadphase, RigidBody *body);
 void optimize(Broadphase &broadphase, const Bodies &bodies);
 
 /** updates a body's aabb in the broadphase; returns true iff the body escaped its fat leaf aabb */
-bool update_body(Broadphase &broadphase, const RigidBody *body);
+bool update_body(Broadphase &broadphase, const RigidBody *body, const BodySim &sim);
 /** as update_body, the tree's ancestors left for refit */
-bool escape_body(Broadphase &broadphase, const RigidBody *body);
+bool escape_body(Broadphase &broadphase, const RigidBody *body, const BodySim &sim);
 /** the body's leaf marked moved without changing its fat box: the next pair finding looks for its overlaps again */
 void mark_body_moved(Broadphase &broadphase, const RigidBody *body);
 /** fits every tree's ancestors to the escapes since the last discovery */

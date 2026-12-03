@@ -111,7 +111,7 @@ void test_fixed_constraint_auto_detect_point_static(TestCtx &ctx) {
     BodyId made_static = add_body(scene, MotionType::DYNAMIC, {0.0f, 2.0f, 0.0f});
     BodyId dynamic = add_body(scene, MotionType::DYNAMIC, {4.0f, 2.0f, 0.0f});
     rigid_body::set_motion_type(*scene.world, made_static, MotionType::STATIC, false);
-    CHECK(ctx, bodies::get(scene.world->bodies, made_static)->motion_properties.inv_mass > 0.0f);
+    CHECK(ctx, bodies::sim(scene.world->bodies, *bodies::get(scene.world->bodies, made_static)).motion.inv_mass > 0.0f);
     const FixedConstraint *anchored = fixed_constraint::get(
         *scene.world, fixed_constraint::create(*scene.world, made_static, dynamic, {.auto_detect_point = true}));
     CHECK(ctx, vec3f::exact_equals(anchored->local_space_position1, vec3f::make(4.0f, 0.0f, 0.0f)));
@@ -129,8 +129,8 @@ void test_fixed_constraint_holds_pose(TestCtx &ctx) {
     const ConstraintId id =
         fixed_constraint::create(*scene.world, wall, body, {.point_a = vec3f::make(0.5f, 5.0f, 0.0f), .point_b = vec3f::make(0.5f, 5.0f, 0.0f)});
     scene.ids.push(id);
-    bodies::get(scene.world->bodies, body)->motion_properties.linear_velocity = vec3f::make(0.0f, 3.0f, 1.0f);
-    bodies::get(scene.world->bodies, body)->motion_properties.angular_velocity = vec3f::make(1.0f, 2.0f, 0.5f);
+    bodies::state(scene.world->bodies, *bodies::get(scene.world->bodies, body)).linear_velocity = vec3f::make(0.0f, 3.0f, 1.0f);
+    bodies::state(scene.world->bodies, *bodies::get(scene.world->bodies, body)).angular_velocity = vec3f::make(1.0f, 2.0f, 0.5f);
 
     const float dt = 1.0f / 60.0f;
     for (int i = 0; i < 120; i++) step_constraint_scene(scene, dt, vec3f::load(GRAVITY));
@@ -145,7 +145,7 @@ void test_fixed_constraint_holds_pose(TestCtx &ctx) {
     const Vec3f lambda_position = fixed_constraint::get_total_lambda_position(*constraint);
     const Vec3f lambda_rotation = fixed_constraint::get_total_lambda_rotation(*constraint);
     const float substep_time = dt / (float)scene.world->settings.solver.substeps;
-    const float weight_impulse = 9.81f * substep_time / bodies::get(scene.world->bodies, body)->motion_properties.inv_mass;
+    const float weight_impulse = 9.81f * substep_time / bodies::sim(scene.world->bodies, *bodies::get(scene.world->bodies, body)).motion.inv_mass;
     CHECK_NEAR(ctx, scalar::abs(vec3f::y(lambda_position)), weight_impulse, weight_impulse * 0.05f);
     CHECK(ctx, vec3f::exact_equals(lambda_rotation, constraint->angular_impulse));
     release_constraint_scene(scene);
@@ -158,8 +158,8 @@ void test_fixed_constraint_joins_two_dynamic_bodies(TestCtx &ctx) {
     BodyId b = add_body(scene, MotionType::DYNAMIC, {1.0f, 0.5f, 0.0f}, stored_axis_angle(vec3f::make(1.0f, 0.0f, 1.0f), 0.8f));
     const ConstraintId id = fixed_constraint::create(*scene.world, a, b, {.auto_detect_point = true});
     scene.ids.push(id);
-    bodies::get(scene.world->bodies, a)->motion_properties.angular_velocity = vec3f::make(0.0f, 4.0f, 0.0f);
-    bodies::get(scene.world->bodies, b)->motion_properties.linear_velocity = vec3f::make(-2.0f, 0.0f, 1.0f);
+    bodies::state(scene.world->bodies, *bodies::get(scene.world->bodies, a)).angular_velocity = vec3f::make(0.0f, 4.0f, 0.0f);
+    bodies::state(scene.world->bodies, *bodies::get(scene.world->bodies, b)).linear_velocity = vec3f::make(-2.0f, 0.0f, 1.0f);
 
     // b's center of mass in a's frame at rest
     const Vec3f rest_offset = offset_in_a(scene, a, b);

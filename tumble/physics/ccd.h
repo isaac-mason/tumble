@@ -55,7 +55,7 @@ void reset_ccd_body(CCD::Body &ccd_body);
 /** drops this step's entries and clears every body's ccd mark */
 void clear(CCD &ccd, Bodies &bodies, TempAllocator &temp);
 /** the body's bounds swept along the displacement */
-AABox compute_swept_aabb(const RigidBody &body, Vec3f displacement);
+AABox compute_swept_aabb(const BodySim &sim, Vec3f displacement);
 
 }  // namespace ccd
 

@@ -107,7 +107,7 @@ namespace quad_tree {
 QuadTree create();
 
 /** the body's fat box as a leaf at the root, or in a new root over the old one; the body's broadphase_node is set */
-void add(QuadTree &tree, RigidBody *body);
+void add(QuadTree &tree, RigidBody *body, const BodySim &sim);
 
 /** empties the body's slot and clears its broadphase_node; ancestors keep their bounds until the rebuild */
 void remove(QuadTree &tree, RigidBody *body);
@@ -116,9 +116,9 @@ void remove(QuadTree &tree, RigidBody *body);
  * true iff the body escaped its fat box: the box is then replaced by the body's, grown by the margin (it may shrink),
  * and the ancestors widened to fit and marked changed. false when the fat box still holds the body.
  */
-bool update(QuadTree &tree, const RigidBody *body);
+bool update(QuadTree &tree, const RigidBody *body, const BodySim &sim);
 /** as update, but the ancestors are only marked: refit fits them before the tree is next read */
-bool escape(QuadTree &tree, const RigidBody *body);
+bool escape(QuadTree &tree, const RigidBody *body, const BodySim &sim);
 /** the body's leaf and its ancestors marked moved, its fat box kept, so the next pair finding queries it again */
 void mark_moved(QuadTree &tree, const RigidBody *body);
 /** each node on a moved path fitted to its children, deepest first */

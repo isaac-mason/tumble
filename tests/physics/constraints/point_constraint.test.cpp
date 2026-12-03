@@ -87,7 +87,7 @@ void test_point_constraint_total_lambda(TestCtx &ctx) {
     const float dt = 1.0f / 60.0f;
     for (int i = 0; i < 10; i++) step_constraint_scene(scene, dt, vec3f::load(GRAVITY));
     const PointConstraint *constraint = point_constraint::get(*scene.world, id);
-    const float mass = 1.0f / bodies::get(scene.world->bodies, body)->motion_properties.inv_mass;
+    const float mass = 1.0f / bodies::sim(scene.world->bodies, *bodies::get(scene.world->bodies, body)).motion.inv_mass;
     const float substep_time = dt / (float)scene.world->settings.solver.substeps;
     CHECK_NEAR(ctx, scalar::abs(vec3f::y(point_constraint::get_total_lambda(*constraint))), mass * 9.81f * substep_time,
                mass * 9.81f * substep_time * 1e-3f);
@@ -129,8 +129,8 @@ void test_point_constraint_joins_two_dynamic_bodies(TestCtx &ctx) {
     ConstraintScene pair = make_constraint_scene();
     BodyId a = add_body(pair, MotionType::DYNAMIC, {-0.5f, 0.0f, 0.0f});
     BodyId b = add_body(pair, MotionType::DYNAMIC, {0.5f, 0.0f, 0.0f});
-    bodies::get(pair.world->bodies, a)->motion_properties.linear_velocity = vec3f::make(-3.0f, 1.0f, 0.0f);
-    bodies::get(pair.world->bodies, b)->motion_properties.linear_velocity = vec3f::make(3.0f, 1.0f, 0.0f);
+    bodies::state(pair.world->bodies, *bodies::get(pair.world->bodies, a)).linear_velocity = vec3f::make(-3.0f, 1.0f, 0.0f);
+    bodies::state(pair.world->bodies, *bodies::get(pair.world->bodies, b)).linear_velocity = vec3f::make(3.0f, 1.0f, 0.0f);
     const ConstraintId pair_id = point_constraint::create(*pair.world, a, b, {.point_a = vec3f::zero(), .point_b = vec3f::zero()});
     pair.ids.push(pair_id);
     const PointConstraint *joint = point_constraint::get(*pair.world, pair_id);

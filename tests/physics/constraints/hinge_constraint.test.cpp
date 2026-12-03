@@ -88,7 +88,7 @@ void test_hinge_constraint_create(TestCtx &ctx) {
     CHECK(ctx, same_bits(local->local_space_frame1, local->local_space_frame2));
     prepare_joint(scene, local->base.id);
     CHECK(ctx, scalar::abs(hinge_constraint::get_current_angle(*local)) < 1e-6f);
-    bodies::get(scene.world->bodies, d)->quaternion = axis_angle(vec3f::axis_x(), -0.4f);
+    bodies::sim(scene.world->bodies, *bodies::get(scene.world->bodies, d)).quaternion = axis_angle(vec3f::axis_x(), -0.4f);
     prepare_joint(scene, local->base.id);
     CHECK_NEAR(ctx, hinge_constraint::get_current_angle(*local), -0.4f, 1e-5f);
 
@@ -136,8 +136,8 @@ void test_hinge_constraint_holds_axis(TestCtx &ctx) {
         {.hinge_axis_a = vec3f::axis_z(), .hinge_axis_b = vec3f::axis_z(), .normal_axis_a = vec3f::axis_x(), .normal_axis_b = vec3f::axis_x()});
     scene.ids.push(id);
     const HingeConstraint *constraint = hinge_constraint::get(*scene.world, id);
-    bodies::get(scene.world->bodies, ball)->motion_properties.linear_velocity = vec3f::make(0.0f, 0.0f, 2.0f);
-    bodies::get(scene.world->bodies, ball)->motion_properties.angular_velocity = vec3f::make(2.0f, 3.0f, 0.0f);
+    bodies::state(scene.world->bodies, *bodies::get(scene.world->bodies, ball)).linear_velocity = vec3f::make(0.0f, 0.0f, 2.0f);
+    bodies::state(scene.world->bodies, *bodies::get(scene.world->bodies, ball)).angular_velocity = vec3f::make(2.0f, 3.0f, 0.0f);
 
     float worst_axis = 0.0f;
     float worst_anchor = 0.0f;
@@ -165,7 +165,7 @@ void test_hinge_constraint_limits(TestCtx &ctx) {
     ConstraintScene scene = make_constraint_scene();
     BodyId ball = body_id::INVALID_BODY_ID;
     HingeConstraint *constraint = make_spinner(scene, ball, {.limits_min = -0.5f, .limits_max = 0.5f});
-    bodies::get(scene.world->bodies, ball)->motion_properties.angular_velocity = vec3f::make(0.0f, 0.0f, 3.0f);
+    bodies::state(scene.world->bodies, *bodies::get(scene.world->bodies, ball)).angular_velocity = vec3f::make(0.0f, 0.0f, 3.0f);
 
     float widest = 0.0f;
     for (int i = 0; i < 90; i++) {
@@ -179,7 +179,7 @@ void test_hinge_constraint_limits(TestCtx &ctx) {
     CHECK(ctx, constraint->upper_impulse >= 0.0f && constraint->lower_impulse == 0.0f);
 
     // and the other way to the lower limit
-    bodies::get(scene.world->bodies, ball)->motion_properties.angular_velocity = vec3f::make(0.0f, 0.0f, -3.0f);
+    bodies::state(scene.world->bodies, *bodies::get(scene.world->bodies, ball)).angular_velocity = vec3f::make(0.0f, 0.0f, -3.0f);
     float lowest = 0.0f;
     for (int i = 0; i < 90; i++) {
         step_constraint_scene(scene, DT, vec3f::zero());
@@ -209,7 +209,7 @@ void test_hinge_constraint_velocity_motor(TestCtx &ctx) {
     CHECK_NEAR(ctx, scalar::atan2(vec3f::y(normal2), vec3f::x(normal2)), 2.0f, 1e-2f);
 
     // a torque limit of I rad/s^2 accelerates it from rest at 1 rad/s^2
-    bodies::get(scene.world->bodies, ball)->motion_properties.angular_velocity = vec3f::zero();
+    bodies::state(scene.world->bodies, *bodies::get(scene.world->bodies, ball)).angular_velocity = vec3f::zero();
     hinge_constraint::reset_warm_start(*constraint);
     constraint->motor_settings.min_torque_limit = -SPHERE_INERTIA;
     constraint->motor_settings.max_torque_limit = SPHERE_INERTIA;
@@ -246,7 +246,7 @@ void test_hinge_constraint_friction(TestCtx &ctx) {
     ConstraintScene scene = make_constraint_scene();
     BodyId ball = body_id::INVALID_BODY_ID;
     make_spinner(scene, ball, {.max_friction_torque = SPHERE_INERTIA});
-    bodies::get(scene.world->bodies, ball)->motion_properties.angular_velocity = vec3f::make(0.0f, 0.0f, 3.0f);
+    bodies::state(scene.world->bodies, *bodies::get(scene.world->bodies, ball)).angular_velocity = vec3f::make(0.0f, 0.0f, 3.0f);
     for (int i = 0; i < 60; i++) step_constraint_scene(scene, DT, vec3f::zero());
     CHECK_NEAR(ctx, vec3f::z(rigid_body::get_angular_velocity(*scene.world, ball)), 2.0f, 1e-3f);
     // and stops it without turning it back

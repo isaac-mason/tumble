@@ -5,6 +5,7 @@
 #include "tumble/config.h"
 #include "tumble/physics/body/body_activation.h"
 #include "tumble/physics/body/body_id.h"
+#include "tumble/physics/body/solver_set.h"
 #include "tumble/util/collections.h"
 #include "tumble/util/ref.h"
 
@@ -30,27 +31,22 @@ struct Bodies {
     collections::Array<uint8_t> slot_sequences;
     /** pool of freed body indices for reuse */
     collections::Array<uint32_t> free_indices;
-    /**
-     * active body indices (body index values), maintained incrementally via swap-remove. its length
-     * tracks the pool's, so the first active_body_count entries can always take one more.
-     */
-    collections::Array<uint32_t> active_body_indices;
-    /** current count of active bodies */
-    uint32_t active_body_count = 0;
+    /** the solver sets holding every body's sim: the static, disabled and awake sets, then the sleeping sets */
+    SolverSets sets;
+    /** the bodies put to sleep since the pair discovery last looked, by body index */
     collections::Array<uint32_t> deactivated_body_indices;
-    /** per slot: its solver slot during a solve, sleep::INACTIVE_BODY_INDEX outside one */
-    collections::Array<uint32_t> solver_slots;
     /**
      * incremented once at the start of every world step. keys the per-step memos on bodies
-     * (motion_properties.world_inverse_inertia_stamp); never equals STEP_STAMP_NONE.
+     * (MotionProperties::world_inverse_inertia_stamp); never equals STEP_STAMP_NONE.
      */
     uint32_t step_stamp = 0;
     /** the empty shape removed bodies hold, so a free slot keeps no reference to a shape it was given. made on first remove */
     Ref<Shape> pooled_body_shape;
-    /** told of every change to the active list (sleep::wake and sleep::sleep); null for none. the caller's */
+    /** told of every body joining or leaving the awake set (sleep::wake and sleep::sleep); null for none. the caller's */
     BodyActivationListener *activation_listener = nullptr;
 
-    Bodies() = default;
+    /** the three fixed solver sets, empty */
+    Bodies();
     // the pool owns its bodies through plain pointers: a copy would free them twice
     Bodies(const Bodies &) = delete;
     Bodies &operator=(const Bodies &) = delete;

@@ -277,12 +277,12 @@ static void prepare_base(ConstraintBase &base, Bodies &bodies, const JointContex
     RigidBody &body_b = *bodies.pool[base.body_index_b];
     const float hertz = scalar::min(base.constraint_hertz, 0.25f * context.inv_substep_time);
     base.softness = softness::make(hertz, base.constraint_damping_ratio, context.substep_time);
-    base.body_a = joint_solver::prepare_body(body_a, context.static_slot);
-    base.body_b = joint_solver::prepare_body(body_b, context.static_slot);
-    base.inv_mass_a = joint_solver::inv_mass(body_a);
-    base.inv_mass_b = joint_solver::inv_mass(body_b);
-    base.inv_inertia_a = joint_solver::inv_inertia(body_a, context.step_stamp);
-    base.inv_inertia_b = joint_solver::inv_inertia(body_b, context.step_stamp);
+    base.body_a = joint_solver::prepare_body(bodies, body_a, context.static_slot);
+    base.body_b = joint_solver::prepare_body(bodies, body_b, context.static_slot);
+    base.inv_mass_a = joint_solver::inv_mass(bodies, body_a);
+    base.inv_mass_b = joint_solver::inv_mass(bodies, body_b);
+    base.inv_inertia_a = joint_solver::inv_inertia(bodies, body_a, context.step_stamp);
+    base.inv_inertia_b = joint_solver::inv_inertia(bodies, body_b, context.step_stamp);
     base.fixed_rotation = !joint_solver::can_rotate(mat4f::add(base.inv_inertia_a, base.inv_inertia_b));
     base.threshold_reached = false;
 }

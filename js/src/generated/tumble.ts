@@ -7,7 +7,7 @@
 import type { Instance } from '../module.js';
 
 /** fnv-1a of the description the manifest produced; the wasm carries the same and the loader refuses a mismatch. */
-export const SCHEMA_HASH = 0x7e54777b;
+export const SCHEMA_HASH = 0x941ab871;
 /** bytes of scratch the loader allocates for value params: the most any one call needs. */
 export const SCRATCH_BYTES = 416;
 
@@ -101,9 +101,6 @@ export const ACTIVE_BODY_ROW_CENTER_OF_MASS_POSITION = 32;
 export const ACTIVE_BODY_ROW_LINEAR_VELOCITY = 44;
 
 export const ACTIVE_BODY_ROW_ANGULAR_VELOCITY = 56;
-
-/** a body's active index off the active list */
-export const INACTIVE_BODY_INDEX = 0xffffffff;
 
 /** a cast collector's early out fraction before any hit */
 export const INITIAL_EARLY_OUT_FRACTION = 1.0000001192092896;
@@ -6882,181 +6879,49 @@ export const Shape = {
     },
 };
 
-export type MotionProperties = Handle<'MotionProperties'>;
-/** MotionProperties's fields as a plain object, for MotionProperties.writeTo / readFrom over another realm's buffer. */
-export type MotionPropertiesValue = { linearVelocity: Vec3f; angularVelocity: Vec3f; invMass: number };
-export const MotionProperties = {
-    size: 256,
-    align: 16,
-    /** byte offset of each field, for hot paths that read the views directly. */
-    offset: {
-        linearVelocity: 0,
-        angularVelocity: 16,
-        invMass: 88,
-    },
-    createValue(): MotionPropertiesValue {
-        return { linearVelocity: Vec3f.create(), angularVelocity: Vec3f.create(), invMass: 0 };
-    },
-    /** writes it at a byte offset of any buffer (little-endian), laid out as in the wasm's memory. */
-    writeTo(view: DataView, offset: number, value: MotionPropertiesValue): void {
-        view.setFloat32(offset + 0, value.linearVelocity[0], true);
-        view.setFloat32(offset + 4, value.linearVelocity[1], true);
-        view.setFloat32(offset + 8, value.linearVelocity[2], true);
-        view.setFloat32(offset + 12, value.linearVelocity[2], true);
-        view.setFloat32(offset + 16, value.angularVelocity[0], true);
-        view.setFloat32(offset + 20, value.angularVelocity[1], true);
-        view.setFloat32(offset + 24, value.angularVelocity[2], true);
-        view.setFloat32(offset + 28, value.angularVelocity[2], true);
-        view.setFloat32(offset + 88, value.invMass, true);
-    },
-    /** reads it at a byte offset of any buffer (little-endian) into out, and returns out. */
-    readFrom(out: MotionPropertiesValue, view: DataView, offset: number): MotionPropertiesValue {
-        out.linearVelocity[0] = view.getFloat32(offset + 0, true);
-        out.linearVelocity[1] = view.getFloat32(offset + 4, true);
-        out.linearVelocity[2] = view.getFloat32(offset + 8, true);
-        out.angularVelocity[0] = view.getFloat32(offset + 16, true);
-        out.angularVelocity[1] = view.getFloat32(offset + 20, true);
-        out.angularVelocity[2] = view.getFloat32(offset + 24, true);
-        out.invMass = view.getFloat32(offset + 88, true);
-        return out;
-    },
-
-    readLinearVelocity(out: Vec3f, motionProperties: MotionProperties): Vec3f {
-        return Vec3f.read(out, motionProperties + 0);
-    },
-
-    readAngularVelocity(out: Vec3f, motionProperties: MotionProperties): Vec3f {
-        return Vec3f.read(out, motionProperties + 16);
-    },
-
-    invMass(motionProperties: MotionProperties): number {
-        const mem = wasm.mem;
-        return mem.f32[(motionProperties + 88) >> 2]!;
-    },
-};
-
 export type RigidBody = Handle<'RigidBody'>;
 /** RigidBody's fields as a plain object, for RigidBody.writeTo / readFrom over another realm's buffer. */
 export type RigidBodyValue = {
-    position: Vec3f;
-    quaternion: Quatf;
-    centerOfMassPosition: Vec3f;
     userData: number;
     shape: Shape | null;
     motionType: number;
-    motionProperties: MotionPropertiesValue;
     friction: number;
     restitution: number;
-    aabb: AABox;
     objectLayer: number;
-    activeIndex: number;
 };
 export const RigidBody = {
-    size: 592,
+    size: 224,
     align: 16,
     /** byte offset of each field, for hot paths that read the views directly. */
     offset: {
-        position: 32,
-        quaternion: 48,
-        centerOfMassPosition: 64,
         userData: 16,
         shape: 24,
-        motionType: 96,
-        motionProperties: 240,
-        friction: 100,
-        restitution: 104,
-        aabb: 160,
-        objectLayer: 192,
-        activeIndex: 224,
+        motionType: 48,
+        friction: 52,
+        restitution: 56,
+        objectLayer: 84,
     },
     createValue(): RigidBodyValue {
-        return {
-            position: Vec3f.create(),
-            quaternion: Quatf.create(),
-            centerOfMassPosition: Vec3f.create(),
-            userData: 0,
-            shape: null,
-            motionType: 0,
-            motionProperties: MotionProperties.createValue(),
-            friction: 0,
-            restitution: 0,
-            aabb: AABox.create(),
-            objectLayer: 0,
-            activeIndex: 0,
-        };
+        return { userData: 0, shape: null, motionType: 0, friction: 0, restitution: 0, objectLayer: 0 };
     },
     /** writes it at a byte offset of any buffer (little-endian), laid out as in the wasm's memory. */
     writeTo(view: DataView, offset: number, value: RigidBodyValue): void {
-        view.setFloat32(offset + 32, value.position[0], true);
-        view.setFloat32(offset + 36, value.position[1], true);
-        view.setFloat32(offset + 40, value.position[2], true);
-        view.setFloat32(offset + 44, value.position[2], true);
-        view.setFloat32(offset + 48, value.quaternion[0], true);
-        view.setFloat32(offset + 52, value.quaternion[1], true);
-        view.setFloat32(offset + 56, value.quaternion[2], true);
-        view.setFloat32(offset + 60, value.quaternion[3], true);
-        view.setFloat32(offset + 64, value.centerOfMassPosition[0], true);
-        view.setFloat32(offset + 68, value.centerOfMassPosition[1], true);
-        view.setFloat32(offset + 72, value.centerOfMassPosition[2], true);
-        view.setFloat32(offset + 76, value.centerOfMassPosition[2], true);
         view.setUint32(offset + 16, value.userData >>> 0, true);
         view.setUint32(offset + 20, Math.floor(value.userData / 0x100000000), true);
         view.setUint32(offset + 24, value.shape ?? 0, true);
-        view.setUint32(offset + 96, value.motionType, true);
-        view.setFloat32(offset + 240, value.motionProperties.linearVelocity[0], true);
-        view.setFloat32(offset + 244, value.motionProperties.linearVelocity[1], true);
-        view.setFloat32(offset + 248, value.motionProperties.linearVelocity[2], true);
-        view.setFloat32(offset + 252, value.motionProperties.linearVelocity[2], true);
-        view.setFloat32(offset + 256, value.motionProperties.angularVelocity[0], true);
-        view.setFloat32(offset + 260, value.motionProperties.angularVelocity[1], true);
-        view.setFloat32(offset + 264, value.motionProperties.angularVelocity[2], true);
-        view.setFloat32(offset + 268, value.motionProperties.angularVelocity[2], true);
-        view.setFloat32(offset + 328, value.motionProperties.invMass, true);
-        view.setFloat32(offset + 100, value.friction, true);
-        view.setFloat32(offset + 104, value.restitution, true);
-        view.setFloat32(offset + 160, value.aabb.min[0], true);
-        view.setFloat32(offset + 164, value.aabb.min[1], true);
-        view.setFloat32(offset + 168, value.aabb.min[2], true);
-        view.setFloat32(offset + 172, value.aabb.min[2], true);
-        view.setFloat32(offset + 176, value.aabb.max[0], true);
-        view.setFloat32(offset + 180, value.aabb.max[1], true);
-        view.setFloat32(offset + 184, value.aabb.max[2], true);
-        view.setFloat32(offset + 188, value.aabb.max[2], true);
-        view.setUint32(offset + 192, value.objectLayer, true);
-        view.setUint32(offset + 224, value.activeIndex, true);
+        view.setUint32(offset + 48, value.motionType, true);
+        view.setFloat32(offset + 52, value.friction, true);
+        view.setFloat32(offset + 56, value.restitution, true);
+        view.setUint32(offset + 84, value.objectLayer, true);
     },
     /** reads it at a byte offset of any buffer (little-endian) into out, and returns out. */
     readFrom(out: RigidBodyValue, view: DataView, offset: number): RigidBodyValue {
-        out.position[0] = view.getFloat32(offset + 32, true);
-        out.position[1] = view.getFloat32(offset + 36, true);
-        out.position[2] = view.getFloat32(offset + 40, true);
-        out.quaternion[0] = view.getFloat32(offset + 48, true);
-        out.quaternion[1] = view.getFloat32(offset + 52, true);
-        out.quaternion[2] = view.getFloat32(offset + 56, true);
-        out.quaternion[3] = view.getFloat32(offset + 60, true);
-        out.centerOfMassPosition[0] = view.getFloat32(offset + 64, true);
-        out.centerOfMassPosition[1] = view.getFloat32(offset + 68, true);
-        out.centerOfMassPosition[2] = view.getFloat32(offset + 72, true);
         out.userData = view.getUint32(offset + 16, true) + view.getUint32(offset + 20, true) * 0x100000000;
         out.shape = (view.getUint32(offset + 24, true) || null) as Shape | null;
-        out.motionType = view.getUint32(offset + 96, true);
-        out.motionProperties.linearVelocity[0] = view.getFloat32(offset + 240, true);
-        out.motionProperties.linearVelocity[1] = view.getFloat32(offset + 244, true);
-        out.motionProperties.linearVelocity[2] = view.getFloat32(offset + 248, true);
-        out.motionProperties.angularVelocity[0] = view.getFloat32(offset + 256, true);
-        out.motionProperties.angularVelocity[1] = view.getFloat32(offset + 260, true);
-        out.motionProperties.angularVelocity[2] = view.getFloat32(offset + 264, true);
-        out.motionProperties.invMass = view.getFloat32(offset + 328, true);
-        out.friction = view.getFloat32(offset + 100, true);
-        out.restitution = view.getFloat32(offset + 104, true);
-        out.aabb.min[0] = view.getFloat32(offset + 160, true);
-        out.aabb.min[1] = view.getFloat32(offset + 164, true);
-        out.aabb.min[2] = view.getFloat32(offset + 168, true);
-        out.aabb.max[0] = view.getFloat32(offset + 176, true);
-        out.aabb.max[1] = view.getFloat32(offset + 180, true);
-        out.aabb.max[2] = view.getFloat32(offset + 184, true);
-        out.objectLayer = view.getUint32(offset + 192, true);
-        out.activeIndex = view.getUint32(offset + 224, true);
+        out.motionType = view.getUint32(offset + 48, true);
+        out.friction = view.getFloat32(offset + 52, true);
+        out.restitution = view.getFloat32(offset + 56, true);
+        out.objectLayer = view.getUint32(offset + 84, true);
         return out;
     },
 
@@ -7067,18 +6932,6 @@ export const RigidBody = {
         if (index >= mem.u32[(world + 404) >> 2]!) return null;
         const rigidBody = mem.u32[(mem.u32[(world + 400) >> 2]! >> 2) + index]!;
         return mem.u32[rigidBody >> 2] === id ? (rigidBody as RigidBody) : null;
-    },
-
-    readPosition(out: Vec3f, rigidBody: RigidBody): Vec3f {
-        return Vec3f.read(out, rigidBody + 32);
-    },
-
-    readQuaternion(out: Quatf, rigidBody: RigidBody): Quatf {
-        return Quatf.read(out, rigidBody + 48);
-    },
-
-    readCenterOfMassPosition(out: Vec3f, rigidBody: RigidBody): Vec3f {
-        return Vec3f.read(out, rigidBody + 64);
     },
 
     userData(rigidBody: RigidBody): number {
@@ -7099,35 +6952,22 @@ export const RigidBody = {
 
     motionType(rigidBody: RigidBody): number {
         const mem = wasm.mem;
-        return mem.u32[(rigidBody + 96) >> 2]!;
-    },
-
-    motionProperties(rigidBody: RigidBody): MotionProperties {
-        return (rigidBody + 240) as MotionProperties;
+        return mem.u32[(rigidBody + 48) >> 2]!;
     },
 
     friction(rigidBody: RigidBody): number {
         const mem = wasm.mem;
-        return mem.f32[(rigidBody + 100) >> 2]!;
+        return mem.f32[(rigidBody + 52) >> 2]!;
     },
 
     restitution(rigidBody: RigidBody): number {
         const mem = wasm.mem;
-        return mem.f32[(rigidBody + 104) >> 2]!;
-    },
-
-    readAabb(out: AABox, rigidBody: RigidBody): AABox {
-        return AABox.read(out, rigidBody + 160);
+        return mem.f32[(rigidBody + 56) >> 2]!;
     },
 
     objectLayer(rigidBody: RigidBody): number {
         const mem = wasm.mem;
-        return mem.u32[(rigidBody + 192) >> 2]!;
-    },
-
-    activeIndex(rigidBody: RigidBody): number {
-        const mem = wasm.mem;
-        return mem.u32[(rigidBody + 224) >> 2]!;
+        return mem.u32[(rigidBody + 84) >> 2]!;
     },
 
     defaultSettings(out: BodySettings): BodySettings {
@@ -7147,6 +6987,64 @@ export const RigidBody = {
 
     remove(world: World, body: number): boolean {
         const r = wasm.exports.tumble_rigid_body_remove(world, body);
+        return r !== 0;
+    },
+
+    getPosition(out: Vec3, world: World, body: number): boolean {
+        const scratch = wasm.scratch;
+        const r = wasm.exports.tumble_rigid_body_get_position(scratch + 0, world, body);
+        if (r === 0) return false;
+        Vec3.read(out, scratch + 0);
+        return true;
+    },
+
+    getQuaternion(out: Quat, world: World, body: number): boolean {
+        const scratch = wasm.scratch;
+        const r = wasm.exports.tumble_rigid_body_get_quaternion(scratch + 0, world, body);
+        if (r === 0) return false;
+        Quat.read(out, scratch + 0);
+        return true;
+    },
+
+    getCenterOfMassPosition(out: Vec3, world: World, body: number): boolean {
+        const scratch = wasm.scratch;
+        const r = wasm.exports.tumble_rigid_body_get_center_of_mass_position(scratch + 0, world, body);
+        if (r === 0) return false;
+        Vec3.read(out, scratch + 0);
+        return true;
+    },
+
+    getLinearVelocity(out: Vec3, world: World, body: number): boolean {
+        const scratch = wasm.scratch;
+        const r = wasm.exports.tumble_rigid_body_get_linear_velocity(scratch + 0, world, body);
+        if (r === 0) return false;
+        Vec3.read(out, scratch + 0);
+        return true;
+    },
+
+    getAngularVelocity(out: Vec3, world: World, body: number): boolean {
+        const scratch = wasm.scratch;
+        const r = wasm.exports.tumble_rigid_body_get_angular_velocity(scratch + 0, world, body);
+        if (r === 0) return false;
+        Vec3.read(out, scratch + 0);
+        return true;
+    },
+
+    getBounds(out: Box3, world: World, body: number): boolean {
+        const scratch = wasm.scratch;
+        const r = wasm.exports.tumble_rigid_body_get_bounds(scratch + 0, world, body);
+        if (r === 0) return false;
+        Box3.read(out, scratch + 0);
+        return true;
+    },
+
+    getInverseMass(world: World, body: number): number {
+        const r = wasm.exports.tumble_rigid_body_get_inverse_mass(world, body);
+        return r;
+    },
+
+    isSleeping(world: World, body: number): boolean {
+        const r = wasm.exports.tumble_rigid_body_is_sleeping(world, body);
         return r !== 0;
     },
 
@@ -9769,6 +9667,14 @@ export type WasmExports = {
     tumble_rigid_body_default_settings(out: number): void;
     tumble_rigid_body_create(world: number, settings: number): number;
     tumble_rigid_body_remove(world: number, body: number): number;
+    tumble_rigid_body_get_position(out: number, world: number, body: number): number;
+    tumble_rigid_body_get_quaternion(out: number, world: number, body: number): number;
+    tumble_rigid_body_get_center_of_mass_position(out: number, world: number, body: number): number;
+    tumble_rigid_body_get_linear_velocity(out: number, world: number, body: number): number;
+    tumble_rigid_body_get_angular_velocity(out: number, world: number, body: number): number;
+    tumble_rigid_body_get_bounds(out: number, world: number, body: number): number;
+    tumble_rigid_body_get_inverse_mass(world: number, body: number): number;
+    tumble_rigid_body_is_sleeping(world: number, body: number): number;
     tumble_rigid_body_get_velocity_at_point(out: number, world: number, body: number, point: number): number;
     tumble_rigid_body_get_material(world: number, body: number, subShapeId: number): number;
     tumble_rigid_body_get_surface_normal(out: number, world: number, body: number, subShapeId: number, position: number): number;

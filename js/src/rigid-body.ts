@@ -83,51 +83,31 @@ export function exists(world: World, body: BodyId): boolean {
     return Low.RigidBody.get(world, body) !== null;
 }
 
-// readers: out, then the world, then the body; false (out as it was) when the id names no body. read from the body
-// where it lies, but for getVelocityAtPoint and getMaterial
+// readers: out, then the world, then the body; false (out as it was) when the id names no body
 
 /** the shape's origin, world space */
 export function getPosition(out: Vec3, world: World, body: BodyId): boolean {
-    const record = Low.RigidBody.get(world, body);
-    if (record === null) return false;
-    Low.RigidBody.readPosition(out, record);
-    return true;
+    return Low.RigidBody.getPosition(out, world, body);
 }
 
 export function getQuaternion(out: Quat, world: World, body: BodyId): boolean {
-    const record = Low.RigidBody.get(world, body);
-    if (record === null) return false;
-    Low.RigidBody.readQuaternion(out, record);
-    return true;
+    return Low.RigidBody.getQuaternion(out, world, body);
 }
 
 export function getTransform(outPosition: Vec3, outQuaternion: Quat, world: World, body: BodyId): boolean {
-    const record = Low.RigidBody.get(world, body);
-    if (record === null) return false;
-    Low.RigidBody.readPosition(outPosition, record);
-    Low.RigidBody.readQuaternion(outQuaternion, record);
-    return true;
+    return Low.RigidBody.getPosition(outPosition, world, body) && Low.RigidBody.getQuaternion(outQuaternion, world, body);
 }
 
 export function getCenterOfMassPosition(out: Vec3, world: World, body: BodyId): boolean {
-    const record = Low.RigidBody.get(world, body);
-    if (record === null) return false;
-    Low.RigidBody.readCenterOfMassPosition(out, record);
-    return true;
+    return Low.RigidBody.getCenterOfMassPosition(out, world, body);
 }
 
 export function getLinearVelocity(out: Vec3, world: World, body: BodyId): boolean {
-    const record = Low.RigidBody.get(world, body);
-    if (record === null) return false;
-    Low.MotionProperties.readLinearVelocity(out, Low.RigidBody.motionProperties(record));
-    return true;
+    return Low.RigidBody.getLinearVelocity(out, world, body);
 }
 
 export function getAngularVelocity(out: Vec3, world: World, body: BodyId): boolean {
-    const record = Low.RigidBody.get(world, body);
-    if (record === null) return false;
-    Low.MotionProperties.readAngularVelocity(out, Low.RigidBody.motionProperties(record));
-    return true;
+    return Low.RigidBody.getAngularVelocity(out, world, body);
 }
 
 /** the velocity of a world point carried with the body */
@@ -137,17 +117,12 @@ export function getVelocityAtPoint(out: Vec3, world: World, body: BodyId, point:
 
 /** world space bounds */
 export function getBounds(out: Box3, world: World, body: BodyId): boolean {
-    const record = Low.RigidBody.get(world, body);
-    if (record === null) return false;
-    Low.RigidBody.readAabb(out, record);
-    return true;
+    return Low.RigidBody.getBounds(out, world, body);
 }
 
 /** kg; 0 for a static or kinematic body, or an id naming no body */
 export function getMass(world: World, body: BodyId): number {
-    const record = Low.RigidBody.get(world, body);
-    if (record === null) return 0;
-    const inverseMass = Low.MotionProperties.invMass(Low.RigidBody.motionProperties(record));
+    const inverseMass = Low.RigidBody.getInverseMass(world, body);
     // a float division, as the wasm's
     return inverseMass > 0 ? Math.fround(1 / inverseMass) : 0;
 }
@@ -203,12 +178,7 @@ export function bodiesShareConstraint(world: World, bodyA: BodyId, bodyB: BodyId
 
 /** a dynamic or kinematic body off the active list */
 export function isSleeping(world: World, body: BodyId): boolean {
-    const record = Low.RigidBody.get(world, body);
-    return (
-        record !== null &&
-        Low.RigidBody.motionType(record) !== MotionType.STATIC &&
-        Low.RigidBody.activeIndex(record) === Low.INACTIVE_BODY_INDEX
-    );
+    return Low.RigidBody.isSleeping(world, body);
 }
 
 // writers: false when the id names no body

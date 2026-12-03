@@ -73,7 +73,7 @@ void test_distance_constraint_reused_slot_starts_fresh(TestCtx &ctx) {
         {.point_b = vec3f::make(5.0f, 0.0f, 0.0f),
          .spring_settings = {.mode = SpringMode::STIFFNESS_AND_DAMPING, .frequency_or_stiffness = 500.0f, .damping = 3.0f}});
     DistanceConstraint *first = distance_constraint::get(*scene.world, first_id);
-    bodies::get(scene.world->bodies, b)->motion_properties.linear_velocity = vec3f::make(2.0f, 0.0f, 0.0f);
+    bodies::state(scene.world->bodies, *bodies::get(scene.world->bodies, b)).linear_velocity = vec3f::make(2.0f, 0.0f, 0.0f);
     solve_joint_velocities(scene, first_id, 4);
     CHECK(ctx, first->upper_impulse > 0.0f);
     const uint32_t first_index = first->base.index;
@@ -103,7 +103,7 @@ void test_distance_constraint_pendulum(TestCtx &ctx) {
     CHECK_NEAR(ctx, vec3f::distance(rigid_body::get_position(*scene.world, anchor), rigid_body::get_position(*scene.world, bob)), 5.0f, 0.05f);
     // hanging straight down, the rope carries the weight: m g h per substep
     const float substep_time = 1.0f / 60.0f / (float)scene.world->settings.solver.substeps;
-    const float weight_impulse = 9.81f * substep_time / bodies::get(scene.world->bodies, bob)->motion_properties.inv_mass;
+    const float weight_impulse = 9.81f * substep_time / bodies::sim(scene.world->bodies, *bodies::get(scene.world->bodies, bob)).motion.inv_mass;
     CHECK_NEAR(ctx, scalar::abs(distance_constraint::get_total_lambda(*distance_constraint::get(*scene.world, id))), weight_impulse,
                weight_impulse * 1e-2f);
     release_constraint_scene(scene);
@@ -114,7 +114,7 @@ void test_distance_constraint_holds_length(TestCtx &ctx) {
     ConstraintScene scene = make_constraint_scene();
     BodyId pivot = add_body(scene, MotionType::STATIC, {0.0f, 10.0f, 0.0f});
     BodyId ball = add_body(scene, MotionType::DYNAMIC, {3.0f, 10.0f, 0.0f});
-    bodies::get(scene.world->bodies, ball)->motion_properties.linear_velocity = vec3f::make(0.0f, 0.0f, 4.0f);
+    bodies::state(scene.world->bodies, *bodies::get(scene.world->bodies, ball)).linear_velocity = vec3f::make(0.0f, 0.0f, 4.0f);
     const ConstraintId id = distance_constraint::create(
         *scene.world, pivot, ball, {.point_a = vec3f::make(0.0f, 10.0f, 0.0f), .point_b = vec3f::make(3.0f, 10.0f, 0.0f)});
     scene.ids.push(id);
@@ -144,13 +144,13 @@ void test_distance_constraint_respects_min_max(TestCtx &ctx) {
     const float dt = 1.0f / 60.0f;
 
     // free in between: the first step leaves the velocities alone
-    bodies::get(scene.world->bodies, a)->motion_properties.linear_velocity = vec3f::make(-0.5f, 0.0f, 0.0f);
-    bodies::get(scene.world->bodies, b)->motion_properties.linear_velocity = vec3f::make(0.5f, 0.0f, 0.0f);
+    bodies::state(scene.world->bodies, *bodies::get(scene.world->bodies, a)).linear_velocity = vec3f::make(-0.5f, 0.0f, 0.0f);
+    bodies::state(scene.world->bodies, *bodies::get(scene.world->bodies, b)).linear_velocity = vec3f::make(0.5f, 0.0f, 0.0f);
     step_constraint_scene(scene, dt, vec3f::zero());
     CHECK(ctx, constraint->lower_impulse == 0.0f && constraint->upper_impulse == 0.0f);
     CHECK(ctx, vec3f::x(rigid_body::get_linear_velocity(*scene.world, b)) == 0.5f);
 
-    bodies::get(scene.world->bodies, b)->motion_properties.linear_velocity = vec3f::make(4.0f, 0.0f, 0.0f);
+    bodies::state(scene.world->bodies, *bodies::get(scene.world->bodies, b)).linear_velocity = vec3f::make(4.0f, 0.0f, 0.0f);
     float longest = 0.0f;
     for (int i = 0; i < 90; i++) {
         step_constraint_scene(scene, dt, vec3f::zero());
@@ -162,8 +162,8 @@ void test_distance_constraint_respects_min_max(TestCtx &ctx) {
     // at the max the rope only pulls
     CHECK(ctx, distance_constraint::get_total_lambda(*constraint) <= 0.0f);
 
-    bodies::get(scene.world->bodies, a)->motion_properties.linear_velocity = vec3f::make(3.0f, 0.0f, 0.0f);
-    bodies::get(scene.world->bodies, b)->motion_properties.linear_velocity = vec3f::make(-3.0f, 0.0f, 0.0f);
+    bodies::state(scene.world->bodies, *bodies::get(scene.world->bodies, a)).linear_velocity = vec3f::make(3.0f, 0.0f, 0.0f);
+    bodies::state(scene.world->bodies, *bodies::get(scene.world->bodies, b)).linear_velocity = vec3f::make(-3.0f, 0.0f, 0.0f);
     float shortest = 10.0f;
     for (int i = 0; i < 90; i++) {
         step_constraint_scene(scene, dt, vec3f::zero());

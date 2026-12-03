@@ -16,9 +16,6 @@ TUMBLE_NAMESPACE_BEGIN
 
 namespace contact_solver {
 
-static_assert(offsetof(MotionProperties, angular_velocity) == offsetof(MotionProperties, linear_velocity) + 4 * sizeof(float));
-static_assert(offsetof(MotionProperties, linear_velocity) == 0);
-
 namespace {
 
 struct W3 {
@@ -102,8 +99,8 @@ void lock_translation(BodyState &state, uint32_t allowed_dofs) {
 
 [[gnu::noinline]] void lock_translation_lanes(const ContactSolver &solver, const ContactBatch &batch) {
     for (uint32_t lane = 0; lane < 4; lane++) {
-        if (batch.translation_locked_lanes & (1u << lane)) lock_translation(solver.states[batch.state_a[lane]], solver.allowed_dofs[batch.state_a[lane]]);
-        if (batch.translation_locked_lanes & (16u << lane)) lock_translation(solver.states[batch.state_b[lane]], solver.allowed_dofs[batch.state_b[lane]]);
+        if (batch.translation_locked_lanes & (1u << lane)) lock_translation(solver.states[batch.state_a[lane]], solver.sims[batch.state_a[lane]].motion.allowed_degrees_of_freedom);
+        if (batch.translation_locked_lanes & (16u << lane)) lock_translation(solver.states[batch.state_b[lane]], solver.sims[batch.state_b[lane]].motion.allowed_degrees_of_freedom);
     }
 }
 
@@ -190,29 +187,40 @@ inline W3 inverse_rotate(const WQuat &q, const W3 &a) {
 
 inline V128 inverse_or_zero(V128 k) { return v4f::select(v4f::div(v4f::splat(1.0f), k), v4f::zero(), v4f::gt(k, v4f::zero())); }
 
-bool translation_locked(const RigidBody &body) {
-    return body.motion_type == MotionType::DYNAMIC && (body.motion_properties.allowed_degrees_of_freedom & 0b111u) != 0b111u;
+/** a body as contact prepare reads it */
+struct SolverBody {
+    /** the world inverse inertia, zero unless dynamic: its xx, xy and xz, then its yy, yz and zz */
+    Vec3f inv_inertia_x;
+    Vec3f inv_inertia_yz;
+    MotionType motion_type;
+    /** sleep::INACTIVE_BODY_INDEX when not in the awake set */
+    uint32_t active_index;
+    bool translation_locked;
+    /** the body's place in the solver's states */
+    uint32_t slot;
+};
+
+/** the still slot for a static body, the padding slot for a body in no awake set, else the body's place in the awake set */
+uint32_t slot_of(const RigidBody &body, uint32_t awake_count) {
+    if (bodies::is_active(body)) return body.local_index;
+    return body.motion_type == MotionType::STATIC ? awake_count : awake_count + 1;
 }
 
-static SolverBody read_body(const RigidBody &body, const Mat4f &inv_inertia) {
+SolverBody read_body(Bodies &bodies, const RigidBody &body) {
+    BodySim &sim = bodies::sim(bodies, body);
+    const bool dynamic = body.motion_type == MotionType::DYNAMIC;
+    const Mat4f inv_inertia = dynamic ? motion_properties::get_world_inverse_inertia(sim.motion, sim.quaternion, bodies.step_stamp) : mat4f::zero();
     SolverBody out;
     out.inv_inertia_x = {v4f::shuffle2<0, 1, 4, 5>(v4f::shuffle2<0, 4, 0, 4>(inv_inertia.c[0], inv_inertia.c[1]), inv_inertia.c[2])};
     out.inv_inertia_yz = {v4f::shuffle2<1, 5, 6, 6>(inv_inertia.c[1], inv_inertia.c[2])};
     out.motion_type = body.motion_type;
-    out.active_index = body.active_index;
-    out.translation_locked = translation_locked(body);
+    out.active_index = bodies::active_index(body);
+    out.translation_locked = dynamic && (sim.motion.allowed_degrees_of_freedom & 0b111u) != 0b111u;
+    out.slot = slot_of(body, bodies::awake_count(bodies));
     return out;
 }
 
-SolverBody read_body(const RigidBody &body) {
-    return read_body(body, body.motion_type == MotionType::DYNAMIC
-                               ? motion_properties::get_inverse_inertia_for_rotation(body.motion_properties, mat4f::from_quat(body.quaternion))
-                               : mat4f::zero());
-}
-
-uint32_t slot_of(const SolverBodies &solver_bodies, uint32_t body_index) { return solver_bodies.slots[body_index]; }
-
-const SolverBody &solver_body(const SolverBodies &solver_bodies, uint32_t body_index) { return solver_bodies.bodies[slot_of(solver_bodies, body_index)]; }
+SolverBody solver_body(Bodies &bodies, uint32_t body_index) { return read_body(bodies, *bodies.pool[body_index]); }
 
 /** a lane's contact and its bodies; an empty lane reads zeros */
 struct LaneInput {
@@ -516,95 +524,33 @@ void for_each_batch(ContactSolver &solver, uint32_t first, uint32_t end, Solve s
 
 }  // namespace
 
-void read_bodies(SolverBodies &out, TempAllocator &temp, Bodies &bodies, const ContactConstraints &contact_constraints, const Contacts &contacts) {
-    read_inactive_bodies(out, temp, bodies, contact_constraints, contacts);
-    for (uint32_t i = 0; i < bodies.active_body_count; i++) read_solver_body(out, i, *bodies.pool[bodies.active_body_indices[i]]);
-}
-
-void read_inactive_bodies(SolverBodies &out, TempAllocator &temp, Bodies &bodies, const ContactConstraints &contact_constraints, const Contacts &contacts) {
-    const uint32_t active_count = bodies.active_body_count;
-    out.slots = {bodies.solver_slots.data, bodies.solver_slots.length};
-    out.slotted_capacity = active_count + 2 * contact_constraints.contact_indices.length;
-    out.slotted = temp_allocator::allocate_span<uint32_t>(temp, out.slotted_capacity);
-    for (uint32_t i = 0; i < active_count; i++) {
-        out.slotted[i] = bodies.active_body_indices[i];
-        out.slots[out.slotted[i]] = i;
+BodyState *prepare_states(Bodies &bodies) {
+    SolverSet &awake = bodies.sets.sets[solver_set::AWAKE];
+    const uint32_t count = awake.sims.length;
+    awake.states.reserve(count + 2);
+    BodyState *states = awake.states.data;
+    for (uint32_t i = 0; i < count; i++) {
+        states[i].position = vec3f::zero();
+        states[i].rotation = quatf::identity();
     }
-
-    uint32_t count = active_count + 2;
-    uint32_t num_slotted = active_count;
-    for (uint32_t i = 0; i < contact_constraints.contact_indices.length; i++) {
-        const Contacts::Contact &contact = contact_constraints::contact_at(contact_constraints, contacts, i);
-        if (out.slots[contact.body_index_a] == sleep::INACTIVE_BODY_INDEX) {
-            out.slots[contact.body_index_a] = count++;
-            out.slotted[num_slotted++] = contact.body_index_a;
-        }
-        if (out.slots[contact.body_index_b] == sleep::INACTIVE_BODY_INDEX) {
-            out.slots[contact.body_index_b] = count++;
-            out.slotted[num_slotted++] = contact.body_index_b;
-        }
-    }
-    out.slotted.length = num_slotted;
-
-    out.bodies = temp_allocator::allocate_span<SolverBody>(temp, count);
-    out.states = temp_allocator::allocate_span<BodyState>(temp, count);
-    out.allowed_dofs = temp_allocator::allocate_span<uint32_t>(temp, count);
-    const auto read = [&](uint32_t slot, RigidBody &body) { read_solver_body(out, slot, body); };
-    for (uint32_t slot = active_count; slot < active_count + 2; slot++) {
-        out.states[slot] = {vec3f::zero(), vec3f::zero(), vec3f::zero(), quatf::identity()};
-        out.allowed_dofs[slot] = 0;
-    }
-    for (uint32_t i = active_count; i < num_slotted; i++) read(i + 2, *bodies.pool[out.slotted[i]]);
-}
-
-void read_solver_body(SolverBodies &out, uint32_t slot, const RigidBody &body) {
-    out.bodies[slot] = read_body(body);
-    out.states[slot] = {body.motion_properties.linear_velocity, body.motion_properties.angular_velocity, vec3f::zero(), quatf::identity()};
-    out.allowed_dofs[slot] = body.motion_properties.allowed_degrees_of_freedom;
-}
-
-void read_solver_body(SolverBodies &out, uint32_t slot, RigidBody &body, uint32_t step_stamp) {
-    out.bodies[slot] = read_body(body, body.motion_type == MotionType::DYNAMIC
-                                           ? motion_properties::get_world_inverse_inertia(body.motion_properties, body.quaternion, step_stamp)
-                                           : mat4f::zero());
-    out.states[slot] = {body.motion_properties.linear_velocity, body.motion_properties.angular_velocity, vec3f::zero(), quatf::identity()};
-    out.allowed_dofs[slot] = body.motion_properties.allowed_degrees_of_freedom;
-}
-
-void write_velocities(const SolverBodies &solver_bodies, Bodies &bodies) {
-    for (uint32_t i = 0; i < bodies.active_body_count; i++) {
-        MotionProperties &motion_properties = bodies.pool[bodies.active_body_indices[i]]->motion_properties;
-        motion_properties.linear_velocity = solver_bodies.states[i].linear_velocity;
-        motion_properties.angular_velocity = solver_bodies.states[i].angular_velocity;
-    }
-    write_inactive_velocities(solver_bodies, bodies);
-}
-
-void write_inactive_velocities(const SolverBodies &solver_bodies, Bodies &bodies) {
-    const uint32_t first_inactive = solver_bodies.bodies.length - (solver_bodies.slotted.length - bodies.active_body_count);
-    for (uint32_t slot = first_inactive; slot < solver_bodies.bodies.length; slot++) {
-        RigidBody &body = *bodies.pool[solver_bodies.slotted[slot - 2]];
-        if (body.motion_type == MotionType::STATIC) continue;
-        body.motion_properties.linear_velocity = solver_bodies.states[slot].linear_velocity;
-        body.motion_properties.angular_velocity = solver_bodies.states[slot].angular_velocity;
-    }
-}
-
-void release_bodies(SolverBodies &solver_bodies, TempAllocator &temp) {
-    temp_allocator::free_span(temp, solver_bodies.allowed_dofs);
-    temp_allocator::free_span(temp, solver_bodies.states);
-    temp_allocator::free_span(temp, solver_bodies.bodies);
-    for (uint32_t i = 0; i < solver_bodies.slotted.length; i++) solver_bodies.slots[solver_bodies.slotted[i]] = sleep::INACTIVE_BODY_INDEX;
-    temp_allocator::free(temp, solver_bodies.slotted.data, solver_bodies.slotted_capacity);
+    states[count] = body_state::at_rest();
+    states[count + 1] = body_state::at_rest();
+    return states;
 }
 
 void begin_colouring(ContactSolver &solver, TempAllocator &temp, const Bodies &bodies) {
-    solver.body_colours = temp_allocator::allocate_span<uint32_t>(temp, bodies.active_body_count);
+    solver.body_colours = temp_allocator::allocate_span<uint32_t>(temp, bodies::awake_count(bodies));
     for (uint32_t i = 0; i < solver.body_colours.length; i++) solver.body_colours[i] = 0;
 }
 
+struct ColourRigidBody {
+    MotionType motion_type;
+    uint32_t active_index;
+};
+
 uint32_t colour_group(ContactSolver &solver, const RigidBody &body_a, const RigidBody &body_b) {
-    return group_of(assign_colour(solver.body_colours.data, body_a, body_b));
+    return group_of(assign_colour(solver.body_colours.data, ColourRigidBody{body_a.motion_type, bodies::active_index(body_a)},
+                                  ColourRigidBody{body_b.motion_type, bodies::active_index(body_b)}));
 }
 
 struct ColourBody {
@@ -622,15 +568,16 @@ uint32_t colour_group(ContactSolver &solver, const JointBody &body_a, const Join
 }
 
 [[gnu::noinline]] void prepare(ContactSolver &solver, TempAllocator &temp, ContactConstraints &contact_constraints, Contacts &contacts, Bodies &bodies,
-             const SolverBodies &solver_bodies, collections::Span<const uint32_t> constraint_indices, float warm_start_ratio,
+             collections::Span<const uint32_t> constraint_indices, float warm_start_ratio,
              Softness contact_softness, Softness static_softness, float speculative_distance) {
     const uint32_t count = constraint_indices.length;
     constexpr uint32_t BUCKETS = GRAPH_GROUP_COUNT * BUCKETS_PER_GROUP;
 
     solver.buckets = temp_allocator::allocate_span<uint32_t>(temp, count);
     solver.order = temp_allocator::allocate_span<uint32_t>(temp, count);
-    solver.states = solver_bodies.states.data;
-    solver.allowed_dofs = solver_bodies.allowed_dofs.data;
+    SolverSet &awake = bodies.sets.sets[solver_set::AWAKE];
+    solver.states = awake.states.data;
+    solver.sims = awake.sims.data;
 
     // the contacts that keep their colour are bucketed as they go; the rest, in order, take a colour after
     uint32_t bucket_counts[BUCKETS] = {};
@@ -639,8 +586,8 @@ uint32_t colour_group(ContactSolver &solver, const JointBody &body_a, const Join
         const Contacts::Contact &contact = contacts.contacts[contact_constraints.contact_indices[constraint_indices[k]]];
         const ContactConstraints::Constraint &constraint = contact.constraint;
         const uint32_t colour = contact.colour;
-        const SolverBody &body_a = solver_body(solver_bodies, contact.body_index_a);
-        const SolverBody &body_b = solver_body(solver_bodies, contact.body_index_b);
+        const SolverBody body_a = solver_body(bodies, contact.body_index_a);
+        const SolverBody body_b = solver_body(bodies, contact.body_index_b);
         const uint32_t kept = keep_colour(solver.body_colours.data, body_a, body_b, colour);
         if (kept == contacts::NO_COLOUR) {
             solver.order[uncoloured++] = k;
@@ -654,8 +601,8 @@ uint32_t colour_group(ContactSolver &solver, const JointBody &body_a, const Join
         const uint32_t k = solver.order[i];
         Contacts::Contact &contact = contacts.contacts[contact_constraints.contact_indices[constraint_indices[k]]];
         const ContactConstraints::Constraint &constraint = contact.constraint;
-        const SolverBody &body_a = solver_body(solver_bodies, contact.body_index_a);
-        const SolverBody &body_b = solver_body(solver_bodies, contact.body_index_b);
+        const SolverBody body_a = solver_body(bodies, contact.body_index_a);
+        const SolverBody body_b = solver_body(bodies, contact.body_index_b);
         const uint32_t colour = assign_colour(solver.body_colours.data, body_a, body_b);
         contact.colour = colour == OVERFLOW_COLOUR ? contacts::NO_COLOUR : colour;
         const uint32_t bucket = bucket_of(colour, constraint.num_contact_points, static_body_of(body_a, body_b));
@@ -682,7 +629,7 @@ uint32_t colour_group(ContactSolver &solver, const JointBody &body_a, const Join
     solver.points = temp_allocator::allocate_span<ContactPointBlock>(temp, num_points);
 
     const float inv_speculative_distance = speculative_distance > 0.0f ? 1.0f / speculative_distance : 0.0f;
-    const uint32_t padding_slot = bodies.active_body_count + 1;
+    const uint32_t padding_slot = awake.sims.length + 1;
     uint32_t batch_index = 0;
     uint32_t point_index = 0;
     uint32_t next = 0;
@@ -714,11 +661,13 @@ uint32_t colour_group(ContactSolver &solver, const JointBody &body_a, const Join
         const uint32_t lane = slot % 4;
         const uint32_t constraint_index = contact_constraints.contact_indices[constraint_indices[k]];
         const Contacts::Contact &contact = contacts.contacts[constraint_index];
-        batch.state_a[lane] = slot_of(solver_bodies, contact.body_index_a);
-        batch.state_b[lane] = slot_of(solver_bodies, contact.body_index_b);
+        const SolverBody body_a = solver_body(bodies, contact.body_index_a);
+        const SolverBody body_b = solver_body(bodies, contact.body_index_b);
+        batch.state_a[lane] = body_a.slot;
+        batch.state_b[lane] = body_b.slot;
         batch.contact_index[lane] = constraint_index;
-        if (solver_bodies.bodies[batch.state_a[lane]].translation_locked) batch.translation_locked_lanes |= 1u << lane;
-        if (solver_bodies.bodies[batch.state_b[lane]].translation_locked) batch.translation_locked_lanes |= 16u << lane;
+        if (body_a.translation_locked) batch.translation_locked_lanes |= 1u << lane;
+        if (body_b.translation_locked) batch.translation_locked_lanes |= 16u << lane;
     }
 
     static const ContactConstraints::Constraint empty_constraint = {};
@@ -726,6 +675,8 @@ uint32_t colour_group(ContactSolver &solver, const JointBody &body_a, const Join
     for (uint32_t b = 0; b < num_batches; b++) {
         ContactBatch &batch = solver.batches[b];
         LaneInput inputs[4];
+        SolverBody lane_bodies_a[4];
+        SolverBody lane_bodies_b[4];
         uint32_t valid_lanes = 0;
         for (uint32_t lane = 0; lane < 4; lane++) {
             if (batch.contact_index[lane] == ~0u) {
@@ -733,10 +684,12 @@ uint32_t colour_group(ContactSolver &solver, const JointBody &body_a, const Join
                 continue;
             }
             valid_lanes |= 1u << lane;
-            inputs[lane] = {&contacts.contacts[batch.contact_index[lane]].constraint, &solver_bodies.bodies[batch.state_a[lane]],
-                            &solver_bodies.bodies[batch.state_b[lane]]};
+            const Contacts::Contact &contact = contacts.contacts[batch.contact_index[lane]];
+            lane_bodies_a[lane] = solver_body(bodies, contact.body_index_a);
+            lane_bodies_b[lane] = solver_body(bodies, contact.body_index_b);
+            inputs[lane] = {&contact.constraint, &lane_bodies_a[lane], &lane_bodies_b[lane]};
         }
-        fill_batch(batch, &solver.points[batch.first_point], inputs, solver_bodies.states.data, valid_lanes, warm_start_ratio, contact_softness, static_softness,
+        fill_batch(batch, &solver.points[batch.first_point], inputs, solver.states, valid_lanes, warm_start_ratio, contact_softness, static_softness,
                    inv_speculative_distance);
     }
 }

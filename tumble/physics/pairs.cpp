@@ -44,11 +44,11 @@ static bool bodies_can_collide(const RigidBody &a, const RigidBody &b) {
  * pair this step. layers, groups, the shared bodies_can_collide gate, and the active_index dedup.
  */
 static bool should_report_pair(const Layers &layers, const RigidBody &active_body, const RigidBody &other_body) {
-    // self-collision + deduplication: report only when active_body.active_index < other_body.active_index. sleeping and
-    // static bodies have INACTIVE_BODY_INDEX (the max value), so an active body always reports pairs with them; two
-    // active bodies report exactly once. bodies are woken only after the pair loop, so the active list is frozen while
-    // querying.
-    if (active_body.active_index >= other_body.active_index) return false;
+    // self-collision + deduplication: report only when the active body's place in the awake set is before the other's.
+    // sleeping and static bodies have INACTIVE_BODY_INDEX (the max value), so an active body always reports pairs with
+    // them; two active bodies report exactly once. bodies are woken only after the pair loop, so the awake set is frozen
+    // while querying.
+    if (bodies::active_index(active_body) >= bodies::active_index(other_body)) return false;
 
     // motion type / sensor gate
     if (!bodies_can_collide(active_body, other_body)) return false;
@@ -76,8 +76,10 @@ static bool fat_leaves_overlap(const Broadphase &broadphase, const RigidBody &bo
 }
 
 /** the emission's tight test: the more active body's box grown by the speculative distance against the other's */
-static bool overlaps_for_narrowphase(const RigidBody &more_active, const RigidBody &less_active, float speculative_contact_distance) {
-    return aabox::intersects(aabox::expand_by_margin(more_active.aabb, speculative_contact_distance), less_active.aabb);
+static bool overlaps_for_narrowphase(const Bodies &bodies, const RigidBody &more_active, const RigidBody &less_active,
+                                     float speculative_contact_distance) {
+    return aabox::intersects(aabox::expand_by_margin(bodies::sim(bodies, more_active).aabb, speculative_contact_distance),
+                             bodies::sim(bodies, less_active).aabb);
 }
 
 /** link a record's edge at the head of the body's intrusive pair list */
@@ -196,47 +198,52 @@ static void remove_pair_record_at(Pairs &pairs, Contacts &contacts, Bodies &bodi
 /** cos(5 degrees) squared: a body's rotation dot past which it has turned 10 degrees */
 constexpr float RECYCLE_MIN_TURN_DOT_SQ = 0.99240388f;
 
-static void relative_pose(Vec3f &out_position, Quatf &out_rotation, const RigidBody &body_a, const RigidBody &body_b) {
-    const Quatf inverse_a = quatf::conjugate(body_a.quaternion);
-    out_rotation = quatf::multiply(inverse_a, body_b.quaternion);
-    out_position = vec3f::transform_quat(vec3f::subtract(body_b.position, body_a.position), inverse_a);
+static void relative_pose(Vec3f &out_position, Quatf &out_rotation, const BodySim &sim_a, const BodySim &sim_b) {
+    const Quatf inverse_a = quatf::conjugate(sim_a.quaternion);
+    out_rotation = quatf::multiply(inverse_a, sim_b.quaternion);
+    out_position = vec3f::transform_quat(vec3f::subtract(sim_b.position, sim_a.position), inverse_a);
 }
 
-bool can_recycle(const Pairs::PoseCache &cache, const RigidBody &body_a, const RigidBody &body_b, float recycle_distance) {
+bool can_recycle(const Pairs::PoseCache &cache, const Bodies &bodies, const RigidBody &body_a, const RigidBody &body_b,
+                 float recycle_distance) {
     if (!cache.valid || recycle_distance <= 0.0f) return false;
 
-    const float turn_a = quatf::dot(body_a.quaternion, quatf::load(cache.rotation_a));
-    const float turn_b = quatf::dot(body_b.quaternion, quatf::load(cache.rotation_b));
+    const BodySim &sim_a = bodies::sim(bodies, body_a);
+    const BodySim &sim_b = bodies::sim(bodies, body_b);
+    const float turn_a = quatf::dot(sim_a.quaternion, quatf::load(cache.rotation_a));
+    const float turn_b = quatf::dot(sim_b.quaternion, quatf::load(cache.rotation_b));
     if (scalar::min(turn_a * turn_a, turn_b * turn_b) <= RECYCLE_MIN_TURN_DOT_SQ) return false;
 
     Vec3f position;
     Quatf rotation;
-    relative_pose(position, rotation, body_a, body_b);
+    relative_pose(position, rotation, sim_a, sim_b);
     const float distance_squared = vec3f::squared_distance(position, vec3f::load(cache.relative_position));
     if (distance_squared >= recycle_distance * recycle_distance) return false;
 
     const float slack = recycle_distance - scalar::sqrt(distance_squared);
     const Quatf turn = quatf::multiply(quatf::conjugate(quatf::load(cache.relative_rotation)), rotation);
     const Vec3f axis = vec3f::abs(quatf::xyz(turn));
-    const Vec3f extent = vec3f::max(body_a.motion_type == MotionType::STATIC ? vec3f::zero() : body_a.max_extent,
-                                    body_b.motion_type == MotionType::STATIC ? vec3f::zero() : body_b.max_extent);
+    const Vec3f extent = vec3f::max(body_a.motion_type == MotionType::STATIC ? vec3f::zero() : sim_a.max_extent,
+                                    body_b.motion_type == MotionType::STATIC ? vec3f::zero() : sim_b.max_extent);
     const Vec3f arc = vec3f::make(vec3f::y(axis) * vec3f::z(extent) + vec3f::z(axis) * vec3f::y(extent),
                                   vec3f::z(axis) * vec3f::x(extent) + vec3f::x(axis) * vec3f::z(extent),
                                   vec3f::x(axis) * vec3f::y(extent) + vec3f::y(axis) * vec3f::x(extent));
     return 4.0f * vec3f::squared_length(arc) < slack * slack;
 }
 
-void set_cache(Pairs &pairs, int32_t record, const RigidBody &body_a, const RigidBody &body_b, bool touching) {
+void set_cache(Pairs &pairs, const Bodies &bodies, int32_t record, const RigidBody &body_a, const RigidBody &body_b, bool touching) {
     Pairs::PoseCache &cache = pairs.pose_cache[(uint32_t)record];
     cache.valid = true;
     cache.touching = touching;
     Vec3f position;
     Quatf rotation;
-    relative_pose(position, rotation, body_a, body_b);
+    const BodySim &sim_a = bodies::sim(bodies, body_a);
+    const BodySim &sim_b = bodies::sim(bodies, body_b);
+    relative_pose(position, rotation, sim_a, sim_b);
     vec3f::store(cache.relative_position, position);
     quatf::store(cache.relative_rotation, rotation);
-    quatf::store(cache.rotation_a, body_a.quaternion);
-    quatf::store(cache.rotation_b, body_b.quaternion);
+    quatf::store(cache.rotation_a, sim_a.quaternion);
+    quatf::store(cache.rotation_b, sim_b.quaternion);
 }
 
 ConvexPairCache &get_convex_cache(Pairs &pairs, int32_t record, const RigidBody &body_a, const RigidBody &body_b) {
@@ -384,7 +391,7 @@ static void emit_colliding_pair(Pairs &pairs, const RigidBody &more_active, cons
 }
 
 /** the pairs of one body woken after the sweep */
-static void emit_woken_body_pairs(Pairs &pairs, const Layers &layers, Bodies &bodies,
+static void emit_woken_body_pairs(Pairs &pairs, const Layers &layers, const Bodies &bodies,
                                   const RigidBody &body, float speculative_contact_distance) {
     if (body.broadphase_layer == -1) return;
 
@@ -399,7 +406,7 @@ static void emit_woken_body_pairs(Pairs &pairs, const Layers &layers, Bodies &bo
         // the sweep's tests, the field compares first: most of a woken body's partners were awake at the sweep and
         // reported the pair then
         if (other.broadphase_layer == -1 || !should_report_pair(layers, body, other)) continue;
-        if (overlaps_for_narrowphase(body, other, speculative_contact_distance)) {
+        if (overlaps_for_narrowphase(bodies, body, other, speculative_contact_distance)) {
             emit_colliding_pair(pairs, body, other, record);
         }
     }
@@ -413,7 +420,7 @@ static void emit_woken_body_pairs(Pairs &pairs, const Layers &layers, Bodies &bo
     RigidBody &body_a = *bodies.pool[(uint32_t)pair_record.body_index[0]];
     RigidBody &body_b = *bodies.pool[(uint32_t)pair_record.body_index[1]];
 
-    if (body_a.active_index == sleep::INACTIVE_BODY_INDEX && body_b.active_index == sleep::INACTIVE_BODY_INDEX && !body_a.in_move_set &&
+    if (!bodies::is_active(body_a) && !bodies::is_active(body_b) && !body_a.in_move_set &&
         !body_b.in_move_set && pairs.first_contact[slot] == contacts::INVALID_CONTACT_KEY) {
         return;
     }
@@ -423,12 +430,12 @@ static void emit_woken_body_pairs(Pairs &pairs, const Layers &layers, Bodies &bo
         return;
     }
 
-    const RigidBody &more_active = body_a.active_index <= body_b.active_index ? body_a : body_b;
+    const RigidBody &more_active = bodies::active_index(body_a) <= bodies::active_index(body_b) ? body_a : body_b;
     const RigidBody &less_active = &more_active == &body_a ? body_b : body_a;
 
     // the fat boxes hold the bodies' boxes, so boxes that overlap mean fat boxes that do; and fat boxes that overlapped when
     // the record was last kept still do while neither body's fat box has changed, which moves the body
-    const bool overlapping = overlaps_for_narrowphase(more_active, less_active, speculative_contact_distance);
+    const bool overlapping = overlaps_for_narrowphase(bodies, more_active, less_active, speculative_contact_distance);
     if (!overlapping && (body_a.in_move_set || body_b.in_move_set) && !fat_leaves_overlap(broadphase, body_a, body_b, speculative_contact_distance)) {
         remove_pair_record_at(pairs, contacts, bodies, record, events, false);
         return;
@@ -488,13 +495,14 @@ void find_colliding_pairs(Pairs &pairs, Contacts &contacts, Broadphase &broadpha
 
     collections::Array<uint32_t> &deactivated = bodies.deactivated_body_indices;
     uint32_t swept_edge_count = 0;
-    for (uint32_t i = 0; i < bodies.active_body_count; i++) swept_edge_count += bodies.pool[bodies.active_body_indices[i]]->pair_count;
+    for (uint32_t i = 0; i < bodies::awake_count(bodies); i++) swept_edge_count += bodies::awake_body(bodies, i).pair_count;
     for (uint32_t i = 0; i < discovered_count; i++) swept_edge_count += bodies.pool[moved[i]]->pair_count;
     for (uint32_t i = 0; i < deactivated.length; i++) swept_edge_count += bodies.pool[deactivated[i]]->pair_count;
     if (swept_edge_count < pairs.record_count) {
         pairs.sweep_stamp++;
-        for (uint32_t i = 0; i < bodies.active_body_count; i++) {
-            sweep_body_records(pairs, contacts, broadphase, layers, bodies, speculative_contact_distance, events, bodies.active_body_indices[i]);
+        for (uint32_t i = 0; i < bodies::awake_count(bodies); i++) {
+            sweep_body_records(pairs, contacts, broadphase, layers, bodies, speculative_contact_distance, events,
+                               bodies::awake_sims(bodies)[i].body_index);
         }
         for (uint32_t i = 0; i < discovered_count; i++) {
             sweep_body_records(pairs, contacts, broadphase, layers, bodies, speculative_contact_distance, events, moved[i]);
@@ -515,12 +523,12 @@ void find_colliding_pairs(Pairs &pairs, Contacts &contacts, Broadphase &broadpha
     for (uint32_t i = 0; i < discovered_count; i++) bodies.pool[moved[i]]->in_move_set = false;
     moved.length = 0;
 
-    pairs.active_read_index = bodies.active_body_count;
+    pairs.active_read_index = bodies::awake_count(bodies);
 }
 
 void find_woken_body_pairs(Pairs &pairs, const Layers &layers, Bodies &bodies, float speculative_contact_distance) {
-    while (pairs.active_read_index < bodies.active_body_count) {
-        const RigidBody &woken = *bodies.pool[bodies.active_body_indices[pairs.active_read_index++]];
+    while (pairs.active_read_index < bodies::awake_count(bodies)) {
+        const RigidBody &woken = bodies::awake_body(bodies, pairs.active_read_index++);
         emit_woken_body_pairs(pairs, layers, bodies, woken, speculative_contact_distance);
     }
 }

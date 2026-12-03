@@ -9,50 +9,50 @@
 #include "test_math.h"
 
 
-static RigidBody make_body(uint32_t allowed_degrees_of_freedom) {
-    RigidBody body = {};
-    body.quaternion = quatf::identity();
-    body.motion_properties = motion_properties::create();
-    body.motion_properties.allowed_degrees_of_freedom = allowed_degrees_of_freedom;
-    return body;
+static BodySim make_sim(uint32_t allowed_degrees_of_freedom) {
+    BodySim sim = {};
+    sim.quaternion = quatf::identity();
+    sim.motion = motion_properties::create();
+    sim.motion.allowed_degrees_of_freedom = allowed_degrees_of_freedom;
+    return sim;
 }
 
 void test_rigid_body_step_position_on_locked_axes(TestCtx &ctx) {
     // the dof mask applies to the step, a locked axis stays where it is (not zero)
-    RigidBody body = make_body(dof::DOF_ALL & ~dof::TRANSLATION_X);
+    BodySim body = make_sim(dof::DOF_ALL & ~dof::TRANSLATION_X);
     Vec3f &com = body.center_of_mass_position;
     com = vec3f::make(5.0f, 10.0f, -3.0f);
-    rigid_body_step::add_position_step(&body, vec3f::make(1.0f, 2.0f, 4.0f));
+    rigid_body_step::add_position_step(body, vec3f::make(1.0f, 2.0f, 4.0f));
     CHECK(ctx, near3(com, 5.0f, 12.0f, 1.0f, 0.0f));
 
     // rotation bits play no part; everything free moves every axis
     com = vec3f::zero();
-    body.motion_properties.allowed_degrees_of_freedom = dof::DOF_ROTATION_ONLY;
-    rigid_body_step::add_position_step(&body, vec3f::make(1.0f, 1.0f, 1.0f));
+    body.motion.allowed_degrees_of_freedom = dof::DOF_ROTATION_ONLY;
+    rigid_body_step::add_position_step(body, vec3f::make(1.0f, 1.0f, 1.0f));
     CHECK(ctx, near3(com, 0.0f, 0.0f, 0.0f, 0.0f));
-    body.motion_properties.allowed_degrees_of_freedom = dof::DOF_ALL;
-    rigid_body_step::add_position_step(&body, vec3f::make(1.0f, -2.0f, 3.0f));
+    body.motion.allowed_degrees_of_freedom = dof::DOF_ALL;
+    rigid_body_step::add_position_step(body, vec3f::make(1.0f, -2.0f, 3.0f));
     CHECK(ctx, near3(com, 1.0f, -2.0f, 3.0f, 0.0f));
 }
 
 void test_rigid_body_step_rotation(TestCtx &ctx) {
     // a quarter turn about z in one step, composed on the left of the current rotation
-    RigidBody body = make_body(dof::DOF_ALL);
+    BodySim body = make_sim(dof::DOF_ALL);
     Quatf &q = body.quaternion;
-    rigid_body_step::add_rotation_step(&body, vec3f::make(0.0f, 0.0f, scalar::PI * 0.5f));
+    rigid_body_step::add_rotation_step(body, vec3f::make(0.0f, 0.0f, scalar::PI * 0.5f));
     Vec3f x_axis = vec3f::transform_quat(vec3f::make(1.0f, 0.0f, 0.0f), q);
     CHECK(ctx, vec3f::distance(x_axis, vec3f::make(0.0f, 1.0f, 0.0f)) < 1e-5f);
     CHECK_NEAR(ctx, quat_length(q), 1.0f, 1e-6f);
 
     // then a quarter turn about x, applied in world space: the rotated x axis (now y) goes to z
-    rigid_body_step::add_rotation_step(&body, vec3f::make(scalar::PI * 0.5f, 0.0f, 0.0f));
+    rigid_body_step::add_rotation_step(body, vec3f::make(scalar::PI * 0.5f, 0.0f, 0.0f));
     x_axis = vec3f::transform_quat(vec3f::make(1.0f, 0.0f, 0.0f), q);
     CHECK(ctx, vec3f::distance(x_axis, vec3f::make(0.0f, 0.0f, 1.0f)) < 1e-5f);
 
     // a step at or under 1e-6 rad is no step at all
     const Quatf tilted = axis_angle(vec3f::axis_y(), 0.3f);
     q = tilted;
-    rigid_body_step::add_rotation_step(&body, vec3f::make(1e-7f, 0.0f, 0.0f));
+    rigid_body_step::add_rotation_step(body, vec3f::make(1e-7f, 0.0f, 0.0f));
     CHECK(ctx, same_bits(q, tilted));
 }
 
@@ -62,11 +62,12 @@ void test_rigid_body_step_derive_transform(TestCtx &ctx) {
     // rotated offset, and the aabb follows the derived position
     Ref<Shape> shape = box::create({.half_extents = vec3f::make(1.0f, 0.5f, 0.5f)});
     shape->center_of_mass = vec3f::make(1.0f, 0.0f, 0.0f);
-    RigidBody body = make_body(dof::DOF_ALL);
-    body.shape = shape;
+    RigidBody record = {};
+    record.shape = shape;
+    BodySim body = make_sim(dof::DOF_ALL);
     body.quaternion = axis_angle(vec3f::axis_z(), scalar::PI * 0.5f);
     body.center_of_mass_position = vec3f::make(3.0f, 4.0f, 5.0f);
-    rigid_body_step::derive_transform(&body);
+    rigid_body_step::derive_transform(record, body);
     // the offset (1, 0, 0) turned a quarter about z is (0, 1, 0)
     CHECK(ctx, vec3f::distance(body.position, vec3f::make(3.0f, 3.0f, 5.0f)) < 1e-5f);
     // the 2 x 1 x 1 box turned onto y, about the position

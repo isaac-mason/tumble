@@ -15,9 +15,6 @@ namespace motion_properties {
 MotionProperties create() {
     MotionProperties out;
 
-    out.linear_velocity = vec3f::zero();
-    out.angular_velocity = vec3f::zero();
-
     out.inv_inertia_diagonal = vec3f::zero();
     out.inertia_rotation = quatf::identity();
 
@@ -59,27 +56,27 @@ void add_force_at_position(MotionProperties &motion_properties, Vec3f force, Vec
     vec3f::store(motion_properties.torque, vec3f::add(vec3f::load(motion_properties.torque), torque));
 }
 
-void add_impulse(MotionProperties &motion_properties, Vec3f impulse) {
+void add_impulse(const MotionProperties &motion_properties, BodyState &state, Vec3f impulse) {
     if (motion_properties.inv_mass <= 0.0f) return;
     const Vec3f linear_delta = vec3f::scale(impulse, motion_properties.inv_mass);
-    motion_properties.linear_velocity = vec3f::add(motion_properties.linear_velocity, linear_delta);
-    clamp_linear_velocity(motion_properties);
+    state.linear_velocity = vec3f::add(state.linear_velocity, linear_delta);
+    clamp_linear_velocity(motion_properties, state);
 }
 
-void add_angular_impulse(MotionProperties &motion_properties, Vec3f impulse, Quatf quaternion) {
+void add_angular_impulse(const MotionProperties &motion_properties, BodyState &state, Vec3f impulse, Quatf quaternion) {
     const uint32_t allowed_rotation_axis = (motion_properties.allowed_degrees_of_freedom >> 3) & 0b111;
     if (allowed_rotation_axis == 0) return;
     const Vec3f angular_delta = multiply_world_space_inverse_inertia_by_vector(motion_properties, quaternion, impulse);
-    motion_properties.angular_velocity = vec3f::add(motion_properties.angular_velocity, angular_delta);
-    clamp_angular_velocity(motion_properties);
+    state.angular_velocity = vec3f::add(state.angular_velocity, angular_delta);
+    clamp_angular_velocity(motion_properties, state);
 }
 
-void add_impulse_at_position(MotionProperties &motion_properties, Vec3f impulse, Vec3f world_position,
+void add_impulse_at_position(const MotionProperties &motion_properties, BodyState &state, Vec3f impulse, Vec3f world_position,
                              Vec3f center_of_mass_position, Quatf quaternion) {
     if (motion_properties.inv_mass > 0.0f) {
         const Vec3f linear_delta = vec3f::scale(impulse, motion_properties.inv_mass);
-        motion_properties.linear_velocity = vec3f::add(motion_properties.linear_velocity, linear_delta);
-        clamp_linear_velocity(motion_properties);
+        state.linear_velocity = vec3f::add(state.linear_velocity, linear_delta);
+        clamp_linear_velocity(motion_properties, state);
     }
 
     // apply angular impulse from moment arm: t = r x impulse, dw = I^-1 t
@@ -88,8 +85,8 @@ void add_impulse_at_position(MotionProperties &motion_properties, Vec3f impulse,
     if (allowed_rotation_axis != 0) {
         const Vec3f torque = vec3f::cross(vec3f::subtract(world_position, center_of_mass_position), impulse);
         const Vec3f angular_delta = multiply_world_space_inverse_inertia_by_vector(motion_properties, quaternion, torque);
-        motion_properties.angular_velocity = vec3f::add(motion_properties.angular_velocity, angular_delta);
-        clamp_angular_velocity(motion_properties);
+        state.angular_velocity = vec3f::add(state.angular_velocity, angular_delta);
+        clamp_angular_velocity(motion_properties, state);
     }
 }
 
@@ -383,46 +380,46 @@ Vec3f clamp_length(Vec3f velocity, float max_length) {
     return vec3f::scale(vec3f::normalize(vec3f::make(shrunk[0], shrunk[1], shrunk[2])), max_length);
 }
 
-void clamp_linear_velocity(MotionProperties &motion_properties) {
-    motion_properties.linear_velocity = clamp_length(motion_properties.linear_velocity, motion_properties.max_linear_velocity);
+void clamp_linear_velocity(const MotionProperties &motion_properties, BodyState &state) {
+    state.linear_velocity = clamp_length(state.linear_velocity, motion_properties.max_linear_velocity);
 }
 
-void clamp_angular_velocity(MotionProperties &motion_properties) {
-    motion_properties.angular_velocity = clamp_length(motion_properties.angular_velocity, motion_properties.max_angular_velocity);
+void clamp_angular_velocity(const MotionProperties &motion_properties, BodyState &state) {
+    state.angular_velocity = clamp_length(state.angular_velocity, motion_properties.max_angular_velocity);
 }
 
-void set_linear_velocity(MotionProperties &motion_properties, Vec3f velocity) {
-    motion_properties.linear_velocity = clamp_length(velocity, motion_properties.max_linear_velocity);
+void set_linear_velocity(const MotionProperties &motion_properties, BodyState &state, Vec3f velocity) {
+    state.linear_velocity = clamp_length(velocity, motion_properties.max_linear_velocity);
 }
 
-void set_angular_velocity(MotionProperties &motion_properties, Vec3f velocity) {
-    motion_properties.angular_velocity = clamp_length(velocity, motion_properties.max_angular_velocity);
+void set_angular_velocity(const MotionProperties &motion_properties, BodyState &state, Vec3f velocity) {
+    state.angular_velocity = clamp_length(velocity, motion_properties.max_angular_velocity);
 }
 
-void add_linear_velocity(MotionProperties &motion_properties, Vec3f velocity_delta) {
-    set_linear_velocity(motion_properties, vec3f::add(motion_properties.linear_velocity, velocity_delta));
+void add_linear_velocity(const MotionProperties &motion_properties, BodyState &state, Vec3f velocity_delta) {
+    set_linear_velocity(motion_properties, state, vec3f::add(state.linear_velocity, velocity_delta));
 }
 
-void add_angular_velocity(MotionProperties &motion_properties, Vec3f velocity_delta) {
-    set_angular_velocity(motion_properties, vec3f::add(motion_properties.angular_velocity, velocity_delta));
+void add_angular_velocity(const MotionProperties &motion_properties, BodyState &state, Vec3f velocity_delta) {
+    set_angular_velocity(motion_properties, state, vec3f::add(state.angular_velocity, velocity_delta));
 }
 
-void add_linear_velocity_step(MotionProperties &motion_properties, Vec3f linear_velocity_change) {
-    const Vec3f velocity = vec3f::add(motion_properties.linear_velocity, linear_velocity_change);
-    motion_properties.linear_velocity = apply_translation_dof_constraint(velocity, motion_properties.allowed_degrees_of_freedom);
+void add_linear_velocity_step(const MotionProperties &motion_properties, BodyState &state, Vec3f linear_velocity_change) {
+    const Vec3f velocity = vec3f::add(state.linear_velocity, linear_velocity_change);
+    state.linear_velocity = apply_translation_dof_constraint(velocity, motion_properties.allowed_degrees_of_freedom);
 }
 
-void sub_linear_velocity_step(MotionProperties &motion_properties, Vec3f linear_velocity_change) {
-    const Vec3f velocity = vec3f::subtract(motion_properties.linear_velocity, linear_velocity_change);
-    motion_properties.linear_velocity = apply_translation_dof_constraint(velocity, motion_properties.allowed_degrees_of_freedom);
+void sub_linear_velocity_step(const MotionProperties &motion_properties, BodyState &state, Vec3f linear_velocity_change) {
+    const Vec3f velocity = vec3f::subtract(state.linear_velocity, linear_velocity_change);
+    state.linear_velocity = apply_translation_dof_constraint(velocity, motion_properties.allowed_degrees_of_freedom);
 }
 
-void add_angular_velocity_step(MotionProperties &motion_properties, Vec3f angular_velocity_change) {
-    motion_properties.angular_velocity = vec3f::add(motion_properties.angular_velocity, angular_velocity_change);
+void add_angular_velocity_step(BodyState &state, Vec3f angular_velocity_change) {
+    state.angular_velocity = vec3f::add(state.angular_velocity, angular_velocity_change);
 }
 
-void sub_angular_velocity_step(MotionProperties &motion_properties, Vec3f angular_velocity_change) {
-    motion_properties.angular_velocity = vec3f::subtract(motion_properties.angular_velocity, angular_velocity_change);
+void sub_angular_velocity_step(BodyState &state, Vec3f angular_velocity_change) {
+    state.angular_velocity = vec3f::subtract(state.angular_velocity, angular_velocity_change);
 }
 
 void scale_to_mass(MotionProperties &motion_properties, float new_mass) {
@@ -436,16 +433,16 @@ void scale_to_mass(MotionProperties &motion_properties, float new_mass) {
     motion_properties.inv_mass = new_inv_mass;
 }
 
-void move_kinematic(MotionProperties &motion_properties, Vec3f delta_position, Quatf delta_rotation, float delta_time) {
+void move_kinematic(const MotionProperties &motion_properties, BodyState &state, Vec3f delta_position, Quatf delta_rotation, float delta_time) {
     // delta time must be positive, otherwise no-op
     if (delta_time <= 0.0f) return;
 
     // calculate required linear velocity
     const uint32_t allowed_dofs = motion_properties.allowed_degrees_of_freedom;
-    motion_properties.linear_velocity = apply_translation_dof_constraint(vec3f::scale(delta_position, 1.0f / delta_time), allowed_dofs);
+    state.linear_velocity = apply_translation_dof_constraint(vec3f::scale(delta_position, 1.0f / delta_time), allowed_dofs);
 
     // calculate required angular velocity
-    motion_properties.angular_velocity = apply_rotation_dof_constraint(quatf::get_angular_velocity(delta_rotation, delta_time), allowed_dofs);
+    state.angular_velocity = apply_rotation_dof_constraint(quatf::get_angular_velocity(delta_rotation, delta_time), allowed_dofs);
 }
 
 /** v with the lanes of the axes not in `axes` (bit 0 x, 1 y, 2 z) set to +0 */
@@ -476,7 +473,7 @@ Vec3f multiply_world_space_inverse_inertia_by_vector(const MotionProperties &mot
     return keep_axes(mat4f::multiply3x3_vec(rotation, local), allowed_rotation_axis);
 }
 
-void apply_gyroscopic_force(MotionProperties &motion_properties, Quatf body_quaternion, float delta_time) {
+void apply_gyroscopic_force(const MotionProperties &motion_properties, BodyState &state, Quatf body_quaternion, float delta_time) {
     // calculate local space inertia tensor (a diagonal in local space); avoid dividing by zero, inertia in an axis
     // with no inverse inertia is zero
     const Vec3f inv_inertia = motion_properties.inv_inertia_diagonal;
@@ -486,7 +483,7 @@ void apply_gyroscopic_force(MotionProperties &motion_properties, Quatf body_quat
     // calculate local space angular momentum
     const Quatf inertia_space_to_world_space = quatf::multiply(body_quaternion, motion_properties.inertia_rotation);
     const Vec3f local_angular_velocity =
-        vec3f::transform_quat(motion_properties.angular_velocity, quatf::conjugate(inertia_space_to_world_space));
+        vec3f::transform_quat(state.angular_velocity, quatf::conjugate(inertia_space_to_world_space));
     const Vec3f local_momentum = vec3f::multiply(local_inertia, local_angular_velocity);  // L = I w
 
     // the gyroscopic force applies a torque: T = -w x I w = -w x L
@@ -504,7 +501,7 @@ void apply_gyroscopic_force(MotionProperties &motion_properties, Quatf body_quat
 
     // convert back to world space angular velocity: w = I^-1 L
     const Vec3f new_local_angular_velocity = vec3f::multiply(inv_inertia, new_local_momentum);
-    motion_properties.angular_velocity = vec3f::transform_quat(new_local_angular_velocity, inertia_space_to_world_space);
+    state.angular_velocity = vec3f::transform_quat(new_local_angular_velocity, inertia_space_to_world_space);
 }
 
 }  // namespace motion_properties

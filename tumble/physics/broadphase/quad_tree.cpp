@@ -223,12 +223,12 @@ static void create_new_root(QuadTree &tree, RigidBody *body, const AABox &leaf_b
 static constexpr float MARGIN_PER_REACH = 0.125f;
 
 /** the expansion margin, at most an eighth of how far a convex shape reaches */
-static float leaf_margin(const QuadTree &tree, const RigidBody &body) {
-    return body.convex_reach >= 0.0f ? scalar::min(tree.expansion_margin, MARGIN_PER_REACH * body.convex_reach) : tree.expansion_margin;
+static float leaf_margin(const QuadTree &tree, const BodySim &sim) {
+    return sim.convex_reach >= 0.0f ? scalar::min(tree.expansion_margin, MARGIN_PER_REACH * sim.convex_reach) : tree.expansion_margin;
 }
 
-void add(QuadTree &tree, RigidBody *body) {
-    const AABox leaf_bounds = aabox::expand_by_margin(body->aabb, leaf_margin(tree, *body));
+void add(QuadTree &tree, RigidBody *body, const BodySim &sim) {
+    const AABox leaf_bounds = aabox::expand_by_margin(sim.aabb, leaf_margin(tree, sim));
     tree.dirty = true;
     if (!try_insert_leaf(tree, tree.root_node, body, leaf_bounds)) create_new_root(tree, body, leaf_bounds);
 }
@@ -251,27 +251,27 @@ void remove(QuadTree &tree, RigidBody *body) {
     tree.num_bodies--;
 }
 
-static bool replace_escaped_leaf(QuadTree &tree, const RigidBody *body, bool widening) {
+static bool replace_escaped_leaf(QuadTree &tree, const RigidBody *body, const BodySim &sim, bool widening) {
     if (body->broadphase_node == -1) return false;
     uint32_t node_index, child_index;
     get_body_location(*body, node_index, child_index);
     QuadTree::Node &node = tree.nodes[node_index];
 
     // still inside its fat box
-    const AABox aabb = body->aabb;
+    const AABox aabb = sim.aabb;
     if (aabox::contains(get_child_bounds(node, child_index), aabb)) return false;
 
     // the fat box is replaced, so the persistent pairs see where the body is now, then the ancestors widen to fit
-    const AABox new_bounds = aabox::expand_by_margin(aabb, leaf_margin(tree, *body));
+    const AABox new_bounds = aabox::expand_by_margin(aabb, leaf_margin(tree, sim));
     set_child_bounds(node, child_index, new_bounds);
     widen_and_mark_moved(tree, node_index, child_index, new_bounds, widening);
     tree.dirty = true;
     return true;
 }
 
-bool update(QuadTree &tree, const RigidBody *body) { return replace_escaped_leaf(tree, body, true); }
+bool update(QuadTree &tree, const RigidBody *body, const BodySim &sim) { return replace_escaped_leaf(tree, body, sim, true); }
 
-bool escape(QuadTree &tree, const RigidBody *body) { return replace_escaped_leaf(tree, body, false); }
+bool escape(QuadTree &tree, const RigidBody *body, const BodySim &sim) { return replace_escaped_leaf(tree, body, sim, false); }
 
 void mark_moved(QuadTree &tree, const RigidBody *body) {
     if (body->broadphase_node == -1) return;
@@ -973,7 +973,7 @@ void intersect_aabb(const Bodies &bodies, QuadTree &tree, const AABox &aabb, con
         [&](RigidBody *body) {
             if (!filter_body(query_filter, body)) return true;
             // the fat box overlapped: the body's own box must too
-            if (!aabox::intersects(body->aabb, query)) return true;
+            if (!aabox::intersects(bodies::sim(bodies, *body).aabb, query)) return true;
             visitor.visit(&visitor, body);
             return !visitor.should_exit;
         });
@@ -986,7 +986,7 @@ void intersect_point(const Bodies &bodies, QuadTree &tree, Vec3f point, const Fi
         tree, bodies, [&](const QuadTree::Node &node) { return contains4(node, px, py, pz); },
         [&](RigidBody *body) {
             if (!filter_body(query_filter, body)) return true;
-            if (!aabox::contains_point(body->aabb, point)) return true;
+            if (!aabox::contains_point(bodies::sim(bodies, *body).aabb, point)) return true;
             visitor.visit(&visitor, body);
             return !visitor.should_exit;
         });
@@ -1006,7 +1006,7 @@ void intersect_sphere(const Bodies &bodies, QuadTree &tree, Vec3f center, float 
         [&](RigidBody *body) {
             if (!filter_body(query_filter, body)) return true;
             // the fat box was near enough: the body's own box must be too
-            const SplatBox box = splat_box(body->aabb);
+            const SplatBox box = splat_box(bodies::sim(bodies, *body).aabb);
             if ((sphere4(box.min_x, box.min_y, box.min_z, box.max_x, box.max_y, box.max_z, cx, cy, cz, radius_sq) &
                  1u) == 0u) {
                 return true;
@@ -1028,7 +1028,7 @@ void intersect_oriented_box(const Bodies &bodies, QuadTree &tree, const Oriented
         },
         [&](RigidBody *body) {
             if (!filter_body(query_filter, body)) return true;
-            const SplatBox own = splat_box(body->aabb);
+            const SplatBox own = splat_box(bodies::sim(bodies, *body).aabb);
             if ((oriented_box4(axes, own.min_x, own.min_y, own.min_z, own.max_x, own.max_y, own.max_z) &
                  1u) == 0u) {
                 return true;
@@ -1105,7 +1105,7 @@ static void cast_walk(const Bodies &bodies, const QuadTree &tree, const SlabRay 
         if (is_body(id)) {
             RigidBody *body = bodies.pool[id];
             const float entry = filter_body(query_filter, body)
-                                    ? slab_entry(ray, v4f::sub(body->aabb.min.v, expand), v4f::add(body->aabb.max.v, expand))
+                                    ? slab_entry(ray, v4f::sub(bodies::sim(bodies, *body).aabb.min.v, expand), v4f::add(bodies::sim(bodies, *body).aabb.max.v, expand))
                                     : scalar::INF;
             if (entry != scalar::INF) {
                 visitor.fraction = entry;

@@ -21,7 +21,6 @@ struct ContactScene {
     uint32_t layer;
     collections::Array<uint32_t> indices;
     ContactSolver solver;
-    SolverBodies solver_bodies;
 };
 
 constexpr float CONTACT_SCENE_DELTA_TIME = 1.0f / 60.0f;
@@ -91,8 +90,8 @@ inline bool add_contact(ContactScene &scene, BodyId body_id_a, BodyId body_id_b,
     RigidBody *body_b = bodies::get(scene.world->bodies, body_id_b);
     int32_t record = pairs::find_pair_record(scene.world->pairs, *body_a, *body_b);
     if (record == pairs::INVALID_PAIR_KEY) record = pairs::add_pair_record(scene.world->pairs, *body_a, *body_b);
-    return contact_constraints::add_contact_constraint(scene.world->contact_constraints, scene.world->contacts, scene.world->pairs, record, *body_a, *body_b,
-                                                       manifold, scene.world->settings, scene.world->events);
+    return contact_constraints::add_contact_constraint(scene.world->contact_constraints, scene.world->contacts, scene.world->pairs, scene.world->bodies, record,
+                                                       *body_a, *body_b, manifold, scene.world->settings, scene.world->events);
 }
 
 /** every live constraint, in pool order */
@@ -105,16 +104,15 @@ inline const collections::Array<uint32_t> &all_contact_indices(ContactScene &sce
 /** every live constraint batched for the contact solver, with no body moved since the step began */
 inline void begin_contact_solve(ContactScene &scene, Softness softness = softness::rigid()) {
     World &world = *scene.world;
-    contact_solver::read_bodies(scene.solver_bodies, world.temp_allocator, world.bodies, world.contact_constraints, world.contacts);
+    contact_solver::prepare_states(world.bodies);
     contact_solver::begin_colouring(scene.solver, world.temp_allocator, world.bodies);
-    contact_solver::prepare(scene.solver, world.temp_allocator, world.contact_constraints, world.contacts, world.bodies, scene.solver_bodies,
+    contact_solver::prepare(scene.solver, world.temp_allocator, world.contact_constraints, world.contacts, world.bodies,
                             all_contact_indices(scene), 1.0f, softness,
                             softness, world.settings.narrowphase.speculative_contact_distance);
 }
 
 inline void warm_start_contacts(ContactScene &scene) {
     for (uint32_t group = 0; group < contact_solver::GRAPH_GROUP_COUNT; group++) contact_solver::warm_start(scene.solver, group);
-    contact_solver::write_velocities(scene.solver_bodies, scene.world->bodies);
 }
 
 inline void push_contacts(ContactScene &scene, float inv_substep_time) {
@@ -134,9 +132,7 @@ inline void solve_contacts(ContactScene &scene, uint32_t iterations) {
 /** the solver's impulses back into the constraints */
 inline void end_contact_solve(ContactScene &scene) {
     contact_solver::store_impulses(scene.solver, scene.world->contacts);
-    contact_solver::write_velocities(scene.solver_bodies, scene.world->bodies);
     contact_solver::release(scene.solver, scene.world->temp_allocator);
-    contact_solver::release_bodies(scene.solver_bodies, scene.world->temp_allocator);
 }
 
 /** warm start, then `iterations` velocity iterations over every constraint, then the restitution pass */

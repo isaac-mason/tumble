@@ -384,15 +384,16 @@ static void push_velocity(DebugDraw &out, Vec3f origin, Vec3f velocity, float le
 }
 
 /** shape and velocity arrows for one body */
-static void draw_body_lines(DebugDraw &out, const RigidBody &body, Color color, bool show_linear_velocity,
+static void draw_body_lines(DebugDraw &out, const Bodies &pool, const RigidBody &body, Color color, bool show_linear_velocity,
                             bool show_angular_velocity) {
-    draw_shape(out, body.shape, transform::make(body.position, body.quaternion), color);
+    const BodySim &sim = bodies::sim(pool, body);
+    draw_shape(out, body.shape, transform::make(sim.position, sim.quaternion), color);
     if (body.motion_type == MotionType::STATIC) return;
     if (show_linear_velocity) {
-        push_velocity(out, body.center_of_mass_position, body.motion_properties.linear_velocity, 1.0f, 5.0f, VELOCITY_LINEAR_COLOR);
+        push_velocity(out, sim.center_of_mass_position, bodies::linear_velocity(pool, body), 1.0f, 5.0f, VELOCITY_LINEAR_COLOR);
     }
     if (show_angular_velocity) {
-        push_velocity(out, body.center_of_mass_position, body.motion_properties.angular_velocity, 0.5f, 3.0f, VELOCITY_ANGULAR_COLOR);
+        push_velocity(out, sim.center_of_mass_position, bodies::angular_velocity(pool, body), 0.5f, 3.0f, VELOCITY_ANGULAR_COLOR);
     }
 }
 
@@ -407,7 +408,7 @@ void bodies(DebugDraw &out, const World &world, const DebugDraw::BodiesOptions &
         const RigidBody *body = live_body(world.bodies, i);
         if (body == nullptr) continue;
         if (body->object_layer < 32 && (options.excluded_object_layers & (1u << body->object_layer)) != 0) continue;
-        draw_body_lines(out, *body, body_color(*body, options.color_mode), options.show_linear_velocity, options.show_angular_velocity);
+        draw_body_lines(out, world.bodies, *body, body_color(*body, options.color_mode), options.show_linear_velocity, options.show_angular_velocity);
     }
 }
 
@@ -417,7 +418,7 @@ void body(DebugDraw &out, const World &world, BodyId body_id, const DebugDraw::B
     if (found == nullptr) return;
     const RigidBody &body = *found;
     const Color color = options.has_color ? options.color : body_color(body, options.color_mode);
-    draw_body_lines(out, body, color, options.show_linear_velocity, options.show_angular_velocity);
+    draw_body_lines(out, world.bodies, body, color, options.show_linear_velocity, options.show_angular_velocity);
 }
 
 void shape(DebugDraw &out, const Shape *shape, Vec3f position, Quatf quaternion, const DebugDraw::ShapeOptions &options) {
@@ -552,8 +553,10 @@ static bool constraint_transforms(BodyTransform &out_a, BodyTransform &out_b, co
     const RigidBody *body_a = live_body(pool, base.body_index_a);
     const RigidBody *body_b = live_body(pool, base.body_index_b);
     if (body_a == nullptr || body_b == nullptr) return false;
-    out_a = {body_a->center_of_mass_position, body_a->quaternion};
-    out_b = {body_b->center_of_mass_position, body_b->quaternion};
+    const BodySim &sim_a = bodies::sim(pool, *body_a);
+    const BodySim &sim_b = bodies::sim(pool, *body_b);
+    out_a = {sim_a.center_of_mass_position, sim_a.quaternion};
+    out_b = {sim_b.center_of_mass_position, sim_b.quaternion};
     return true;
 }
 

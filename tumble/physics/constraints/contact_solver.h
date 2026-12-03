@@ -72,39 +72,16 @@ struct ContactPointBlock {
     V128 lever_arm;
 };
 
-/** a body as contact prepare reads it, gathered once a step in active order */
-struct SolverBody {
-    /** the world inverse inertia, zero unless dynamic: its xx, xy and xz, then its yy, yz and zz */
-    Vec3f inv_inertia_x;
-    Vec3f inv_inertia_yz;
-    MotionType motion_type;
-    /** sleep::INACTIVE_BODY_INDEX when not active */
-    uint32_t active_index;
-    bool translation_locked;
-};
-
-struct SolverBodies {
-    /** the active bodies by active index, the still slot, the padding slot, then the inactive bodies the contacts touch */
-    collections::Span<SolverBody> bodies;
-    /** by slot, as bodies */
-    collections::Span<BodyState> states;
-    /** by slot: the allowed degrees of freedom */
-    collections::Span<uint32_t> allowed_dofs;
-    /** by body index: its entry in bodies, sleep::INACTIVE_BODY_INDEX for a body no contact touches */
-    collections::Span<uint32_t> slots;
-    /** the body indices given a slot: the active bodies, then the inactive ones in slot order from the first after the padding slot */
-    collections::Span<uint32_t> slotted;
-    uint32_t slotted_capacity;
-};
-
 struct ContactSolver {
     collections::Span<ContactBatch> batches;
     collections::Span<ContactPointBlock> points;
     collections::Span<uint32_t> order;
     collections::Span<uint32_t> buckets;
     collections::Span<uint32_t> body_colours;
+    /** the awake set's states, then the still slot and the padding slot */
     BodyState *states;
-    const uint32_t *allowed_dofs;
+    /** the awake set's sims, by the same slots */
+    const BodySim *sims;
     uint32_t group_batch_start[contact_solver::GRAPH_GROUP_COUNT + 1];
 };
 
@@ -113,19 +90,12 @@ namespace contact_solver {
 constexpr uint32_t OVERFLOW_COLOUR = GRAPH_COLOUR_COUNT - 1;
 constexpr uint32_t DYNAMIC_COLOUR_COUNT = GRAPH_COLOUR_COUNT - 4;
 
-/** the solver state of the active bodies and of the inactive bodies the contacts touch, read after anything that moves them before the solve */
-void read_bodies(SolverBodies &out, TempAllocator &temp, Bodies &bodies, const ContactConstraints &contact_constraints, const Contacts &contacts);
-/** read_bodies without the active bodies, whose slots are their active indices, each read by read_solver_body */
-void read_inactive_bodies(SolverBodies &out, TempAllocator &temp, Bodies &bodies, const ContactConstraints &contact_constraints, const Contacts &contacts);
-/** a body's solver state into a slot */
-void read_solver_body(SolverBodies &out, uint32_t slot, const RigidBody &body);
-/** as above, the world inverse inertia memoised on the body for the step's joints */
-void read_solver_body(SolverBodies &out, uint32_t slot, RigidBody &body, uint32_t step_stamp);
-/** the solved velocities back to every body that is not static */
-void write_velocities(const SolverBodies &solver_bodies, Bodies &bodies);
-/** write_velocities without the active bodies */
-void write_inactive_velocities(const SolverBodies &solver_bodies, Bodies &bodies);
-void release_bodies(SolverBodies &solver_bodies, TempAllocator &temp);
+/**
+ * the awake set's states ready for a solve: room for the still slot and the padding slot after the awake bodies, both at
+ * rest, and every body's motion this step cleared; velocities kept. a contact side that is static takes the still slot and
+ * one in no awake set the padding slot. the pointer is valid until a body joins the awake set
+ */
+BodyState *prepare_states(Bodies &bodies);
 void begin_colouring(ContactSolver &solver, TempAllocator &temp, const Bodies &bodies);
 uint32_t colour_group(ContactSolver &solver, const RigidBody &body_a, const RigidBody &body_b);
 /** as above, from the bodies a joint's prepare found, a slot at or past the active bodies being no active body */
@@ -135,7 +105,7 @@ uint32_t colour_group(ContactSolver &solver, const JointBody &body_a, const Join
  * rest are coloured after in order, and the colours are stored back on the contacts
  */
 void prepare(ContactSolver &solver, TempAllocator &temp, ContactConstraints &contact_constraints, Contacts &contacts, Bodies &bodies,
-             const SolverBodies &solver_bodies, collections::Span<const uint32_t> constraint_indices, float warm_start_ratio, Softness contact_softness,
+             collections::Span<const uint32_t> constraint_indices, float warm_start_ratio, Softness contact_softness,
              Softness static_softness, float speculative_distance);
 void warm_start(ContactSolver &solver, uint32_t group);
 void push(ContactSolver &solver, uint32_t group, float inv_substep_time, float contact_speed);

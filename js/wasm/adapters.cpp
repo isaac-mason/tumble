@@ -185,12 +185,14 @@ uint32_t read(tumble::World *world) {
     WorldState &state = *state_of(world);
     const tumble::Bodies &bodies = world->bodies;
     const uint32_t active = tumble::world::get_num_active_bodies(*world);
-    const uint32_t *indices = tumble::world::get_active_bodies(*world);
     const uint32_t words = (bodies.pool.length + 31) >> 5;
     state.rows.length = 0;
     while (state.marks.length < words) state.marks.push(0);
     state.rows.reserve(active);
-    for (uint32_t i = 0; i < active; i++) state.marks[indices[i] >> 5] |= 1u << (indices[i] & 31);
+    for (uint32_t i = 0; i < active; i++) {
+        const uint32_t index = body_id::index(tumble::world::get_active_body(*world, i));
+        state.marks[index >> 5] |= 1u << (index & 31);
+    }
     for (uint32_t word = 0; word < words; word++) {
         uint32_t bits = state.marks[word];
         if (bits == 0) continue;
@@ -199,13 +201,14 @@ uint32_t read(tumble::World *world) {
             const uint32_t index = (word << 5) | static_cast<uint32_t>(__builtin_ctz(bits));
             bits &= bits - 1;
             const tumble::RigidBody &body = *bodies.pool[index];
+            const tumble::BodySim &sim = tumble::bodies::sim(bodies, body);
             ActiveBodyRow &row = state.rows.data[state.rows.length++];
             row.body = body.id;
-            vec3f::store(row.position, body.position);
-            quatf::store(row.quaternion, body.quaternion);
-            vec3f::store(row.center_of_mass_position, body.center_of_mass_position);
-            vec3f::store(row.linear_velocity, body.motion_properties.linear_velocity);
-            vec3f::store(row.angular_velocity, body.motion_properties.angular_velocity);
+            vec3f::store(row.position, sim.position);
+            quatf::store(row.quaternion, sim.quaternion);
+            vec3f::store(row.center_of_mass_position, sim.center_of_mass_position);
+            vec3f::store(row.linear_velocity, tumble::bodies::linear_velocity(bodies, body));
+            vec3f::store(row.angular_velocity, tumble::bodies::angular_velocity(bodies, body));
         }
     }
     return state.rows.length;
@@ -275,6 +278,48 @@ bool get_velocity_at_point(Float3 &out, tumble::World *world, BodyId id, const F
     vec3f::store(out, tumble::rigid_body::get_velocity_at_point(*world, id, vec3f::load(point)));
     return true;
 }
+
+bool get_position(Float3 &out, tumble::World *world, BodyId id) {
+    if (!is_live(world, id)) return false;
+    vec3f::store(out, tumble::rigid_body::get_position(*world, id));
+    return true;
+}
+
+bool get_quaternion(Float4 &out, tumble::World *world, BodyId id) {
+    if (!is_live(world, id)) return false;
+    quatf::store(out, tumble::rigid_body::get_quaternion(*world, id));
+    return true;
+}
+
+bool get_center_of_mass_position(Float3 &out, tumble::World *world, BodyId id) {
+    if (!is_live(world, id)) return false;
+    vec3f::store(out, tumble::rigid_body::get_center_of_mass_position(*world, id));
+    return true;
+}
+
+bool get_linear_velocity(Float3 &out, tumble::World *world, BodyId id) {
+    if (!is_live(world, id)) return false;
+    vec3f::store(out, tumble::rigid_body::get_linear_velocity(*world, id));
+    return true;
+}
+
+bool get_angular_velocity(Float3 &out, tumble::World *world, BodyId id) {
+    if (!is_live(world, id)) return false;
+    vec3f::store(out, tumble::rigid_body::get_angular_velocity(*world, id));
+    return true;
+}
+
+bool get_bounds(Box3f &out, tumble::World *world, BodyId id) {
+    if (!is_live(world, id)) return false;
+    aabox::store(out, tumble::rigid_body::get_aabb(*world, id));
+    return true;
+}
+
+float get_inverse_mass(tumble::World *world, BodyId id) {
+    return is_live(world, id) ? tumble::rigid_body::get_inverse_mass(*world, id) : -1.0f;
+}
+
+bool is_sleeping(tumble::World *world, BodyId id) { return is_live(world, id) && tumble::rigid_body::is_sleeping(*world, id); }
 
 int32_t get_material(tumble::World *world, BodyId id, uint32_t sub_shape_id) {
     return is_live(world, id) ? tumble::rigid_body::get_material(*world, id, sub_shape_id) : -1;

@@ -140,7 +140,7 @@ int main() {
         // a 1000 kg box: the impulse alone is 0.5 m/s up
         if (!near(vec3f::y(rigid_body::get_linear_velocity(*world, body)), 0.5f, 1e-4f)) return 1;
         world::step(*world, 1.0f / 60.0f);
-        if (bodies::get(world->bodies, body)->motion_properties.force.y != 0.0f) return 1;
+        if (bodies::sim(world->bodies, *bodies::get(world->bodies, body)).motion.force.y != 0.0f) return 1;
         steps(*world, 120);
         rigid_body::set_transform(*world, body, vec3f::make(0.0f, 0.5f, 0.0f), quatf::identity(), true);
         rigid_body::set_linear_velocity(*world, body, vec3f::zero());

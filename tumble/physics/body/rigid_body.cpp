@@ -26,12 +26,9 @@ static Shape *shared_empty_shape(Bodies &bodies) {
 static void make_rigid_body(RigidBody *body) {
     body->id = body_id::INVALID_BODY_ID;
     body->user_data = 0;
-    body->position = vec3f::zero();
-    body->quaternion = quatf::identity();
-    body->center_of_mass_position = vec3f::zero();
+    body->shape_center_of_mass = vec3f::zero();
     body->mass_properties = mass_properties::create();
     body->mass_properties_override = RigidBody::MassPropertiesOverride::CALCULATE_MASS_AND_INERTIA;
-    body->motion_properties = motion_properties::create();
     body->friction = 0.0f;
     body->restitution = 0.0f;
     body->friction_combine_mode = MaterialCombineMode::AVERAGE;
@@ -45,7 +42,6 @@ static void make_rigid_body(RigidBody *body) {
     body->collide_kinematic_vs_non_dynamic = false;
     body->observes_contacts = false;
     body->shape = nullptr;
-    body->aabb = aabox::empty();
     body->object_layer = 0;
     body->broadphase_layer = -1;
     body->broadphase_node = -1;
@@ -54,17 +50,17 @@ static void make_rigid_body(RigidBody *body) {
     body->pair_count = 0;
     body->pair_discovery_stamp = 0;
     body->island_index = -1;
-    body->active_index = sleep::INACTIVE_BODY_INDEX;
-    body->ccd_body_index = -1;
+    body->set_index = solver_set::NONE;
+    body->local_index = 0;
 }
 
 /** initializes a body with the given settings */
-static void set_rigid_body(RigidBody *body, Bodies &bodies, const RigidBodySettings &o) {
+static void set_rigid_body(RigidBody *body, BodySim &sim, Bodies &bodies, const RigidBodySettings &o) {
     body->user_data = o.user_data;
 
-    body->position = o.position;
-    body->quaternion = o.quaternion;
-    body->center_of_mass_position = vec3f::zero();
+    sim.position = o.position;
+    sim.quaternion = o.quaternion;
+    sim.center_of_mass_position = vec3f::zero();
 
     // handle mass properties with three-tier precedence:
     // 1. mass_properties_override (full control)
@@ -85,21 +81,7 @@ static void set_rigid_body(RigidBody *body, Bodies &bodies, const RigidBodySetti
         body->mass_properties_override = RigidBody::MassPropertiesOverride::CALCULATE_MASS_AND_INERTIA;
     }
 
-    MotionProperties &mp = body->motion_properties;
-
-    // reset velocities and accumulators (important for pooled bodies)
-    mp.linear_velocity = vec3f::zero();
-    mp.angular_velocity = vec3f::zero();
-    mp.force = {0.0f, 0.0f, 0.0f};
-    mp.torque = {0.0f, 0.0f, 0.0f};
-
-    // reset mass state and memos a previous body in this slot may have left behind.
-    // update_shape only sets mass for non-static bodies, so statics rely on this
-    mp.inv_mass = 0.0f;
-    mp.inv_inertia_diagonal = vec3f::zero();
-    mp.inertia_rotation = quatf::identity();
-    mp.sleep_test_timer = 0.0f;
-    mp.world_inverse_inertia_stamp = motion_properties::STEP_STAMP_NONE;
+    MotionProperties &mp = sim.motion;
 
     mp.gravity_factor = o.gravity_factor;
     mp.linear_damping = o.linear_damping;
@@ -131,29 +113,24 @@ static void set_rigid_body(RigidBody *body, Bodies &bodies, const RigidBodySetti
     // a body with no shape holds the pool's shared empty shape, as a removed body does (nothing per body to free)
     body->shape = o.shape != nullptr ? o.shape : shared_empty_shape(bodies);
 
-    body->aabb = aabox::empty();
-
     body->object_layer = o.object_layer;
     body->broadphase_layer = -1;
     body->broadphase_node = -1;
     body->in_move_set = false;
 
-    body->active_index = sleep::INACTIVE_BODY_INDEX;
-
     body->head_pair_key = -1;
     body->pair_count = 0;
     body->pair_discovery_stamp = 0;
     body->island_index = -1;
-    body->ccd_body_index = -1;
 
     body->constraint_ids.length = 0;
 }
 
-static void update_body_shape(RigidBody *body);
+static void update_body_shape(Bodies &bodies, RigidBody *body);
 
 /** the bounds published: the broadphase moves the body's leaf when it left its fat bounds, and the pairs look again */
 static void notify_bounds_changed(World &world, RigidBody *body) {
-    if (broadphase::update_body(world.broadphase, body)) pairs::mark_moved(world.pairs, *body);
+    if (broadphase::update_body(world.broadphase, body, bodies::sim(world.bodies, *body))) pairs::mark_moved(world.pairs, *body);
 }
 
 static RigidBody *create_in_pool(Bodies &bodies, const RigidBodySettings &settings) {
@@ -177,73 +154,79 @@ static RigidBody *create_in_pool(Bodies &bodies, const RigidBodySettings &settin
     body->sequence = body_id::sequence(id);
 
     // initialize rigid body with settings
-    set_rigid_body(body, bodies, settings);
+    BodySim sim = body_sim::create(index);
+    set_rigid_body(body, sim, bodies, settings);
+    solver_sets::add_body(bodies, *body, settings.motion_type == MotionType::STATIC ? solver_set::STATIC : solver_set::AWAKE, sim);
 
     // update shape-related properties
-    update_body_shape(body);
+    update_body_shape(bodies, body);
 
-    // a dynamic or kinematic body starts active, its sleep test spheres set from where it is
-    sleep::wake(bodies, body);
+    // a dynamic or kinematic body starts awake, its sleep test spheres set from where it is
+    if (body->motion_type != MotionType::STATIC) {
+        sleep::reset_sleep_timer(bodies, *body);
+        sleep::notify_activated(bodies, *body);
+    }
 
     return body;
 }
 
 namespace bodies {
 
-Mat4f get_inverse_inertia(RigidBody &body) {
+Mat4f get_inverse_inertia(const Bodies &bodies, const RigidBody &body) {
     if (body.motion_type != MotionType::DYNAMIC) return mat4f::zero();
-    return motion_properties::get_world_inverse_inertia(body.motion_properties, body.quaternion, motion_properties::STEP_STAMP_NONE);
+    const BodySim &sim = bodies::sim(bodies, body);
+    return motion_properties::get_inverse_inertia_for_rotation(sim.motion, mat4f::from_quat(sim.quaternion));
 }
 
-void update_center_of_mass_position(RigidBody &body) {
+void update_center_of_mass_position(const RigidBody &body, BodySim &sim) {
     // the shape-local center of mass, rotated to world space and translated to the body's position
-    const Vec3f rotated = vec3f::transform_quat(body.shape->center_of_mass, body.quaternion);
-    body.center_of_mass_position = vec3f::add(rotated, body.position);
+    const Vec3f rotated = vec3f::transform_quat(body.shape->center_of_mass, sim.quaternion);
+    sim.center_of_mass_position = vec3f::add(rotated, sim.position);
 }
 
-void update_aabb(RigidBody &body) {
+void update_aabb(const RigidBody &body, BodySim &sim) {
     const AABox shape_aabb = body.shape->aabb;
 
     // empty input -> empty output (preserve the sentinel rather than producing a bogus transformed
     // box from negative extents)
     if (aabox::is_empty(shape_aabb)) {
-        body.aabb = aabox::empty();
+        sim.aabb = aabox::empty();
         return;
     }
 
     if (body.shape->type == ShapeType::SPHERE) {
         const Vec3f radius = vec3f::splat(static_cast<const SphereShape *>(body.shape.get())->radius);
-        body.aabb = aabox::make(vec3f::subtract(body.position, radius), vec3f::add(body.position, radius));
+        sim.aabb = aabox::make(vec3f::subtract(sim.position, radius), vec3f::add(sim.position, radius));
         return;
     }
     if (body.shape->type == ShapeType::CAPSULE) {
         const CapsuleShape *capsule = static_cast<const CapsuleShape *>(body.shape.get());
-        const Vec3f half_segment = vec3f::transform_quat(vec3f::make(0.0f, capsule->half_height_of_cylinder, 0.0f), body.quaternion);
-        const Vec3f top = vec3f::add(body.position, half_segment);
-        const Vec3f bottom = vec3f::subtract(body.position, half_segment);
+        const Vec3f half_segment = vec3f::transform_quat(vec3f::make(0.0f, capsule->half_height_of_cylinder, 0.0f), sim.quaternion);
+        const Vec3f top = vec3f::add(sim.position, half_segment);
+        const Vec3f bottom = vec3f::subtract(sim.position, half_segment);
         const Vec3f radius = vec3f::splat(capsule->radius);
-        body.aabb = aabox::make(vec3f::subtract(vec3f::min(top, bottom), radius), vec3f::add(vec3f::max(top, bottom), radius));
+        sim.aabb = aabox::make(vec3f::subtract(vec3f::min(top, bottom), radius), vec3f::add(vec3f::max(top, bottom), radius));
         return;
     }
 
     // centre and half-extents through the body's rotation and translation: the transformed extent of an axis is the sum
     // of the absolute contributions of each source axis
-    const Mat4f transform = mat4f::from_rotation_translation(body.quaternion, body.position);
+    const Mat4f transform = mat4f::from_rotation_translation(sim.quaternion, sim.position);
     const Mat4f absolute_rotation = {{v4f::abs(transform.c[0]), v4f::abs(transform.c[1]), v4f::abs(transform.c[2]), transform.c[3]}};
     const Vec3f center = mat4f::multiply_vec3(transform, aabox::center(shape_aabb));
     const Vec3f extents = mat4f::multiply3x3_vec(absolute_rotation, aabox::extents(shape_aabb));
-    body.aabb = aabox::make(vec3f::subtract(center, extents), vec3f::add(center, extents));
+    sim.aabb = aabox::make(vec3f::subtract(center, extents), vec3f::add(center, extents));
 }
 
-void clear_forces(RigidBody &body) {
-    body.motion_properties.force = {0.0f, 0.0f, 0.0f};
-    body.motion_properties.torque = {0.0f, 0.0f, 0.0f};
+void clear_forces(BodySim &sim) {
+    sim.motion.force = {0.0f, 0.0f, 0.0f};
+    sim.motion.torque = {0.0f, 0.0f, 0.0f};
 }
 
-Vec3f get_world_space_surface_normal(const RigidBody &body, SubShapeId sub_shape_id, Vec3f world_position) {
+Vec3f get_world_space_surface_normal(const RigidBody &body, const BodySim &sim, SubShapeId sub_shape_id, Vec3f world_position) {
     // transform world position to local space (relative to shape origin)
-    const Quatf rotation = body.quaternion;
-    const Vec3f local_position = vec3f::transform_quat(vec3f::subtract(world_position, body.position), quatf::conjugate(rotation));
+    const Quatf rotation = sim.quaternion;
+    const Vec3f local_position = vec3f::transform_quat(vec3f::subtract(world_position, sim.position), quatf::conjugate(rotation));
 
     // get normal in local space
     const Vec3f normal = shapes::get_shape_surface_normal(body.shape, local_position, sub_shape_id);
@@ -252,15 +235,12 @@ Vec3f get_world_space_surface_normal(const RigidBody &body, SubShapeId sub_shape
     return vec3f::transform_quat(normal, rotation);
 }
 
-Vec3f get_velocity_at_point_com(const RigidBody &body, Vec3f point_relative_to_com) {
-    if (body.motion_type != MotionType::STATIC) {
-        const MotionProperties &mp = body.motion_properties;
+Vec3f get_velocity_at_point_com(const Bodies &bodies, const RigidBody &body, Vec3f point_relative_to_com) {
+    if (!is_active(body)) return vec3f::zero();
+    const BodyState &state = bodies::state(bodies, body);
 
-        // v_point = v_linear + w x r
-        return vec3f::add(mp.linear_velocity, vec3f::cross(mp.angular_velocity, point_relative_to_com));
-    }
-
-    return vec3f::zero();
+    // v_point = v_linear + w x r
+    return vec3f::add(state.linear_velocity, vec3f::cross(state.angular_velocity, point_relative_to_com));
 }
 
 bool share_constraint(const RigidBody &body_a, const RigidBody &body_b) {
@@ -283,11 +263,14 @@ bool share_constraint(const RigidBody &body_a, const RigidBody &body_b) {
 }
 
 void set_transform(World &world, RigidBody &body, Vec3f position, Quatf quaternion, bool wake) {
-    body.position = position;
-    body.quaternion = quaternion;
-    body.motion_properties.world_inverse_inertia_stamp = motion_properties::STEP_STAMP_NONE;
-    update_center_of_mass_position(body);
-    update_aabb(body);
+    {
+        BodySim &sim = bodies::sim(world.bodies, body);
+        sim.position = position;
+        sim.quaternion = quaternion;
+        sim.motion.world_inverse_inertia_stamp = motion_properties::STEP_STAMP_NONE;
+        update_center_of_mass_position(body, sim);
+        update_aabb(body, sim);
+    }
     notify_bounds_changed(world, &body);
     if (wake) sleep::wake(world.bodies, &body);
 }
@@ -296,15 +279,16 @@ void set_transform(World &world, RigidBody &body, Vec3f position, Quatf quaterni
 
 static thread_local PolytopeScratch g_reach_scratch;
 
-static void update_body_shape(RigidBody *body) {
+static void update_body_shape(Bodies &bodies, RigidBody *body) {
+    BodySim &sim = bodies::sim(bodies, *body);
     body->caches_pairs = shapes::caches_pairs(body->shape);
     ConvexGeometry geometry;
-    body->convex_reach = convex::get_convex_geometry(geometry, body->shape, vec3f::splat(1.0f), g_reach_scratch) ? geometry.reach : -1.0f;
+    sim.convex_reach = convex::get_convex_geometry(geometry, body->shape, vec3f::splat(1.0f), g_reach_scratch) ? geometry.reach : -1.0f;
     const AABox local_bounds = body->shape->aabb;
     const Vec3f centre_of_mass = body->shape->center_of_mass;
-    body->max_extent = aabox::is_empty(local_bounds) ? vec3f::zero()
-                                                     : vec3f::max(vec3f::abs(vec3f::subtract(local_bounds.min, centre_of_mass)),
-                                                                  vec3f::abs(vec3f::subtract(local_bounds.max, centre_of_mass)));
+    sim.max_extent = aabox::is_empty(local_bounds) ? vec3f::zero()
+                                                   : vec3f::max(vec3f::abs(vec3f::subtract(local_bounds.min, centre_of_mass)),
+                                                                vec3f::abs(vec3f::subtract(local_bounds.max, centre_of_mass)));
 
     // handle mass properties based on mode
     if (body->mass_properties_override == RigidBody::MassPropertiesOverride::CALCULATE_MASS_AND_INERTIA) {
@@ -326,15 +310,14 @@ static void update_body_shape(RigidBody *body) {
 
     // only initialize motion properties for dynamic/kinematic bodies
     if (body->motion_type != MotionType::STATIC) {
-        motion_properties::set_mass_properties(body->motion_properties, body->motion_properties.allowed_degrees_of_freedom,
-                                               body->mass_properties);
+        motion_properties::set_mass_properties(sim.motion, sim.motion.allowed_degrees_of_freedom, body->mass_properties);
     }
 
     // recompute world-space center of mass after shape changes
-    bodies::update_center_of_mass_position(*body);
+    bodies::update_center_of_mass_position(*body, sim);
 
     // recompute world-space aabb after shape changes
-    bodies::update_aabb(*body);
+    bodies::update_aabb(*body, sim);
 
     body->shape_center_of_mass = body->shape->center_of_mass;
 }
@@ -368,6 +351,7 @@ bool remove(World &world, BodyId body_id) {
     constraints::destroy_body_constraints(world.constraints, bodies, *body);
     pairs::purge_body_pairs(world.pairs, world.contacts, bodies, *body, world.events);
     broadphase::remove_body(world.broadphase, body);
+    solver_sets::remove_body(bodies, *body);
 
     // release references to user owned objects
     body->user_data = 0;
@@ -390,32 +374,32 @@ bool is_sleeping(const World &world, BodyId body_id) {
 
 Vec3f get_position(const World &world, BodyId body_id) {
     const RigidBody *body = resolve(world, body_id);
-    return body != nullptr ? body->position : vec3f::zero();
+    return body != nullptr ? bodies::sim(world.bodies, *body).position : vec3f::zero();
 }
 
 Quatf get_quaternion(const World &world, BodyId body_id) {
     const RigidBody *body = resolve(world, body_id);
-    return body != nullptr ? body->quaternion : quatf::identity();
+    return body != nullptr ? bodies::sim(world.bodies, *body).quaternion : quatf::identity();
 }
 
 Vec3f get_center_of_mass_position(const World &world, BodyId body_id) {
     const RigidBody *body = resolve(world, body_id);
-    return body != nullptr ? body->center_of_mass_position : vec3f::zero();
+    return body != nullptr ? bodies::sim(world.bodies, *body).center_of_mass_position : vec3f::zero();
 }
 
 Vec3f get_linear_velocity(const World &world, BodyId body_id) {
     const RigidBody *body = resolve(world, body_id);
-    return body != nullptr ? body->motion_properties.linear_velocity : vec3f::zero();
+    return body != nullptr ? bodies::linear_velocity(world.bodies, *body) : vec3f::zero();
 }
 
 Vec3f get_angular_velocity(const World &world, BodyId body_id) {
     const RigidBody *body = resolve(world, body_id);
-    return body != nullptr ? body->motion_properties.angular_velocity : vec3f::zero();
+    return body != nullptr ? bodies::angular_velocity(world.bodies, *body) : vec3f::zero();
 }
 
 AABox get_aabb(const World &world, BodyId body_id) {
     const RigidBody *body = resolve(world, body_id);
-    return body != nullptr ? body->aabb : aabox::empty();
+    return body != nullptr ? bodies::sim(world.bodies, *body).aabb : aabox::empty();
 }
 
 MotionType get_motion_type(const World &world, BodyId body_id) {
@@ -470,12 +454,12 @@ uint32_t get_collision_mask(const World &world, BodyId body_id) {
 
 float get_gravity_factor(const World &world, BodyId body_id) {
     const RigidBody *body = resolve(world, body_id);
-    return body != nullptr ? body->motion_properties.gravity_factor : 0.0f;
+    return body != nullptr ? bodies::sim(world.bodies, *body).motion.gravity_factor : 0.0f;
 }
 
 uint32_t get_allowed_degrees_of_freedom(const World &world, BodyId body_id) {
     const RigidBody *body = resolve(world, body_id);
-    return body != nullptr ? body->motion_properties.allowed_degrees_of_freedom : 0;
+    return body != nullptr ? bodies::sim(world.bodies, *body).motion.allowed_degrees_of_freedom : 0;
 }
 
 bool is_sensor(const World &world, BodyId body_id) {
@@ -505,7 +489,7 @@ bool observes_contacts(const World &world, BodyId body_id) {
 
 float get_inverse_mass(const World &world, BodyId body_id) {
     const RigidBody *body = resolve(world, body_id);
-    return body != nullptr ? (body->motion_type == MotionType::DYNAMIC ? body->motion_properties.inv_mass : 0.0f) : 0.0f;
+    return body != nullptr ? (body->motion_type == MotionType::DYNAMIC ? bodies::sim(world.bodies, *body).motion.inv_mass : 0.0f) : 0.0f;
 }
 
 float get_mass(const World &world, BodyId body_id) {
@@ -520,7 +504,7 @@ MassProperties get_mass_properties(const World &world, BodyId body_id) {
 
 Vec3f get_inverse_inertia_diagonal(const World &world, BodyId body_id) {
     const RigidBody *body = resolve(world, body_id);
-    return body != nullptr ? body->motion_properties.inv_inertia_diagonal : vec3f::zero();
+    return body != nullptr ? bodies::sim(world.bodies, *body).motion.inv_inertia_diagonal : vec3f::zero();
 }
 
 uint32_t get_constraint_count(const World &world, BodyId body_id) {
@@ -530,7 +514,7 @@ uint32_t get_constraint_count(const World &world, BodyId body_id) {
 
 Mat4f get_inverse_inertia(const World &world, BodyId body_id) {
     RigidBody *body = resolve(world, body_id);
-    return body != nullptr ? bodies::get_inverse_inertia(*body) : mat4f::zero();
+    return body != nullptr ? bodies::get_inverse_inertia(world.bodies, *body) : mat4f::zero();
 }
 
 void set_user_data(World &world, BodyId body_id, uint64_t user_data) {
@@ -542,7 +526,7 @@ void set_user_data(World &world, BodyId body_id, uint64_t user_data) {
 void set_gravity_factor(World &world, BodyId body_id, float gravity_factor) {
     RigidBody *body = resolve(world, body_id);
     if (body == nullptr) return;
-    body->motion_properties.gravity_factor = gravity_factor;
+    bodies::sim(world.bodies, *body).motion.gravity_factor = gravity_factor;
 }
 
 void set_mass_properties(World &world, BodyId body_id, const MassProperties &mass_properties) {
@@ -551,19 +535,21 @@ void set_mass_properties(World &world, BodyId body_id, const MassProperties &mas
     mass_properties::copy(body->mass_properties, mass_properties);
     body->mass_properties_override = RigidBody::MassPropertiesOverride::MASS_AND_INERTIA_PROVIDED;
     if (body->motion_type == MotionType::STATIC) return;
-    motion_properties::set_mass_properties(body->motion_properties, body->motion_properties.allowed_degrees_of_freedom, body->mass_properties);
-    body->motion_properties.world_inverse_inertia_stamp = motion_properties::STEP_STAMP_NONE;
+    MotionProperties &motion = bodies::sim(world.bodies, *body).motion;
+    motion_properties::set_mass_properties(motion, motion.allowed_degrees_of_freedom, body->mass_properties);
+    motion.world_inverse_inertia_stamp = motion_properties::STEP_STAMP_NONE;
 }
 
 void set_allowed_degrees_of_freedom(World &world, BodyId body_id, uint32_t allowed_degrees_of_freedom) {
     RigidBody *body = resolve(world, body_id);
     if (body == nullptr) return;
+    MotionProperties &motion = bodies::sim(world.bodies, *body).motion;
     if (body->motion_type == MotionType::STATIC) {
-        body->motion_properties.allowed_degrees_of_freedom = allowed_degrees_of_freedom;
+        motion.allowed_degrees_of_freedom = allowed_degrees_of_freedom;
         return;
     }
-    motion_properties::set_mass_properties(body->motion_properties, allowed_degrees_of_freedom, body->mass_properties);
-    body->motion_properties.world_inverse_inertia_stamp = motion_properties::STEP_STAMP_NONE;
+    motion_properties::set_mass_properties(motion, allowed_degrees_of_freedom, body->mass_properties);
+    motion.world_inverse_inertia_stamp = motion_properties::STEP_STAMP_NONE;
 }
 
 void set_collide_kinematic_vs_non_dynamic(World &world, BodyId body_id, bool collide) {
@@ -579,18 +565,18 @@ int32_t get_material(const World &world, BodyId body_id, SubShapeId sub_shape_id
 
 Vec3f get_world_space_surface_normal(const World &world, BodyId body_id, SubShapeId sub_shape_id, Vec3f world_position) {
     const RigidBody *body = resolve(world, body_id);
-    return body != nullptr ? bodies::get_world_space_surface_normal(*body, sub_shape_id, world_position) : vec3f::zero();
+    return body != nullptr ? bodies::get_world_space_surface_normal(*body, bodies::sim(world.bodies, *body), sub_shape_id, world_position) : vec3f::zero();
 }
 
 Vec3f get_velocity_at_point_com(const World &world, BodyId body_id, Vec3f point_relative_to_com) {
     const RigidBody *body = resolve(world, body_id);
-    return body != nullptr ? bodies::get_velocity_at_point_com(*body, point_relative_to_com) : vec3f::zero();
+    return body != nullptr ? bodies::get_velocity_at_point_com(world.bodies, *body, point_relative_to_com) : vec3f::zero();
 }
 
 Vec3f get_velocity_at_point(const World &world, BodyId body_id, Vec3f world_point) {
     const RigidBody *body = resolve(world, body_id);
     if (body == nullptr) return vec3f::zero();
-    return bodies::get_velocity_at_point_com(*body, vec3f::subtract(world_point, body->center_of_mass_position));
+    return bodies::get_velocity_at_point_com(world.bodies, *body, vec3f::subtract(world_point, bodies::sim(world.bodies, *body).center_of_mass_position));
 }
 
 void sleep(World &world, BodyId body_id) {
@@ -615,7 +601,7 @@ void set_shape(World &world, BodyId body_id, Shape *shape, bool wake) {
     // from the body, not the shape, which after a change in place already has its new centre of mass
     const Vec3f previous_center_of_mass = body->shape_center_of_mass;
     body->shape = shape;
-    update_body_shape(body);
+    update_body_shape(world.bodies, body);
     // the pair cache would rebuild last step's contacts, made with the old shape
     pairs::invalidate_body_cache(world.pairs, *body);
     // The same leaf and feature numbers can name different geometry after an edit.
@@ -636,9 +622,10 @@ void set_shape(World &world, BodyId body_id, Shape *shape, bool wake) {
 void set_position(World &world, BodyId body_id, Vec3f position, bool wake) {
     RigidBody *body = resolve(world, body_id);
     if (body == nullptr) return;
-    body->position = position;
-    bodies::update_center_of_mass_position(*body);
-    bodies::update_aabb(*body);
+    BodySim &sim = bodies::sim(world.bodies, *body);
+    sim.position = position;
+    bodies::update_center_of_mass_position(*body, sim);
+    bodies::update_aabb(*body, sim);
     notify_bounds_changed(world, body);
     if (wake) sleep::wake(world.bodies, body);
 }
@@ -646,10 +633,11 @@ void set_position(World &world, BodyId body_id, Vec3f position, bool wake) {
 void set_quaternion(World &world, BodyId body_id, Quatf quaternion, bool wake) {
     RigidBody *body = resolve(world, body_id);
     if (body == nullptr) return;
-    body->quaternion = quaternion;
-    body->motion_properties.world_inverse_inertia_stamp = motion_properties::STEP_STAMP_NONE;
-    bodies::update_center_of_mass_position(*body);
-    bodies::update_aabb(*body);
+    BodySim &sim = bodies::sim(world.bodies, *body);
+    sim.quaternion = quaternion;
+    sim.motion.world_inverse_inertia_stamp = motion_properties::STEP_STAMP_NONE;
+    bodies::update_center_of_mass_position(*body, sim);
+    bodies::update_aabb(*body, sim);
     notify_bounds_changed(world, body);
     if (wake) sleep::wake(world.bodies, body);
 }
@@ -707,28 +695,33 @@ void set_motion_type(World &world, BodyId body_id, MotionType motion_type, bool 
 
     body->motion_type = motion_type;
 
-    // a static body is never active; one that stops being static starts active
+    // a static body is in the static set; one that stops being static starts awake
     if (motion_type == MotionType::STATIC) {
-        sleep::sleep(bodies, body);
+        if (bodies::is_active(*body)) {
+            sleep::sleep_into(bodies, body, solver_set::STATIC);
+        } else {
+            solver_sets::move_body(bodies, *body, solver_set::STATIC);
+        }
     } else if (old_motion_type == MotionType::STATIC || wake) {
         sleep::wake(bodies, body);
     }
 
+    MotionProperties &motion = bodies::sim(bodies, *body).motion;
+
     // reinitialize motion properties if becoming dynamic/kinematic
     if (motion_type != MotionType::STATIC && old_motion_type == MotionType::STATIC) {
-        motion_properties::set_mass_properties(body->motion_properties, body->motion_properties.allowed_degrees_of_freedom,
-                                               body->mass_properties);
+        motion_properties::set_mass_properties(motion, motion.allowed_degrees_of_freedom, body->mass_properties);
     }
 
     // a memoised world inverse inertia from the previous motion type is stale
-    body->motion_properties.world_inverse_inertia_stamp = motion_properties::STEP_STAMP_NONE;
+    motion.world_inverse_inertia_stamp = motion_properties::STEP_STAMP_NONE;
 }
 
 void add_force(World &world, BodyId body_id, Vec3f force, bool wake) {
     RigidBody *body = resolve(world, body_id);
     if (body == nullptr) return;
     if (body->motion_type != MotionType::DYNAMIC) return;
-    motion_properties::add_force(body->motion_properties, force);
+    motion_properties::add_force(bodies::sim(world.bodies, *body).motion, force);
     if (wake) sleep::wake(world.bodies, body);
 }
 
@@ -736,7 +729,7 @@ void add_torque(World &world, BodyId body_id, Vec3f torque, bool wake) {
     RigidBody *body = resolve(world, body_id);
     if (body == nullptr) return;
     if (body->motion_type != MotionType::DYNAMIC) return;
-    motion_properties::add_torque(body->motion_properties, torque);
+    motion_properties::add_torque(bodies::sim(world.bodies, *body).motion, torque);
     if (wake) sleep::wake(world.bodies, body);
 }
 
@@ -744,8 +737,8 @@ void add_force_at_position(World &world, BodyId body_id, Vec3f force, Vec3f worl
     RigidBody *body = resolve(world, body_id);
     if (body == nullptr) return;
     if (body->motion_type != MotionType::DYNAMIC) return;
-    motion_properties::add_force_at_position(body->motion_properties, force, world_position,
-                                             body->center_of_mass_position);
+    BodySim &sim = bodies::sim(world.bodies, *body);
+    motion_properties::add_force_at_position(sim.motion, force, world_position, sim.center_of_mass_position);
     if (wake) sleep::wake(world.bodies, body);
 }
 
@@ -753,75 +746,80 @@ void add_impulse(World &world, BodyId body_id, Vec3f impulse) {
     RigidBody *body = resolve(world, body_id);
     if (body == nullptr) return;
     if (body->motion_type != MotionType::DYNAMIC) return;
-    if (body->motion_properties.inv_mass <= 0.0f) return;
-    motion_properties::add_impulse(body->motion_properties, impulse);
+    if (bodies::sim(world.bodies, *body).motion.inv_mass <= 0.0f) return;
     sleep::wake(world.bodies, body);
+    motion_properties::add_impulse(bodies::sim(world.bodies, *body).motion, bodies::state(world.bodies, *body), impulse);
 }
 
 void add_impulse_at_position(World &world, BodyId body_id, Vec3f impulse, Vec3f world_position) {
     RigidBody *body = resolve(world, body_id);
     if (body == nullptr) return;
     if (body->motion_type != MotionType::DYNAMIC) return;
-    motion_properties::add_impulse_at_position(body->motion_properties, impulse, world_position,
-                                               body->center_of_mass_position, body->quaternion);
     sleep::wake(world.bodies, body);
+    const BodySim &sim = bodies::sim(world.bodies, *body);
+    motion_properties::add_impulse_at_position(sim.motion, bodies::state(world.bodies, *body), impulse, world_position,
+                                               sim.center_of_mass_position, sim.quaternion);
 }
 
 void add_angular_impulse(World &world, BodyId body_id, Vec3f impulse) {
     RigidBody *body = resolve(world, body_id);
     if (body == nullptr) return;
     if (body->motion_type != MotionType::DYNAMIC) return;
-    motion_properties::add_angular_impulse(body->motion_properties, impulse, body->quaternion);
     sleep::wake(world.bodies, body);
+    const BodySim &sim = bodies::sim(world.bodies, *body);
+    motion_properties::add_angular_impulse(sim.motion, bodies::state(world.bodies, *body), impulse, sim.quaternion);
 }
 
 void set_linear_velocity(World &world, BodyId body_id, Vec3f velocity) {
     RigidBody *body = resolve(world, body_id);
     if (body == nullptr) return;
     if (body->motion_type == MotionType::STATIC) return;
-    motion_properties::set_linear_velocity(body->motion_properties, velocity);
     sleep::wake(world.bodies, body);
+    motion_properties::set_linear_velocity(bodies::sim(world.bodies, *body).motion, bodies::state(world.bodies, *body), velocity);
 }
 
 void add_linear_velocity(World &world, BodyId body_id, Vec3f velocity_delta) {
     RigidBody *body = resolve(world, body_id);
     if (body == nullptr) return;
     if (body->motion_type == MotionType::STATIC) return;
-    motion_properties::add_linear_velocity(body->motion_properties, velocity_delta);
     sleep::wake(world.bodies, body);
+    motion_properties::add_linear_velocity(bodies::sim(world.bodies, *body).motion, bodies::state(world.bodies, *body), velocity_delta);
 }
 
 void set_angular_velocity(World &world, BodyId body_id, Vec3f velocity) {
     RigidBody *body = resolve(world, body_id);
     if (body == nullptr) return;
     if (body->motion_type == MotionType::STATIC) return;
-    motion_properties::set_angular_velocity(body->motion_properties, velocity);
     sleep::wake(world.bodies, body);
+    motion_properties::set_angular_velocity(bodies::sim(world.bodies, *body).motion, bodies::state(world.bodies, *body), velocity);
 }
 
 void add_angular_velocity(World &world, BodyId body_id, Vec3f velocity_delta) {
     RigidBody *body = resolve(world, body_id);
     if (body == nullptr) return;
     if (body->motion_type == MotionType::STATIC) return;
-    motion_properties::add_angular_velocity(body->motion_properties, velocity_delta);
     sleep::wake(world.bodies, body);
+    motion_properties::add_angular_velocity(bodies::sim(world.bodies, *body).motion, bodies::state(world.bodies, *body), velocity_delta);
 }
 
 void move_kinematic(World &world, BodyId body_id, Vec3f target_position, Quatf target_quaternion, float delta_time) {
     RigidBody *body = resolve(world, body_id);
     if (body == nullptr) return;
+    sleep::wake(world.bodies, body);
+    if (!bodies::is_active(*body)) return;
+    const BodySim &sim = bodies::sim(world.bodies, *body);
+
     // calculate center of mass at target situation
     const Quatf target_rotation = target_quaternion;
     const Vec3f new_com = vec3f::add(target_position, vec3f::transform_quat(body->shape->center_of_mass, target_rotation));
 
     // calculate delta position (from current com to new com)
-    const Vec3f delta_position = vec3f::subtract(new_com, body->center_of_mass_position);
+    const Vec3f delta_position = vec3f::subtract(new_com, sim.center_of_mass_position);
 
     // calculate delta rotation: delta_rotation = target_rotation * current_rotation^-1
-    const Quatf delta_rotation = quatf::multiply(target_rotation, quatf::conjugate(body->quaternion));
+    const Quatf delta_rotation = quatf::multiply(target_rotation, quatf::conjugate(sim.quaternion));
 
-    motion_properties::move_kinematic(body->motion_properties, delta_position, delta_rotation, delta_time);
-    sleep::wake(world.bodies, body);
+    motion_properties::move_kinematic(sim.motion, bodies::state(world.bodies, *body), delta_position, delta_rotation, delta_time);
 }
 
 GetLeafShapeResult create_get_leaf_shape_result() { return {nullptr, sub_shape::EMPTY_SUB_SHAPE_ID}; }

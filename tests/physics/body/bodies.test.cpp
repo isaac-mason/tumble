@@ -6,7 +6,7 @@
 
 void test_bodies_slots(TestCtx &ctx) {
     Bodies pool;
-    CHECK(ctx, pool.pool.length == 0 && pool.active_body_count == 0 && pool.step_stamp == 0);
+    CHECK(ctx, pool.pool.length == 0 && bodies::awake_count(pool) == 0 && pool.step_stamp == 0);
 
     // fresh slots come in index order, each with its own first sequence, 1
     const BodyId a = bodies::add_slot(pool);
@@ -15,7 +15,7 @@ void test_bodies_slots(TestCtx &ctx) {
     CHECK(ctx, body_id::index(a) == 0 && body_id::sequence(a) == 1);
     CHECK(ctx, body_id::index(b) == 1 && body_id::sequence(b) == 1);
     CHECK(ctx, body_id::index(c) == 2 && body_id::sequence(c) == 1);
-    CHECK(ctx, pool.pool.length == 3 && pool.active_body_indices.length == 3);
+    CHECK(ctx, pool.pool.length == 3);
     CHECK(ctx, bodies::is_valid(pool, a) && bodies::is_valid(pool, b) && bodies::is_valid(pool, c));
     // a new slot holds no body until rigid_body puts one there
     CHECK(ctx, bodies::get(pool, b) == nullptr);

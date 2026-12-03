@@ -64,7 +64,7 @@ int32_t island_of(const IslandScene &scene, BodyId body_id) {
     for (uint32_t i = 0; i < scene.contact.world->islands.islands.length; i++) {
         const Islands::Island &island = islands::sorted_island(scene.contact.world->islands, i);
         for (uint32_t b = 0; b < island.num_bodies; b++) {
-            if (islands::bodies_of(scene.contact.world->islands, island)[b] == body->active_index) return (int32_t)i;
+            if (islands::bodies_of(scene.contact.world->islands, island)[b] == bodies::active_index(*body)) return (int32_t)i;
         }
     }
     return -1;
@@ -119,7 +119,7 @@ void test_islands_three_touching_bodies_one_island(TestCtx &ctx) {
     build(scene, false);
 
     // the static ground joins no island and links nothing: the far sphere is on its own
-    CHECK(ctx, record_of(scene, ground).active_index == sleep::INACTIVE_BODY_INDEX && record_of(scene, ground).island_index == -1);
+    CHECK(ctx, bodies::active_index(record_of(scene, ground)) == sleep::INACTIVE_BODY_INDEX && record_of(scene, ground).island_index == -1);
     CHECK(ctx, scene.contact.world->islands.islands.length == 2);
 
     // the bigger island first: a, b, c with their two contacts and c's ground contact
@@ -142,7 +142,7 @@ void test_islands_sleeping_body_excluded(TestCtx &ctx) {
     BodyId awake = add_sphere(scene, MotionType::DYNAMIC, {0.0f, 0.5f, 0.0f});
     BodyId asleep = add_sphere(scene, MotionType::DYNAMIC, {1.0f, 0.5f, 0.0f});
     rigid_body::sleep(*scene.contact.world, asleep);
-    CHECK(ctx, record_of(scene, asleep).active_index == sleep::INACTIVE_BODY_INDEX && scene.contact.world->bodies.active_body_count == 1);
+    CHECK(ctx, bodies::active_index(record_of(scene, asleep)) == sleep::INACTIVE_BODY_INDEX && bodies::awake_count(scene.contact.world->bodies) == 1);
 
     begin_contact_step(scene.contact);
     touch(ctx, scene, awake, asleep);
@@ -153,7 +153,7 @@ void test_islands_sleeping_body_excluded(TestCtx &ctx) {
     CHECK(ctx, islands::sorted_island(scene.contact.world->islands, 0).num_bodies == 1 && islands::sorted_island(scene.contact.world->islands, 0).num_contacts == 1);
     CHECK(ctx, island_of(scene, awake) == 0 && record_of(scene, awake).island_index == 0);
     CHECK(ctx, record_of(scene, asleep).island_index == -1);
-    CHECK(ctx, scene.contact.world->islands.contact_links[0] == record_of(scene, awake).active_index);
+    CHECK(ctx, scene.contact.world->islands.contact_links[0] == bodies::active_index(record_of(scene, awake)));
 
     release_island_scene(scene);
 }

@@ -5,6 +5,7 @@
 #include "tumble/physics/body/rigid_body.h"
 #include "tumble/physics/body/rigid_body_step.h"
 #include "tumble/physics/constraints/constraints.h"
+#include "tumble/physics/constraints/contact_solver.h"
 #include "tumble/physics/shapes/dispatch.h"
 #include "tumble/physics/shapes/sphere.h"
 #include "tumble/physics/world.h"
@@ -48,8 +49,8 @@ inline BodyId add_body(ConstraintScene &scene, MotionType motion_type, const Flo
 
 /** turns the body by rotation, in world space: q = rotation * q */
 inline void rotate_body(ConstraintScene &scene, BodyId body_id, Quatf rotation) {
-    RigidBody *body = bodies::get(scene.world->bodies, body_id);
-    body->quaternion = quatf::multiply(rotation, body->quaternion);
+    BodySim &sim = bodies::sim(scene.world->bodies, *bodies::get(scene.world->bodies, body_id));
+    sim.quaternion = quatf::multiply(rotation, sim.quaternion);
 }
 
 /** a world point on the body, given relative to its center of mass in body space */
@@ -59,26 +60,6 @@ inline Vec3f world_point(const ConstraintScene &scene, BodyId body_id, Vec3f loc
 }
 
 /** one soft step over scene.ids: prepared once, then the world's substeps, each integrating gravity, solving softly, moving and relaxing */
-/** the active bodies' velocities by active index, then the still slot */
-inline collections::Array<BodyState> read_body_states(const Bodies &bodies) {
-    collections::Array<BodyState> states = {};
-    for (uint32_t i = 0; i < bodies.active_body_count; i++) {
-        const MotionProperties &motion_properties = bodies.pool[bodies.active_body_indices[i]]->motion_properties;
-        states.push({motion_properties.linear_velocity, motion_properties.angular_velocity, vec3f::zero(), quatf::identity()});
-    }
-    states.push({vec3f::zero(), vec3f::zero(), vec3f::zero(), quatf::identity()});
-    return states;
-}
-
-inline void write_body_states(Bodies &bodies, collections::Array<BodyState> &states) {
-    for (uint32_t i = 0; i < bodies.active_body_count; i++) {
-        MotionProperties &motion_properties = bodies.pool[bodies.active_body_indices[i]]->motion_properties;
-        motion_properties.linear_velocity = states[i].linear_velocity;
-        motion_properties.angular_velocity = states[i].angular_velocity;
-    }
-    states.release();
-}
-
 inline void step_constraint_scene(ConstraintScene &scene, float delta_time, Vec3f gravity) {
     Bodies &bodies = scene.world->bodies;
     Constraints &constraints = scene.world->constraints;
@@ -88,17 +69,17 @@ inline void step_constraint_scene(ConstraintScene &scene, float delta_time, Vec3
 
     constraints::update_sleeping(constraints, bodies);
     bodies.step_stamp++;
-    collections::Array<BodyState> states = read_body_states(bodies);
-    const JointContext context = {states.data, bodies.active_body_count, bodies.step_stamp, substep_time, 1.0f / substep_time, solver.warm_starting};
+    BodyState *states = contact_solver::prepare_states(bodies);
+    const JointContext context = {states, bodies::awake_count(bodies), bodies.step_stamp, substep_time, 1.0f / substep_time, solver.warm_starting};
     constraints::prepare_joints(constraints, bodies, scene.ids, context);
-    const auto velocities_of = [&](RigidBody *body) -> BodyState & { return states[body->active_index]; };
+    const auto velocities_of = [&](RigidBody *body) -> BodyState & { return states[body->local_index]; };
 
     for (uint32_t substep = 0; substep < substeps; substep++) {
         bodies.step_stamp++;
         for (uint32_t i = 0; i < bodies.pool.length; i++) {
             RigidBody *body = bodies.pool[i];
             if (body == nullptr || body->motion_type != MotionType::DYNAMIC) continue;
-            if (body->active_index == sleep::INACTIVE_BODY_INDEX) continue;
+            if (!bodies::is_active(*body)) continue;
             Vec3f &velocity = velocities_of(body).linear_velocity;
             velocity = vec3f::scale_and_add(velocity, gravity, substep_time);
         }
@@ -109,17 +90,18 @@ inline void step_constraint_scene(ConstraintScene &scene, float delta_time, Vec3
         for (uint32_t i = 0; i < bodies.pool.length; i++) {
             RigidBody *body = bodies.pool[i];
             if (body == nullptr || body->motion_type == MotionType::STATIC) continue;
-            if (body->active_index == sleep::INACTIVE_BODY_INDEX) continue;
+            if (!bodies::is_active(*body)) continue;
             BodyState &state = velocities_of(body);
+            BodySim &sim = bodies::sim(bodies, *body);
             const Vec3f displacement = vec3f::scale(state.linear_velocity, substep_time);
             const Vec3f rotation_vector = vec3f::scale(state.angular_velocity, substep_time);
             const float angle = vec3f::length(rotation_vector);
             if (angle > 1e-6f) {
                 const Quatf rotation = quatf::set_axis_angle(vec3f::scale(rotation_vector, 1.0f / angle), angle);
-                body->quaternion = quatf::normalize(quatf::multiply(rotation, body->quaternion));
+                sim.quaternion = quatf::normalize(quatf::multiply(rotation, sim.quaternion));
                 state.rotation = quatf::normalize(quatf::multiply(rotation, state.rotation));
             }
-            rigid_body_step::add_position_step(body, displacement);
+            rigid_body_step::add_position_step(sim, displacement);
             state.position = vec3f::add(state.position, displacement);
         }
 
@@ -128,29 +110,26 @@ inline void step_constraint_scene(ConstraintScene &scene, float delta_time, Vec3
 
     for (uint32_t i = 0; i < bodies.pool.length; i++) {
         RigidBody *body = bodies.pool[i];
-        if (body != nullptr && body->motion_type != MotionType::STATIC) rigid_body_step::derive_transform(body);
+        if (body != nullptr && body->motion_type != MotionType::STATIC) rigid_body_step::derive_transform(*body, bodies::sim(bodies, *body));
     }
-    write_body_states(bodies, states);
 }
 
 /** the joint prepared at the bodies' current poses, as a step's start prepares it */
 inline void prepare_joint(ConstraintScene &scene, ConstraintId id) {
     Bodies &bodies = scene.world->bodies;
-    collections::Array<BodyState> states = read_body_states(bodies);
+    BodyState *states = contact_solver::prepare_states(bodies);
     bodies.step_stamp++;
-    const JointContext context = {states.data, bodies.active_body_count, bodies.step_stamp, 1.0f / 60.0f, 60.0f, true};
+    const JointContext context = {states, bodies::awake_count(bodies), bodies.step_stamp, 1.0f / 60.0f, 60.0f, true};
     constraints::prepare_joints(scene.world->constraints, bodies, {&id, 1}, context);
-    write_body_states(bodies, states);
 }
 
 /** prepared, warm started and relaxed `iterations` times with no motion between, as velocity solves alone */
 inline void solve_joint_velocities(ConstraintScene &scene, ConstraintId id, uint32_t iterations) {
     Bodies &bodies = scene.world->bodies;
-    collections::Array<BodyState> states = read_body_states(bodies);
+    BodyState *states = contact_solver::prepare_states(bodies);
     bodies.step_stamp++;
-    const JointContext context = {states.data, bodies.active_body_count, bodies.step_stamp, 1.0f / 60.0f, 60.0f, true};
+    const JointContext context = {states, bodies::awake_count(bodies), bodies.step_stamp, 1.0f / 60.0f, 60.0f, true};
     constraints::prepare_joints(scene.world->constraints, bodies, {&id, 1}, context);
     constraints::warm_start_joints(scene.world->constraints, {&id, 1}, context);
     for (uint32_t i = 0; i < iterations; i++) constraints::solve_joints(scene.world->constraints, {&id, 1}, context, false);
-    write_body_states(bodies, states);
 }

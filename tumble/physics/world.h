@@ -4,6 +4,7 @@
 
 #include "tumble/config.h"
 #include "tumble/physics/body/bodies.h"
+#include "tumble/physics/body/rigid_body.h"
 #include "tumble/physics/broadphase/broadphase.h"
 #include "tumble/physics/ccd.h"
 #include "tumble/physics/constraints/constraints.h"
@@ -77,13 +78,13 @@ void set_materials(World &world, const WorldMaterial *materials, uint32_t count)
 void step(World &world, float delta_time);
 
 /** how many bodies are on the active list: the dynamic and kinematic bodies awake, which the next step simulates */
-inline uint32_t get_num_active_bodies(const World &world) { return world.bodies.active_body_count; }
+inline uint32_t get_num_active_bodies(const World &world) { return bodies::awake_count(world.bodies); }
 
 /**
- * the active list, get_num_active_bodies long: body indices into bodies.pool, in no particular order. valid until the
- * list next changes, which a step, a body added or removed, or a body woken or put to sleep can do
+ * the body at a place in the active list, below get_num_active_bodies, in no particular order. valid until the list next
+ * changes, which a step, a body added or removed, or a body woken or put to sleep can do
  */
-inline const uint32_t *get_active_bodies(const World &world) { return world.bodies.active_body_indices.data; }
+inline BodyId get_active_body(const World &world, uint32_t position) { return bodies::awake_body(world.bodies, position).id; }
 
 /** told of the pairs and contacts of every step from now on; null for none. the listener stays the caller's */
 inline void set_contact_listener(World &world, ContactListener *listener) { world.events.listener = listener; }

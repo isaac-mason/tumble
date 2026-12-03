@@ -258,11 +258,11 @@ static Vec3f calculate_character_ground_velocity(const KCC &character, Vec3f bod
 }
 
 /** the body's velocities (zero for static), as the listener adjusts them (a conveyor belt on a static body) */
-static void get_adjusted_body_velocity(const KCC &character, const RigidBody &body, const KCC::Listener *listener, Vec3f &out_linear_velocity,
+static void get_adjusted_body_velocity(const Bodies &pool, const KCC &character, const RigidBody &body, const KCC::Listener *listener, Vec3f &out_linear_velocity,
                                        Vec3f &out_angular_velocity) {
     if (body.motion_type == MotionType::DYNAMIC || body.motion_type == MotionType::KINEMATIC) {
-        out_linear_velocity = body.motion_properties.linear_velocity;
-        out_angular_velocity = body.motion_properties.angular_velocity;
+        out_linear_velocity = bodies::linear_velocity(pool, body);
+        out_angular_velocity = bodies::angular_velocity(pool, body);
     } else {
         out_linear_velocity = vec3f::make(0.0f, 0.0f, 0.0f);
         out_angular_velocity = vec3f::make(0.0f, 0.0f, 0.0f);
@@ -274,14 +274,14 @@ static void get_adjusted_body_velocity(const KCC &character, const RigidBody &bo
 }
 
 /** a contact's properties from a hit on `body`: position on the body, normals, distance, ids, motion type and point velocity */
-static void fill_contact_properties(KCC::Contact &contact, const KCC &character, const RigidBody &body, const KCC::Listener *listener,
+static void fill_contact_properties(KCC::Contact &contact, const Bodies &pool, const KCC &character, const RigidBody &body, const KCC::Listener *listener,
                                     Vec3f point_b, Vec3f contact_normal, float distance, SubShapeId sub_shape_id) {
     // position is the contact point on shape b (the world body)
     contact.position = point_b;
     contact.contact_normal = contact_normal;
 
     // the geometric surface normal, more stable than the contact normal from the collision
-    contact.surface_normal = bodies::get_world_space_surface_normal(body, sub_shape_id, contact.position);
+    contact.surface_normal = bodies::get_world_space_surface_normal(body, bodies::sim(pool, body), sub_shape_id, contact.position);
 
     // flip surface normal if hitting back face
     if (vec3f::dot(contact.contact_normal, contact.surface_normal) < BACK_FACE_FLIP_THRESHOLD) {
@@ -302,8 +302,8 @@ static void fill_contact_properties(KCC::Contact &contact, const KCC &character,
 
     // point velocity: v_point = v_linear + w x (position - centre of mass)
     Vec3f linear_velocity, angular_velocity;
-    get_adjusted_body_velocity(character, body, listener, linear_velocity, angular_velocity);
-    Vec3f r = vec3f::subtract(contact.position, body.center_of_mass_position);
+    get_adjusted_body_velocity(pool, character, body, listener, linear_velocity, angular_velocity);
+    Vec3f r = vec3f::subtract(contact.position, bodies::sim(pool, body).center_of_mass_position);
     const Vec3f angular_component = vec3f::cross(angular_velocity, r);
     contact.linear_velocity = vec3f::add(linear_velocity, angular_component);
 }
@@ -423,7 +423,7 @@ static void character_collide_add_hit(CollideShapeCollector &collector, const Co
     }
 
     // distance is negative penetration (negative = penetrating); a static collision has no sweep fraction
-    fill_contact_properties(*contact, *context.character, *body, context.listener, hit.point_b, contact_normal, -hit.penetration,
+    fill_contact_properties(*contact, context.world->bodies, *context.character, *body, context.listener, hit.point_b, contact_normal, -hit.penetration,
                             hit.sub_shape_id_b);
     contact->fraction = 0.0f;
     contact->had_collision = false;
@@ -527,7 +527,7 @@ static void character_cast_add_hit(CastShapeCollector &collector, const CastShap
 
     KCC::Contact contact;
     reset_contact(contact);
-    fill_contact_properties(contact, *context.character, *body, context.listener, hit.point_b, hit.normal, -hit.penetration_depth,
+    fill_contact_properties(contact, context.world->bodies, *context.character, *body, context.listener, hit.point_b, hit.normal, -hit.penetration_depth,
                             hit.sub_shape_id_b);
     contact.fraction = hit.fraction;
     contact.had_collision = true;
@@ -650,10 +650,11 @@ static bool validate_movement(KCC::Contact &out, KCC &character, World &world, V
     if (hit_body != nullptr) {
         // the supporting face against the contact normal, the direction in the body's local space
         Vec3f direction = vec3f::negate(out.contact_normal);
-        Quatf inverse_rotation = quatf::conjugate(hit_body->quaternion);
+        const BodySim &hit_sim = bodies::sim(world.bodies, *hit_body);
+        Quatf inverse_rotation = quatf::conjugate(hit_sim.quaternion);
         direction = vec3f::transform_quat(direction, inverse_rotation);
 
-        const Mat4f hit_body_transform = mat4f::from_rotation_translation(hit_body->quaternion, hit_body->position);
+        const Mat4f hit_body_transform = mat4f::from_rotation_translation(hit_sim.quaternion, hit_sim.position);
 
         SupportingFace hit_face;
         const Vec3f unit_scale = vec3f::make(1.0f, 1.0f, 1.0f);
@@ -833,7 +834,8 @@ static void apply_impulse_to_body(World &world, const KCC &character, const KCC:
     RigidBody *body = bodies::get(world.bodies, contact.body_id);
     if (body == nullptr) return;
 
-    const MotionProperties &mp = body->motion_properties;
+    const BodySim &body_sim = bodies::sim(world.bodies, *body);
+    const MotionProperties &mp = body_sim.motion;
     const float inv_mass = mp.inv_mass;
     if (inv_mass <= 0.0f) return;
 
@@ -851,9 +853,9 @@ static void apply_impulse_to_body(World &world, const KCC &character, const KCC:
     if (delta_velocity < 0.0f) return;
 
     // 1/m_eff = 1/m + (r x n) . I^-1 (r x n)
-    Vec3f r = vec3f::subtract(contact.position, body->center_of_mass_position);
+    Vec3f r = vec3f::subtract(contact.position, body_sim.center_of_mass_position);
     const Vec3f jacobian = vec3f::cross(r, contact.contact_normal);
-    const Vec3f inv_inertia_jacobian = motion_properties::multiply_world_space_inverse_inertia_by_vector(mp, body->quaternion, jacobian);
+    const Vec3f inv_inertia_jacobian = motion_properties::multiply_world_space_inverse_inertia_by_vector(mp, body_sim.quaternion, jacobian);
     const float inv_effective_mass = inv_mass + vec3f::dot(jacobian, inv_inertia_jacobian);
 
     // clamp impulse by max strength (p = f dt)
@@ -1150,8 +1152,8 @@ static void update_supporting_contact(KCC &character, World &world, bool skip_co
                 const RigidBody *body = bodies::get(world.bodies, contact.body_id);
                 if (body != nullptr) {
                     Vec3f linear_velocity, angular_velocity;
-                    get_adjusted_body_velocity(character, *body, listener, linear_velocity, angular_velocity);
-                    avg_velocity = vec3f::add(avg_velocity, calculate_character_ground_velocity(character, body->center_of_mass_position,
+                    get_adjusted_body_velocity(world.bodies, character, *body, listener, linear_velocity, angular_velocity);
+                    avg_velocity = vec3f::add(avg_velocity, calculate_character_ground_velocity(character, bodies::sim(world.bodies, *body).center_of_mass_position,
                                                                                                 linear_velocity, angular_velocity, last_delta_time));
                 } else {
                     avg_velocity = vec3f::add(avg_velocity, contact.linear_velocity);
@@ -1390,8 +1392,8 @@ void update_ground_velocity(World &world, KCC &character, const KCC::Listener *l
     }
 
     Vec3f linear_velocity, angular_velocity;
-    get_adjusted_body_velocity(character, *ground_body, listener, linear_velocity, angular_velocity);
-    character.ground.velocity = calculate_character_ground_velocity(character, ground_body->center_of_mass_position, linear_velocity,
+    get_adjusted_body_velocity(world.bodies, character, *ground_body, listener, linear_velocity, angular_velocity);
+    character.ground.velocity = calculate_character_ground_velocity(character, bodies::sim(world.bodies, *ground_body).center_of_mass_position, linear_velocity,
                                                                     angular_velocity, character.last_delta_time);
 }
 

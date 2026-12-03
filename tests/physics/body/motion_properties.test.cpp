@@ -5,6 +5,7 @@
 #include "tumble/physics/body/dof.h"
 #include "tumble/physics/body/mass_properties.h"
 #include "tumble/physics/body/motion_properties.h"
+#include "tumble/physics/constraints/body_state.h"
 #include "test.h"
 #include "test_math.h"
 
@@ -59,7 +60,6 @@ void test_motion_properties_create(TestCtx &ctx) {
     CHECK(ctx, mp.allow_sleeping && mp.sleep_test_timer == 0.0f);
     for (int i = 0; i < 3; i++) CHECK(ctx, mp.sleep_test_spheres[i].radius == 0.0f);
     CHECK(ctx, same_bits(mp.inertia_rotation, quatf::identity()));
-    CHECK(ctx, vec3f::exact_equals(mp.linear_velocity, vec3f::zero()) && vec3f::exact_equals(mp.angular_velocity, vec3f::zero()));
     CHECK(ctx, mp.world_inverse_inertia_stamp == motion_properties::STEP_STAMP_NONE);
     CHECK(ctx, same_bits(mp.world_inverse_inertia, mat4f::zero()));
 }
@@ -335,28 +335,30 @@ void test_motion_properties_dof_locking(TestCtx &ctx) {
 
     // rotation locked entirely: no inverse inertia, identity inertia rotation
     MotionProperties sliding = motion_properties::create();
+    BodyState sliding_state = body_state::at_rest();
     motion_properties::set_mass_properties(sliding, dof::DOF_TRANSLATION_ONLY, slab);
     CHECK_NEAR(ctx, sliding.inv_mass, 1.0f / 6.0f, 1e-7f);
     CHECK(ctx, vec3f::exact_equals(sliding.inv_inertia_diagonal, vec3f::zero()));
     CHECK(ctx, same_bits(sliding.inertia_rotation, quatf::identity()));
-    sliding.angular_velocity = vec3f::make(0.1f, 0.2f, 0.3f);
-    motion_properties::add_angular_impulse(sliding, vec3f::make(5.0f, 5.0f, 5.0f), quatf::identity());
-    CHECK(ctx, vec3f::exact_equals(sliding.angular_velocity, vec3f::make(0.1f, 0.2f, 0.3f)));
+    sliding_state.angular_velocity = vec3f::make(0.1f, 0.2f, 0.3f);
+    motion_properties::add_angular_impulse(sliding, sliding_state, vec3f::make(5.0f, 5.0f, 5.0f), quatf::identity());
+    CHECK(ctx, vec3f::exact_equals(sliding_state.angular_velocity, vec3f::make(0.1f, 0.2f, 0.3f)));
 
     // one translation axis locked: the mass stays, that velocity component is zeroed by the solver steps
     MotionProperties planar = motion_properties::create();
+    BodyState planar_state = body_state::at_rest();
     motion_properties::set_mass_properties(planar, dof::DOF_ALL & ~dof::TRANSLATION_Y, slab);
     CHECK_NEAR(ctx, planar.inv_mass, 1.0f / 6.0f, 1e-7f);
-    motion_properties::add_linear_velocity_step(planar, vec3f::make(1.0f, 2.0f, 3.0f));
-    CHECK(ctx, vec3f::exact_equals(planar.linear_velocity, vec3f::make(1.0f, 0.0f, 3.0f)));
-    motion_properties::sub_linear_velocity_step(planar, vec3f::make(0.5f, 7.0f, 1.0f));
-    CHECK(ctx, vec3f::exact_equals(planar.linear_velocity, vec3f::make(0.5f, 0.0f, 2.0f)));
+    motion_properties::add_linear_velocity_step(planar, planar_state, vec3f::make(1.0f, 2.0f, 3.0f));
+    CHECK(ctx, vec3f::exact_equals(planar_state.linear_velocity, vec3f::make(1.0f, 0.0f, 3.0f)));
+    motion_properties::sub_linear_velocity_step(planar, planar_state, vec3f::make(0.5f, 7.0f, 1.0f));
+    CHECK(ctx, vec3f::exact_equals(planar_state.linear_velocity, vec3f::make(0.5f, 0.0f, 2.0f)));
     const Vec3f velocity = motion_properties::apply_translation_dof_constraint(vec3f::make(4.0f, 5.0f, 6.0f), planar.allowed_degrees_of_freedom);
     CHECK(ctx, vec3f::exact_equals(velocity, vec3f::make(4.0f, 0.0f, 6.0f)));
     // angular steps do not mask
-    motion_properties::add_angular_velocity_step(planar, vec3f::make(1.0f, 2.0f, 3.0f));
-    motion_properties::sub_angular_velocity_step(planar, vec3f::make(0.0f, 0.5f, 0.0f));
-    CHECK(ctx, vec3f::exact_equals(planar.angular_velocity, vec3f::make(1.0f, 1.5f, 3.0f)));
+    motion_properties::add_angular_velocity_step(planar_state, vec3f::make(1.0f, 2.0f, 3.0f));
+    motion_properties::sub_angular_velocity_step(planar_state, vec3f::make(0.0f, 0.5f, 0.0f));
+    CHECK(ctx, vec3f::exact_equals(planar_state.angular_velocity, vec3f::make(1.0f, 1.5f, 3.0f)));
 
     // one rotation axis locked: that row and column of the world inverse inertia are zero, at any rotation
     MotionProperties hinge = motion_properties::create();
@@ -373,46 +375,49 @@ void test_motion_properties_dof_locking(TestCtx &ctx) {
 
 void test_motion_properties_velocity_clamps(TestCtx &ctx) {
     MotionProperties mp = motion_properties::create();
+    BodyState mp_state = body_state::at_rest();
     mp.max_linear_velocity = 2.0f;
     mp.max_angular_velocity = 1.0f;
 
     // over the limit: the direction is kept, the length is the limit
-    motion_properties::set_linear_velocity(mp, vec3f::make(3.0f, 4.0f, 0.0f));
-    CHECK(ctx, near3(mp.linear_velocity, 1.2f, 1.6f, 0.0f, 1e-6f) && vec3f::z(mp.linear_velocity) == 0.0f);
+    motion_properties::set_linear_velocity(mp, mp_state, vec3f::make(3.0f, 4.0f, 0.0f));
+    CHECK(ctx, near3(mp_state.linear_velocity, 1.2f, 1.6f, 0.0f, 1e-6f) && vec3f::z(mp_state.linear_velocity) == 0.0f);
 
     // under the limit: untouched
-    motion_properties::set_linear_velocity(mp, vec3f::make(1.0f, -1.0f, 0.5f));
-    CHECK(ctx, vec3f::exact_equals(mp.linear_velocity, vec3f::make(1.0f, -1.0f, 0.5f)));
+    motion_properties::set_linear_velocity(mp, mp_state, vec3f::make(1.0f, -1.0f, 0.5f));
+    CHECK(ctx, vec3f::exact_equals(mp_state.linear_velocity, vec3f::make(1.0f, -1.0f, 0.5f)));
 
     // adding clamps the sum
-    motion_properties::add_linear_velocity(mp, vec3f::make(0.0f, 0.0f, 10.0f));
-    CHECK_NEAR(ctx, vec3f::length(mp.linear_velocity), 2.0f, 1e-5f);
+    motion_properties::add_linear_velocity(mp, mp_state, vec3f::make(0.0f, 0.0f, 10.0f));
+    CHECK_NEAR(ctx, vec3f::length(mp_state.linear_velocity), 2.0f, 1e-5f);
 
-    motion_properties::set_angular_velocity(mp, vec3f::make(0.0f, 0.0f, -5.0f));
-    CHECK(ctx, vec3f::exact_equals(mp.angular_velocity, vec3f::make(0.0f, 0.0f, -1.0f)));
-    motion_properties::set_angular_velocity(mp, vec3f::make(0.5f, 0.0f, 0.0f));
-    motion_properties::add_angular_velocity(mp, vec3f::make(0.0f, 2.0f, 0.0f));
-    CHECK_NEAR(ctx, vec3f::length(mp.angular_velocity), 1.0f, 1e-6f);
-    CHECK_NEAR(ctx, vec3f::y(mp.angular_velocity) / vec3f::x(mp.angular_velocity), 4.0f, 1e-4f);
+    motion_properties::set_angular_velocity(mp, mp_state, vec3f::make(0.0f, 0.0f, -5.0f));
+    CHECK(ctx, vec3f::exact_equals(mp_state.angular_velocity, vec3f::make(0.0f, 0.0f, -1.0f)));
+    motion_properties::set_angular_velocity(mp, mp_state, vec3f::make(0.5f, 0.0f, 0.0f));
+    motion_properties::add_angular_velocity(mp, mp_state, vec3f::make(0.0f, 2.0f, 0.0f));
+    CHECK_NEAR(ctx, vec3f::length(mp_state.angular_velocity), 1.0f, 1e-6f);
+    CHECK_NEAR(ctx, vec3f::y(mp_state.angular_velocity) / vec3f::x(mp_state.angular_velocity), 4.0f, 1e-4f);
 
     // the solver steps do not clamp
-    motion_properties::add_angular_velocity_step(mp, vec3f::make(0.0f, 10.0f, 0.0f));
-    CHECK(ctx, vec3f::length(mp.angular_velocity) > 10.0f);
+    motion_properties::add_angular_velocity_step(mp_state, vec3f::make(0.0f, 10.0f, 0.0f));
+    CHECK(ctx, vec3f::length(mp_state.angular_velocity) > 10.0f);
 
     // the default limits are infinite: nothing clamps
     MotionProperties unbounded = motion_properties::create();
-    motion_properties::set_linear_velocity(unbounded, vec3f::make(1e20f, 0.0f, 0.0f));
-    CHECK(ctx, vec3f::x(unbounded.linear_velocity) == 1e20f);
+    BodyState unbounded_state = body_state::at_rest();
+    motion_properties::set_linear_velocity(unbounded, unbounded_state, vec3f::make(1e20f, 0.0f, 0.0f));
+    CHECK(ctx, vec3f::x(unbounded_state.linear_velocity) == 1e20f);
 
     // so fast its squared length overflows, as a blown up solve leaves a body: still the limit, along its direction
-    motion_properties::set_linear_velocity(mp, vec3f::make(3e20f, -4e20f, 0.0f));
-    CHECK(ctx, near3(mp.linear_velocity, 1.2f, -1.6f, 0.0f, 1e-6f));
-    motion_properties::set_linear_velocity(mp, vec3f::make(scalar::INF, 1e30f, -scalar::INF));
-    CHECK(ctx, near3(mp.linear_velocity, 2.0f * 0.70710678f, 0.0f, -2.0f * 0.70710678f, 1e-6f));
+    motion_properties::set_linear_velocity(mp, mp_state, vec3f::make(3e20f, -4e20f, 0.0f));
+    CHECK(ctx, near3(mp_state.linear_velocity, 1.2f, -1.6f, 0.0f, 1e-6f));
+    motion_properties::set_linear_velocity(mp, mp_state, vec3f::make(scalar::INF, 1e30f, -scalar::INF));
+    CHECK(ctx, near3(mp_state.linear_velocity, 2.0f * 0.70710678f, 0.0f, -2.0f * 0.70710678f, 1e-6f));
 }
 
 void test_motion_properties_forces_and_impulses(TestCtx &ctx) {
     MotionProperties mp = motion_properties::create();
+    BodyState mp_state = body_state::at_rest();
     mp.inv_mass = 0.5f;
     mp.inv_inertia_diagonal = vec3f::make(1.0f, 2.0f, 3.0f);
 
@@ -424,33 +429,36 @@ void test_motion_properties_forces_and_impulses(TestCtx &ctx) {
     CHECK(ctx, vec3f::exact_equals(vec3f::load(mp.torque), vec3f::make(0.5f, -1.0f, 0.0f)));
 
     // an impulse changes velocity by J / m
-    motion_properties::add_impulse(mp, vec3f::make(2.0f, 0.0f, -4.0f));
-    CHECK(ctx, vec3f::exact_equals(mp.linear_velocity, vec3f::make(1.0f, 0.0f, -2.0f)));
+    motion_properties::add_impulse(mp, mp_state, vec3f::make(2.0f, 0.0f, -4.0f));
+    CHECK(ctx, vec3f::exact_equals(mp_state.linear_velocity, vec3f::make(1.0f, 0.0f, -2.0f)));
 
     // an angular impulse changes angular velocity by I^-1 J, here at identity
-    motion_properties::add_angular_impulse(mp, vec3f::make(1.0f, 1.0f, 1.0f), quatf::identity());
-    CHECK(ctx, near3(mp.angular_velocity, 1.0f, 2.0f, 3.0f, 1e-6f));
+    motion_properties::add_angular_impulse(mp, mp_state, vec3f::make(1.0f, 1.0f, 1.0f), quatf::identity());
+    CHECK(ctx, near3(mp_state.angular_velocity, 1.0f, 2.0f, 3.0f, 1e-6f));
 
     // an impulse along y one metre along x: dv = J / m, dw = I^-1 (r x J) = I^-1 (0, 0, 1)
     MotionProperties off_centre = motion_properties::create();
+    BodyState off_centre_state = body_state::at_rest();
     off_centre.inv_mass = 0.5f;
     off_centre.inv_inertia_diagonal = vec3f::make(1.0f, 2.0f, 3.0f);
-    motion_properties::add_impulse_at_position(off_centre, vec3f::make(0.0f, 1.0f, 0.0f), vec3f::make(1.0f, 0.0f, 0.0f), vec3f::make(0.0f, 0.0f, 0.0f),
+    motion_properties::add_impulse_at_position(off_centre, off_centre_state, vec3f::make(0.0f, 1.0f, 0.0f), vec3f::make(1.0f, 0.0f, 0.0f), vec3f::make(0.0f, 0.0f, 0.0f),
                                                quatf::identity());
-    CHECK(ctx, vec3f::exact_equals(off_centre.linear_velocity, vec3f::make(0.0f, 0.5f, 0.0f)));
-    CHECK(ctx, near3(off_centre.angular_velocity, 0.0f, 0.0f, 3.0f, 1e-6f));
+    CHECK(ctx, vec3f::exact_equals(off_centre_state.linear_velocity, vec3f::make(0.0f, 0.5f, 0.0f)));
+    CHECK(ctx, near3(off_centre_state.angular_velocity, 0.0f, 0.0f, 3.0f, 1e-6f));
 
     // an infinite mass takes no linear impulse
     MotionProperties immovable = motion_properties::create();
-    motion_properties::add_impulse(immovable, vec3f::make(5.0f, 5.0f, 5.0f));
-    CHECK(ctx, vec3f::exact_equals(immovable.linear_velocity, vec3f::zero()));
+    BodyState immovable_state = body_state::at_rest();
+    motion_properties::add_impulse(immovable, immovable_state, vec3f::make(5.0f, 5.0f, 5.0f));
+    CHECK(ctx, vec3f::exact_equals(immovable_state.linear_velocity, vec3f::zero()));
 
     // impulses clamp
     MotionProperties capped = motion_properties::create();
+    BodyState capped_state = body_state::at_rest();
     capped.inv_mass = 1.0f;
     capped.max_linear_velocity = 1.0f;
-    motion_properties::add_impulse(capped, vec3f::make(0.0f, 3.0f, 0.0f));
-    CHECK(ctx, vec3f::exact_equals(capped.linear_velocity, vec3f::make(0.0f, 1.0f, 0.0f)));
+    motion_properties::add_impulse(capped, capped_state, vec3f::make(0.0f, 3.0f, 0.0f));
+    CHECK(ctx, vec3f::exact_equals(capped_state.linear_velocity, vec3f::make(0.0f, 1.0f, 0.0f)));
 }
 
 void test_motion_properties_scale_to_mass(TestCtx &ctx) {
@@ -475,61 +483,63 @@ void test_motion_properties_scale_to_mass(TestCtx &ctx) {
 
 void test_motion_properties_move_kinematic(TestCtx &ctx) {
     MotionProperties mp = motion_properties::create();
+    BodyState mp_state = body_state::at_rest();
 
     // (1, 2, 3) and a quarter turn about y in half a second: v = (2, 4, 6), w = (0, pi, 0)
-    motion_properties::move_kinematic(mp, vec3f::make(1.0f, 2.0f, 3.0f), axis_angle(vec3f::axis_y(), scalar::PI / 2.0f), 0.5f);
-    CHECK(ctx, near3(mp.linear_velocity, 2.0f, 4.0f, 6.0f, 1e-6f));
-    CHECK_NEAR(ctx, vec3f::x(mp.angular_velocity), 0.0f, 1e-6f);
-    CHECK_NEAR(ctx, vec3f::y(mp.angular_velocity), scalar::PI, 1e-5f);
-    CHECK_NEAR(ctx, vec3f::z(mp.angular_velocity), 0.0f, 1e-6f);
+    motion_properties::move_kinematic(mp, mp_state, vec3f::make(1.0f, 2.0f, 3.0f), axis_angle(vec3f::axis_y(), scalar::PI / 2.0f), 0.5f);
+    CHECK(ctx, near3(mp_state.linear_velocity, 2.0f, 4.0f, 6.0f, 1e-6f));
+    CHECK_NEAR(ctx, vec3f::x(mp_state.angular_velocity), 0.0f, 1e-6f);
+    CHECK_NEAR(ctx, vec3f::y(mp_state.angular_velocity), scalar::PI, 1e-5f);
+    CHECK_NEAR(ctx, vec3f::z(mp_state.angular_velocity), 0.0f, 1e-6f);
 
     // no rotation: no angular velocity
-    motion_properties::move_kinematic(mp, vec3f::make(0.0f, 0.0f, 0.0f), quatf::identity(), 0.5f);
-    CHECK(ctx, vec3f::length(mp.angular_velocity) == 0.0f);
+    motion_properties::move_kinematic(mp, mp_state, vec3f::make(0.0f, 0.0f, 0.0f), quatf::identity(), 0.5f);
+    CHECK(ctx, vec3f::length(mp_state.angular_velocity) == 0.0f);
 
     // 170 degrees about y takes the short way round whichever twin of the quaternion arrives: never 190 the other way
     const float big = 170.0f * scalar::DEGREES_TO_RADIANS;
     const Quatf half_turn = turn(0.0f, 1.0f, 0.0f, big);
-    motion_properties::move_kinematic(mp, vec3f::make(0.0f, 0.0f, 0.0f), half_turn, 1.0f);
-    CHECK_NEAR(ctx, vec3f::y(mp.angular_velocity), big, 1e-4f);
-    CHECK_NEAR(ctx, vec3f::x(mp.angular_velocity), 0.0f, 1e-6f);
+    motion_properties::move_kinematic(mp, mp_state, vec3f::make(0.0f, 0.0f, 0.0f), half_turn, 1.0f);
+    CHECK_NEAR(ctx, vec3f::y(mp_state.angular_velocity), big, 1e-4f);
+    CHECK_NEAR(ctx, vec3f::x(mp_state.angular_velocity), 0.0f, 1e-6f);
     const Quatf twin = quatf::make(-quatf::x(half_turn), -quatf::y(half_turn), -quatf::z(half_turn), -quatf::w(half_turn));
-    motion_properties::move_kinematic(mp, vec3f::make(0.0f, 0.0f, 0.0f), twin, 1.0f);
-    CHECK_NEAR(ctx, vec3f::y(mp.angular_velocity), big, 1e-4f);
-    CHECK_NEAR(ctx, vec3f::z(mp.angular_velocity), 0.0f, 1e-6f);
+    motion_properties::move_kinematic(mp, mp_state, vec3f::make(0.0f, 0.0f, 0.0f), twin, 1.0f);
+    CHECK_NEAR(ctx, vec3f::y(mp_state.angular_velocity), big, 1e-4f);
+    CHECK_NEAR(ctx, vec3f::z(mp_state.angular_velocity), 0.0f, 1e-6f);
 
     // locked axes are zeroed
     mp.allowed_degrees_of_freedom = dof::DOF_ALL & ~dof::TRANSLATION_X & ~dof::ROTATION_Y;
-    motion_properties::move_kinematic(mp, vec3f::make(1.0f, 2.0f, 3.0f), axis_angle(vec3f::make(0.0f, 1.0f, 1.0f), 1.0f), 1.0f);
-    CHECK(ctx, vec3f::x(mp.linear_velocity) == 0.0f && vec3f::y(mp.linear_velocity) == 2.0f);
-    CHECK(ctx, vec3f::y(mp.angular_velocity) == 0.0f);
-    CHECK_NEAR(ctx, vec3f::z(mp.angular_velocity), scalar::sqrt(0.5f), 1e-5f);
+    motion_properties::move_kinematic(mp, mp_state, vec3f::make(1.0f, 2.0f, 3.0f), axis_angle(vec3f::make(0.0f, 1.0f, 1.0f), 1.0f), 1.0f);
+    CHECK(ctx, vec3f::x(mp_state.linear_velocity) == 0.0f && vec3f::y(mp_state.linear_velocity) == 2.0f);
+    CHECK(ctx, vec3f::y(mp_state.angular_velocity) == 0.0f);
+    CHECK_NEAR(ctx, vec3f::z(mp_state.angular_velocity), scalar::sqrt(0.5f), 1e-5f);
 
     // a non-positive delta time is a no-op
-    const Vec3f before = mp.linear_velocity;
-    motion_properties::move_kinematic(mp, vec3f::make(9.0f, 9.0f, 9.0f), quatf::identity(), 0.0f);
-    CHECK(ctx, vec3f::exact_equals(mp.linear_velocity, before));
+    const Vec3f before = mp_state.linear_velocity;
+    motion_properties::move_kinematic(mp, mp_state, vec3f::make(9.0f, 9.0f, 9.0f), quatf::identity(), 0.0f);
+    CHECK(ctx, vec3f::exact_equals(mp_state.linear_velocity, before));
 }
 
 void test_motion_properties_gyroscopic_force(TestCtx &ctx) {
     MotionProperties mp = make_motion_properties();
+    BodyState mp_state = body_state::at_rest();
     const Quatf q = axis_angle(vec3f::make(0.5f, 0.8f, 0.2f), 1.1f);
 
     // a spin about a principal axis is steady: w x (I w) is zero
     const Quatf principal = quatf::multiply(q, mp.inertia_rotation);
     const Vec3f steady = vec3f::scale(vec3f::transform_quat(vec3f::axis_y(), principal), 3.0f);
-    mp.angular_velocity = steady;
-    motion_properties::apply_gyroscopic_force(mp, q, 1.0f / 60.0f);
-    CHECK(ctx, near3(mp.angular_velocity, steady, 1e-5f));
+    mp_state.angular_velocity = steady;
+    motion_properties::apply_gyroscopic_force(mp, mp_state, q, 1.0f / 60.0f);
+    CHECK(ctx, near3(mp_state.angular_velocity, steady, 1e-5f));
 
     // an off-axis spin precesses with its angular momentum's magnitude kept
-    mp.angular_velocity = vec3f::make(1.0f, 2.0f, -0.5f);
+    mp_state.angular_velocity = vec3f::make(1.0f, 2.0f, -0.5f);
     const Quatf to_local = quatf::conjugate(principal);
     const Vec3f inertia = vec3f::make(1.0f, 2.0f, 3.0f);
-    const Vec3f local_before = vec3f::transform_quat(mp.angular_velocity, to_local);
+    const Vec3f local_before = vec3f::transform_quat(mp_state.angular_velocity, to_local);
     const Vec3f momentum_before = vec3f::divide(local_before, inertia);
-    motion_properties::apply_gyroscopic_force(mp, q, 1.0f / 60.0f);
-    const Vec3f local_after = vec3f::transform_quat(mp.angular_velocity, to_local);
+    motion_properties::apply_gyroscopic_force(mp, mp_state, q, 1.0f / 60.0f);
+    const Vec3f local_after = vec3f::transform_quat(mp_state.angular_velocity, to_local);
     const Vec3f momentum_after = vec3f::divide(local_after, inertia);
     CHECK_NEAR(ctx, vec3f::length(momentum_after), vec3f::length(momentum_before), 1e-5f);
     CHECK(ctx, !near3(local_after, local_before, 1e-6f));

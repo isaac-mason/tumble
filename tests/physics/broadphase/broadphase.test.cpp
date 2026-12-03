@@ -26,6 +26,10 @@ struct Scene {
     uint32_t not_moving;
 };
 
+const Bodies *aabb_source = nullptr;
+
+AABox aabb_of(const RigidBody &body) { return bodies::sim(*aabb_source, body).aabb; }
+
 Scene make_scene() {
     dispatch::init();
     Scene scene = {};
@@ -37,6 +41,7 @@ Scene make_scene() {
     world_settings::enable_collision(settings, scene.moving, scene.moving);
     world_settings::enable_collision(settings, scene.moving, scene.not_moving);
     scene.world = world::create(settings);
+    aabb_source = &scene.world->bodies;
     scene.filter = filter::create(scene.world->settings.layers);
     return scene;
 }
@@ -77,7 +82,7 @@ void record_hit(BodyVisitor *visitor, RigidBody *body) {
     hits->count++;
     if (hits->closest_along != nullptr) {
         const Rayf &ray = *hits->closest_along;
-        visitor->early_out_fraction = (vec3f::x(body->aabb.min) - vec3f::x(ray.origin)) / (vec3f::x(ray.direction) * ray.length);
+        visitor->early_out_fraction = (vec3f::x(aabb_of(*body).min) - vec3f::x(ray.origin)) / (vec3f::x(ray.direction) * ray.length);
     }
     if (hits->exit_after_first) visitor->should_exit = true;
 }
@@ -103,10 +108,11 @@ bool tree_holds(World &world, uint32_t broadphase_layer, const RigidBody *body) 
 }
 
 /** the body's pose and bounds changed without telling the broadphase, so update_body is what publishes them */
-void move_unpublished(RigidBody *body, Vec3f position) {
-    body->position = position;
-    bodies::update_center_of_mass_position(*body);
-    bodies::update_aabb(*body);
+void move_unpublished(World &world, RigidBody *body, Vec3f position) {
+    BodySim &sim = bodies::sim(world.bodies, *body);
+    sim.position = position;
+    bodies::update_center_of_mass_position(*body, sim);
+    bodies::update_aabb(*body, sim);
 }
 
 AABox everything() { return aabox::make(vec3f::splat(-100.0f), vec3f::splat(100.0f)); }
@@ -126,7 +132,7 @@ void test_broadphase_add_to_layer_trees(TestCtx &ctx) {
     CHECK(ctx, a->broadphase_layer == (int32_t)scene.broadphase_moving && b->broadphase_layer == (int32_t)scene.broadphase_moving);
     CHECK(ctx, c->broadphase_layer == (int32_t)scene.broadphase_not_moving);
     CHECK(ctx, a->broadphase_node != -1 && b->broadphase_node != -1 && c->broadphase_node != -1);
-    CHECK(ctx, equal_boxes(broadphase::read_fat_bounds(world.broadphase, *c), aabox::expand_by_margin(c->aabb, 0.05f)));
+    CHECK(ctx, equal_boxes(broadphase::read_fat_bounds(world.broadphase, *c), aabox::expand_by_margin(aabb_of(*c), 0.05f)));
     CHECK(ctx, tree_holds(world, scene.broadphase_moving, a) && tree_holds(world, scene.broadphase_moving, b));
     CHECK(ctx, !tree_holds(world, scene.broadphase_moving, c));
     CHECK(ctx, tree_holds(world, scene.broadphase_not_moving, c) && !tree_holds(world, scene.broadphase_not_moving, a));
@@ -324,12 +330,12 @@ void test_broadphase_update_moved_body(TestCtx &ctx) {
     Hits hits;
 
     // a move inside the fat margin is no escape
-    move_unpublished(body, vec3f::make(0.52f, 0.5f, 0.5f));
-    CHECK(ctx, !broadphase::update_body(world.broadphase, body));
+    move_unpublished(world, body, vec3f::make(0.52f, 0.5f, 0.5f));
+    CHECK(ctx, !broadphase::update_body(world.broadphase, body, bodies::sim(world.bodies, *body)));
 
     // moved far: an escape, found at its new place and not at its old
-    move_unpublished(body, vec3f::make(20.5f, 0.5f, -7.5f));
-    CHECK(ctx, broadphase::update_body(world.broadphase, body));
+    move_unpublished(world, body, vec3f::make(20.5f, 0.5f, -7.5f));
+    CHECK(ctx, broadphase::update_body(world.broadphase, body, bodies::sim(world.bodies, *body)));
     CHECK(ctx, world.broadphase.trees[scene.broadphase_moving].dirty);
     BodyVisitor visitor = visitor_for(hits);
     broadphase::intersect_point(world.broadphase, world.bodies, vec3f::make(20.5f, 0.5f, -7.5f), scene.filter, visitor);
@@ -349,7 +355,7 @@ void test_broadphase_update_moved_body(TestCtx &ctx) {
 
     // a body out of the broadphase has nothing to update
     broadphase::remove_body(world.broadphase, body);
-    CHECK(ctx, !broadphase::update_body(world.broadphase, body));
+    CHECK(ctx, !broadphase::update_body(world.broadphase, body, bodies::sim(world.bodies, *body)));
 
     release_scene(scene);
 }
@@ -458,7 +464,7 @@ void test_broadphase_cast_ray_layers(TestCtx &ctx) {
     visitor = visitor_for(hits);
     broadphase::cast_aabb(world.broadphase, world.bodies, aabox::make(vec3f::make(-0.5f, 4.5f, -0.5f), vec3f::make(0.5f, 5.5f, 0.5f)), vec3f::make(10.0f, 0.0f, 0.0f), scene.filter,
                           visitor);
-    CHECK(ctx, hits.count == 1 && vec3f::y(hits.bodies[0]->aabb.min) == 5.0f);
+    CHECK(ctx, hits.count == 1 && vec3f::y(aabb_of(*hits.bodies[0]).min) == 5.0f);
 
     release_scene(scene);
 }

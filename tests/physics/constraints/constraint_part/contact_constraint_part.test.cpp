@@ -4,7 +4,6 @@
 #include "tumble/physics/body/motion_properties.h"
 #include "tumble/physics/body/rigid_body.h"
 #include "tumble/physics/constraints/constraint_part/contact_constraint_part.h"
-#include "physics/constraints/constraint_part/part_body.h"
 #include "test.h"
 #include "test_math.h"
 

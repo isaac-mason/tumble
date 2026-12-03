@@ -40,16 +40,19 @@ struct JointVelocities {
 
 namespace joint_solver {
 
-inline JointBody prepare_body(RigidBody &body, uint32_t static_slot) {
-    return {body.active_index != sleep::INACTIVE_BODY_INDEX ? body.active_index : static_slot, body.motion_properties.allowed_degrees_of_freedom,
+inline JointBody prepare_body(const Bodies &bodies, const RigidBody &body, uint32_t static_slot) {
+    return {bodies::is_active(body) ? body.local_index : static_slot, bodies::sim(bodies, body).motion.allowed_degrees_of_freedom,
             body.motion_type == MotionType::DYNAMIC};
 }
 
-inline float inv_mass(const RigidBody &body) { return body.motion_type == MotionType::DYNAMIC ? body.motion_properties.inv_mass : 0.0f; }
+inline float inv_mass(const Bodies &bodies, const RigidBody &body) {
+    return body.motion_type == MotionType::DYNAMIC ? bodies::sim(bodies, body).motion.inv_mass : 0.0f;
+}
 
-inline Mat4f inv_inertia(RigidBody &body, uint32_t step_stamp) {
+inline Mat4f inv_inertia(Bodies &bodies, const RigidBody &body, uint32_t step_stamp) {
     if (body.motion_type != MotionType::DYNAMIC) return mat4f::zero();
-    return motion_properties::get_world_inverse_inertia(body.motion_properties, body.quaternion, step_stamp);
+    BodySim &sim = bodies::sim(bodies, body);
+    return motion_properties::get_world_inverse_inertia(sim.motion, sim.quaternion, step_stamp);
 }
 
 inline JointVelocities load_velocities(const JointContext &context, const JointBody &a, const JointBody &b) {
