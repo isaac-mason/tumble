@@ -183,7 +183,6 @@ struct BodySettings {
     bool use_manifold_reduction;
     bool allow_sleeping;
     bool sensor;
-    bool enhanced_internal_edge_removal;
     bool collide_kinematic_vs_non_dynamic;
     bool observes_contacts;
     float mass;

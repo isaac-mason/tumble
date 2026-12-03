@@ -24,12 +24,11 @@ struct PairRun {
     CollideShapeSettings settings;
 };
 
-void start_run(PairRun &run, bool merge, bool ghost_edges) {
+void start_run(PairRun &run, bool merge) {
     run.context = pair::create(run.scratch, vec3f::zero());
     run.context.polytopes = run.polytopes;
     run.context.mesh_walk = &run.walk;
     run.context.merge = merge;
-    run.context.ghost_edges = ghost_edges;
     run.context.merge_cos = 0.996f;
     run.settings = collide_shape::default_settings();
     run.settings.relative_witnesses = true;
@@ -40,6 +39,7 @@ void start_run(PairRun &run, bool merge, bool ghost_edges) {
 void collide(PairRun &run, const Shape *shape_a, const Transform &transform_a, const Shape *shape_b, const Transform &transform_b) {
     const CollidePairFn fn = shapes::pair_fn(shape_a->type, shape_b->type);
     if (fn != nullptr) fn(run.context, run.settings, shape_a, sub_shape::builder(), transform_a, shape_b, sub_shape::builder(), transform_b);
+    pair::finish(run.context);
 }
 
 Transform at(float x, float y, float z) { return transform::make(vec3f::make(x, y, z), quatf::identity()); }
@@ -120,40 +120,82 @@ void test_pair_manifold_mesh_triangles_of_one_normal_make_one_manifold(TestCtx &
     PairRun run;
 
     // a box over the seam rests on both triangles: their contacts are one manifold of four points
-    start_run(run, true, true);
+    start_run(run, true);
     collide(run, block, at(0.0f, 0.249f, 0.0f), floor, at(0, 0, 0));
     CHECK(ctx, run.scratch.manifolds.length == 1);
     CHECK(ctx, run.scratch.manifolds[0].merged && run.scratch.manifolds[0].point_count == 4);
     CHECK_NEAR(ctx, run.scratch.manifolds[0].normal.y, -1.0f, 1e-5f);
 
     // unmerged, each triangle is a manifold of its own, matched by its sub shape ids
-    start_run(run, false, true);
+    start_run(run, false);
     collide(run, block, at(0.0f, 0.249f, 0.0f), floor, at(0, 0, 0));
     CHECK(ctx, run.scratch.manifolds.length == 2);
     CHECK(ctx, !run.scratch.manifolds[0].merged && run.scratch.manifolds[0].sub_shape_id_b != run.scratch.manifolds[1].sub_shape_id_b);
 
     // the mesh as shape a gives the same manifold turned round
-    start_run(run, true, true);
+    start_run(run, true);
     collide(run, floor, at(0, 0, 0), block, at(0.0f, 0.249f, 0.0f));
     CHECK(ctx, run.scratch.manifolds.length == 1 && run.scratch.manifolds[0].point_count == 4);
     CHECK_NEAR(ctx, run.scratch.manifolds[0].normal.y, 1.0f, 1e-5f);
 }
 
-void test_pair_manifold_mesh_leaves_the_ghost_of_a_flat_edge(TestCtx &ctx) {
+void test_pair_manifold_mesh_triangles_beside_a_flat_edge_make_one_contact(TestCtx &ctx) {
     dispatch::init();
     Ref<Shape> floor = make_square();
     Ref<Shape> ball = sphere::create({.radius = 0.25f});
     PairRun run;
 
-    // a ball over the seam touches the shared edge of both triangles by its edge: one contact, not two
-    start_run(run, false, true);
+    // a ball over the seam touches both triangles by their faces: their contacts are one manifold
+    start_run(run, true);
     collide(run, ball, at(0.0f, 0.2495f, 0.0f), floor, at(0, 0, 0));
     CHECK(ctx, run.scratch.manifolds.length == 1);
+}
 
-    // with the ghost handling off both triangles contact it
-    start_run(run, false, false);
-    collide(run, ball, at(0.0f, 0.2495f, 0.0f), floor, at(0, 0, 0));
-    CHECK(ctx, run.scratch.manifolds.length == 2);
+void test_pair_manifold_finish_drops_edge_contacts_that_a_deeper_contact_claimed(TestCtx &ctx) {
+    PairRun run;
+    start_run(run, false);
+    PairScratch &scratch = run.scratch;
+
+    // 0: a face contact on a triangle; 1: a contact on its edge from the triangle beside it, deeper than 2 and 3; 2: the same
+    // edge touched by another convex sub shape; 3: a contact on a triangle that shares nothing
+    struct Spec {
+        Float3 vertices[3];
+        Float3 contact;
+        SubShapeId convex;
+        float separation;
+        float normal_cos;
+    };
+    const Spec specs[4] = {
+        {{{0, 0, 0}, {1, 0, 0}, {0, 0, 1}}, {0.2f, 0, 0.2f}, 7, -0.001f, 1.0f},
+        {{{0, 0, 0}, {1, 0, 0}, {0.5f, 0, -1}}, {0.5f, 0, 0}, 7, -0.004f, 0.9f},
+        {{{0, 0, 0}, {1, 0, 0}, {0.5f, 0, -1}}, {0.5f, 0, 0}, 8, -0.003f, 0.9f},
+        {{{5, 0, 5}, {6, 0, 5}, {5, 0, 6}}, {5.0f, 0, 5.0f}, 7, -0.002f, 0.9f},
+    };
+    for (uint32_t i = 0; i < 4; i++) {
+        PairPoint point = {};
+        point.on_a = specs[i].contact;
+        point.on_b = specs[i].contact;
+        scratch.points.push(point);
+        PairPart part = {};
+        part.normal = {0, 1, 0};
+        part.reference_normal = part.normal;
+        part.first_point = i;
+        part.point_count = 1;
+        part.sub_shape_id_b = i;
+        scratch.parts.push(part);
+        PairTriangle triangle = {};
+        for (uint32_t k = 0; k < 3; k++) triangle.vertices[k] = specs[i].vertices[k];
+        triangle.contact = specs[i].contact;
+        triangle.convex_sub_shape_id = specs[i].convex;
+        triangle.separation = specs[i].separation;
+        triangle.normal_cos = specs[i].normal_cos;
+        scratch.triangles.push(triangle);
+    }
+    scratch.group_ends.push(4);
+    pair::finish(run.context);
+
+    CHECK(ctx, scratch.manifolds.length == 3);
+    CHECK(ctx, scratch.manifolds[0].sub_shape_id_b == 0 && scratch.manifolds[1].sub_shape_id_b == 2 && scratch.manifolds[2].sub_shape_id_b == 3);
 }
 
 void test_pair_manifold_compound_children_each_make_a_manifold(TestCtx &ctx) {
@@ -170,7 +212,7 @@ void test_pair_manifold_compound_children_each_make_a_manifold(TestCtx &ctx) {
 
     // the children touching the floor, in child order, each a manifold of its own sub shape pair, whether or not parts merge
     for (uint32_t merge = 0; merge < 2; merge++) {
-        start_run(run, merge != 0, true);
+        start_run(run, merge != 0);
         collide(run, compound_shape, at(0.0f, 0.749f, 0.0f), floor, at(0, 0, 0));
         CHECK(ctx, run.scratch.manifolds.length == 3);
         for (uint32_t i = 0; i < run.scratch.manifolds.length && i < 3; i++) {

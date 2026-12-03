@@ -39,7 +39,6 @@ static void make_rigid_body(RigidBody *body) {
     body->use_manifold_reduction = true;
     body->motion_type = MotionType::STATIC;
     body->sensor = false;
-    body->enhanced_internal_edge_removal = false;
     body->collide_kinematic_vs_non_dynamic = false;
     body->observes_contacts = false;
     body->shape = nullptr;
@@ -107,7 +106,6 @@ static void set_rigid_body(RigidBody *body, BodySim &sim, Bodies &bodies, const 
     body->motion_type = o.motion_type;
 
     body->sensor = o.sensor;
-    body->enhanced_internal_edge_removal = o.enhanced_internal_edge_removal;
     body->collide_kinematic_vs_non_dynamic = o.collide_kinematic_vs_non_dynamic;
     body->observes_contacts = o.observes_contacts;
 
@@ -474,11 +472,6 @@ bool is_sensor(const World &world, BodyId body_id) {
 bool uses_manifold_reduction(const World &world, BodyId body_id) {
     const RigidBody *body = resolve(world, body_id);
     return body != nullptr ? body->use_manifold_reduction : false;
-}
-
-bool has_enhanced_internal_edge_removal(const World &world, BodyId body_id) {
-    const RigidBody *body = resolve(world, body_id);
-    return body != nullptr ? body->enhanced_internal_edge_removal : false;
 }
 
 bool collides_kinematic_vs_non_dynamic(const World &world, BodyId body_id) {

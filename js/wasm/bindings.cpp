@@ -254,7 +254,6 @@ TUMBLE_BINDINGS {
         .field(FIELD(adapters::BodySettings, use_manifold_reduction))
         .field(FIELD(adapters::BodySettings, allow_sleeping))
         .field(FIELD(adapters::BodySettings, sensor))
-        .field(FIELD(adapters::BodySettings, enhanced_internal_edge_removal))
         .field(FIELD(adapters::BodySettings, collide_kinematic_vs_non_dynamic))
         .field(FIELD(adapters::BodySettings, observes_contacts))
         .field(FIELD(adapters::BodySettings, mass))

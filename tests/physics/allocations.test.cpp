@@ -144,7 +144,6 @@ void test_allocations_edge_removal_on_a_mesh_steps_without_allocating(TestCtx &c
         const Float3 position = {(float)i * 1.5f - 5.0f, 0.6f, (float)(i % 3) - 1.0f};
         Shape *shape = i % 2 == 0 ? box::create({.half_extents = vec3f::splat(0.5f)}) : sphere::create({.radius = 0.5f});
         RigidBodySettings settings = body_settings(shape, scene.moving, MotionType::DYNAMIC, position);
-        settings.enhanced_internal_edge_removal = true;
         BodyId body = rigid_body::create(*scene.world, settings);
         rigid_body::set_linear_velocity(*scene.world, body, vec3f::make(i % 2 == 0 ? 2.0f : -2.0f, 0.0f, 1.0f));
     }

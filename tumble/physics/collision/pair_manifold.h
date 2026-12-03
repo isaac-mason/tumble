@@ -53,17 +53,24 @@ struct PairPart {
     SubShapeId sub_shape_id_b;
 };
 
-/** what a mesh's triangle contact needs beyond its part, to leave the contacts a flat edge would ghost */
+/** what a mesh triangle's contact needs for internal edge removal */
 struct PairTriangle {
-    /** the vertex indices in the order the triangle was collided in */
-    uint32_t indices[3];
-    /** bit k for the edge from vertex k to vertex k + 1 that is flat or concave */
-    uint32_t flat_edges;
-    uint32_t feature;
+    /** the triangle's vertices, in the pair's frame */
+    Float3 vertices[3];
+    /** the deepest point on the triangle */
+    Float3 contact;
+    /** the convex side's sub shape id */
+    SubShapeId convex_sub_shape_id;
     /** the deepest separation of the triangle's points */
     float separation;
     /** the cosine of the triangle's normal and the manifold's */
     float normal_cos;
+};
+
+/** a triangle vertex that a deeper contact has claimed, for one sub shape of the convex side */
+struct PairVoidedFeature {
+    Float3 vertex;
+    SubShapeId convex_sub_shape_id;
 };
 
 /** one step's room for a pair's narrowphase, kept between pairs so a step allocates nothing once it has grown */
@@ -71,10 +78,15 @@ struct PairScratch {
     collections::Array<PairPoint> points;
     collections::Array<PairManifold> manifolds;
     collections::Array<PairPart> parts;
+    /** the triangle of each part of a mesh, by index, until `finish` makes the parts into manifolds */
+    collections::Array<PairTriangle> triangles;
+    /** where each mesh pair's parts end, which merge among themselves */
+    collections::Array<uint32_t> group_ends;
+    collections::Array<PairVoidedFeature> voided;
     /** the parts that take part in the manifolds, by index */
     collections::Array<uint32_t> accepted;
-    collections::Array<uint32_t> tentative;
-    collections::Array<PairTriangle> triangles;
+    collections::Array<uint32_t> delayed;
+    collections::Array<uint32_t> kept;
     collections::Array<uint32_t> membership;
     collections::Array<PairPart> clusters;
     collections::Array<uint32_t> cluster_sizes;
@@ -93,8 +105,6 @@ struct PairContext {
     PolytopeScratch *polytopes;
     /** parts of a normal join into one manifold */
     bool merge;
-    /** a contact on an edge or vertex of a mesh's triangle that a flat edge hides is left to the triangle beside it */
-    bool ghost_edges;
     /** normals closer than this cosine are one manifold's */
     float merge_cos;
 };
@@ -122,6 +132,13 @@ void add_midpoint_manifold(PairContext &context, const LocalManifold &local, con
  */
 PairPart add_surface_part(PairContext &context, const LocalManifold &local, const Mat4f &convex_in_world, bool convex_is_a,
                           uint32_t primitive);
+
+/**
+ * the mesh pairs' parts made into manifolds, each pair's among themselves, after internal edge removal: contacts that
+ * touch a triangle's face stand, then contacts on an edge or vertex deepest first, each dropped when the vertex or edge it
+ * touches was claimed by a contact of the same convex shape's before, across all the mesh pairs of the body pair
+ */
+void finish(PairContext &context);
 
 /** the part as a manifold of its own, matched by its sub shape ids */
 void add_single_part(PairContext &context, const PairPart &part);

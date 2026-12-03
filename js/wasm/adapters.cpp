@@ -226,7 +226,7 @@ void default_settings(BodySettings &out) {
            (uint32_t)d.motion_quality, d.allowed_degrees_of_freedom, d.gravity_factor, d.linear_damping, d.angular_damping, d.max_linear_velocity,
            d.max_angular_velocity, d.friction, d.restitution,
            (uint32_t)d.friction_combine_mode, (uint32_t)d.restitution_combine_mode, d.collision_groups, d.collision_mask, d.use_manifold_reduction,
-           d.allow_sleeping, d.sensor, d.enhanced_internal_edge_removal, d.collide_kinematic_vs_non_dynamic, d.observes_contacts,
+           d.allow_sleeping, d.sensor, d.collide_kinematic_vs_non_dynamic, d.observes_contacts,
            d.mass, false, mass_properties::create()};
 }
 
@@ -254,7 +254,6 @@ BodyId create(tumble::World *world, const BodySettings &s) {
     settings.use_manifold_reduction = s.use_manifold_reduction;
     settings.allow_sleeping = s.allow_sleeping;
     settings.sensor = s.sensor;
-    settings.enhanced_internal_edge_removal = s.enhanced_internal_edge_removal;
     settings.collide_kinematic_vs_non_dynamic = s.collide_kinematic_vs_non_dynamic;
     settings.observes_contacts = s.observes_contacts;
     settings.mass = s.mass;

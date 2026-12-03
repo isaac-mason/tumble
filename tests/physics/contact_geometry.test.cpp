@@ -225,7 +225,7 @@ void test_contact_geometry_slide_across_material_seam(TestCtx &ctx) {
             if (point.anchor_a.x > -1e-5f) {
                 crossed = true;
                 CHECK(ctx, point.normal_impulse == 0);
-                CHECK_NEAR(ctx, point.anchor_a.x, 0.0f, 1e-5f);
+                CHECK_NEAR(ctx, point.anchor_a.x, 0.0005f, 1e-5f);
             } else if (point.normal_impulse == 1) {
                 kept = true;
             }

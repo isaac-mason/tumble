@@ -34,7 +34,6 @@ export type RigidBodySettings = {
     allowSleeping?: boolean;
     /** reports its contacts, pushes nothing */
     sensor?: boolean;
-    enhancedInternalEdgeRemoval?: boolean;
     /** a kinematic body that also collides with static and kinematic ones */
     collideKinematicVsNonDynamic?: boolean;
     /** its contact pairs are recorded (see ContactPairs) */

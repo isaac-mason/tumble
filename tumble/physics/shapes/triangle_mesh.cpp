@@ -792,139 +792,6 @@ void collide_convex_vs_triangle_mesh(CollideShapeCollector &collector, const Col
 
 namespace {
 
-constexpr uint32_t MAX_FOUND_EDGES = 64;
-constexpr uint32_t MAX_FOUND_VERTICES = 64;
-
-/** the edges and vertices of the triangles that touch by their faces: a contact on one of them from the triangle beside is a ghost */
-struct FoundFeatures {
-    uint64_t edges[MAX_FOUND_EDGES];
-    uint32_t edge_count;
-    uint32_t vertices[MAX_FOUND_VERTICES];
-    uint32_t vertex_count;
-};
-
-uint64_t edge_key(uint32_t vertex_1, uint32_t vertex_2) {
-    const uint32_t low = vertex_1 < vertex_2 ? vertex_1 : vertex_2;
-    const uint32_t high = vertex_1 < vertex_2 ? vertex_2 : vertex_1;
-    return ((uint64_t)low << 32) | high;
-}
-
-/** whether the edge is new; a full set calls every edge new, which may leave a ghost */
-bool add_edge(FoundFeatures &found, uint32_t vertex_1, uint32_t vertex_2) {
-    const uint64_t key = edge_key(vertex_1, vertex_2);
-    for (uint32_t i = 0; i < found.edge_count; i++) {
-        if (found.edges[i] == key) return false;
-    }
-    if (found.edge_count == MAX_FOUND_EDGES) return true;
-    found.edges[found.edge_count++] = key;
-    return true;
-}
-
-bool has_edge(const FoundFeatures &found, uint32_t vertex_1, uint32_t vertex_2) {
-    const uint64_t key = edge_key(vertex_1, vertex_2);
-    for (uint32_t i = 0; i < found.edge_count; i++) {
-        if (found.edges[i] == key) return true;
-    }
-    return false;
-}
-
-bool add_vertex(FoundFeatures &found, uint32_t vertex) {
-    for (uint32_t i = 0; i < found.vertex_count; i++) {
-        if (found.vertices[i] == vertex) return false;
-    }
-    if (found.vertex_count == MAX_FOUND_VERTICES) return true;
-    found.vertices[found.vertex_count++] = vertex;
-    return true;
-}
-
-struct AddedFeatures {
-    bool edge[3];
-    bool vertex[3];
-};
-
-AddedFeatures add_triangle(FoundFeatures &found, const PairTriangle &triangle) {
-    AddedFeatures added;
-    for (uint32_t k = 0; k < 3; k++) {
-        added.edge[k] = add_edge(found, triangle.indices[k], triangle.indices[(k + 1) % 3]);
-        added.vertex[k] = add_vertex(found, triangle.indices[k]);
-    }
-    return added;
-}
-
-/** a triangle contact that touches the triangle's face, or a hull face that leans on it or is sunk in it, stands as it is */
-bool is_face_contact(const PairTriangle &triangle) {
-    using Feature = convex_manifold::TriangleFeature;
-    const Feature feature = (Feature)triangle.feature;
-    if (feature == Feature::EDGE_1 || feature == Feature::EDGE_2 || feature == Feature::EDGE_3 || feature == Feature::VERTEX_1 ||
-        feature == Feature::VERTEX_2 || feature == Feature::VERTEX_3) {
-        return false;
-    }
-    if (feature != Feature::POLYTOPE_FACE) return true;
-    return triangle.normal_cos > 0.5f || triangle.separation < -2.0f * convex_manifold::LINEAR_SLOP;
-}
-
-bool sphere_contact_is_new(const AddedFeatures &added, uint32_t feature) {
-    using Feature = convex_manifold::TriangleFeature;
-    switch ((Feature)feature) {
-        case Feature::EDGE_1: return added.edge[0];
-        case Feature::EDGE_2: return added.edge[1];
-        case Feature::EDGE_3: return added.edge[2];
-        case Feature::VERTEX_1: return added.vertex[0];
-        case Feature::VERTEX_2: return added.vertex[1];
-        case Feature::VERTEX_3: return added.vertex[2];
-        default: return true;
-    }
-}
-
-bool hidden_by_flat_edge(const FoundFeatures &found, const PairTriangle &triangle) {
-    if (triangle.flat_edges == 0b111) return true;
-    for (uint32_t k = 0; k < 3; k++) {
-        if ((triangle.flat_edges & (1u << k)) != 0 && has_edge(found, triangle.indices[k], triangle.indices[(k + 1) % 3])) return true;
-    }
-    return false;
-}
-
-/**
- * the parts that make manifolds: those that touch a triangle's face, then the contacts on edges and vertices that no
- * triangle beside them already has by its face: a sphere's, nearest first, by the edge or vertex it touches, any other
- * shape's unless a flat edge of the triangle was found. the order is the triangles', the contacts left to the end
- */
-void accept_parts(PairContext &context, bool sphere) {
-    PairScratch &scratch = *context.scratch;
-    scratch.accepted.length = 0;
-    scratch.tentative.length = 0;
-    if (!context.ghost_edges) {
-        for (uint32_t i = 0; i < scratch.parts.length; i++) scratch.accepted.push(i);
-        return;
-    }
-
-    FoundFeatures found;
-    found.edge_count = 0;
-    found.vertex_count = 0;
-    for (uint32_t i = 0; i < scratch.parts.length; i++) {
-        if (is_face_contact(scratch.triangles[i])) {
-            add_triangle(found, scratch.triangles[i]);
-            scratch.accepted.push(i);
-        } else {
-            scratch.tentative.push(i);
-        }
-    }
-
-    if (sphere) {
-        const PairTriangle *triangles = scratch.triangles.data;
-        sort::insertion_sort(scratch.tentative.data, scratch.tentative.data + scratch.tentative.length,
-                             [triangles](uint32_t a, uint32_t b) { return triangles[a].separation < triangles[b].separation; });
-        for (uint32_t i = 0; i < scratch.tentative.length; i++) {
-            const PairTriangle &triangle = scratch.triangles[scratch.tentative[i]];
-            if (sphere_contact_is_new(add_triangle(found, triangle), triangle.feature)) scratch.accepted.push(scratch.tentative[i]);
-        }
-        return;
-    }
-    for (uint32_t i = 0; i < scratch.tentative.length; i++) {
-        if (!hidden_by_flat_edge(found, scratch.triangles[scratch.tentative[i]])) scratch.accepted.push(scratch.tentative[i]);
-    }
-}
-
 struct PairTriangleQuery {
     PairContext *context;
     const TriangleMeshShape::Data *data;
@@ -965,32 +832,28 @@ void collide_triangle(const PairTriangleQuery &query, uint32_t triangle_index, S
     }
     const bool reversed = (frame.scale_sign < 0.0f) != back_facing;
 
-    uint32_t indices[3];
-    triangle_mesh_data::get_triangle_indices(indices, data, triangle_index);
-    uint32_t flat_edges = ~triangle_mesh_data::get_active_edges(data, triangle_index) & 0b111;
+    uint32_t active_edges = query.settings->collide_only_with_active_edges ? triangle_mesh_data::get_active_edges(data, triangle_index) : 0b111;
     Float3 triangle[3];
-    PairTriangle info;
     vec3f::store(triangle[0], a);
-    info.indices[0] = indices[0];
     if (reversed) {
         vec3f::store(triangle[1], c);
         vec3f::store(triangle[2], b);
-        info.indices[1] = indices[2];
-        info.indices[2] = indices[1];
-        flat_edges = (flat_edges & 0b010) | ((flat_edges & 0b001) << 2) | ((flat_edges & 0b100) >> 2);
+        active_edges = (active_edges & 0b010) | ((active_edges & 0b001) << 2) | ((active_edges & 0b100) >> 2);
     } else {
         vec3f::store(triangle[1], b);
         vec3f::store(triangle[2], c);
-        info.indices[1] = indices[1];
-        info.indices[2] = indices[2];
     }
-    info.flat_edges = flat_edges;
 
     LocalManifold manifold;
-    convex::collide_geometry_and_triangle(manifold, query.geometry, triangle, 0b111, query.settings->max_separation_distance, sat);
+    convex::collide_geometry_and_triangle(manifold, query.geometry, triangle, active_edges, query.settings->max_separation_distance, sat);
     if (manifold.count == 0) return;
 
-    info.feature = (uint32_t)manifold.triangle_feature;
+    PairTriangle info;
+    const Vec3f shift = vec3f::subtract(mat4f::get_translation(frame.a_to_world), query.context->base);
+    for (uint32_t k = 0; k < 3; k++) {
+        vec3f::store(info.vertices[k], vec3f::add(mat4f::multiply3x3_vec(frame.a_to_world, vec3f::load(triangle[k])), shift));
+    }
+    info.convex_sub_shape_id = query.convex_id;
     info.separation = manifold.points[0].separation;
     for (uint32_t i = 1; i < manifold.count; i++) info.separation = scalar::min(info.separation, manifold.points[i].separation);
     const Vec3f local_triangle_normal = vec3f::normalize(
@@ -1004,6 +867,11 @@ void collide_triangle(const PairTriangleQuery &query, uint32_t triangle_index, S
     part.sub_shape_id_b = query.mesh_is_a ? query.convex_id : triangle_id.value;
     const Vec3f from_mesh = mat4f::multiply3x3_vec(frame.a_to_world, local_triangle_normal);
     vec3f::store(part.reference_normal, query.mesh_is_a ? from_mesh : vec3f::negate(from_mesh));
+    uint32_t deepest = 0;
+    for (uint32_t i = 1; i < manifold.count; i++) {
+        if (manifold.points[i].separation < manifold.points[deepest].separation) deepest = i;
+    }
+    info.contact = query.mesh_is_a ? scratch.points[part.first_point + deepest].on_a : scratch.points[part.first_point + deepest].on_b;
     scratch.parts.push(part);
     scratch.triangles.push(info);
 }
@@ -1041,18 +909,11 @@ void collide_pair_convex_vs_triangle_mesh(PairContext &context, const CollideSha
         refresh_mesh_cache(*cache, data, aabox::expand_by_margin(frame.bounds_in_mesh, MESH_CACHE_MARGIN));
     }
 
-    PairScratch &scratch = *context.scratch;
-    scratch.parts.length = 0;
-    scratch.triangles.length = 0;
     for (uint32_t i = 0; i < cache->triangles.length; i++) {
         TriangleCache &triangle = cache->triangles[i];
         collide_triangle(query, triangle.triangle_index, &triangle.sat);
     }
-
-    accept_parts(context, query.geometry.kind == ConvexGeometry::Kind::SPHERE);
-    pair::add_parts(context, scratch.accepted.data, scratch.accepted.length);
-    scratch.parts.length = 0;
-    scratch.triangles.length = 0;
+    context.scratch->group_ends.push(context.scratch->parts.length);
 }
 
 template void collide_pair_convex_vs_triangle_mesh<false>(PairContext &, const CollideShapeSettings &, const Shape *,

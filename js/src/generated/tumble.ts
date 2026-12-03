@@ -7,7 +7,7 @@
 import type { Instance } from '../module.js';
 
 /** fnv-1a of the description the manifest produced; the wasm carries the same and the loader refuses a mismatch. */
-export const SCHEMA_HASH = 0x9a3065e1;
+export const SCHEMA_HASH = 0x931afa2f;
 /** bytes of scratch the loader allocates for value params: the most any one call needs. */
 export const SCRATCH_BYTES = 416;
 
@@ -1844,7 +1844,6 @@ export type BodySettings = {
     useManifoldReduction: boolean;
     allowSleeping: boolean;
     sensor: boolean;
-    enhancedInternalEdgeRemoval: boolean;
     collideKinematicVsNonDynamic: boolean;
     observesContacts: boolean;
     mass: number;
@@ -1877,7 +1876,6 @@ export const BodySettings = {
             useManifoldReduction: false,
             allowSleeping: false,
             sensor: false,
-            enhancedInternalEdgeRemoval: false,
             collideKinematicVsNonDynamic: false,
             observesContacts: false,
             mass: 0,
@@ -1915,9 +1913,8 @@ export const BodySettings = {
         out.useManifoldReduction = mem.u8[address + 104]! !== 0;
         out.allowSleeping = mem.u8[address + 105]! !== 0;
         out.sensor = mem.u8[address + 106]! !== 0;
-        out.enhancedInternalEdgeRemoval = mem.u8[address + 107]! !== 0;
-        out.collideKinematicVsNonDynamic = mem.u8[address + 108]! !== 0;
-        out.observesContacts = mem.u8[address + 109]! !== 0;
+        out.collideKinematicVsNonDynamic = mem.u8[address + 107]! !== 0;
+        out.observesContacts = mem.u8[address + 108]! !== 0;
         out.mass = mem.f32[(address + 112) >> 2]!;
         out.hasMassProperties = mem.u8[address + 116]! !== 0;
         out.massProperties.mass = mem.f32[(address + 128) >> 2]!;
@@ -1970,9 +1967,8 @@ export const BodySettings = {
         mem.u8[address + 104] = value.useManifoldReduction ? 1 : 0;
         mem.u8[address + 105] = value.allowSleeping ? 1 : 0;
         mem.u8[address + 106] = value.sensor ? 1 : 0;
-        mem.u8[address + 107] = value.enhancedInternalEdgeRemoval ? 1 : 0;
-        mem.u8[address + 108] = value.collideKinematicVsNonDynamic ? 1 : 0;
-        mem.u8[address + 109] = value.observesContacts ? 1 : 0;
+        mem.u8[address + 107] = value.collideKinematicVsNonDynamic ? 1 : 0;
+        mem.u8[address + 108] = value.observesContacts ? 1 : 0;
         mem.f32[(address + 112) >> 2] = value.mass;
         mem.u8[address + 116] = value.hasMassProperties ? 1 : 0;
         mem.f32[(address + 128) >> 2] = value.massProperties.mass;
@@ -2023,9 +2019,8 @@ export const BodySettings = {
         view.setUint8(offset + 104, value.useManifoldReduction ? 1 : 0);
         view.setUint8(offset + 105, value.allowSleeping ? 1 : 0);
         view.setUint8(offset + 106, value.sensor ? 1 : 0);
-        view.setUint8(offset + 107, value.enhancedInternalEdgeRemoval ? 1 : 0);
-        view.setUint8(offset + 108, value.collideKinematicVsNonDynamic ? 1 : 0);
-        view.setUint8(offset + 109, value.observesContacts ? 1 : 0);
+        view.setUint8(offset + 107, value.collideKinematicVsNonDynamic ? 1 : 0);
+        view.setUint8(offset + 108, value.observesContacts ? 1 : 0);
         view.setFloat32(offset + 112, value.mass, true);
         view.setUint8(offset + 116, value.hasMassProperties ? 1 : 0);
         view.setFloat32(offset + 128, value.massProperties.mass, true);
@@ -2075,9 +2070,8 @@ export const BodySettings = {
         out.useManifoldReduction = view.getUint8(offset + 104) !== 0;
         out.allowSleeping = view.getUint8(offset + 105) !== 0;
         out.sensor = view.getUint8(offset + 106) !== 0;
-        out.enhancedInternalEdgeRemoval = view.getUint8(offset + 107) !== 0;
-        out.collideKinematicVsNonDynamic = view.getUint8(offset + 108) !== 0;
-        out.observesContacts = view.getUint8(offset + 109) !== 0;
+        out.collideKinematicVsNonDynamic = view.getUint8(offset + 107) !== 0;
+        out.observesContacts = view.getUint8(offset + 108) !== 0;
         out.mass = view.getFloat32(offset + 112, true);
         out.hasMassProperties = view.getUint8(offset + 116) !== 0;
         out.massProperties.mass = view.getFloat32(offset + 128, true);

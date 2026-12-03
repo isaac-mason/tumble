@@ -2,15 +2,22 @@
 
 #include "tumble/math/mat4f.h"
 #include "tumble/math/scalar.h"
+#include "tumble/physics/collision/active_edges.h"
 #include "tumble/physics/collision/convex_manifold.h"
 #include "tumble/physics/collision/narrowphase.h"
 #include "tumble/physics/shapes/convex.h"
 #include "tumble/physics/shapes/shapes.h"
 #include "tumble/util/assert.h"
+#include "tumble/util/sort.h"
 
 TUMBLE_NAMESPACE_BEGIN
 
 namespace pair {
+
+namespace {
+/** the squared distance within which two vertices are the same feature */
+constexpr float VOIDED_VERTEX_TOLERANCE_SQ = 1.0e-8f;
+}  // namespace
 
 PairContext create(PairScratch &scratch, Vec3f base) {
     PairContext context = {};
@@ -23,8 +30,8 @@ void clear(PairScratch &scratch) {
     scratch.points.length = 0;
     scratch.manifolds.length = 0;
     scratch.parts.length = 0;
-    scratch.accepted.length = 0;
-    scratch.tentative.length = 0;
+    scratch.triangles.length = 0;
+    scratch.group_ends.length = 0;
 }
 
 void add_manifold(PairScratch &scratch, Vec3f normal, uint32_t first_point, uint32_t point_count, SubShapeId sub_shape_id_a,
@@ -309,6 +316,103 @@ void add_parts(PairContext &context, const uint32_t *order, uint32_t count) {
     }
 }
 
+namespace {
+
+bool is_voided(const PairScratch &scratch, SubShapeId convex_sub_shape_id, Float3 vertex) {
+    for (uint32_t i = 0; i < scratch.voided.length; i++) {
+        const PairVoidedFeature &feature = scratch.voided[i];
+        if (feature.convex_sub_shape_id == convex_sub_shape_id &&
+            vec3f::squared_distance(vec3f::load(feature.vertex), vec3f::load(vertex)) <= VOIDED_VERTEX_TOLERANCE_SQ) {
+            return true;
+        }
+    }
+    return false;
+}
+
+void void_vertices(PairScratch &scratch, const PairTriangle &triangle) {
+    for (uint32_t k = 0; k < 3; k++) {
+        if (is_voided(scratch, triangle.convex_sub_shape_id, triangle.vertices[k])) continue;
+        scratch.voided.push({triangle.vertices[k], triangle.convex_sub_shape_id});
+    }
+}
+
+/** whether the triangle's vertex or edge nearest the contact is voided */
+bool nearest_feature_is_voided(const PairScratch &scratch, const PairTriangle &triangle) {
+    const Vec3f contact = vec3f::load(triangle.contact);
+    float best_distance_sq = scalar::FLOAT_MAX;
+    uint32_t best_first = 0;
+    uint32_t best_second = 0;
+    uint32_t previous = 2;
+    Vec3f v1 = vec3f::subtract(vec3f::load(triangle.vertices[previous]), contact);
+    for (uint32_t current = 0; current < 3; current++) {
+        const Vec3f v2 = vec3f::subtract(vec3f::load(triangle.vertices[current]), contact);
+        const Vec3f v1_v2 = vec3f::subtract(v2, v1);
+        const float denominator = vec3f::squared_length(v1_v2);
+        float length_sq = -1.0f;
+        bool on_edge = false;
+        if (denominator < scalar::FLOAT_EPSILON * scalar::FLOAT_EPSILON) {
+            length_sq = vec3f::squared_length(v1);
+        } else {
+            const float fraction = -vec3f::dot(v1, v1_v2) / denominator;
+            if (fraction < 1.0e-6f) {
+                length_sq = vec3f::squared_length(v1);
+            } else if (fraction < 1.0f - 1.0e-6f) {
+                length_sq = vec3f::squared_length(vec3f::add(v1, vec3f::scale(v1_v2, fraction)));
+                on_edge = true;
+            }
+        }
+        if (length_sq >= 0.0f && length_sq < best_distance_sq) {
+            best_distance_sq = length_sq;
+            best_first = previous;
+            best_second = on_edge ? current : previous;
+        }
+        previous = current;
+        v1 = v2;
+    }
+    return is_voided(scratch, triangle.convex_sub_shape_id, triangle.vertices[best_first]) &&
+           (best_first == best_second || is_voided(scratch, triangle.convex_sub_shape_id, triangle.vertices[best_second]));
+}
+
+}  // namespace
+
+void finish(PairContext &context) {
+    PairScratch &scratch = *context.scratch;
+    if (scratch.group_ends.length == 0) return;
+
+    scratch.kept.length = 0;
+    for (uint32_t i = 0; i < scratch.parts.length; i++) scratch.kept.push(1);
+    scratch.voided.length = 0;
+    scratch.delayed.length = 0;
+    for (uint32_t i = 0; i < scratch.parts.length; i++) {
+        if (scratch.triangles[i].normal_cos > active_edges::COS_1_DEGREE) {
+            void_vertices(scratch, scratch.triangles[i]);
+        } else {
+            scratch.delayed.push(i);
+        }
+    }
+    const PairTriangle *triangles = scratch.triangles.data;
+    sort::insertion_sort(scratch.delayed.data, scratch.delayed.data + scratch.delayed.length,
+                         [triangles](uint32_t a, uint32_t b) { return triangles[a].separation < triangles[b].separation; });
+    for (uint32_t i = 0; i < scratch.delayed.length; i++) {
+        const uint32_t part = scratch.delayed[i];
+        if (nearest_feature_is_voided(scratch, scratch.triangles[part])) scratch.kept[part] = 0;
+        void_vertices(scratch, scratch.triangles[part]);
+    }
+
+    uint32_t first = 0;
+    for (uint32_t g = 0; g < scratch.group_ends.length; g++) {
+        scratch.accepted.length = 0;
+        for (uint32_t i = first; i < scratch.group_ends[g]; i++) {
+            if (scratch.kept[i] != 0) scratch.accepted.push(i);
+        }
+        first = scratch.group_ends[g];
+        add_parts(context, scratch.accepted.data, scratch.accepted.length);
+    }
+    scratch.parts.length = 0;
+    scratch.triangles.length = 0;
+    scratch.group_ends.length = 0;
+}
+
 static uint32_t mix(uint32_t sub_shape_id, uint32_t primitive) {
     const uint32_t spread = sub_shape_id * 0x9E3779B1u;
     return primitive ^ ((spread << 16) | (spread >> 16));
@@ -319,7 +423,7 @@ static void add_hit(CollideShapeCollector &collector, const CollideShapeHit &hit
     PairScratch &scratch = *context.scratch;
     PairPart part = {};
     part.first_point = scratch.points.length;
-    const bool joins_last = scratch.parts.length > 0 && scratch.parts[scratch.parts.length - 1].sub_shape_id_a == hit.sub_shape_id_a &&
+    const bool joins_last = scratch.parts.length > scratch.triangles.length && scratch.parts[scratch.parts.length - 1].sub_shape_id_a == hit.sub_shape_id_a &&
                             scratch.parts[scratch.parts.length - 1].sub_shape_id_b == hit.sub_shape_id_b;
     const Vec3f normal = vec3f::normalize(hit.penetration_axis);
     vec3f::store(part.normal, normal);
@@ -348,7 +452,6 @@ static void add_hit(CollideShapeCollector &collector, const CollideShapeHit &hit
         scratch.parts[scratch.parts.length - 1].point_count += part.point_count;
         return;
     }
-    scratch.accepted.push(scratch.parts.length);
     scratch.parts.push(part);
 }
 
@@ -358,8 +461,7 @@ void collide_by_collector(PairContext &context, const CollideShapeSettings &sett
     const CollideShapeVsShapeFn fn = shapes::collide_fn(shape_a->type, shape_b->type);
     if (fn == nullptr) return;
     PairScratch &scratch = *context.scratch;
-    scratch.parts.length = 0;
-    scratch.accepted.length = 0;
+    const uint32_t first_part = scratch.parts.length;
 
     CollideShapeSettings hit_settings = settings;
     hit_settings.relative_witnesses = true;
@@ -368,9 +470,10 @@ void collide_by_collector(PairContext &context, const CollideShapeSettings &sett
     collector.context = &context;
     fn(collector, hit_settings, shape_a, sub_shape_id_a, transform_a, shape_b, sub_shape_id_b, transform_b);
 
-    add_parts(context, scratch.accepted.data, scratch.accepted.length);
-    scratch.parts.length = 0;
     scratch.accepted.length = 0;
+    for (uint32_t i = first_part; i < scratch.parts.length; i++) scratch.accepted.push(i);
+    add_parts(context, scratch.accepted.data, scratch.accepted.length);
+    scratch.parts.length = first_part;
 }
 
 }  // namespace pair

@@ -14,7 +14,7 @@ struct WorldSettings {
         /** closer than this is colliding (gjk), m */
         float collision_tolerance = 1e-4f;
         bool return_deepest_point = false;
-        /** only active edges collide, so a mesh's shared edges give no ghost collisions */
+        /** a mesh's contact on an edge or vertex that is not active takes the triangle's normal, so its shared edges give no ghost collisions */
         bool collide_only_with_active_edges = true;
         /** speculative contacts are found within this distance, m (2 cm); too big gives ghost collisions */
         float speculative_contact_distance = 0.02f;

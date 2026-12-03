@@ -153,7 +153,6 @@ static bool narrowphase_pair(World &world, RigidBody &body_a, RigidBody &body_b,
     context.polytopes = scratch.polytopes;
     context.mesh_walk = &scratch.mesh_walk;
     context.merge = narrowphase_settings.use_manifold_reduction && body_a.use_manifold_reduction && body_b.use_manifold_reduction;
-    context.ghost_edges = narrowphase_settings.collide_only_with_active_edges;
     context.merge_cos = narrowphase_settings.normal_cos_max_delta_rotation;
     if (fn == convex::collide_pair_convex_vs_convex) {
         context.convex_cache = &contacts::get_convex_cache(world.contacts, contact_index, body_a, body_b);
@@ -168,6 +167,8 @@ static bool narrowphase_pair(World &world, RigidBody &body_a, RigidBody &body_b,
     settings.collide_only_with_active_edges = narrowphase_settings.collide_only_with_active_edges;
     settings.max_separation_distance = body_a.sensor || body_b.sensor ? 0.0f : narrowphase_settings.speculative_contact_distance;
     fn(context, settings, body_a.shape, sub_shape::builder(), transform_a, body_b.shape, sub_shape::builder(), transform_b);
+
+    pair::finish(context);
 
     bool constraints_created = false;
     for (uint32_t i = 0; i < scratch.pair.manifolds.length; i++) {

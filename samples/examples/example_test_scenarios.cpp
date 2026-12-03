@@ -744,27 +744,23 @@ static Shape *grid_mesh(App &app, float cell, int x_begin, int x_end, int z_begi
     return shape;
 }
 
-/** a box, a sphere and eight small boxes at a big box's corners sliding along x, without and then with enhanced removal */
+/** a box, a sphere and eight small boxes at a big box's corners sliding along x */
 static void slide_across(App &app, Vec3f start, bool with_corners) {
     Shape *big_box = box_shape(app, vec3f::splat(2.0f));
     Shape *big_ball = sphere_shape(app, 2.0f);
     Shape *small_box = box_shape(app, vec3f::splat(0.1f));
-    for (int enhanced = 0; enhanced < 2; enhanced++) {
-        const auto slide = [&](Shape *shape, Vec3f at) {
-            RigidBodySettings settings = dynamic_body(shape, at);
-            settings.enhanced_internal_edge_removal = enhanced == 1;
-            BodyId body = add(app, settings);
-            rigid_body::set_linear_velocity(*app.world, body, vec3f::make(20.0f, 0.0f, 0.0f));
-        };
-        const Vec3f row = vec3f::add(start, vec3f::make(0.0f, 0.0f, 5.0f * (float)enhanced - 12.0f));
-        slide(big_box, row);
-        slide(big_ball, vec3f::add(row, vec3f::make(0.0f, 0.0f, 5.0f)));
-        if (with_corners) {
-            const Vec3f centre = vec3f::add(row, vec3f::make(0.0f, 0.0f, 10.0f));
-            for (int corner = 0; corner < 8; corner++) {
-                const Vec3f to_corner = vec3f::make((corner & 1) ? 1.9f : -1.9f, (corner & 2) ? 1.9f : -1.9f, (corner & 4) ? 1.9f : -1.9f);
-                slide(small_box, vec3f::add(centre, to_corner));
-            }
+    const auto slide = [&](Shape *shape, Vec3f at) {
+        BodyId body = add(app, dynamic_body(shape, at));
+        rigid_body::set_linear_velocity(*app.world, body, vec3f::make(20.0f, 0.0f, 0.0f));
+    };
+    const Vec3f row = vec3f::add(start, vec3f::make(0.0f, 0.0f, -7.0f));
+    slide(big_box, row);
+    slide(big_ball, vec3f::add(row, vec3f::make(0.0f, 0.0f, 5.0f)));
+    if (with_corners) {
+        const Vec3f centre = vec3f::add(row, vec3f::make(0.0f, 0.0f, 10.0f));
+        for (int corner = 0; corner < 8; corner++) {
+            const Vec3f to_corner = vec3f::make((corner & 1) ? 1.9f : -1.9f, (corner & 2) ? 1.9f : -1.9f, (corner & 4) ? 1.9f : -1.9f);
+            slide(small_box, vec3f::add(centre, to_corner));
         }
     }
 }
@@ -795,14 +791,8 @@ static void enhanced_internal_edge_removal(App &app) {
         const uint32_t indices[] = {0, 1, 2, 0, 3, 1, 4, 5, 6, 6, 5, 7};
         add(app, static_body(mesh_shape(app, positions, 8, indices, 12), vec3f::make(0.0f, 0.0f, 30.0f)));
         Shape *ball = sphere_shape(app, 1.0f);
-        float z = 28.0f;
-        for (int enhanced = 0; enhanced < 2; enhanced++) {
-            RigidBodySettings settings = dynamic_body(ball, vec3f::make(0.0f, 1.0f, z));
-            settings.enhanced_internal_edge_removal = enhanced == 1;
-            BodyId body = add(app, settings);
-            rigid_body::set_linear_velocity(*app.world, body, vec3f::make(20.0f, 0.0f, 0.0f));
-            z += 4.0f;
-        }
+        BodyId body = add(app, dynamic_body(ball, vec3f::make(0.0f, 1.0f, 32.0f)));
+        rigid_body::set_linear_velocity(*app.world, body, vec3f::make(20.0f, 0.0f, 0.0f));
     }
 
     // balls rolling on a flat square and down the same square tilted 45 degrees
@@ -819,7 +809,6 @@ static void enhanced_internal_edge_removal(App &app) {
             ground.friction = 1.0f;
             add(app, ground);
             RigidBodySettings rolling = dynamic_body(ball, balls[i]);
-            rolling.enhanced_internal_edge_removal = true;
             rolling.friction = 1.0f;
             add(app, rolling);
         }
@@ -829,10 +818,8 @@ static void enhanced_internal_edge_removal(App &app) {
     {
         add(app, static_body(box_shape(app, vec3f::splat(2.5f)), vec3f::make(0.0f, 0.0f, 70.0f)));
         RigidBodySettings bar = dynamic_body(box_shape(app, vec3f::make(2.5f, 0.1f, 0.1f)), vec3f::make(2.0f - 2.5f, 5.0f, 70.0f));
-        bar.enhanced_internal_edge_removal = true;
         add(app, bar);
         RigidBodySettings plate = dynamic_body(box_shape(app, vec3f::make(0.1f, 1.0f, 1.0f)), vec3f::make(2.0f + 0.1f, 5.0f, 70.0f));
-        plate.enhanced_internal_edge_removal = true;
         add(app, plate);
     }
 
@@ -840,7 +827,6 @@ static void enhanced_internal_edge_removal(App &app) {
     {
         add(app, static_body(grid_mesh(app, 0.25f, -100, 100, -5, 5), vec3f::make(0.0f, 0.0f, 80.0f)));
         RigidBodySettings fast = dynamic_body(box_shape(app, vec3f::splat(1.0f)), vec3f::make(-24.0f, 0.9f, 80.0f));
-        fast.enhanced_internal_edge_removal = true;
         BodyId body = add(app, fast);
         rigid_body::set_linear_velocity(*app.world, body, vec3f::make(20.0f, 0.0f, 0.0f));
     }

@@ -76,9 +76,6 @@ struct RigidBodySettings {
 
     bool sensor = false;
 
-    /** kept for the api: the simulation leaves ghost contacts on a mesh's flat edges for every body, so it no longer reads this */
-    bool enhanced_internal_edge_removal = false;
-
     /** a kinematic body that also collides with static and kinematic bodies */
     bool collide_kinematic_vs_non_dynamic = false;
 
@@ -158,9 +155,6 @@ struct RigidBody {
 
     /** detects collisions without responding to them */
     bool sensor;
-
-    /** kept for the api: the simulation no longer reads it */
-    bool enhanced_internal_edge_removal;
 
     /** a kinematic body that also collides with static and kinematic bodies */
     bool collide_kinematic_vs_non_dynamic;
@@ -359,8 +353,6 @@ uint32_t get_allowed_degrees_of_freedom(const World &world, BodyId body_id);
 bool is_sensor(const World &world, BodyId body_id);
 
 bool uses_manifold_reduction(const World &world, BodyId body_id);
-
-bool has_enhanced_internal_edge_removal(const World &world, BodyId body_id);
 
 bool collides_kinematic_vs_non_dynamic(const World &world, BodyId body_id);
 
