@@ -94,18 +94,6 @@ void init(const ShapeDef *user_defs, uint32_t user_def_count) {
     shapes::set_cast_shape_fn(ShapeType::TRIANGLE_MESH, ShapeType::SPHERE,
                               cast_shape::reversed_cast_shape_vs_shape<triangle_mesh::cast_sphere_vs_triangle_mesh>);
 
-    // a shape with its own pair function against every convex shape, over its leaves
-    for (uint32_t i = 0; i < shapes::SHAPE_TYPE_COUNT; i++) {
-        const ShapeDef &own_def = shapes::shape_defs[i];
-        if (own_def.collide_pair == nullptr) continue;
-        for (uint32_t j = 0; j < shapes::SHAPE_TYPE_COUNT; j++) {
-            const ShapeDef &convex_def = shapes::shape_defs[j];
-            if (convex_def.set_support == nullptr) continue;
-            shapes::set_pair_fn(own_def.type, convex_def.type, container::collide_pair_by_def<true>);
-            shapes::set_pair_fn(convex_def.type, own_def.type, container::collide_pair_by_def<false>);
-        }
-    }
-
     // convex vs plane, both ways: the convex's support point against the plane, the reverse through the swapping wrapper
     for (uint32_t i = 0; i < shapes::SHAPE_TYPE_COUNT; i++) {
         const ShapeDef &convex_def = shapes::shape_defs[i];

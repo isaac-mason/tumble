@@ -72,7 +72,6 @@ const collections::Array<CompoundShape::Child> &children_of(const Shape *shape);
 void make_leaf(ShapeLeaf &leaf, const CompoundShape::Child &child, uint32_t index, uint32_t count);
 /** every child whose bounds meet the box, in the compound's unscaled space */
 void for_each_leaf(const Shape *shape, const AABox &bounds, LeafVisitor visit, void *context);
-bool get_leaf(ShapeLeaf &out, const Shape *shape, uint32_t index);
 /** a child's world transform: the parent's scale applies to the child's position and passes on unchanged */
 void child_transform(Transform &out, const Transform &parent, const CompoundShape::Child &child);
 

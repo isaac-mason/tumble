@@ -236,19 +236,6 @@ typedef bool (*LeafVisitor)(void *context, const ShapeLeaf &leaf);
  * the leaf exists
  */
 typedef void (*ForEachLeafFn)(const Shape *shape, const AABox &bounds, LeafVisitor visit, void *context);
-/** called for each leaf index with the kind of leaf it names; false stops the enumeration */
-typedef bool (*LeafIndexVisitor)(void *context, uint32_t index, ShapeLeaf::Kind kind);
-/** `for_each_leaf` without the leaves' geometry: the indices alone, for a container whose leaves cost to build */
-typedef void (*ForEachLeafIndexFn)(const Shape *shape, const AABox &bounds, LeafIndexVisitor visit, void *context);
-/** the leaf of that index, false when the container has none there; lets the engine keep the leaves a pair touches between steps */
-typedef bool (*GetLeafFn)(ShapeLeaf &out, const Shape *shape, uint32_t index);
-/**
- * collides the shape against a convex shape, writing manifolds with feature ids through pair::add_manifold; `shape_is_a`
- * says which of the pair the shape is, and manifold normals run from a to b
- */
-typedef void (*CollideConvexPairFn)(PairContext &context, const CollideShapeSettings &settings, const Shape *shape,
-                                    const SubShapeIdBuilder &sub_shape_id, const Transform &transform, const Shape *convex,
-                                    const SubShapeIdBuilder &convex_sub_shape_id, const Transform &convex_transform, bool shape_is_a);
 
 /** appends the shape's wireframe at `transform` (scale included) to `out`, through debug::line */
 typedef void (*ShapeDrawFn)(DebugDraw &out, const Shape *shape, const Transform &transform, Color color);
@@ -277,15 +264,10 @@ struct ShapeDef {
     /**
      * present for containers: shapes made of leaves the engine collides one by one against a convex shape, matching each to
      * its last step's by sub shape id; null otherwise. a container collides, is cast against and queried through its leaves
-     * unless its type's rows are set otherwise
+     * unless its type's rows are set otherwise. a pair keeps the leaves near its shapes between steps and asks again only once the
+     * shapes leave the box it asked about
      */
     ForEachLeafFn for_each_leaf;
-    /** optional for a container: what the engine keeps a cache of leaves by, in place of `for_each_leaf` */
-    ForEachLeafIndexFn for_each_leaf_index;
-    /** optional for a container: without it the leaves are enumerated again every step and keep nothing between steps */
-    GetLeafFn get_leaf;
-    /** optional: collides the shape against every convex shape in place of its leaves, when it is a shape no leaves describe */
-    CollideConvexPairFn collide_pair;
     /** null draws the shape's bounds */
     ShapeDrawFn draw;
     /**
@@ -297,7 +279,7 @@ struct ShapeDef {
     /**
      * the shape can touch another in more than one place the pair's contact tells apart by sub shape id, each a manifold of its own,
      * as a compound's children or a mesh's triangles do; the solver takes such a contact a manifold at a time. a container
-     * has it without setting it; a type whose `collide_pair` writes more than one pair of sub shape ids sets this
+     * has it without setting it; a type whose own pair function writes more than one pair of sub shape ids sets this
      */
     bool yields_multiple_manifolds;
 };

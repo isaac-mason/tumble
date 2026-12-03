@@ -258,17 +258,11 @@ void test_user_shape_draws_its_bounds_or_its_own_lines(TestCtx &ctx) {
 
 namespace {
 
-/** two floors in user slots 2 and 3, each a plate a body rests on at its origin's height: one collided by its own pair function, one by its leaves */
-struct PlateShape : Shape {
+/** a floor in user slot 2: a plate a body rests on at its origin's height, collided by its leaves */
+struct TilesShape : Shape {
     static constexpr ShapeType TYPE = ShapeType::USER_2;
 };
 
-struct TilesShape : Shape {
-    static constexpr ShapeType TYPE = ShapeType::USER_3;
-};
-
-constexpr uint32_t PLATE_FEATURE = 5;
-uint32_t plate_pairs;
 uint32_t plate_leaf_walks;
 
 void plate_surface_normal(SurfaceNormalResult &io, const Shape *, SubShapeId) { io.normal = vec3f::axis_y(); }
@@ -278,30 +272,9 @@ void plate_cast_ray(CastRayCollector &collector, const CastRaySettings &, const 
     cast_ray::add_miss(collector);
 }
 void plate_collide_point(CollidePointCollector &, const CollidePointSettings &, Vec3f, const Shape *, const SubShapeIdBuilder &, const Transform &) {}
-void destroy_plate(Shape *shape) { shapes::release<PlateShape>(shape); }
 void destroy_tiles(Shape *shape) { shapes::release<TilesShape>(shape); }
 
-/** the plate's top at its origin's height, any sphere above it: one point, named by a feature id */
-void plate_collide_pair(PairContext &context, const CollideShapeSettings &settings, const Shape *, const SubShapeIdBuilder &plate_id,
-                        const Transform &plate_transform, const Shape *ball, const SubShapeIdBuilder &ball_id, const Transform &ball_transform,
-                        bool plate_is_a) {
-    plate_pairs++;
-    const float radius = 0.5f * vec3f::y(aabox::size(ball->aabb)) * vec3f::y(ball_transform.scale);
-    const Vec3f centre = ball_transform.position;
-    const float top = vec3f::y(plate_transform.position);
-    if (vec3f::y(centre) - radius - top > settings.max_separation_distance) return;
-    const Vec3f on_ball = vec3f::subtract(vec3f::make(vec3f::x(centre), vec3f::y(centre) - radius, vec3f::z(centre)), context.base);
-    const Vec3f on_plate = vec3f::subtract(vec3f::make(vec3f::x(centre), top, vec3f::z(centre)), context.base);
-    PairPoint point = {};
-    point.feature = PLATE_FEATURE;
-    point.primitive = UINT32_MAX;
-    vec3f::store(point.on_a, plate_is_a ? on_plate : on_ball);
-    vec3f::store(point.on_b, plate_is_a ? on_ball : on_plate);
-    const Vec3f up = plate_is_a ? vec3f::axis_y() : vec3f::negate(vec3f::axis_y());
-    pair::add_manifold(context, up, &point, 1, plate_is_a ? plate_id.value : ball_id.value, plate_is_a ? ball_id.value : plate_id.value);
-}
-
-/** one quad, 20 m a side, whose corners the plate's origin carries; no `get_leaf`, so the engine walks it every step */
+/** one quad, 20 m a side, whose corners the plate's origin carries */
 void plate_for_each_leaf(const Shape *, const AABox &, LeafVisitor visit, void *context) {
     plate_leaf_walks++;
     ShapeLeaf leaf = {};
@@ -317,24 +290,19 @@ void plate_for_each_leaf(const Shape *, const AABox &, LeafVisitor visit, void *
 }
 
 void init_with_plates() {
-    ShapeDef defs[3] = {};
+    ShapeDef defs[2] = {};
     defs[0] = ball_def(false);
-    for (uint32_t i = 1; i < 3; i++) {
-        defs[i].type = i == 1 ? PlateShape::TYPE : TilesShape::TYPE;
-        defs[i].destroy = i == 1 ? destroy_plate : destroy_tiles;
-        defs[i].get_surface_normal = plate_surface_normal;
-        defs[i].get_supporting_face = plate_supporting_face;
-        defs[i].get_material = plate_material;
-        defs[i].cast_ray = plate_cast_ray;
-        defs[i].collide_point = plate_collide_point;
-    }
-    defs[1].collide_pair = plate_collide_pair;
-    defs[2].for_each_leaf = plate_for_each_leaf;
+    defs[1].type = TilesShape::TYPE;
+    defs[1].destroy = destroy_tiles;
+    defs[1].get_surface_normal = plate_surface_normal;
+    defs[1].get_supporting_face = plate_supporting_face;
+    defs[1].get_material = plate_material;
+    defs[1].cast_ray = plate_cast_ray;
+    defs[1].collide_point = plate_collide_point;
+    defs[1].for_each_leaf = plate_for_each_leaf;
     defs[1] = shapes::define_shape(defs[1]);
-    defs[2] = shapes::define_shape(defs[2]);
-    dispatch::init(defs, 3);
+    dispatch::init(defs, 2);
     counters = {};
-    plate_pairs = 0;
     plate_leaf_walks = 0;
 }
 
@@ -371,20 +339,11 @@ float rest_on_plate(uint32_t &out_persisted) {
 
 }  // namespace
 
-void test_user_shape_own_pair_function_writes_manifolds_with_feature_ids(TestCtx &ctx) {
-    uint32_t persisted;
-    const float height = rest_on_plate<PlateShape>(persisted);
-    CHECK_NEAR(ctx, height, 0.5f, 0.02f);
-    CHECK(ctx, persisted > 0);
-    CHECK(ctx, plate_pairs > 0);
-    CHECK(ctx, plate_leaf_walks == 0);
-}
-
-void test_user_shape_container_without_get_leaf_collides_by_walking_its_leaves(TestCtx &ctx) {
+void test_user_shape_container_collides_by_its_leaves_and_asks_for_them_only_when_the_cache_runs_out(TestCtx &ctx) {
     uint32_t persisted;
     const float height = rest_on_plate<TilesShape>(persisted);
     CHECK_NEAR(ctx, height, 0.5f, 0.02f);
     CHECK(ctx, persisted > 0);
-    CHECK(ctx, plate_pairs == 0);
     CHECK(ctx, plate_leaf_walks > 0);
+    CHECK(ctx, plate_leaf_walks < 20);
 }

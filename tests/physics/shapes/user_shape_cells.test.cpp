@@ -101,21 +101,6 @@ void cells_for_each_leaf(const Shape *shape, const AABox &bounds, LeafVisitor vi
     }
 }
 
-bool cells_get_leaf(ShapeLeaf &out, const Shape *shape, uint32_t index) {
-    const CellsShape &cells = cells_of(shape);
-    if (index >= leaf_count(cells) || cells.solid[index / FACE_COUNT] == 0) return false;
-    uint32_t x, y, z;
-    cell_at(x, y, z, cells, index / FACE_COUNT);
-    CellFace faces[6];
-    const uint32_t face_count = convex::exposed_cell_faces(faces, (int)x, (int)y, (int)z, cell_solid, &cells);
-    for (uint32_t f = 0; f < face_count; f++) {
-        if (faces[f].direction != index % FACE_COUNT) continue;
-        make_face_leaf(out, cells, index / FACE_COUNT, faces[f]);
-        return true;
-    }
-    return false;
-}
-
 void cells_compute_mass_properties(MassProperties &out, const Shape *shape) {
     mass_properties::set_mass_and_inertia_of_solid_box(out, aabox::size(shape->aabb), 1000.0f);
 }
@@ -248,7 +233,6 @@ void init_cells() {
     defs[1].get_material = cells_get_material;
     defs[1].get_inner_radius = cells_get_inner_radius;
     defs[1].for_each_leaf = cells_for_each_leaf;
-    defs[1].get_leaf = cells_get_leaf;
     defs[1].cast_ray = cells_cast_ray;
     defs[1].collide_point = cells_collide_point;
     defs[1].skips_pair_cache = true;

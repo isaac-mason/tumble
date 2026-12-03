@@ -376,13 +376,6 @@ void for_each_leaf(const Shape *shape, const AABox &bounds, LeafVisitor visit, v
     }
 }
 
-bool get_leaf(ShapeLeaf &out, const Shape *shape, uint32_t index) {
-    const collections::Array<CompoundShape::Child> &children = children_of(shape);
-    if (index >= children.length) return false;
-    make_leaf(out, children[index], index, children.length);
-    return true;
-}
-
 /* collide shape */
 
 void collide_compound_vs_shape(CollideShapeCollector &collector, const CollideShapeSettings &settings,
@@ -519,7 +512,6 @@ ShapeDef def() {
     shape_def.get_leaf_shape = get_leaf_shape;
     shape_def.get_sub_shape_transformed_shape = get_sub_shape_transformed_shape;
     shape_def.for_each_leaf = for_each_leaf;
-    shape_def.get_leaf = get_leaf;
     shape_def.cast_ray = cast_ray_vs_compound;
     shape_def.collide_point = collide_point_vs_compound;
     return shapes::define_shape(shape_def);

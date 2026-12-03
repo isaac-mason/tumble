@@ -74,10 +74,50 @@ struct PairVoidedFeature {
     SubShapeId convex_sub_shape_id;
 };
 
-/** a leaf of a container near a shape and the separating axis the pair last had with it; a quad has two entries, one for each of its triangles */
-struct LeafCacheEntry {
-    uint32_t index;
+/** a triangle leaf of a container near a shape as the container gave it, in the container's unscaled space, with the separating axis the pair last had with it */
+struct CachedTriangle {
+    Float3 corners[3];
     SatCache sat;
+    /** the leaf index in the low 29 bits, the active edges above them */
+    uint32_t index_and_edges;
+};
+
+constexpr uint32_t CACHED_TRIANGLE_INDEX_BITS = 29;
+inline uint32_t leaf_index(const CachedTriangle &leaf) { return leaf.index_and_edges & ((1u << CACHED_TRIANGLE_INDEX_BITS) - 1); }
+inline uint32_t leaf_active_edges(const CachedTriangle &leaf) { return leaf.index_and_edges >> CACHED_TRIANGLE_INDEX_BITS; }
+
+/** a quad leaf (a separating axis for each of its two triangles) or a child shape leaf, kept as a CachedTriangle is */
+struct CachedWideLeaf {
+    struct Placement {
+        Float3 position;
+        Float4 quaternion;
+    };
+    const Shape *shape;
+    uint32_t index;
+    /** a ShapeLeaf::Kind */
+    uint8_t kind;
+    uint8_t active_edges;
+    union {
+        /** a quad's four corners */
+        Float3 corners[4];
+        /** where a child shape sits in the container */
+        Placement placement;
+    };
+    SatCache sat[2];
+};
+
+inline uint32_t leaf_index(const CachedWideLeaf &leaf) { return leaf.index; }
+
+/** the leaves of a container near a shape, by index within each kind; every leaf of a container has the same `count` of leaves among which its index is a sub shape id level */
+struct CachedLeaves {
+    collections::Array<CachedTriangle> triangles;
+    collections::Array<CachedWideLeaf> wide;
+};
+
+/** a leaf's index and the axes it had, held while its cache is rebuilt */
+struct RememberedAxes {
+    uint32_t index;
+    SatCache sat[2];
 };
 
 /** one step's room for a pair's narrowphase, kept between pairs so a step allocates nothing once it has grown */
@@ -86,7 +126,9 @@ struct PairScratch {
     collections::Array<PairManifold> manifolds;
     collections::Array<PairPart> parts;
     /** the leaves of the containers being walked without a cache, each walk's after the walks it is inside of */
-    collections::Array<LeafCacheEntry> leaf_walk;
+    CachedLeaves leaf_walk;
+    /** a leaf cache's axes while it is rebuilt */
+    collections::Array<RememberedAxes> remembered;
     /** the triangle of each part of a container's, by index, until `finish` makes the parts into manifolds */
     collections::Array<PairTriangle> triangles;
     /** where each container pair's parts end, which merge among themselves */

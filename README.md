@@ -2667,14 +2667,10 @@ leaf near the other shape. A leaf is a triangle, a quad cell face or a convex ch
 for triangles, which edges are active. Internal edges are removed, so a body slides over the seams between leaves without
 catching, as it does over a triangle mesh.
 
-- `for_each_leaf` calls a visitor with every leaf within a bounds.
-- `get_leaf` returns one leaf by its index. With it, the engine keeps the leaves a pair touches between steps and walks the
-  container again only once the other shape leaves their bounds. Without it, the container is walked each step.
-- `for_each_leaf_index` gives the indices alone, for a container whose leaves cost to build. The engine keeps its cache by it.
+`for_each_leaf` is the one hook: it calls a visitor with every leaf within a bounds. The engine keeps the leaves a pair
+touches, with the geometry you gave, between steps and calls it again only once the other shape leaves their bounds.
 
-A type whose geometry has no leaves sets `collide_pair` instead, which collides it with a convex shape and writes manifolds
-with `pair::add_manifold`, naming each contact by a feature id. A pair function of your own, set with `shapes::set_pair_fn`,
-replaces the generic one for a pair of types. `shapes::set_collide_shape_fn` and `shapes::set_cast_shape_fn` replace the
+A pair function of your own, set with `shapes::set_pair_fn`, replaces the generic one for a pair of types. `shapes::set_collide_shape_fn` and `shapes::set_cast_shape_fn` replace the
 query and cast functions only. Call them after `dispatch::init`. A container with no override of its own is queried and
 swept through its leaves.
 

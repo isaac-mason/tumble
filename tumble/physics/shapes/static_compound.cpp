@@ -496,7 +496,6 @@ ShapeDef def() {
     shape_def.get_leaf_shape = compound::get_leaf_shape;
     shape_def.get_sub_shape_transformed_shape = compound::get_sub_shape_transformed_shape;
     shape_def.for_each_leaf = for_each_leaf;
-    shape_def.get_leaf = compound::get_leaf;
     shape_def.cast_ray = cast_ray;
     shape_def.collide_point = collide_point;
     return shapes::define_shape(shape_def);

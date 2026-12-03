@@ -57,12 +57,14 @@ void make_frame(LeafFrame &frame, const CollideShapeSettings &settings, const Sh
     frame.shape_scale = shape_scale;
 }
 
-bool orient_triangle(OrientedTriangle &out, const LeafFrame &frame, const ConvexGeometry &geometry, Vec3f center,
-                     const CollideShapeSettings &settings, Vec3f a, Vec3f b, Vec3f c, uint32_t active_edges) {
-    a = vec3f::transform_mat4(a, frame.container_to_shape);
-    b = vec3f::transform_mat4(b, frame.container_to_shape);
-    c = vec3f::transform_mat4(c, frame.container_to_shape);
-    if (!aabox::intersects(aabox::from_triangle(a, b, c), frame.shape_bounds)) return false;
+bool orient_triangle(OrientedTriangle &out, const LeafFrame &frame, const ConvexGeometry &geometry, Vec3f center, const CollideShapeSettings &settings,
+                     Vec3f a, Vec3f b, Vec3f c, uint32_t active_edges) {
+    if (!corners_in_reach(frame, a, b, c)) return false;
+    return orient_reached_triangle(out, frame, geometry, center, settings, a, b, c, active_edges);
+}
+
+bool orient_reached_triangle(OrientedTriangle &out, const LeafFrame &frame, const ConvexGeometry &geometry, Vec3f center,
+                             const CollideShapeSettings &settings, Vec3f a, Vec3f b, Vec3f c, uint32_t active_edges) {
 
     // the front is the side the shape is on, a back face's taken as the front when back faces collide
     const Vec3f normal = vec3f::scale(vec3f::cross(vec3f::subtract(b, a), vec3f::subtract(c, a)), frame.scale_sign);
@@ -93,11 +95,11 @@ bool orient_triangle(OrientedTriangle &out, const LeafFrame &frame, const Convex
     return true;
 }
 
-void leaf_transform(Transform &out, const Transform &container_transform, const ShapeLeaf &leaf) {
-    const Vec3f translation = vec3f::transform_quat(vec3f::multiply(vec3f::load(leaf.position), container_transform.scale), container_transform.quaternion);
+void leaf_transform(Transform &out, const Transform &container_transform, const Float3 &position, const Float4 &quaternion) {
+    const Vec3f translation = vec3f::transform_quat(vec3f::multiply(vec3f::load(position), container_transform.scale), container_transform.quaternion);
     out.position = vec3f::add(container_transform.position, translation);
-    out.quaternion = quatf::multiply(container_transform.quaternion, quatf::load(leaf.quaternion));
-    out.scale = shapes::transform_scale(quatf::load(leaf.quaternion), container_transform.scale);
+    out.quaternion = quatf::multiply(container_transform.quaternion, quatf::load(quaternion));
+    out.scale = shapes::transform_scale(quatf::load(quaternion), container_transform.scale);
 }
 
 namespace {
@@ -107,47 +109,124 @@ constexpr uint32_t QUAD_CORNERS[2][3] = {{0, 1, 2}, {0, 2, 3}};
 
 uint32_t quad_active_edges(uint32_t active_edges, uint32_t half) { return half == 0 ? active_edges & 0b011 : (active_edges >> 1) & 0b110; }
 
-LeafCacheEntry fresh_entry(uint32_t index) { return {index, convex_manifold::create_sat_cache()}; }
+template <typename Element>
+Element &append(collections::Array<Element> &array) {
+    array.reserve(array.length + 1);
+    return array.data[array.length++];
+}
 
-bool collect_index(void *context, uint32_t index, ShapeLeaf::Kind kind) {
-    collections::Array<LeafCacheEntry> &entries = *static_cast<collections::Array<LeafCacheEntry> *>(context);
-    entries.push(fresh_entry(index));
-    if (kind == ShapeLeaf::Kind::QUAD) entries.push(fresh_entry(index));
+/** where the leaves a container gives go, in index order once sorted */
+struct LeafCollector {
+    CachedLeaves *leaves;
+    uint32_t count;
+};
+
+bool collect_leaf(void *context, const ShapeLeaf &leaf) {
+    LeafCollector &collector = *static_cast<LeafCollector *>(context);
+    collector.count = leaf.count;
+    if (leaf.kind == ShapeLeaf::Kind::TRIANGLE) {
+        CachedTriangle &cached = append(collector.leaves->triangles);
+        TUMBLE_ASSERT(leaf.index < (1u << CACHED_TRIANGLE_INDEX_BITS));
+        cached.index_and_edges = leaf.index | (leaf.active_edges << CACHED_TRIANGLE_INDEX_BITS);
+        cached.corners[0] = leaf.corners[0];
+        cached.corners[1] = leaf.corners[1];
+        cached.corners[2] = leaf.corners[2];
+        cached.sat = convex_manifold::create_sat_cache();
+        return true;
+    }
+    CachedWideLeaf &cached = append(collector.leaves->wide);
+    cached.shape = leaf.shape;
+    cached.index = leaf.index;
+    cached.kind = (uint8_t)leaf.kind;
+    cached.active_edges = (uint8_t)leaf.active_edges;
+    if (leaf.kind == ShapeLeaf::Kind::SHAPE) {
+        cached.placement = {leaf.position, leaf.quaternion};
+    } else {
+        for (uint32_t i = 0; i < 4; i++) cached.corners[i] = leaf.corners[i];
+    }
+    cached.sat[0] = convex_manifold::create_sat_cache();
+    cached.sat[1] = convex_manifold::create_sat_cache();
     return true;
 }
 
-bool collect_leaf(void *context, const ShapeLeaf &leaf) { return collect_index(context, leaf.index, leaf.kind); }
+template <typename Element>
+void sort_by_index(Element *first, Element *last) {
+    sort::insertion_sort(first, last, [](const Element &a, const Element &b) { return leaf_index(a) < leaf_index(b); });
+}
 
-void collect_entries(const ShapeDef &def, const Shape *container, const AABox &bounds, collections::Array<LeafCacheEntry> &entries) {
-    if (def.for_each_leaf_index != nullptr) {
-        def.for_each_leaf_index(container, bounds, collect_index, &entries);
-    } else {
-        def.for_each_leaf(container, bounds, collect_leaf, &entries);
+void remember_axes(RememberedAxes &out, const CachedTriangle &leaf) {
+    out.index = leaf_index(leaf);
+    out.sat[0] = leaf.sat;
+}
+
+void remember_axes(RememberedAxes &out, const CachedWideLeaf &leaf) {
+    out.index = leaf.index;
+    out.sat[0] = leaf.sat[0];
+    out.sat[1] = leaf.sat[1];
+}
+
+void restore_axes(CachedTriangle &leaf, const RememberedAxes &axes) { leaf.sat = axes.sat[0]; }
+
+void restore_axes(CachedWideLeaf &leaf, const RememberedAxes &axes) {
+    leaf.sat[0] = axes.sat[0];
+    leaf.sat[1] = axes.sat[1];
+}
+
+/** the leaves of `list`, sorted, given the axes among `first` to `end`, sorted, that have their index */
+template <typename Element>
+void restore_matching_axes(Element *list, uint32_t count, const RememberedAxes *first, const RememberedAxes *end) {
+    const RememberedAxes *next = first;
+    for (uint32_t i = 0; i < count && next < end; i++) {
+        while (next < end && next->index < leaf_index(list[i])) next++;
+        if (next < end && next->index == leaf_index(list[i])) restore_axes(list[i], *next++);
     }
 }
 
-void sort_entries(LeafCacheEntry *first, LeafCacheEntry *last) {
-    sort::insertion_sort(first, last, [](const LeafCacheEntry &a, const LeafCacheEntry &b) { return a.index < b.index; });
+/** storage under this many bytes is kept as it is: small caches come and go with their contacts */
+constexpr size_t FIT_FLOOR_BYTES = 16384;
+
+/** `list` holding the `count` elements at `source`: storage a sixteenth bigger than needed when it is too small, and fitted again once it is an eighth too big */
+template <typename Element>
+void store_fitted(collections::Array<Element> &list, const Element *source, uint32_t count) {
+    if (count > list.capacity || (list.capacity > count + count / 8 && list.capacity * sizeof(Element) > FIT_FLOOR_BYTES)) {
+        collections::Array<Element> fitted;
+        fitted.reserve(count + count / 16);
+        list = static_cast<collections::Array<Element> &&>(fitted);
+    }
+    for (uint32_t i = 0; i < count; i++) list.data[i] = source[i];
+    list.length = count;
 }
 
-/** the cache's leaves: every one the container finds within `bounds`, by index, each keeping the axes it had */
-void refresh_leaf_cache(LeafCache &cache, const ShapeDef &def, const Shape *container, const AABox &bounds) {
-    collections::Array<LeafCacheEntry> &leaves = cache.leaves;
-    const uint32_t old_count = leaves.length;
+/** the cache's leaves: every one the container finds within `bounds`, each keeping the axes it had */
+void refresh_leaf_cache(LeafCache &cache, PairScratch &scratch, const ShapeDef &def, const Shape *container, const AABox &bounds) {
+    CachedLeaves &leaves = cache.leaves;
+    CachedLeaves &found = scratch.leaf_walk;
+    const uint32_t first_triangle = found.triangles.length;
+    const uint32_t first_wide = found.wide.length;
 
-    collect_entries(def, container, bounds, leaves);
+    LeafCollector collector = {&found, cache.leaf_count};
+    def.for_each_leaf(container, bounds, collect_leaf, &collector);
+    CachedTriangle *triangles = found.triangles.data + first_triangle;
+    CachedWideLeaf *wide = found.wide.data + first_wide;
+    const uint32_t triangle_count = found.triangles.length - first_triangle;
+    const uint32_t wide_count = found.wide.length - first_wide;
+    sort_by_index(triangles, triangles + triangle_count);
+    sort_by_index(wide, wide + wide_count);
 
-    LeafCacheEntry *found = leaves.data + old_count;
-    const uint32_t found_count = leaves.length - old_count;
-    sort_entries(found, found + found_count);
+    collections::Array<RememberedAxes> &remembered = scratch.remembered;
+    remembered.length = 0;
+    remembered.reserve(leaves.triangles.length + leaves.wide.length);
+    for (uint32_t i = 0; i < leaves.triangles.length; i++) remember_axes(remembered.data[remembered.length++], leaves.triangles.data[i]);
+    const RememberedAxes *wide_axes = remembered.data + remembered.length;
+    for (uint32_t i = 0; i < leaves.wide.length; i++) remember_axes(remembered.data[remembered.length++], leaves.wide.data[i]);
+    restore_matching_axes(triangles, triangle_count, remembered.data, wide_axes);
+    restore_matching_axes(wide, wide_count, wide_axes, remembered.data + remembered.length);
 
-    uint32_t old_index = 0;
-    for (uint32_t i = 0; i < found_count; i++) {
-        while (old_index < old_count && leaves[old_index].index < found[i].index) old_index++;
-        if (old_index < old_count && leaves[old_index].index == found[i].index) found[i] = leaves[old_index++];
-    }
-    for (uint32_t i = 0; i < found_count; i++) leaves[i] = found[i];
-    leaves.length = found_count;
+    store_fitted(leaves.triangles, triangles, triangle_count);
+    store_fitted(leaves.wide, wide, wide_count);
+    found.triangles.length = first_triangle;
+    found.wide.length = first_wide;
+    cache.leaf_count = collector.count;
     cache.query_bounds = bounds;
     cache.valid = true;
 }
@@ -164,6 +243,7 @@ struct PairWalk {
     const Transform *container_transform;
     const Transform *other_transform;
     bool container_is_a;
+    uint32_t leaf_count;
     Vec3f other_center;
     ConvexGeometry geometry;
     bool geometry_ready;
@@ -179,14 +259,15 @@ bool ensure_geometry(PairWalk &walk) {
     return walk.geometry_ok;
 }
 
-void collide_triangle(PairWalk &walk, Vec3f a, Vec3f b, Vec3f c, uint32_t active_edges, uint32_t primitive, const ShapeLeaf &leaf, SatCache *sat) {
+/** the triangle of leaf `leaf_index`, its corners already in the shape's frame by `corners_in_reach` */
+void collide_reached_triangle(PairWalk &walk, uint32_t leaf_index, Vec3f a, Vec3f b, Vec3f c, uint32_t active_edges, uint32_t primitive, SatCache *sat) {
     if (!ensure_geometry(walk)) return;
     PairContext &context = *walk.context;
     PairScratch &scratch = *context.scratch;
     const LeafFrame &frame = *walk.frame;
 
     OrientedTriangle oriented;
-    if (!orient_triangle(oriented, frame, walk.geometry, walk.other_center, *walk.settings, a, b, c, active_edges)) return;
+    if (!orient_reached_triangle(oriented, frame, walk.geometry, walk.other_center, *walk.settings, a, b, c, active_edges)) return;
 
     LocalManifold manifold;
     convex::collide_geometry_and_triangle(manifold, walk.geometry, oriented.corners, oriented.active_edges, walk.settings->max_separation_distance, sat);
@@ -209,7 +290,7 @@ void collide_triangle(PairWalk &walk, Vec3f a, Vec3f b, Vec3f c, uint32_t active
     info.normal_cos = vec3f::dot(vec3f::load(manifold.normal), triangle_normal);
 
     SubShapeIdBuilder leaf_id;
-    sub_shape::push_index(leaf_id, *walk.container_id, leaf.index, leaf.count);
+    sub_shape::push_index(leaf_id, *walk.container_id, leaf_index, walk.leaf_count);
     const SubShapeId triangle_id = leaf_id.value;
     PairPart part = pair::add_surface_part(context, manifold, frame.shape_to_world, !walk.container_is_a, primitive);
     part.sub_shape_id_a = walk.container_is_a ? triangle_id : walk.other_id->value;
@@ -221,16 +302,18 @@ void collide_triangle(PairWalk &walk, Vec3f a, Vec3f b, Vec3f c, uint32_t active
     scratch.triangles.push(info);
 }
 
-void collide_child(PairWalk &walk, const ShapeLeaf &leaf, const SubShapeIdBuilder &child_id, SatCache *sat) {
+void collide_child(PairWalk &walk, CachedWideLeaf &leaf) {
     PairContext &context = *walk.context;
     const CollidePairFn fn = walk.container_is_a ? shapes::pair_fn(leaf.shape->type, walk.other->type)
                                                  : shapes::pair_fn(walk.other->type, leaf.shape->type);
     if (fn == nullptr) return;
+    SubShapeIdBuilder child_id;
+    sub_shape::push_index(child_id, *walk.container_id, leaf.index, walk.leaf_count);
     Transform child_world;
-    leaf_transform(child_world, *walk.container_transform, leaf);
+    leaf_transform(child_world, *walk.container_transform, leaf.placement.position, leaf.placement.quaternion);
 
     ConvexPairCache pair_cache = convex_manifold::create_pair_cache();
-    pair_cache.sat = *sat;
+    pair_cache.sat = leaf.sat[0];
     ConvexPairCache *outer = context.convex_cache;
     context.convex_cache = &pair_cache;
     if (walk.container_is_a) {
@@ -239,50 +322,36 @@ void collide_child(PairWalk &walk, const ShapeLeaf &leaf, const SubShapeIdBuilde
         fn(context, *walk.settings, walk.other, *walk.other_id, *walk.other_transform, leaf.shape, child_id, child_world);
     }
     context.convex_cache = outer;
-    *sat = pair_cache.sat;
+    leaf.sat[0] = pair_cache.sat;
     walk.geometry_ready = false;
 }
 
-void collide_leaf(PairWalk &walk, const ShapeLeaf &leaf, SatCache *first_sat, SatCache *second_sat) {
-    switch (leaf.kind) {
-        case ShapeLeaf::Kind::TRIANGLE:
-            collide_triangle(walk, vec3f::load(leaf.corners[0]), vec3f::load(leaf.corners[1]), vec3f::load(leaf.corners[2]), leaf.active_edges, leaf.index,
-                             leaf, first_sat);
-            return;
-        case ShapeLeaf::Kind::QUAD:
-            for (uint32_t half = 0; half < 2; half++) {
-                const uint32_t *corners = QUAD_CORNERS[half];
-                collide_triangle(walk, vec3f::load(leaf.corners[corners[0]]), vec3f::load(leaf.corners[corners[1]]), vec3f::load(leaf.corners[corners[2]]),
-                                 quad_active_edges(leaf.active_edges, half), leaf.index * 2 + half, leaf, half == 0 ? first_sat : second_sat);
-            }
-            return;
-        case ShapeLeaf::Kind::SHAPE: {
-            SubShapeIdBuilder leaf_id;
-            sub_shape::push_index(leaf_id, *walk.container_id, leaf.index, leaf.count);
-            collide_child(walk, leaf, leaf_id, first_sat);
-            return;
-        }
+void collide_wide_leaf(PairWalk &walk, CachedWideLeaf &leaf) {
+    if (leaf.kind == (uint8_t)ShapeLeaf::Kind::SHAPE) {
+        collide_child(walk, leaf);
+        return;
+    }
+    for (uint32_t half = 0; half < 2; half++) {
+        const uint32_t *corners = QUAD_CORNERS[half];
+        Vec3f a = vec3f::load(leaf.corners[corners[0]]), b = vec3f::load(leaf.corners[corners[1]]), c = vec3f::load(leaf.corners[corners[2]]);
+        if (!corners_in_reach(*walk.frame, a, b, c)) continue;
+        collide_reached_triangle(walk, leaf.index, a, b, c, quad_active_edges(leaf.active_edges, half), leaf.index * 2 + half, &leaf.sat[half]);
     }
 }
 
-bool visit_pair_leaf(void *context, const ShapeLeaf &leaf) {
-    SatCache first = convex_manifold::create_sat_cache();
-    SatCache second = convex_manifold::create_sat_cache();
-    collide_leaf(*static_cast<PairWalk *>(context), leaf, &first, &second);
-    return true;
-}
-
-/** the entries from `first` to `end` collided, each through its leaf, the axes it found kept in it */
-void collide_entries(PairWalk &walk, const ShapeDef &def, collections::Array<LeafCacheEntry> &entries, uint32_t first, uint32_t end) {
-    uint32_t i = first;
-    while (i < end) {
-        const uint32_t taken = i + 1 < end && entries[i + 1].index == entries[i].index ? 2 : 1;
-        ShapeLeaf leaf;
-        if (def.get_leaf(leaf, walk.container, entries[i].index)) {
-            SatCache spare = convex_manifold::create_sat_cache();
-            collide_leaf(walk, leaf, &entries[i].sat, taken == 2 ? &entries[i + 1].sat : &spare);
-        }
-        i += taken;
+/** the leaves from the given positions in each list to its end collided; a child's own pair may add leaves to the lists, so no leaf is held across it */
+void collide_leaves(PairWalk &walk, CachedLeaves &leaves, uint32_t first_triangle, uint32_t first_wide) {
+    for (uint32_t i = first_triangle; i < leaves.triangles.length; i++) {
+        CachedTriangle &leaf = leaves.triangles.data[i];
+        Vec3f a = vec3f::load(leaf.corners[0]), b = vec3f::load(leaf.corners[1]), c = vec3f::load(leaf.corners[2]);
+        if (!corners_in_reach(*walk.frame, a, b, c)) continue;
+        collide_reached_triangle(walk, leaf_index(leaf), a, b, c, leaf_active_edges(leaf), leaf_index(leaf), &leaf.sat);
+    }
+    for (uint32_t i = first_wide; i < leaves.wide.length; i++) {
+        CachedWideLeaf leaf = leaves.wide.data[i];
+        collide_wide_leaf(walk, leaf);
+        leaves.wide.data[i].sat[0] = leaf.sat[0];
+        leaves.wide.data[i].sat[1] = leaf.sat[1];
     }
 }
 
@@ -315,6 +384,7 @@ void collide_pair_container(PairContext &context, const CollideShapeSettings &se
                      &container_transform,
                      &other_transform,
                      container_is_a,
+                     0,
                      vec3f::multiply(other->center_of_mass, frame.shape_scale),
                      {},
                      false,
@@ -322,22 +392,27 @@ void collide_pair_container(PairContext &context, const CollideShapeSettings &se
 
     PairScratch &scratch = *context.scratch;
     const uint32_t first_part = scratch.parts.length;
-    if (def.get_leaf == nullptr) {
-        def.for_each_leaf(container, frame.container_bounds, visit_pair_leaf, &walk);
-    } else if (cache != nullptr) {
+    if (cache != nullptr) {
         if (def.skips_pair_cache) cache->valid = false;
         if (!cache->valid || cache->container != container || cache->other != other || !aabox::contains(cache->query_bounds, frame.container_bounds)) {
             cache->container = container;
             cache->other = other;
-            refresh_leaf_cache(*cache, def, container, def.skips_pair_cache ? frame.container_bounds : aabox::expand_by_margin(frame.container_bounds, LEAF_CACHE_MARGIN));
+            refresh_leaf_cache(*cache, scratch, def, container,
+                               def.skips_pair_cache ? frame.container_bounds : aabox::expand_by_margin(frame.container_bounds, LEAF_CACHE_MARGIN));
         }
-        collide_entries(walk, def, cache->leaves, 0, cache->leaves.length);
+        walk.leaf_count = cache->leaf_count;
+        collide_leaves(walk, cache->leaves, 0, 0);
     } else {
-        const uint32_t first = scratch.leaf_walk.length;
-        collect_entries(def, container, frame.container_bounds, scratch.leaf_walk);
-        sort_entries(scratch.leaf_walk.data + first, scratch.leaf_walk.data + scratch.leaf_walk.length);
-        collide_entries(walk, def, scratch.leaf_walk, first, scratch.leaf_walk.length);
-        scratch.leaf_walk.length = first;
+        const uint32_t first_triangle = scratch.leaf_walk.triangles.length;
+        const uint32_t first_wide = scratch.leaf_walk.wide.length;
+        LeafCollector collector = {&scratch.leaf_walk, 0};
+        def.for_each_leaf(container, frame.container_bounds, collect_leaf, &collector);
+        sort_by_index(scratch.leaf_walk.triangles.data + first_triangle, scratch.leaf_walk.triangles.data + scratch.leaf_walk.triangles.length);
+        sort_by_index(scratch.leaf_walk.wide.data + first_wide, scratch.leaf_walk.wide.data + scratch.leaf_walk.wide.length);
+        walk.leaf_count = collector.count;
+        collide_leaves(walk, scratch.leaf_walk, first_triangle, first_wide);
+        scratch.leaf_walk.triangles.length = first_triangle;
+        scratch.leaf_walk.wide.length = first_wide;
     }
     if (scratch.parts.length > first_part) scratch.group_ends.push(scratch.parts.length);
     context.leaf_cache = cache;
@@ -347,24 +422,6 @@ template void collide_pair_container<false>(PairContext &, const CollideShapeSet
                                             const Shape *, const SubShapeIdBuilder &, const Transform &);
 template void collide_pair_container<true>(PairContext &, const CollideShapeSettings &, const Shape *, const SubShapeIdBuilder &, const Transform &,
                                            const Shape *, const SubShapeIdBuilder &, const Transform &);
-
-template <bool shape_is_a>
-void collide_pair_by_def(PairContext &context, const CollideShapeSettings &settings, const Shape *shape_a, const SubShapeIdBuilder &sub_shape_id_a,
-                         const Transform &transform_a, const Shape *shape_b, const SubShapeIdBuilder &sub_shape_id_b, const Transform &transform_b) {
-    const Shape *shape = shape_is_a ? shape_a : shape_b;
-    const ShapeDef &def = shapes::def_of(shape);
-    if (def.collide_pair == nullptr) return;
-    if (shape_is_a) {
-        def.collide_pair(context, settings, shape_a, sub_shape_id_a, transform_a, shape_b, sub_shape_id_b, transform_b, true);
-    } else {
-        def.collide_pair(context, settings, shape_b, sub_shape_id_b, transform_b, shape_a, sub_shape_id_a, transform_a, false);
-    }
-}
-
-template void collide_pair_by_def<false>(PairContext &, const CollideShapeSettings &, const Shape *, const SubShapeIdBuilder &, const Transform &,
-                                         const Shape *, const SubShapeIdBuilder &, const Transform &);
-template void collide_pair_by_def<true>(PairContext &, const CollideShapeSettings &, const Shape *, const SubShapeIdBuilder &, const Transform &,
-                                        const Shape *, const SubShapeIdBuilder &, const Transform &);
 
 /* queries */
 
@@ -419,7 +476,7 @@ bool visit_hit_leaf(void *context, const ShapeLeaf &leaf) {
             const CollideShapeVsShapeFn fn = shapes::collide_fn(walk.shape->type, leaf.shape->type);
             if (fn == nullptr) break;
             Transform child_world;
-            leaf_transform(child_world, *walk.container_transform, leaf);
+            leaf_transform(child_world, *walk.container_transform, leaf.position, leaf.quaternion);
             fn(*walk.collector, *walk.settings, walk.shape, *walk.shape_id, *walk.shape_transform, leaf.shape, leaf_id, child_world);
             break;
         }
@@ -636,7 +693,7 @@ bool visit_cast_leaf(void *context, const ShapeLeaf &leaf) {
             const CastShapeVsShapeFn fn = shapes::cast_fn(walk.shape->type, leaf.shape->type);
             if (fn == nullptr) break;
             Transform child_world;
-            leaf_transform(child_world, *walk.container_transform, leaf);
+            leaf_transform(child_world, *walk.container_transform, leaf.position, leaf.quaternion);
             fn(*walk.collector, *walk.frame->settings, walk.shape, *walk.shape_id, *walk.shape_transform, walk.displacement, leaf.shape, leaf_id, child_world);
             break;
         }

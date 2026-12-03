@@ -384,24 +384,6 @@ static void voxels_for_each_leaf(const Shape *shape, const AABox &bounds, LeafVi
     }
 }
 
-/** the face a leaf index names, when its voxel is still filled and the face still bare */
-static bool voxels_get_leaf(ShapeLeaf &out, const Shape *shape, uint32_t index) {
-    const Voxels &voxels = voxels_of(shape);
-    if (index >= leaf_count(voxels)) return false;
-    VoxelFace face;
-    int x, y, z;
-    split_leaf(face, x, y, z, voxels, index);
-    if (!get_voxel(voxels, x, y, z)) return false;
-    CellFace faces[6];
-    const uint32_t face_count = convex::exposed_cell_faces(faces, x, y, z, voxel_solid, &voxels);
-    for (uint32_t f = 0; f < face_count; f++) {
-        if (faces[f].direction != (uint32_t)face) continue;
-        make_face_leaf(out, voxels, faces[f], x, y, z);
-        return true;
-    }
-    return false;
-}
-
 /** frees the shape when the last Ref to it lets go: the terrain body's, then the example's */
 static void destroy_voxel_shape(Shape *shape) { shapes::release<VoxelsShape>(shape); }
 
@@ -414,7 +396,6 @@ static ShapeDef voxels_def() {
     def.get_supporting_face = voxels_supporting_face;
     def.get_material = voxels_material;
     def.for_each_leaf = voxels_for_each_leaf;
-    def.get_leaf = voxels_get_leaf;
     // the voxels are edited live: which faces are bare changes under a resting body, so its pairs collide anew every step
     def.skips_pair_cache = true;
     def.cast_ray = voxels_cast_ray;

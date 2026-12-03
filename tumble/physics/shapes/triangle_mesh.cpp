@@ -514,18 +514,6 @@ static void for_each_leaf(const Shape *shape, const AABox &bounds, LeafVisitor v
     });
 }
 
-static void for_each_leaf_index(const Shape *shape, const AABox &bounds, LeafIndexVisitor visit, void *context) {
-    const TriangleMeshShape::Data &data = *shapes::as<TriangleMeshShape>(shape).data;
-    walk_triangles(data, bounds, [&](uint32_t index) { return visit(context, index, ShapeLeaf::Kind::TRIANGLE); });
-}
-
-static bool get_leaf(ShapeLeaf &out, const Shape *shape, uint32_t index) {
-    const TriangleMeshShape::Data &data = *shapes::as<TriangleMeshShape>(shape).data;
-    if (index >= data.triangle_count) return false;
-    make_leaf(out, data, index);
-    return true;
-}
-
 /* cast sphere vs triangle mesh */
 
 /** what a sphere cast's hits share across one triangle walk */
@@ -813,8 +801,6 @@ ShapeDef def() {
     shape_def.get_supporting_face = get_supporting_face;
     shape_def.get_material = get_material;
     shape_def.for_each_leaf = for_each_leaf;
-    shape_def.for_each_leaf_index = for_each_leaf_index;
-    shape_def.get_leaf = get_leaf;
     shape_def.cast_ray = cast_ray_vs_triangle_mesh;
     shape_def.collide_point = collide_point_vs_triangle_mesh;
     return shapes::define_shape(shape_def);

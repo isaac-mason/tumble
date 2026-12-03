@@ -25,13 +25,15 @@ struct LeafCache {
     /** in the container's unscaled space */
     AABox query_bounds;
     bool valid;
-    collections::Array<LeafCacheEntry> leaves;
+    /** the `count` every leaf was given */
+    uint32_t leaf_count;
+    CachedLeaves leaves;
 };
 
 namespace container {
 
 /** how far past the shape's bounds a cache's query reaches, so small motion keeps its leaves */
-constexpr float LEAF_CACHE_MARGIN = 0.05f;
+constexpr float LEAF_CACHE_MARGIN = 0.4f;
 
 /** the box in the container's unscaled space that a box in its scaled space covers; a negative scale component swaps that axis' ends */
 AABox divide_box_by_scale(const AABox &box, Vec3f scale);
@@ -60,6 +62,18 @@ struct OrientedTriangle {
     uint32_t active_edges;
 };
 
+/** the corners of a triangle in the container's unscaled space moved into the shape's frame; false when the triangle's bounds are out of the shape's reach */
+inline bool corners_in_reach(const LeafFrame &frame, Vec3f &a, Vec3f &b, Vec3f &c) {
+    a = vec3f::transform_mat4(a, frame.container_to_shape);
+    b = vec3f::transform_mat4(b, frame.container_to_shape);
+    c = vec3f::transform_mat4(c, frame.container_to_shape);
+    return aabox::intersects(aabox::from_triangle(a, b, c), frame.shape_bounds);
+}
+
+/** the triangle (a, b, c) that `corners_in_reach` accepted, as the convex shape sees it; false when it is behind the shape with no part of the shape reaching round to its front */
+bool orient_reached_triangle(OrientedTriangle &out, const LeafFrame &frame, const ConvexGeometry &geometry, Vec3f center,
+                             const CollideShapeSettings &settings, Vec3f a, Vec3f b, Vec3f c, uint32_t active_edges);
+
 /**
  * the triangle (a, b, c), in the container's unscaled space, as the convex shape sees it; false when it is out of the
  * shape's reach, or behind it with no part of the shape reaching round to its front. `center` is the shape's centre of mass
@@ -68,7 +82,7 @@ bool orient_triangle(OrientedTriangle &out, const LeafFrame &frame, const Convex
                      const CollideShapeSettings &settings, Vec3f a, Vec3f b, Vec3f c, uint32_t active_edges);
 
 /** a container's child leaf placed in the world, as compound::child_transform places a child */
-void leaf_transform(Transform &out, const Transform &container_transform, const ShapeLeaf &leaf);
+void leaf_transform(Transform &out, const Transform &container_transform, const Float3 &position, const Float4 &quaternion);
 
 /**
  * the container's leaves against the other shape as manifolds of the pair, the container shape a when `container_is_a`: each
@@ -78,12 +92,6 @@ template <bool container_is_a>
 void collide_pair_container(PairContext &context, const CollideShapeSettings &settings, const Shape *shape_a,
                             const SubShapeIdBuilder &sub_shape_id_a, const Transform &transform_a, const Shape *shape_b,
                             const SubShapeIdBuilder &sub_shape_id_b, const Transform &transform_b);
-
-/** a shape's own `collide_pair` against a convex shape, the shape a when `shape_is_a` */
-template <bool shape_is_a>
-void collide_pair_by_def(PairContext &context, const CollideShapeSettings &settings, const Shape *shape_a,
-                         const SubShapeIdBuilder &sub_shape_id_a, const Transform &transform_a, const Shape *shape_b,
-                         const SubShapeIdBuilder &sub_shape_id_b, const Transform &transform_b);
 
 /** convex a against every leaf of container b near it, as hits in a's space: the container's rows in queries that name no override */
 void collide_convex_vs_container(CollideShapeCollector &collector, const CollideShapeSettings &settings, const Shape *shape_a,
