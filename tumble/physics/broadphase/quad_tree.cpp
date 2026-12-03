@@ -741,7 +741,7 @@ static bool filter_body(const Filter &query_filter, const RigidBody *body) {
         return false;
     }
     if (!filter::filter_object_layer(query_filter, body->object_layer)) return false;
-    if (query_filter.body_filter && !query_filter.body_filter(body, query_filter.body_filter_context)) return false;
+    if (query_filter.body_filter && !query_filter.body_filter(body->id, query_filter.body_filter_context)) return false;
     return true;
 }
 

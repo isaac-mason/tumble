@@ -138,25 +138,25 @@ struct KCC {
 
     /**
      * the character's callbacks, each optional, as Jolt's CharacterContactListener: how it treats the bodies it meets.
-     * kcc_policy::listener makes one from per body data. a body given to a callback is live; normals point away from the
+     * kcc_policy::listener makes one from per body data. a body given to a callback is live (its id resolves); normals point away from the
      * character, into the body
      */
     struct Listener {
         /** the body's velocities as the character sees them, before collision detection: a conveyor belt's surface */
-        void (*on_adjust_body_velocity)(const KCC &character, const RigidBody &body, Vec3f &io_linear_velocity,
+        void (*on_adjust_body_velocity)(const KCC &character, BodyId body_id, Vec3f &io_linear_velocity,
                                         Vec3f &io_angular_velocity, void *context);
         /** false: the character passes through the contact */
-        bool (*on_contact_validate)(const KCC &character, const RigidBody &body, SubShapeId sub_shape_id,
+        bool (*on_contact_validate)(const KCC &character, BodyId body_id, SubShapeId sub_shape_id,
                                     Vec3f contact_position, Vec3f contact_normal, void *context);
         /** first met this frame and not touching last frame; the settings start true and are the callback's to change */
-        void (*on_contact_added)(const KCC &character, const RigidBody &body, SubShapeId sub_shape_id,
+        void (*on_contact_added)(const KCC &character, BodyId body_id, SubShapeId sub_shape_id,
                                  Vec3f contact_position, Vec3f contact_normal, ContactSettings &io_settings, void *context);
         /** first met this frame and touching last frame too */
-        void (*on_contact_persisted)(const KCC &character, const RigidBody &body, SubShapeId sub_shape_id,
+        void (*on_contact_persisted)(const KCC &character, BodyId body_id, SubShapeId sub_shape_id,
                                      Vec3f contact_position, Vec3f contact_normal, ContactSettings &io_settings,
                                      void *context);
         /** the character's velocity as the solve leaves it against the contact, the callback's to change */
-        void (*on_contact_solve)(const KCC &character, const RigidBody &body, SubShapeId sub_shape_id,
+        void (*on_contact_solve)(const KCC &character, BodyId body_id, SubShapeId sub_shape_id,
                                  Vec3f contact_position, Vec3f contact_normal, Vec3f contact_velocity, Vec3f character_velocity,
                                  Vec3f &io_new_character_velocity, void *context);
         /** touching last frame, not at the end of this one; by id, as the body may have been removed */

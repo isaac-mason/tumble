@@ -543,7 +543,7 @@ int main() {
 
     // a box and a ball, dropped onto it
     Ref<Shape> box_shape = box::create({.half_extents = vec3f::splat(0.5f)});
-    RigidBody *box = rigid_body::create(*world, {
+    BodyId box = rigid_body::create(*world, {
         .shape = box_shape,
         .object_layer = moving,
         .motion_type = MotionType::DYNAMIC,
@@ -551,7 +551,7 @@ int main() {
     });
 
     Ref<Shape> ball_shape = sphere::create({.radius = 0.5f});
-    RigidBody *ball = rigid_body::create(*world, {
+    BodyId ball = rigid_body::create(*world, {
         .shape = ball_shape,
         .object_layer = moving,
         .motion_type = MotionType::DYNAMIC,
@@ -560,7 +560,9 @@ int main() {
 
     // two seconds at 60 steps a second
     for (int i = 0; i < 120; i++) world::step(*world, 1.0f / 60.0f);
-    printf("box at y %.2f, ball at y %.2f\n", vec3f::y(box->position), vec3f::y(ball->position));
+    const float box_height = vec3f::y(rigid_body::get_position(*world, box));
+    const float ball_height = vec3f::y(rigid_body::get_position(*world, ball));
+    printf("box at y %.2f, ball at y %.2f\n", box_height, ball_height);
 
     // the world frees its bodies. your shapes are freed once nothing uses them
     world::destroy(world);
@@ -579,14 +581,14 @@ The rest of this guide leaves out the includes, `using namespace tumble;` and th
 ## Conventions
 
 - Everything is in `namespace tumble`.
-- Types are directly in `tumble`, such as `RigidBody`, `Shape` and `BoxShapeSettings`. A type that is part of another
+- Types are directly in `tumble`, such as `BodyId`, `Shape` and `BoxShapeSettings`. A type that is part of another
   is nested in it, such as `KCC::ContactEvent` and `ConvexHullShape::BuildResult`.
 - Functions and constants are in a namespace per subject, named after its header. For example, `rigid_body::create` is
   in `tumble/physics/body/rigid_body.h`.
 - Enums are scoped, such as `MotionType::DYNAMIC` and `ShapeType::BOX`.
-- A function that changes a world takes the world first: `rigid_body::set_position(world, body, ...)`.
+- A function that changes a world takes the world first, then the body's id: `rigid_body::set_position(world, body, ...)`.
 - Vectors, rotations and matrices are SIMD register types: `Vec3f`, `Quatf`, `Mat4f`, `AABox`, `Plane` and
-  `Transform`. Functions take them, and bodies, shapes and settings hold them, as in Jolt.
+  `Transform`. Functions take them, and bodies, shapes and settings hold them.
 - Make them with functions like `vec3f::make`, `vec3f::splat` and `quatf::set_axis_angle`. Read a component with
   `vec3f::x` and the like.
 - Settings structs work with designated initializers, which C++20 requires in declaration order.
@@ -685,7 +687,7 @@ error word and traps. In a browser, the wasm instance cannot be used after that,
 else in tumble can fail for lack of memory, so nothing checks for it.
 
 The only other error is a full pool. `rigid_body::create` and the constraint `create` functions then set
-`Error::QUOTA` and return null or an invalid id. The first error stays set until you call `util::error_clear()`.
+`Error::QUOTA` and return an invalid id. The first error stays set until you call `util::error_clear()`.
 
 ## The world
 
@@ -898,7 +900,7 @@ world::set_body_activation_listener(*world, nullptr);
 
 ```cpp
 // a body joins the world at create, and the next step finds it. the body holds its shape
-RigidBody *crate = rigid_body::create(*world, {
+BodyId crate = rigid_body::create(*world, {
     .shape = box_shape,
     .object_layer = moving,
     .motion_type = MotionType::DYNAMIC,
@@ -906,24 +908,23 @@ RigidBody *crate = rigid_body::create(*world, {
     .friction = 0.6f,
 });
 
-// its id names it while it exists. get returns the body for an id, or null once it is gone
-const BodyId id = crate->id;
-rigid_body::get(*world, id);
+// its id names it while it exists. is_valid is false once the body is gone
+const bool exists = rigid_body::is_valid(*world, crate);
 
 // remove takes the body out of the world, with its constraints. its contacts' removal
 // events come with the next step
 rigid_body::remove(*world, crate);
 ```
 
-A body pointer stays valid while the body exists. Its id is safe to keep after that. `rigid_body::get` returns null for
-a removed body's id, even after its slot is reused.
+A body is named by its `BodyId`, which is safe to keep. `rigid_body::is_valid` is false for a removed body's id, even
+after its slot is reused.
 
 ### Motion types
 
 ```cpp
 // a static body never moves. a kinematic body moves by its velocity and pushes dynamic bodies
 // aside. a dynamic body is moved by gravity, forces and contacts
-RigidBody *platform = rigid_body::create(*world, {
+BodyId platform = rigid_body::create(*world, {
     .shape = box_shape,
     .object_layer = moving,
     .motion_type = MotionType::KINEMATIC,
@@ -943,9 +944,9 @@ rigid_body::set_position(*world, body, vec3f::make(0.0f, 3.0f, 0.0f), true);
 rigid_body::set_quaternion(*world, body, turned, true);
 rigid_body::set_transform(*world, body, vec3f::make(0.0f, 0.5f, 0.0f), quatf::identity(), true);
 
-// read the pose from the body's fields. position is the shape's origin, and
-// center_of_mass_position is its centre of mass
-const Vec3f position = body->position;
+// read the pose with get_position, the shape's origin, and get_quaternion.
+// get_center_of_mass_position is its centre of mass
+const Vec3f position = rigid_body::get_position(*world, body);
 printf("at %.2f %.2f %.2f\n", vec3f::x(position), vec3f::y(position), vec3f::z(position));
 ```
 
@@ -962,7 +963,7 @@ rigid_body::add_linear_velocity(*world, body, vec3f::make(0.0f, 1.0f, 0.0f));
 
 // the velocity of any point on the body, from its linear and angular velocity
 const Vec3f corner = vec3f::make(0.5f, 1.0f, 0.5f);
-const Vec3f corner_velocity = rigid_body::get_velocity_at_point(body, corner);
+const Vec3f corner_velocity = rigid_body::get_velocity_at_point(*world, body, corner);
 ```
 
 ### Forces and impulses
@@ -1001,7 +1002,7 @@ Forces and impulses only move dynamic bodies.
 ```cpp
 // the mass comes from the shape's density by default, which is 1000 kg/m3, so the unit box
 // weighs 1000 kg. `mass` scales the shape's inertia to a mass you choose
-RigidBody *light = rigid_body::create(*world, {
+BodyId light = rigid_body::create(*world, {
     .shape = box_shape,
     .object_layer = moving,
     .motion_type = MotionType::DYNAMIC,
@@ -1012,7 +1013,7 @@ RigidBody *light = rigid_body::create(*world, {
 // mass_properties_override sets the mass and inertia directly
 MassProperties heavy = mass_properties::create();
 mass_properties::set_mass_and_inertia_of_solid_box(heavy, vec3f::make(1.0f, 1.0f, 1.0f), 200.0f);
-RigidBody *given = rigid_body::create(*world, {
+BodyId given = rigid_body::create(*world, {
     .shape = box_shape,
     .object_layer = moving,
     .motion_type = MotionType::DYNAMIC,
@@ -1041,7 +1042,7 @@ A triangle mesh has no volume, so it has no mass. A dynamic body with a mesh sha
 // damping slows a body a little every step, and the limits clamp its velocities.
 // gravity_factor scales gravity for this body alone, and 0 makes it float.
 // allowed_degrees_of_freedom locks axes: this body only slides in x and y
-RigidBody *puck = rigid_body::create(*world, {
+BodyId puck = rigid_body::create(*world, {
     .shape = box_shape,
     .object_layer = moving,
     .motion_type = MotionType::DYNAMIC,
@@ -1095,7 +1096,7 @@ rigid_body::wake(*world, body);
 ```cpp
 // a kinematic body follows a path by its velocities. move_kinematic sets the velocities that
 // reach the target in one step
-RigidBody *lift = rigid_body::create(*world, {
+BodyId lift = rigid_body::create(*world, {
     .shape = box_shape,
     .object_layer = moving,
     .motion_type = MotionType::KINEMATIC,
@@ -1130,7 +1131,7 @@ for (int i = 1; i <= 60; i++) {
 // a small fast body can pass through a thin one between two steps. linear casting sweeps
 // it, so it stops at what it would hit. this costs more
 Ref<Shape> pellet_shape = sphere::create({.radius = 0.05f});
-RigidBody *pellet = rigid_body::create(*world, {
+BodyId pellet = rigid_body::create(*world, {
     .shape = pellet_shape,
     .object_layer = moving,
     .motion_type = MotionType::DYNAMIC,
@@ -1157,14 +1158,14 @@ rigid_body::set_linear_velocity(*world, pellet, vec3f::make(0.0f, -200.0f, 0.0f)
 ```cpp
 // your own value for the body, such as an entity id, an index or a pointer. every event with
 // the body carries it
-RigidBody *tagged = rigid_body::create(*world, {
+BodyId tagged = rigid_body::create(*world, {
     .shape = box_shape,
     .object_layer = moving,
     .motion_type = MotionType::DYNAMIC,
     .user_data = 42,
     .position = vec3f::make(0.0f, 0.5f, 6.0f),
 });
-tagged->user_data = 43;
+rigid_body::set_user_data(*world, tagged, 43);
 ```
 
 ### Collision groups and masks
@@ -1175,7 +1176,7 @@ tagged->user_data = 43;
 constexpr uint32_t PLAYERS = 1u << 0;
 constexpr uint32_t PROJECTILES = 1u << 1;
 
-RigidBody *player = rigid_body::create(*world, {
+BodyId player = rigid_body::create(*world, {
     .shape = box_shape,
     .object_layer = moving,
     .motion_type = MotionType::DYNAMIC,
@@ -1185,7 +1186,7 @@ RigidBody *player = rigid_body::create(*world, {
 });
 
 // the player's own shots pass through the player
-RigidBody *shot = rigid_body::create(*world, {
+BodyId shot = rigid_body::create(*world, {
     .shape = box_shape,
     .object_layer = moving,
     .motion_type = MotionType::DYNAMIC,
@@ -1212,7 +1213,7 @@ RigidBody *shot = rigid_body::create(*world, {
 ```cpp
 // each body's combine mode decides how friction and restitution combine in a contact. the
 // more restrictive mode wins
-RigidBody *bouncy = rigid_body::create(*world, {
+BodyId bouncy = rigid_body::create(*world, {
     .shape = box_shape,
     .object_layer = moving,
     .motion_type = MotionType::DYNAMIC,
@@ -1229,7 +1230,7 @@ side of a contact, the material replaces the body's friction and restitution.
 A body's friction and restitution change through `rigid_body::set_friction`, `set_restitution` and the combine mode
 setters. Its resting contacts take the new values on the next step.
 
-A query hit names the part it hit with a sub shape id. `rigid_body::get_material(body, hit.sub_shape_id)` returns that
+A query hit names the part it hit with a sub shape id. `rigid_body::get_material(world, body, hit.sub_shape_id)` returns that
 part's material id.
 
 <table>
@@ -1255,7 +1256,7 @@ part's material id.
 
 ```cpp
 // a sensor reports its contacts but pushes nothing. use it as a trigger volume
-RigidBody *trigger = rigid_body::create(*world, {
+BodyId trigger = rigid_body::create(*world, {
     .shape = box_shape,
     .object_layer = moving,
     .motion_type = MotionType::KINEMATIC,
@@ -1534,7 +1535,7 @@ or removed each frame. A frame can cover several world steps and the character m
 
 ```cpp
 // only pairs that include a body observing contacts are kept. these are the few a game reacts to
-RigidBody *ball = rigid_body::create(*world, {
+BodyId ball = rigid_body::create(*world, {
     .shape = ball_shape,
     .object_layer = moving,
     .motion_type = MotionType::DYNAMIC,
@@ -1604,8 +1605,9 @@ query::cast_ray(*world, collector, cast_ray::default_settings(), ray, filter);
 if (const CastRayHit *hit = cast_ray::hit(collector)) {
     const float distance = ray.length * hit->fraction;
     const Vec3f point = vec3f::scale_and_add(ray.origin, ray.direction, distance);
-    const RigidBody *body = rigid_body::get(*world, hit->body_id_b);
-    const Vec3f normal = rigid_body::get_world_space_surface_normal(body, hit->sub_shape_id, point);
+    const BodyId body = hit->body_id_b;
+    const SubShapeId part = hit->sub_shape_id;
+    const Vec3f normal = rigid_body::get_world_space_surface_normal(*world, body, part, point);
     printf("hit at y %.2f, normal y %.2f\n", vec3f::y(point), vec3f::y(normal));
 }
 
@@ -1773,7 +1775,7 @@ if (const BodyCastHit *hit = broadphase_query::hit(first)) {
 Filter filter = filter::create(world->settings.layers);
 filter::disable_object_layer(filter, world->settings.layers, moving);
 filter.body_filter = not_this_body;
-filter.body_filter_context = ground;
+filter.body_filter_context = &ground;
 
 CastRayCollector collector = cast_ray::create_collector(CollectorKind::ANY);
 const Rayf ray = {vec3f::make(0.0f, 5.0f, 0.0f), vec3f::make(0.0f, -1.0f, 0.0f), 10.0f};
@@ -1783,8 +1785,8 @@ query::cast_ray(*world, collector, cast_ray::default_settings(), ray, filter);
 
 ```cpp
 /** keeps every body but one: the caller's own, say */
-bool not_this_body(const RigidBody *body, void *context) {
-    return body != static_cast<const RigidBody *>(context);
+bool not_this_body(BodyId body_id, void *context) {
+    return body_id != *static_cast<const BodyId *>(context);
 }
 ```
 
@@ -1819,13 +1821,13 @@ The two sides of a constraint are named `_a` and `_b`, like its bodies.
 // a door hinged along y at its left edge. it opens a quarter turn at most, and its motor
 // drives it open. a motor's torque is unbounded unless you limit it. an unbounded motor
 // pushes past the hinge limit, so this one has a limit
-RigidBody *frame = rigid_body::create(*world, {
+BodyId frame = rigid_body::create(*world, {
     .shape = nothing,
     .object_layer = not_moving,
     .motion_type = MotionType::STATIC,
     .position = vec3f::make(0.0f, 1.0f, 0.0f),
 });
-RigidBody *door = rigid_body::create(*world, {
+BodyId door = rigid_body::create(*world, {
     .shape = door_shape,
     .object_layer = moving,
     .motion_type = MotionType::DYNAMIC,
@@ -1860,13 +1862,13 @@ constraints::remove(*world, hinge_id);
 ```cpp
 // a pendulum. the ball hangs 2 m below the point it swings about. a static body with an
 // empty shape is the anchor
-RigidBody *anchor = rigid_body::create(*world, {
+BodyId anchor = rigid_body::create(*world, {
     .shape = nothing,
     .object_layer = not_moving,
     .motion_type = MotionType::STATIC,
     .position = vec3f::make(10.0f, 5.0f, 0.0f),
 });
-RigidBody *bob = rigid_body::create(*world, {
+BodyId bob = rigid_body::create(*world, {
     .shape = ball_shape,
     .object_layer = moving,
     .motion_type = MotionType::DYNAMIC,
@@ -1882,7 +1884,7 @@ point_constraint::create(*world, anchor, bob, {
 
 ```cpp
 // a bungee. a spring pulls it back past 3 m. a min or max of -1 keeps the starting distance
-RigidBody *jumper = rigid_body::create(*world, {
+BodyId jumper = rigid_body::create(*world, {
     .shape = ball_shape,
     .object_layer = moving,
     .motion_type = MotionType::DYNAMIC,
@@ -1907,13 +1909,13 @@ distance_constraint::create(*world, anchor, jumper, {
 // a lift. the platform slides along y only, and its position motor holds it 2 m up the
 // rail. a position motor drives through a spring, so a load makes it sag. at 10 Hz this
 // spring sags by only millimetres
-RigidBody *rail = rigid_body::create(*world, {
+BodyId rail = rigid_body::create(*world, {
     .shape = nothing,
     .object_layer = not_moving,
     .motion_type = MotionType::STATIC,
     .position = vec3f::make(20.0f, 0.0f, 0.0f),
 });
-RigidBody *platform = rigid_body::create(*world, {
+BodyId platform = rigid_body::create(*world, {
     .shape = block_shape,
     .object_layer = moving,
     .motion_type = MotionType::DYNAMIC,
@@ -1939,13 +1941,13 @@ slider_constraint::set_target_position(*lift, 2.0f);
 
 ```cpp
 // a weld. the two bodies keep their relative pose and move as one
-RigidBody *left = rigid_body::create(*world, {
+BodyId left = rigid_body::create(*world, {
     .shape = block_shape,
     .object_layer = moving,
     .motion_type = MotionType::DYNAMIC,
     .position = vec3f::make(30.0f, 3.0f, 0.0f),
 });
-RigidBody *right = rigid_body::create(*world, {
+BodyId right = rigid_body::create(*world, {
     .shape = block_shape,
     .object_layer = moving,
     .motion_type = MotionType::DYNAMIC,
@@ -1959,13 +1961,13 @@ fixed_constraint::create(*world, left, right, {.auto_detect_point = true});
 ```cpp
 // a shoulder. the arm swings within a 45 degree cone around the twist axis, here x. it
 // twists up to 30 degrees either way. a cone constraint is the same without the twist limits
-RigidBody *torso = rigid_body::create(*world, {
+BodyId torso = rigid_body::create(*world, {
     .shape = nothing,
     .object_layer = not_moving,
     .motion_type = MotionType::STATIC,
     .position = vec3f::make(40.0f, 3.0f, 0.0f),
 });
-RigidBody *arm = rigid_body::create(*world, {
+BodyId arm = rigid_body::create(*world, {
     .shape = ball_shape,
     .object_layer = moving,
     .motion_type = MotionType::DYNAMIC,
@@ -2012,13 +2014,13 @@ cone_constraint::create(*world, cone_anchor, cone_arm, {
 ```cpp
 // each axis has its own setting. here the body slides along x up to a metre either way and
 // turns about y. the other axes are locked
-RigidBody *base = rigid_body::create(*world, {
+BodyId base = rigid_body::create(*world, {
     .shape = nothing,
     .object_layer = not_moving,
     .motion_type = MotionType::STATIC,
     .position = vec3f::make(50.0f, 3.0f, 0.0f),
 });
-RigidBody *cart = rigid_body::create(*world, {
+BodyId cart = rigid_body::create(*world, {
     .shape = block_shape,
     .object_layer = moving,
     .motion_type = MotionType::DYNAMIC,
@@ -2086,13 +2088,13 @@ sleeping constraint reports nothing. `constraints::set_force_threshold` and `set
 // a breakable joint. a constraint whose force or torque reaches its threshold in a step
 // makes a joint event for that step. here each one disables its constraint, so it holds
 // nothing until you enable it again
-RigidBody *hook = rigid_body::create(*world, {
+BodyId hook = rigid_body::create(*world, {
     .shape = nothing,
     .object_layer = not_moving,
     .motion_type = MotionType::STATIC,
     .position = vec3f::make(60.0f, 5.0f, 0.0f),
 });
-RigidBody *weight = rigid_body::create(*world, {
+BodyId weight = rigid_body::create(*world, {
     .shape = block_shape,
     .object_layer = moving,
     .motion_type = MotionType::DYNAMIC,
@@ -2130,13 +2132,13 @@ constraint lets them collide again.
 ```cpp
 // a lid hinged to the box it rests on. bodies a constraint joins do not collide unless it has
 // collide_connected, so without it the lid would swing down through the box
-RigidBody *crate = rigid_body::create(*world, {
+BodyId crate = rigid_body::create(*world, {
     .shape = block_shape,
     .object_layer = not_moving,
     .motion_type = MotionType::STATIC,
     .position = vec3f::make(70.0f, 0.9f, 0.0f),
 });
-RigidBody *lid = rigid_body::create(*world, {
+BodyId lid = rigid_body::create(*world, {
     .shape = block_shape,
     .object_layer = moving,
     .motion_type = MotionType::DYNAMIC,
@@ -2262,7 +2264,7 @@ Ref<Shape> crouching = transformed::create({
 });
 
 const bool crouched = kcc::set_shape(*world, *character, crouching, filter, &listener, 0.01f);
-if (crouched) kcc_policy::set(policy, crate->id, {.can_receive_impulses = false});
+if (crouched) kcc_policy::set(policy, crate, {.can_receive_impulses = false});
 ```
 
 Put the origin of every shape at the character's feet. Then you can swap shapes freely.
@@ -2284,7 +2286,7 @@ Pass the listener to each call, or null for none.
 // keeps the character from sliding on a still, walkable surface
 KCC::Listener standing_still = {};
 standing_still.on_contact_solve = [](
-        const KCC &self, const RigidBody &, SubShapeId, Vec3f, Vec3f contact_normal,
+        const KCC &self, BodyId, SubShapeId, Vec3f, Vec3f contact_normal,
         Vec3f contact_velocity, Vec3f, Vec3f &io_new_character_velocity, void *) {
     const bool still = vec3f::squared_length(contact_velocity) <= 1e-12f;
     if (still && !kcc::is_slope_too_steep(self, contact_normal)) {
@@ -2300,7 +2302,7 @@ A policy is per body data. `kcc_policy::listener` turns a policy into a listener
 // defaults. one policy can serve any number of characters. here the crate can be pushed, until
 // the character crouches below
 KCC::Policy policy = kcc_policy::create();
-kcc_policy::set(policy, crate->id, {.can_receive_impulses = true});
+kcc_policy::set(policy, crate, {.can_receive_impulses = true});
 
 // the character asks a listener. this one reads the policy, so changes to the policy apply at
 // once
@@ -2325,14 +2327,14 @@ The JS package's characters use policies only. A listener's callbacks would have
 // one-way platform. from below, the loop discards the platform's contacts and the sweep's hit
 // on it
 Ref<Shape> platform_shape = box::create({.half_extents = vec3f::make(1.5f, 0.1f, 1.5f)});
-RigidBody *platform = rigid_body::create(*world, {
+BodyId platform = rigid_body::create(*world, {
     .shape = platform_shape,
     .object_layer = not_moving,
     .motion_type = MotionType::STATIC,
     .position = vec3f::make(vec3f::x(character->position), 1.8f, 0.0f),
 });
 const auto from_below = [&](const KCC::Contact &contact) {
-    return contact.body_id == platform->id && vec3f::y(contact.contact_normal) < 0.5f;
+    return contact.body_id == platform && vec3f::y(contact.contact_normal) < 0.5f;
 };
 
 character->linear_velocity = vec3f::make(0.0f, 7.0f, 0.0f);
@@ -2635,7 +2637,7 @@ dispatch::init(&def, 1);
 ```cpp
 // an egg, 0.3 m wide and 0.5 m tall, dropped on its side. it rolls to rest on its long axis
 Ref<Shape> egg_shape = create_ellipsoid(vec3f::make(0.3f, 0.5f, 0.3f), 1000.0f);
-RigidBody *body = rigid_body::create(*world, {
+BodyId body = rigid_body::create(*world, {
     .shape = egg_shape,
     .object_layer = moving,
     .motion_type = MotionType::DYNAMIC,
@@ -2643,7 +2645,7 @@ RigidBody *body = rigid_body::create(*world, {
     .quaternion = quatf::make(0.0f, 0.0f, 0.38268343f, 0.92387953f),
 });
 for (int i = 0; i < 300; i++) world::step(*world, 1.0f / 60.0f);
-printf("the egg rests at y %.2f\n", vec3f::y(body->position));
+printf("the egg rests at y %.2f\n", vec3f::y(rigid_body::get_position(*world, body)));
 ```
 
 The voxel sample is a custom shape over a grid of cells:
@@ -2724,18 +2726,21 @@ void draw_lines(const DebugDraw &buffers) {
 ```cpp
 // the same scene, built in the same order and stepped the same way, gives exactly the same
 // result. this holds in another world, another run, another machine, or the browser
-World *first = make_pile(ground_shape, ball_shape);
-World *second = make_pile(ground_shape, ball_shape);
+BodyId first_ids[PILE_BODIES], second_ids[PILE_BODIES];
+World *first = make_pile(ground_shape, ball_shape, first_ids);
+World *second = make_pile(ground_shape, ball_shape, second_ids);
 for (int i = 0; i < 300; i++) {
     world::step(*first, 1.0f / 60.0f);
     world::step(*second, 1.0f / 60.0f);
 }
 bool same = true;
-for (uint32_t i = 0; i < first->bodies.pool.length; i++) {
-    const RigidBody &a = *first->bodies.pool[i];
-    const RigidBody &b = *second->bodies.pool[i];
-    if (memcmp(&a.position, &b.position, sizeof(Float3)) != 0) same = false;
-    if (memcmp(&a.quaternion, &b.quaternion, sizeof(Float4)) != 0) same = false;
+for (int i = 0; i < PILE_BODIES; i++) {
+    const Vec3f a_position = rigid_body::get_position(*first, first_ids[i]);
+    const Vec3f b_position = rigid_body::get_position(*second, second_ids[i]);
+    const Quatf a_quaternion = rigid_body::get_quaternion(*first, first_ids[i]);
+    const Quatf b_quaternion = rigid_body::get_quaternion(*second, second_ids[i]);
+    if (memcmp(&a_position, &b_position, sizeof(Vec3f)) != 0) same = false;
+    if (memcmp(&a_quaternion, &b_quaternion, sizeof(Quatf)) != 0) same = false;
 }
 printf("%s\n", same ? "bit for bit the same" : "they differ");
 ```

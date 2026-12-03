@@ -50,13 +50,13 @@ RigidBody *make_body(World &world, float min_x, float min_y, float min_z, float 
                      uint32_t collision_groups = 0xffffffffu, uint32_t collision_mask = 0xffffffffu) {
     const Vec3f half_extents = vec3f::make((max_x - min_x) * 0.5f, (max_y - min_y) * 0.5f, (max_z - min_z) * 0.5f);
     const Vec3f center = vec3f::make((min_x + max_x) * 0.5f, (min_y + max_y) * 0.5f, (min_z + max_z) * 0.5f);
-    return rigid_body::create(world,
+    return bodies::get(world.bodies, rigid_body::create(world,
                                          {.shape = box::create({.half_extents = half_extents}),
                                           .object_layer = object_layer,
                                           .motion_type = MotionType::DYNAMIC,
                                           .position = center,
                                           .collision_groups = collision_groups,
-                                          .collision_mask = collision_mask});
+                                          .collision_mask = collision_mask}));
 }
 
 constexpr uint32_t MAX_HITS = 32;
@@ -105,8 +105,8 @@ bool tree_holds(World &world, uint32_t broadphase_layer, const RigidBody *body) 
 /** the body's pose and bounds changed without telling the broadphase, so update_body is what publishes them */
 void move_unpublished(RigidBody *body, Vec3f position) {
     body->position = position;
-    rigid_body::update_center_of_mass_position(body);
-    rigid_body::update_aabb(body);
+    bodies::update_center_of_mass_position(*body);
+    bodies::update_aabb(*body);
 }
 
 AABox everything() { return aabox::make(vec3f::splat(-100.0f), vec3f::splat(100.0f)); }
@@ -270,11 +270,11 @@ namespace {
 
 /** a body filter's context: the body it rejects, and the bodies it was asked about. */
 struct RejectOne {
-    const RigidBody *rejected;
+    BodyId rejected;
     uint32_t calls;
 };
 
-bool reject_one(const RigidBody *body, void *context) {
+bool reject_one(BodyId body, void *context) {
     RejectOne *reject = static_cast<RejectOne *>(context);
     reject->calls++;
     return body != reject->rejected;
@@ -291,7 +291,7 @@ void test_broadphase_body_filter(TestCtx &ctx) {
     make_body(world, 0, 10, 0, 1, 11, 1, scene.moving);
 
     // consulted with its context for each body the query reaches, and its rejection holds
-    RejectOne reject = {b, 0};
+    RejectOne reject = {b->id, 0};
     scene.filter.body_filter = reject_one;
     scene.filter.body_filter_context = &reject;
     Hits hits;
@@ -399,7 +399,7 @@ void test_broadphase_reinsert_after_layer_change(TestCtx &ctx) {
     RigidBody *body = make_body(world, 0, 0, 0, 1, 1, 1, scene.moving);
     make_body(world, 3, 0, 0, 4, 1, 1, scene.moving);
 
-    rigid_body::set_object_layer(world, body, scene.not_moving);
+    rigid_body::set_object_layer(world, body->id, scene.not_moving);
 
     // moved from the moving tree to the not-moving one
     CHECK(ctx, body->broadphase_layer == (int32_t)scene.broadphase_not_moving);

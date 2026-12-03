@@ -77,7 +77,7 @@ void clear(DebugDraw &buffers);
 /** every live body's shape outside the excluded layers, coloured by the mode, with its velocities when asked */
 void bodies(DebugDraw &out, const World &world, const DebugDraw::BodiesOptions &options);
 /** one body's shape and velocities */
-void body(DebugDraw &out, const RigidBody &body, const DebugDraw::BodyOptions &options);
+void body(DebugDraw &out, const World &world, BodyId body_id, const DebugDraw::BodyOptions &options);
 /** one line, as a user shape's draw makes its wireframe */
 void line(DebugDraw &out, Vec3f a, Vec3f b, Color color);
 /** a shape at a world-space pose */

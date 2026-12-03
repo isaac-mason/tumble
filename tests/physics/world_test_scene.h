@@ -67,7 +67,7 @@ inline RigidBodySettings body_settings(Shape *shape, uint32_t object_layer, Moti
     return settings;
 }
 
-inline RigidBody *add_body(WorldScene &scene, Shape *shape, MotionType motion_type, const Float3 &position) {
+inline BodyId add_body(WorldScene &scene, Shape *shape, MotionType motion_type, const Float3 &position) {
     const uint32_t layer = motion_type == MotionType::STATIC ? scene.not_moving : scene.moving;
     return rigid_body::create(*scene.world, body_settings(shape, layer, motion_type, position));
 }
@@ -75,8 +75,8 @@ inline RigidBody *add_body(WorldScene &scene, Shape *shape, MotionType motion_ty
 inline void step_world(World &world, float delta_time = WORLD_TEST_DELTA_TIME) { world::step(world, delta_time); }
 
 /** the contacts nested under the pair record of the two bodies, 0 when there is no record */
-inline uint32_t pair_contact_count(const World &world, const RigidBody &a, const RigidBody &b) {
-    const int32_t record = pairs::find_pair_record(world.pairs, a, b);
+inline uint32_t pair_contact_count(const World &world, BodyId a, BodyId b) {
+    const int32_t record = pairs::find_pair_record(world.pairs, *bodies::get(world.bodies, a), *bodies::get(world.bodies, b));
     if (record == pairs::INVALID_PAIR_KEY) return 0;
     uint32_t count = 0;
     for (int32_t id = world.pairs.first_contact[(uint32_t)record]; id != contacts::INVALID_CONTACT_KEY;
@@ -87,9 +87,9 @@ inline uint32_t pair_contact_count(const World &world, const RigidBody &a, const
 }
 
 /** the live contacts of a body, through its pair edges and each record's chain */
-inline uint32_t body_contact_count(const World &world, const RigidBody &body) {
+inline uint32_t body_contact_count(const World &world, BodyId body_id) {
     uint32_t count = 0;
-    int32_t edge_key = body.head_pair_key;
+    int32_t edge_key = bodies::get(world.bodies, body_id)->head_pair_key;
     while (edge_key != pairs::INVALID_PAIR_KEY) {
         const int32_t record = pairs::get_pair_edge_record(edge_key);
         const int32_t side = pairs::get_pair_edge_side(edge_key);

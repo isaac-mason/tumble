@@ -51,11 +51,13 @@ static Quatf rotation_of_axis_z(Vec3f axis) {
     return quatf::normalize(quatf::from_mat4(mat4f::make_columns({x.v}, {y.v}, {axis.v}, vec4f::make(0.0f, 0.0f, 0.0f, 1.0f))));
 }
 
-ConstraintId create(World &world, RigidBody *body_a, RigidBody *body_b,
+ConstraintId create(World &world, BodyId body_id_a, BodyId body_id_b,
                     const ConeConstraintSettings &settings) {
     Constraints &constraints = world.constraints;
-    TUMBLE_ASSERT(is_body_live(world.bodies, body_a->index) && world.bodies.pool[body_a->index] == body_a);
-    TUMBLE_ASSERT(is_body_live(world.bodies, body_b->index) && world.bodies.pool[body_b->index] == body_b);
+    RigidBody *body_a = bodies::get(world.bodies, body_id_a);
+    RigidBody *body_b = bodies::get(world.bodies, body_id_b);
+    TUMBLE_ASSERT(body_a != nullptr && body_b != nullptr);
+    if (body_a == nullptr || body_b == nullptr) return constraint_id::INVALID_CONSTRAINT_ID;
     Constraints::Pool &pool = constraints::ensure_pool(constraints, ConstraintType::CONE);
 
     const uint32_t index = constraints::allocate_index(pool);

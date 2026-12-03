@@ -11,7 +11,6 @@
 
 TUMBLE_NAMESPACE_BEGIN
 
-struct RigidBody;
 
 struct ConeConstraint {
     ConstraintBase base;
@@ -63,8 +62,7 @@ struct ConeConstraintSettings {
 namespace cone_constraint {
 
 /** a cone constraint between two live bodies, linked into both bodies' constraint_ids; INVALID_CONSTRAINT_ID (Error::QUOTA) when the pool is at its most */
-ConstraintId create(World &world, RigidBody *body_a,
-                                   RigidBody *body_b, const ConeConstraintSettings &settings);
+ConstraintId create(World &world, BodyId body_id_a, BodyId body_id_b, const ConeConstraintSettings &settings);
 /** null when the id is stale or not a cone constraint */
 ConeConstraint *get(World &world, ConstraintId id);
 

@@ -13,7 +13,6 @@
 
 TUMBLE_NAMESPACE_BEGIN
 
-struct RigidBody;
 
 // movement only along one axis (2 translational and 3 rotational degrees of freedom removed), with optional position
 // limits, friction and a velocity or position motor
@@ -99,8 +98,7 @@ struct SliderConstraintSettings {
 namespace slider_constraint {
 
 /** a slider constraint between two live bodies, linked into both bodies' constraint_ids; INVALID_CONSTRAINT_ID (Error::QUOTA) when the pool is at its most */
-ConstraintId create(World &world, RigidBody *body_a,
-                                   RigidBody *body_b, const SliderConstraintSettings &settings);
+ConstraintId create(World &world, BodyId body_id_a, BodyId body_id_b, const SliderConstraintSettings &settings);
 /** null when the id is stale or not a slider constraint */
 SliderConstraint *get(World &world, ConstraintId id);
 

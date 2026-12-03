@@ -13,7 +13,6 @@
 
 TUMBLE_NAMESPACE_BEGIN
 
-struct RigidBody;
 
 // the distance between a point on each body kept within [min, max]: one translational degree of freedom
 
@@ -68,8 +67,7 @@ struct DistanceConstraintSettings {
 namespace distance_constraint {
 
 /** a distance constraint between two live bodies, linked into both bodies' constraint_ids; INVALID_CONSTRAINT_ID (Error::QUOTA) when the pool is at its most */
-ConstraintId create(World &world, RigidBody *body_a,
-                                   RigidBody *body_b, const DistanceConstraintSettings &settings);
+ConstraintId create(World &world, BodyId body_id_a, BodyId body_id_b, const DistanceConstraintSettings &settings);
 /** null when the id is stale or not a distance constraint */
 DistanceConstraint *get(World &world, ConstraintId id);
 

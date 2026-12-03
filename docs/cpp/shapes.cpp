@@ -19,14 +19,14 @@ static World *make_world() {
 
 /** drops a body of the shape from 3 m onto the ground and returns where it settles */
 static float rest_height(World &world, Shape *shape, float x) {
-    RigidBody *body = rigid_body::create(world, {
+    BodyId body = rigid_body::create(world, {
         .shape = shape,
         .object_layer = moving,
         .motion_type = MotionType::DYNAMIC,
         .position = vec3f::make(x, 3.0f, 0.0f),
     });
     for (int i = 0; i < 180; i++) world::step(world, 1.0f / 60.0f);
-    const float height = vec3f::y(body->position);
+    const float height = vec3f::y(rigid_body::get_position(world, body));
     rigid_body::remove(world, body);
     return height;
 }
@@ -117,7 +117,7 @@ int main() {
     /* HIDE_START */
     // a ball dropped on the ramp's high end stays above the ground until it has rolled off
     {
-        RigidBody *roller = rigid_body::create(*world, {
+        BodyId roller = rigid_body::create(*world, {
             .shape = ball,
             .object_layer = moving,
             .motion_type = MotionType::DYNAMIC,
@@ -126,7 +126,8 @@ int main() {
         float lowest_on_ramp = 10.0f;
         for (int i = 0; i < 30; i++) {
             world::step(*world, 1.0f / 60.0f);
-            if (vec3f::z(roller->position) > 0.0f && vec3f::y(roller->position) < lowest_on_ramp) lowest_on_ramp = vec3f::y(roller->position);
+            const Vec3f at = rigid_body::get_position(*world, roller);
+            if (vec3f::z(at) > 0.0f && vec3f::y(at) < lowest_on_ramp) lowest_on_ramp = vec3f::y(at);
         }
         if (lowest_on_ramp < 0.9f) return 1;
         rigid_body::remove(*world, roller);

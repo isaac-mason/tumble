@@ -218,7 +218,7 @@ int main() {
     /* SNIPPET_START: use */
     // an egg, 0.3 m wide and 0.5 m tall, dropped on its side. it rolls to rest on its long axis
     Ref<Shape> egg_shape = create_ellipsoid(vec3f::make(0.3f, 0.5f, 0.3f), 1000.0f);
-    RigidBody *body = rigid_body::create(*world, {
+    BodyId body = rigid_body::create(*world, {
         .shape = egg_shape,
         .object_layer = moving,
         .motion_type = MotionType::DYNAMIC,
@@ -226,18 +226,19 @@ int main() {
         .quaternion = quatf::make(0.0f, 0.0f, 0.38268343f, 0.92387953f),
     });
     for (int i = 0; i < 300; i++) world::step(*world, 1.0f / 60.0f);
-    printf("the egg rests at y %.2f\n", vec3f::y(body->position));
+    printf("the egg rests at y %.2f\n", vec3f::y(rigid_body::get_position(*world, body)));
     /* SNIPPET_END: use */
     /* HIDE_START */
     // lying on its side, its centre a short radius up (less the penetration slop); its tip no longer up
-    if (vec3f::y(body->position) < 0.26f || vec3f::y(body->position) > 0.32f) return 1;
+    const Vec3f egg_position = rigid_body::get_position(*world, body);
+    if (vec3f::y(egg_position) < 0.26f || vec3f::y(egg_position) > 0.32f) return 1;
     // a point inside it is found by a query, and it draws its rings
     Filter filter = filter::create(world->settings.layers);
     CollidePointCollector inside = collide_point::create_collector(CollectorKind::ALL);
-    query::collide_point(*world, inside, collide_point::default_settings(), body->position, filter);
-    const bool found = inside.hits.length == 1 && inside.hits[0].body_id_b == body->id;
+    query::collide_point(*world, inside, collide_point::default_settings(), egg_position, filter);
+    const bool found = inside.hits.length == 1 && inside.hits[0].body_id_b == body;
     DebugDraw buffers;
-    debug::body(buffers, *body, {});
+    debug::body(buffers, *world, body, {});
     const bool drawn = buffers.line_count == 72;
     if (!found || !drawn) return 1;
     /* HIDE_END */

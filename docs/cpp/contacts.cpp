@@ -58,7 +58,7 @@ int main() {
 
     /* SNIPPET_START: observe */
     // only pairs that include a body observing contacts are kept. these are the few a game reacts to
-    RigidBody *ball = rigid_body::create(*world, {
+    BodyId ball = rigid_body::create(*world, {
         .shape = ball_shape,
         .object_layer = moving,
         .motion_type = MotionType::DYNAMIC,
@@ -83,7 +83,7 @@ int main() {
         }
     }
     // the ball bounced: its pair with the ground was added, removed in the air, and added again
-    if (added < 2 || removed < 1 || vec3f::y(ball->position) > 0.6f) return 1;
+    if (added < 2 || removed < 1 || vec3f::y(rigid_body::get_position(*world, ball)) > 0.6f) return 1;
     /* HIDE_END */
 
     world::destroy(world);

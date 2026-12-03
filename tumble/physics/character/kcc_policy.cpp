@@ -28,9 +28,9 @@ static bool is_zero(Vec3f v) { return vec3f::x(v) == 0.0f && vec3f::y(v) == 0.0f
 static const KCC::BodyPolicy &own(void *context, BodyId body_id) { return get(static_cast<const KCC::Policy *>(context), body_id); }
 
 /** a zero surface velocity adds nothing, so a body's -0 stays -0 */
-static void adjust_body_velocity(const KCC &, const RigidBody &body, Vec3f &io_linear_velocity, Vec3f &io_angular_velocity,
+static void adjust_body_velocity(const KCC &, BodyId body_id, Vec3f &io_linear_velocity, Vec3f &io_angular_velocity,
                                  void *context) {
-    const KCC::BodyPolicy &body_policy = own(context, body.id);
+    const KCC::BodyPolicy &body_policy = own(context, body_id);
     if (!is_zero(body_policy.surface_linear_velocity)) {
         io_linear_velocity = vec3f::add(io_linear_velocity, body_policy.surface_linear_velocity);
     }
@@ -39,21 +39,21 @@ static void adjust_body_velocity(const KCC &, const RigidBody &body, Vec3f &io_l
     }
 }
 
-static bool validate(const KCC &, const RigidBody &body, SubShapeId, Vec3f, Vec3f, void *context) {
-    return !own(context, body.id).ignore;
+static bool validate(const KCC &, BodyId body_id, SubShapeId, Vec3f, Vec3f, void *context) {
+    return !own(context, body_id).ignore;
 }
 
-static void met(const KCC &, const RigidBody &body, SubShapeId, Vec3f, Vec3f,
+static void met(const KCC &, BodyId body_id, SubShapeId, Vec3f, Vec3f,
                 KCC::ContactSettings &io_settings, void *context) {
-    const KCC::BodyPolicy &body_policy = own(context, body.id);
+    const KCC::BodyPolicy &body_policy = own(context, body_id);
     io_settings.can_push_character = body_policy.can_push_character;
     io_settings.can_receive_impulses = body_policy.can_receive_impulses;
 }
 
 /** on a still, walkable surface of a body that does not let it slide, the character stops */
-static void solve(const KCC &character, const RigidBody &body, SubShapeId, Vec3f, Vec3f contact_normal,
+static void solve(const KCC &character, BodyId body_id, SubShapeId, Vec3f, Vec3f contact_normal,
                   Vec3f contact_velocity, Vec3f, Vec3f &io_new_character_velocity, void *context) {
-    if (own(context, body.id).slide_on_walkable) return;
+    if (own(context, body_id).slide_on_walkable) return;
     if (vec3f::squared_length(contact_velocity) <= 1e-12f && !kcc::is_slope_too_steep(character, contact_normal)) {
         io_new_character_velocity = vec3f::make(0.0f, 0.0f, 0.0f);
     }

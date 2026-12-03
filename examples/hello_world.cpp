@@ -19,23 +19,24 @@ int main() {
     Ref<Shape> box_shape = box::create({.half_extents = vec3f::splat(0.5f)});
     rigid_body::create(*world, {.shape = ground_shape, .object_layer = not_moving, .motion_type = MotionType::STATIC,
                                 .position = vec3f::make(0.0f, -0.5f, 0.0f)});
-    RigidBody *box = rigid_body::create(*world, {.shape = box_shape, .object_layer = moving,
+    BodyId box = rigid_body::create(*world, {.shape = box_shape, .object_layer = moving,
                                                  .motion_type = MotionType::DYNAMIC, .position = vec3f::make(0.0f, 5.0f, 0.0f)});
 
     // until the box sleeps on the ground
     int step = 0;
-    while (!rigid_body::is_sleeping(*box) && step < 600) {
+    while (!rigid_body::is_sleeping(*world, box) && step < 600) {
         world::step(*world, 1.0f / 60.0f);
         step++;
         if (step % 10 == 0) {
-            const Vec3f position = box->position;
-            const Vec3f velocity = box->motion_properties.linear_velocity;
+            const Vec3f position = rigid_body::get_position(*world, box);
+            const Vec3f velocity = rigid_body::get_linear_velocity(*world, box);
             printf("step %3d: position (%.3f, %.3f, %.3f), velocity (%.3f, %.3f, %.3f)\n", step, vec3f::x(position), vec3f::y(position),
                    vec3f::z(position), vec3f::x(velocity), vec3f::y(velocity), vec3f::z(velocity));
         }
     }
-    printf("asleep after %d steps at y %.3f\n", step, vec3f::y(box->position));
-    const bool rested = rigid_body::is_sleeping(*box) && vec3f::y(box->position) > 0.45f && vec3f::y(box->position) < 0.55f;
+    const float height = vec3f::y(rigid_body::get_position(*world, box));
+    printf("asleep after %d steps at y %.3f\n", step, height);
+    const bool rested = rigid_body::is_sleeping(*world, box) && height > 0.45f && height < 0.55f;
 
     world::destroy(world);
     box_shape = nullptr;

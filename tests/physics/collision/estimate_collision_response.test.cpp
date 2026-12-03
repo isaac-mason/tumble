@@ -31,14 +31,14 @@ static void make_scene(Scene &scene, const Float3 &velocity) {
 
     scene.ball_shape = sphere::create({.radius = RADIUS, .density = 1000.0f});
     scene.ground_shape = box::create({.half_extents = vec3f::make(5, 1, 5)});
-    scene.ball = rigid_body::create(*scene.world, {.shape = scene.ball_shape,
+    scene.ball = bodies::get(scene.world->bodies, rigid_body::create(*scene.world, {.shape = scene.ball_shape,
                                                    .object_layer = object_layer,
                                                    .motion_type = MotionType::DYNAMIC,
-                                                   .position = vec3f::make(0, RADIUS, 0)});
-    scene.ground = rigid_body::create(*scene.world, {.shape = scene.ground_shape,
+                                                   .position = vec3f::make(0, RADIUS, 0)}));
+    scene.ground = bodies::get(scene.world->bodies, rigid_body::create(*scene.world, {.shape = scene.ground_shape,
                                                      .object_layer = object_layer,
                                                      .motion_type = MotionType::STATIC,
-                                                     .position = vec3f::make(0, -1, 0)});
+                                                     .position = vec3f::make(0, -1, 0)}));
     scene.ball->motion_properties.linear_velocity = vec3f::load(velocity);
     scene.mass = 4.0f / 3.0f * scalar::PI * RADIUS * RADIUS * RADIUS * 1000.0f;
 

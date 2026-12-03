@@ -93,38 +93,38 @@ void set_body(KCC::Policy &policy, BodyId body_id, const KCC::BodyPolicy &body_p
     if (body_id != body_id::INVALID_BODY_ID) kcc_policy::set(policy, body_id, body_policy);
 }
 
-void settings_for(const Rules &rules, const RigidBody &body, KCC::ContactSettings &io_settings) {
-    if (body.id == rules.unpushable) io_settings.can_receive_impulses = false;
-    if (body.id == rules.cannot_push_character) io_settings.can_push_character = false;
+void settings_for(const Rules &rules, BodyId body_id, KCC::ContactSettings &io_settings) {
+    if (body_id == rules.unpushable) io_settings.can_receive_impulses = false;
+    if (body_id == rules.cannot_push_character) io_settings.can_push_character = false;
 }
 
 // the rules as a listener's callbacks, written as crashcat's and Jolt's samples write them, logging what they are told
 
-void on_adjust(const KCC &, const RigidBody &body, Vec3f &io_linear_velocity, Vec3f &, void *context) {
+void on_adjust(const KCC &, BodyId body_id, Vec3f &io_linear_velocity, Vec3f &, void *context) {
     const Rules &rules = *static_cast<const Rules *>(context);
-    if (body.id == rules.conveyor) io_linear_velocity = vec3f::add(io_linear_velocity, vec3f::make(2.0f, 0.0f, 0.0f));
+    if (body_id == rules.conveyor) io_linear_velocity = vec3f::add(io_linear_velocity, vec3f::make(2.0f, 0.0f, 0.0f));
 }
 
-bool on_validate(const KCC &, const RigidBody &body, SubShapeId, Vec3f, Vec3f, void *context) {
-    return body.id != static_cast<const Rules *>(context)->ignored;
+bool on_validate(const KCC &, BodyId body_id, SubShapeId, Vec3f, Vec3f, void *context) {
+    return body_id != static_cast<const Rules *>(context)->ignored;
 }
 
-void on_added(const KCC &, const RigidBody &body, SubShapeId sub_shape_id, Vec3f, Vec3f,
+void on_added(const KCC &, BodyId body_id, SubShapeId sub_shape_id, Vec3f, Vec3f,
               KCC::ContactSettings &io_settings, void *context) {
     Rules &rules = *static_cast<Rules *>(context);
-    settings_for(rules, body, io_settings);
-    log_entry(rules, KCC::ContactEventKind::ADDED, body.id, sub_shape_id);
+    settings_for(rules, body_id, io_settings);
+    log_entry(rules, KCC::ContactEventKind::ADDED, body_id, sub_shape_id);
 }
 
-void on_persisted(const KCC &, const RigidBody &body, SubShapeId sub_shape_id, Vec3f, Vec3f,
+void on_persisted(const KCC &, BodyId body_id, SubShapeId sub_shape_id, Vec3f, Vec3f,
                   KCC::ContactSettings &io_settings, void *context) {
     Rules &rules = *static_cast<Rules *>(context);
-    settings_for(rules, body, io_settings);
-    log_entry(rules, KCC::ContactEventKind::PERSISTED, body.id, sub_shape_id);
+    settings_for(rules, body_id, io_settings);
+    log_entry(rules, KCC::ContactEventKind::PERSISTED, body_id, sub_shape_id);
 }
 
 /** jolt's sample: no sliding down a still, walkable surface */
-void on_solve(const KCC &character, const RigidBody &, SubShapeId, Vec3f, Vec3f contact_normal, Vec3f contact_velocity,
+void on_solve(const KCC &character, BodyId, SubShapeId, Vec3f, Vec3f contact_normal, Vec3f contact_velocity,
               Vec3f, Vec3f &io_new_character_velocity, void *context) {
     const Rules &rules = *static_cast<const Rules *>(context);
     if (rules.slide_prevention && vec3f::squared_length(contact_velocity) <= 1e-12f && !kcc::is_slope_too_steep(character, contact_normal)) {
@@ -329,7 +329,7 @@ void frame(Golden &golden, World &world, KCC &character, Vec3f input, const KCCU
     if (rules != nullptr) hash_log(golden.log, *rules);
 }
 
-RigidBody *add_static_box(WorldScene &scene, const Float3 &half_extents, const Float3 &position, const Float4 &quaternion = IDENTITY) {
+BodyId add_static_box(WorldScene &scene, const Float3 &half_extents, const Float3 &position, const Float4 &quaternion = IDENTITY) {
     RigidBodySettings settings =
         body_settings(box::create({.half_extents = vec3f::load(half_extents)}), scene.not_moving, MotionType::STATIC, position);
     settings.quaternion = quatf::load(quaternion);
@@ -472,8 +472,8 @@ void test_kcc_golden_platforms(TestCtx &ctx) {
     WorldScene scene = make_world_scene(ctx);
     World &world = *scene.world;
     add_static_box(scene, {50.0f, 0.5f, 50.0f}, {0.0f, -0.5f, 0.0f});
-    RigidBody *mover = add_body(scene, box::create({.half_extents = vec3f::make(2.0f, 0.25f, 2.0f)}), MotionType::KINEMATIC, {0.0f, 1.0f, 0.0f});
-    RigidBody *turner = add_body(scene, box::create({.half_extents = vec3f::make(3.0f, 0.25f, 3.0f)}), MotionType::KINEMATIC, {8.0f, 1.0f, 0.0f});
+    const BodyId mover = add_body(scene, box::create({.half_extents = vec3f::make(2.0f, 0.25f, 2.0f)}), MotionType::KINEMATIC, {0.0f, 1.0f, 0.0f});
+    const BodyId turner = add_body(scene, box::create({.half_extents = vec3f::make(3.0f, 0.25f, 3.0f)}), MotionType::KINEMATIC, {8.0f, 1.0f, 0.0f});
     rigid_body::set_linear_velocity(world, mover, vec3f::make(1.0f, 0.0f, 0.5f));
     rigid_body::set_angular_velocity(world, turner, vec3f::make(0.0f, 1.0f, 0.0f));
     step_world(world);
@@ -489,16 +489,16 @@ void test_kcc_golden_platforms(TestCtx &ctx) {
         frame(golden, world, *character, input, settings, filter, nullptr);
         if (i == 119) {
             // carried two seconds at 1 m/s along x
-            CHECK(ctx, character->ground.body_id == mover->id);
+            CHECK(ctx, character->ground.body_id == mover);
             CHECK_NEAR(ctx, x_of(*character), 1.9f, 0.05f);
         }
         if (i == 199) {
-            CHECK(ctx, character->ground.body_id == turner->id);
+            CHECK(ctx, character->ground.body_id == turner);
             turning_from = z_of(*character);
         }
     }
     // standing still, carried round by the turning platform
-    CHECK(ctx, character->ground.body_id == turner->id);
+    CHECK(ctx, character->ground.body_id == turner);
     CHECK(ctx, z_of(*character) < turning_from - 1.0f);
     check_golden(ctx, "platforms", golden.physics.value, 0xf2e77026u);
     release(scene, character);
@@ -508,11 +508,11 @@ void test_kcc_golden_platforms(TestCtx &ctx) {
 void test_kcc_golden_pushing_and_standing_on_dynamics(TestCtx &ctx) {
     WorldScene scene = make_world_scene(ctx);
     add_static_box(scene, {50.0f, 0.5f, 50.0f}, {0.0f, -0.5f, 0.0f});
-    RigidBody *crate =
+    const BodyId crate =
         add_body(scene, box::create({.half_extents = vec3f::splat(0.4f), .density = 20.0f}), MotionType::DYNAMIC, {1.5f, 0.4f, 0.1f});
-    RigidBody *small_crate =
+    const BodyId small_crate =
         add_body(scene, box::create({.half_extents = vec3f::splat(0.3f), .density = 20.0f}), MotionType::DYNAMIC, {2.5f, 0.3f, -0.2f});
-    RigidBody *slab =
+    const BodyId slab =
         add_body(scene, box::create({.half_extents = vec3f::make(1.0f, 0.15f, 1.0f), .density = 50.0f}), MotionType::DYNAMIC, {-3.0f, 0.15f, 0.0f});
     for (int i = 0; i < 30; i++) step_world(*scene.world);
 
@@ -524,9 +524,9 @@ void test_kcc_golden_pushing_and_standing_on_dynamics(TestCtx &ctx) {
         const Vec3f input = i < 150 ? vec3f::make(2.0f, 0.0f, 0.0f) : i < 300 ? vec3f::make(-3.0f, 0.0f, 0.0f) : vec3f::make(0.0f, 0.0f, 0.0f);
         frame(golden, *scene.world, *character, input, settings, filter, nullptr);
     }
-    CHECK(ctx, vec3f::x(crate->position) > 4.5f);
-    CHECK(ctx, vec3f::x(small_crate->position) > 5.5f);
-    CHECK(ctx, character->ground.body_id == slab->id);
+    CHECK(ctx, vec3f::x(rigid_body::get_position(*scene.world, crate)) > 4.5f);
+    CHECK(ctx, vec3f::x(rigid_body::get_position(*scene.world, small_crate)) > 5.5f);
+    CHECK(ctx, character->ground.body_id == slab);
     CHECK_NEAR(ctx, y_of(*character), 0.3f, 0.01f);
     check_golden(ctx, "pushing_and_standing_on_dynamics", golden.physics.value, 0x3a093cf7u);
     release(scene, character);
@@ -610,7 +610,7 @@ void test_kcc_golden_crouch_teleport_and_a_sensor(TestCtx &ctx) {
         body_settings(box::create({.half_extents = vec3f::make(0.5f, 1.0f, 2.0f)}), scene.not_moving, MotionType::STATIC, {-3.0f, 1.0f, 0.0f});
     sensor_settings.sensor = true;
     Rules rules;
-    rules.watched = rigid_body::create(world, sensor_settings)->id;
+    rules.watched = rigid_body::create(world, sensor_settings);
     step_world(world);
 
     // each shape's origin at the feet, as the docs give them, so they swap freely
@@ -661,7 +661,7 @@ void test_kcc_golden_conveyor(TestCtx &ctx) {
     WorldScene scene = make_world_scene(ctx);
     add_static_box(scene, {50.0f, 0.5f, 50.0f}, {0.0f, -0.5f, 0.0f});
     Rules rules;
-    rules.conveyor = add_static_box(scene, {3.0f, 0.1f, 1.0f}, {2.0f, 0.1f, 0.0f})->id;
+    rules.conveyor = add_static_box(scene, {3.0f, 0.1f, 1.0f}, {2.0f, 0.1f, 0.0f});
     step_world(*scene.world);
 
     Ref<KCC> character = make_character(scene, {0.0f, 0.2f, 0.0f});
@@ -685,10 +685,10 @@ void test_kcc_golden_unpushable_crate(TestCtx &ctx) {
     WorldScene scene = make_world_scene(ctx);
     add_static_box(scene, {50.0f, 0.5f, 50.0f}, {0.0f, -0.5f, 0.0f});
     Rules rules;
-    RigidBody *unpushable =
+    const BodyId unpushable =
         add_body(scene, box::create({.half_extents = vec3f::splat(0.4f), .density = 10.0f}), MotionType::DYNAMIC, {1.5f, 0.4f, 0.0f});
-    rules.unpushable = unpushable->id;
-    RigidBody *pushable =
+    rules.unpushable = unpushable;
+    const BodyId pushable =
         add_body(scene, box::create({.half_extents = vec3f::splat(0.4f), .density = 10.0f}), MotionType::DYNAMIC, {1.5f, 0.4f, 2.0f});
     for (int i = 0; i < 30; i++) step_world(*scene.world);
 
@@ -702,8 +702,8 @@ void test_kcc_golden_unpushable_crate(TestCtx &ctx) {
         // held at the unpushable crate's face
         if (i == 89) CHECK_NEAR(ctx, x_of(*character), 0.78f, 0.01f);
     }
-    CHECK_NEAR(ctx, vec3f::x(unpushable->position), 1.5f, 1e-3f);
-    CHECK(ctx, vec3f::x(pushable->position) > 3.5f);
+    CHECK_NEAR(ctx, vec3f::x(rigid_body::get_position(*scene.world, unpushable)), 1.5f, 1e-3f);
+    CHECK(ctx, vec3f::x(rigid_body::get_position(*scene.world, pushable)) > 3.5f);
     check_golden(ctx, "unpushable_crate", golden.physics.value, 0x0a823821u);
     check_golden(ctx, "unpushable_crate log", golden.log.value, 0x2af6445eu);
     release(scene, character);
@@ -713,7 +713,7 @@ void test_kcc_golden_ignored_wall(TestCtx &ctx) {
     WorldScene scene = make_world_scene(ctx);
     add_static_box(scene, {50.0f, 0.5f, 50.0f}, {0.0f, -0.5f, 0.0f});
     Rules rules;
-    rules.ignored = add_static_box(scene, {0.2f, 1.5f, 3.0f}, {2.0f, 1.5f, 0.0f})->id;
+    rules.ignored = add_static_box(scene, {0.2f, 1.5f, 3.0f}, {2.0f, 1.5f, 0.0f});
     add_static_box(scene, {0.2f, 1.5f, 3.0f}, {5.0f, 1.5f, 0.0f});
     step_world(*scene.world);
 
@@ -734,9 +734,9 @@ void test_kcc_golden_pusher_that_cannot_push(TestCtx &ctx) {
     World &world = *scene.world;
     add_static_box(scene, {50.0f, 0.5f, 50.0f}, {0.0f, -0.5f, 0.0f});
     Rules rules;
-    RigidBody *pusher = add_body(scene, box::create({.half_extents = vec3f::make(0.3f, 0.8f, 1.0f)}), MotionType::KINEMATIC, {3.0f, 0.8f, 0.0f});
-    rules.cannot_push_character = pusher->id;
-    RigidBody *other = add_body(scene, box::create({.half_extents = vec3f::make(0.3f, 0.8f, 1.0f)}), MotionType::KINEMATIC, {-3.0f, 0.8f, 3.0f});
+    const BodyId pusher = add_body(scene, box::create({.half_extents = vec3f::make(0.3f, 0.8f, 1.0f)}), MotionType::KINEMATIC, {3.0f, 0.8f, 0.0f});
+    rules.cannot_push_character = pusher;
+    const BodyId other = add_body(scene, box::create({.half_extents = vec3f::make(0.3f, 0.8f, 1.0f)}), MotionType::KINEMATIC, {-3.0f, 0.8f, 3.0f});
     rigid_body::set_linear_velocity(world, pusher, vec3f::make(-1.0f, 0.0f, 0.0f));
     rigid_body::set_linear_velocity(world, other, vec3f::make(1.0f, 0.0f, 0.0f));
     step_world(world);

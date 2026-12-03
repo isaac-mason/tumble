@@ -53,24 +53,24 @@ void test_world_stale_contacts_removed_when_bodies_move_apart(TestCtx &ctx) {
     WorldScene scene = make_world_scene(ctx);
     World &world = *scene.world;
     Shape *shape = sphere::create({.radius = 1.0f});
-    RigidBody *body_a = add_body(scene, shape, MotionType::STATIC, {0.0f, 0.0f, 0.0f});
-    RigidBody *body_b = add_body(scene, shape, MotionType::DYNAMIC, {0.5f, 0.0f, 0.0f});
+    BodyId body_a = add_body(scene, shape, MotionType::STATIC, {0.0f, 0.0f, 0.0f});
+    BodyId body_b = add_body(scene, shape, MotionType::DYNAMIC, {0.5f, 0.0f, 0.0f});
 
     step_world(world);
     CHECK(ctx, step_events(world).contacts_added.length > 0);
     if (step_events(world).contacts_added.length > 0) {
-        CHECK(ctx, step_events(world).contacts_added[0].body_id_a == body_a->id);
-        CHECK(ctx, step_events(world).contacts_added[0].body_id_b == body_b->id);
+        CHECK(ctx, step_events(world).contacts_added[0].body_id_a == body_a);
+        CHECK(ctx, step_events(world).contacts_added[0].body_id_b == body_b);
     }
-    CHECK(ctx, body_contact_count(world, *body_a) > 0 && body_contact_count(world, *body_b) > 0);
+    CHECK(ctx, body_contact_count(world, body_a) > 0 && body_contact_count(world, body_b) > 0);
 
     // still touching: persisted
     step_world(world);
     CHECK(ctx, step_events(world).contacts_added.length == 0);
     CHECK(ctx, step_events(world).contacts_persisted.length > 0);
     if (step_events(world).contacts_persisted.length > 0) {
-        CHECK(ctx, step_events(world).contacts_persisted[0].body_id_a == body_a->id);
-        CHECK(ctx, step_events(world).contacts_persisted[0].body_id_b == body_b->id);
+        CHECK(ctx, step_events(world).contacts_persisted[0].body_id_a == body_a);
+        CHECK(ctx, step_events(world).contacts_persisted[0].body_id_b == body_b);
     }
 
     // far apart, beyond the broadphase: removed
@@ -79,27 +79,27 @@ void test_world_stale_contacts_removed_when_bodies_move_apart(TestCtx &ctx) {
     step_world(world);
     CHECK(ctx, step_events(world).contacts_removed.length > 0);
     if (step_events(world).contacts_removed.length > 0) {
-        CHECK(ctx, step_events(world).contacts_removed[0].body_id_a == body_a->id);
-        CHECK(ctx, step_events(world).contacts_removed[0].body_id_b == body_b->id);
+        CHECK(ctx, step_events(world).contacts_removed[0].body_id_a == body_a);
+        CHECK(ctx, step_events(world).contacts_removed[0].body_id_b == body_b);
     }
-    CHECK(ctx, body_contact_count(world, *body_a) == 0 && body_contact_count(world, *body_b) == 0);
+    CHECK(ctx, body_contact_count(world, body_a) == 0 && body_contact_count(world, body_b) == 0);
     release_world_scene(scene);
 }
 
 void test_world_stale_contacts_removed_when_shapes_stop_colliding(TestCtx &ctx) {
     WorldScene scene = make_world_scene(ctx);
     World &world = *scene.world;
-    RigidBody *body_a = add_body(scene, sphere::create({.radius = 0.5f}), MotionType::DYNAMIC, {0.0f, 0.0f, 0.0f});
+    BodyId body_a = add_body(scene, sphere::create({.radius = 0.5f}), MotionType::DYNAMIC, {0.0f, 0.0f, 0.0f});
     add_body(scene, sphere::create({.radius = 0.5f}), MotionType::STATIC, {0.5f, 0.0f, 0.0f});
 
     step_world(world);
-    CHECK(ctx, body_contact_count(world, *body_a) > 0);
+    CHECK(ctx, body_contact_count(world, body_a) > 0);
 
     // in broadphase reach, no longer colliding
     rigid_body::set_transform(world, body_a, vec3f::make(5.0f, 0.0f, 0.0f), quatf::identity(), false);
     step_world(world);
     CHECK(ctx, step_events(world).contacts_removed.length > 0);
-    CHECK(ctx, body_contact_count(world, *body_a) == 0);
+    CHECK(ctx, body_contact_count(world, body_a) == 0);
     release_world_scene(scene);
 }
 
@@ -107,24 +107,24 @@ void test_world_contacts_removed_the_step_after_body_removal(TestCtx &ctx) {
     WorldScene scene = make_world_scene(ctx);
     World &world = *scene.world;
     Shape *shape = sphere::create({.radius = 0.5f});
-    RigidBody *body_a = add_body(scene, shape, MotionType::DYNAMIC, {0.0f, 0.0f, 0.0f});
-    RigidBody *body_b = add_body(scene, shape, MotionType::DYNAMIC, {0.5f, 0.0f, 0.0f});
+    BodyId body_a = add_body(scene, shape, MotionType::DYNAMIC, {0.0f, 0.0f, 0.0f});
+    BodyId body_b = add_body(scene, shape, MotionType::DYNAMIC, {0.5f, 0.0f, 0.0f});
 
     step_world(world);
-    CHECK(ctx, body_contact_count(world, *body_a) > 0);
+    CHECK(ctx, body_contact_count(world, body_a) > 0);
     CHECK(ctx, step_events(world).contacts_removed.length == 0);
 
     // the removal queues the report; the buffers the caller reads after this step are untouched
-    const BodyId body_b_id = body_b->id;
+    const BodyId body_b_id = body_b;
     CHECK(ctx, rigid_body::remove(world, body_b));
     CHECK(ctx, step_events(world).contacts_removed.length == 0);
-    CHECK(ctx, body_contact_count(world, *body_a) == 0);
+    CHECK(ctx, body_contact_count(world, body_a) == 0);
 
     // the next step reports it, with the dead body's id
     step_world(world);
     CHECK(ctx, step_events(world).contacts_removed.length == 1);
     if (step_events(world).contacts_removed.length == 1) {
-        CHECK(ctx, step_events(world).contacts_removed[0].body_id_a == body_a->id);
+        CHECK(ctx, step_events(world).contacts_removed[0].body_id_a == body_a);
         CHECK(ctx, step_events(world).contacts_removed[0].body_id_b == body_b_id);
     }
 

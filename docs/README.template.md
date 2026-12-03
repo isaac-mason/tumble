@@ -111,14 +111,14 @@ The rest of this guide leaves out the includes, `using namespace tumble;` and th
 ## Conventions
 
 - Everything is in `namespace tumble`.
-- Types are directly in `tumble`, such as `RigidBody`, `Shape` and `BoxShapeSettings`. A type that is part of another
+- Types are directly in `tumble`, such as `BodyId`, `Shape` and `BoxShapeSettings`. A type that is part of another
   is nested in it, such as `KCC::ContactEvent` and `ConvexHullShape::BuildResult`.
 - Functions and constants are in a namespace per subject, named after its header. For example, `rigid_body::create` is
   in `tumble/physics/body/rigid_body.h`.
 - Enums are scoped, such as `MotionType::DYNAMIC` and `ShapeType::BOX`.
-- A function that changes a world takes the world first: `rigid_body::set_position(world, body, ...)`.
+- A function that changes a world takes the world first, then the body's id: `rigid_body::set_position(world, body, ...)`.
 - Vectors, rotations and matrices are SIMD register types: `Vec3f`, `Quatf`, `Mat4f`, `AABox`, `Plane` and
-  `Transform`. Functions take them, and bodies, shapes and settings hold them, as in Jolt.
+  `Transform`. Functions take them, and bodies, shapes and settings hold them.
 - Make them with functions like `vec3f::make`, `vec3f::splat` and `quatf::set_axis_angle`. Read a component with
   `vec3f::x` and the like.
 - Settings structs work with designated initializers, which C++20 requires in declaration order.
@@ -184,7 +184,7 @@ error word and traps. In a browser, the wasm instance cannot be used after that,
 else in tumble can fail for lack of memory, so nothing checks for it.
 
 The only other error is a full pool. `rigid_body::create` and the constraint `create` functions then set
-`Error::QUOTA` and return null or an invalid id. The first error stays set until you call `util::error_clear()`.
+`Error::QUOTA` and return an invalid id. The first error stays set until you call `util::error_clear()`.
 
 ## The world
 
@@ -264,8 +264,8 @@ An activation listener hears each body join or leave the list. It hears changes 
 
 <Snippet source="./cpp/bodies.cpp" select="create" />
 
-A body pointer stays valid while the body exists. Its id is safe to keep after that. `rigid_body::get` returns null for
-a removed body's id, even after its slot is reused.
+A body is named by its `BodyId`, which is safe to keep. `rigid_body::is_valid` is false for a removed body's id, even
+after its slot is reused.
 
 ### Motion types
 
@@ -342,7 +342,7 @@ side of a contact, the material replaces the body's friction and restitution.
 A body's friction and restitution change through `rigid_body::set_friction`, `set_restitution` and the combine mode
 setters. Its resting contacts take the new values on the next step.
 
-A query hit names the part it hit with a sub shape id. `rigid_body::get_material(body, hit.sub_shape_id)` returns that
+A query hit names the part it hit with a sub shape id. `rigid_body::get_material(world, body, hit.sub_shape_id)` returns that
 part's material id.
 
 <ExamplesTable ids="example_friction,example_restitution" />

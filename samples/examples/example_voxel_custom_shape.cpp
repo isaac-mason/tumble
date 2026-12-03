@@ -89,11 +89,11 @@ static struct {
     app::Layers layers;
     Voxels voxels;
     Ref<Shape> voxel_shape;
-    RigidBody *terrain_body;
+    BodyId terrain_body;
     collections::Array<collections::Array<Quad>> chunk_quads;
     collections::Array<bool> dirty;
     Kind kinds[KIND_COUNT];
-    collections::Array<RigidBody *> spawned;
+    collections::Array<BodyId> spawned;
     int count;
     int respawn_steps;
     int steps;
@@ -598,7 +598,7 @@ static void draw_terrain(DrawList &list) {
 /* editing: the pointer's ray against the terrain, a click breaks or builds a cube of voxels */
 
 static void wake_body(BodyVisitor *visitor, RigidBody *body) {
-    rigid_body::wake(*static_cast<World *>(visitor->context), body);
+    rigid_body::wake(*static_cast<World *>(visitor->context), body->id);
 }
 
 static void edit(App &app, bool build) {
@@ -670,7 +670,7 @@ static void make_kinds(App &app) {
     state.kinds[2] = {app::keep(app, capsule::create({.half_height_of_cylinder = 1.0f, .radius = 1.0f})), hex(0xdfe6e9)};
 }
 
-static RigidBody *spawn(App &app, float restitution) {
+static BodyId spawn(App &app, float restitution) {
     const Kind &kind = state.kinds[(uint32_t)(seeded::next(state.random) * KIND_COUNT) % KIND_COUNT];
     RigidBodySettings settings;
     settings.shape = kind.shape;
@@ -683,7 +683,7 @@ static RigidBody *spawn(App &app, float restitution) {
     settings.quaternion = quatf::set_axis_angle(vec3f::normalize(vec3f::load(axis)), seeded::next(state.random) * 2.0f * PI);
     settings.restitution = restitution;
     settings.friction = 0.5f;
-    RigidBody *body = rigid_body::create(*app.world, settings);
+    BodyId body = rigid_body::create(*app.world, settings);
     app::set_color(app, body, kind.color);
     return body;
 }
@@ -738,7 +738,7 @@ static void step(App &app, float) {
     // round robin: the oldest body goes, a new one of any kind drops in
     if (++state.steps < state.respawn_steps || state.spawned.length == 0) return;
     state.steps = 0;
-    RigidBody *&oldest = state.spawned[state.next_respawn++ % state.spawned.length];
+    BodyId &oldest = state.spawned[state.next_respawn++ % state.spawned.length];
     rigid_body::remove(*app.world, oldest);
     oldest = spawn(app, 0.3f);
 }
@@ -770,7 +770,7 @@ static void ui(App &app) {
 static void shutdown(App &app) {
     // the world before the shape its terrain is made of
     app::clear_world(app);
-    state.terrain_body = nullptr;
+    state.terrain_body = body_id::INVALID_BODY_ID;
     state.voxel_shape = nullptr;
     for (uint32_t i = 0; i < state.voxels.chunks.length; i++) {
         if (state.voxels.chunks[i] != nullptr) util::free(state.voxels.chunks[i]);

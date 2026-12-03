@@ -11,7 +11,6 @@
 
 TUMBLE_NAMESPACE_BEGIN
 
-struct RigidBody;
 
 // a point on each body held together: the three translational degrees of freedom
 
@@ -49,8 +48,7 @@ struct PointConstraintSettings {
 namespace point_constraint {
 
 /** a point constraint between two live bodies, linked into both bodies' constraint_ids; INVALID_CONSTRAINT_ID (Error::QUOTA) when the pool is at its most */
-ConstraintId create(World &world, RigidBody *body_a,
-                                   RigidBody *body_b, const PointConstraintSettings &settings);
+ConstraintId create(World &world, BodyId body_id_a, BodyId body_id_b, const PointConstraintSettings &settings);
 /** null when the id is stale or not a point constraint */
 PointConstraint *get(World &world, ConstraintId id);
 

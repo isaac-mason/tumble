@@ -8,8 +8,8 @@ static bool near(float a, float b, float tolerance) { return a - b <= tolerance 
 
 /* SNIPPET_START: body-filter */
 /** keeps every body but one: the caller's own, say */
-bool not_this_body(const RigidBody *body, void *context) {
-    return body != static_cast<const RigidBody *>(context);
+bool not_this_body(BodyId body_id, void *context) {
+    return body_id != *static_cast<const BodyId *>(context);
 }
 /* SNIPPET_END: body-filter */
 
@@ -23,13 +23,13 @@ int main() {
     World *world = world::create(settings);
     Ref<Shape> ground_shape = box::create({.half_extents = vec3f::make(20.0f, 0.5f, 20.0f)});
     Ref<Shape> crate_shape = box::create({.half_extents = vec3f::splat(0.5f)});
-    RigidBody *ground = rigid_body::create(*world, {
+    BodyId ground = rigid_body::create(*world, {
         .shape = ground_shape,
         .object_layer = not_moving,
         .motion_type = MotionType::STATIC,
         .position = vec3f::make(0.0f, -0.5f, 0.0f),
     });
-    RigidBody *crate = rigid_body::create(*world, {
+    BodyId crate = rigid_body::create(*world, {
         .shape = crate_shape,
         .object_layer = moving,
         .motion_type = MotionType::DYNAMIC,
@@ -49,8 +49,9 @@ int main() {
         if (const CastRayHit *hit = cast_ray::hit(collector)) {
             const float distance = ray.length * hit->fraction;
             const Vec3f point = vec3f::scale_and_add(ray.origin, ray.direction, distance);
-            const RigidBody *body = rigid_body::get(*world, hit->body_id_b);
-            const Vec3f normal = rigid_body::get_world_space_surface_normal(body, hit->sub_shape_id, point);
+            const BodyId body = hit->body_id_b;
+            const SubShapeId part = hit->sub_shape_id;
+            const Vec3f normal = rigid_body::get_world_space_surface_normal(*world, body, part, point);
             printf("hit at y %.2f, normal y %.2f\n", vec3f::y(point), vec3f::y(normal));
             /* HIDE_START */
             if (body != crate || !near(vec3f::y(point), 1.0f, 1e-4f) || !near(vec3f::y(normal), 1.0f, 1e-4f)) return 1;
@@ -66,7 +67,7 @@ int main() {
         cast_ray::sort(all);
         printf("%u hits\n", all.hits.length);
         /* HIDE_START */
-        if (all.hits.length != 2 || all.hits[0].body_id_b != crate->id || all.hits[1].body_id_b != ground->id) return 1;
+        if (all.hits.length != 2 || all.hits[0].body_id_b != crate || all.hits[1].body_id_b != ground) return 1;
         /* HIDE_END */
 
         // the collectors and the filter own memory, and free it when they leave scope
@@ -82,7 +83,7 @@ int main() {
         query::collide_point(*world, inside, collide_point::default_settings(), point, filter);
         /* SNIPPET_END: collide-point */
         /* HIDE_START */
-        if (inside.hits.length != 1 || inside.hits[0].body_id_b != crate->id) return 1;
+        if (inside.hits.length != 1 || inside.hits[0].body_id_b != crate) return 1;
         /* HIDE_END */
     }
 
@@ -159,9 +160,9 @@ int main() {
         }
         /* SNIPPET_END: broadphase */
         /* HIDE_START */
-        if (near_origin.hits.length != 1 || near_origin.hits[0] != crate->id) return 1;
-        if (in_turned.hits.length != 1 || in_turned.hits[0] != crate->id) return 1;
-        if (!first.has_hit || first.hits[0].body_id != crate->id || !near(first.hits[0].fraction, 0.39f, 1e-4f)) return 1;
+        if (near_origin.hits.length != 1 || near_origin.hits[0] != crate) return 1;
+        if (in_turned.hits.length != 1 || in_turned.hits[0] != crate) return 1;
+        if (!first.has_hit || first.hits[0].body_id != crate || !near(first.hits[0].fraction, 0.39f, 1e-4f)) return 1;
         /* HIDE_END */
     }
 
@@ -172,7 +173,7 @@ int main() {
         Filter filter = filter::create(world->settings.layers);
         filter::disable_object_layer(filter, world->settings.layers, moving);
         filter.body_filter = not_this_body;
-        filter.body_filter_context = ground;
+        filter.body_filter_context = &ground;
 
         CastRayCollector collector = cast_ray::create_collector(CollectorKind::ANY);
         const Rayf ray = {vec3f::make(0.0f, 5.0f, 0.0f), vec3f::make(0.0f, -1.0f, 0.0f), 10.0f};

@@ -18,13 +18,13 @@ static constexpr int SLIDER_STEPS = 60;
 static struct {
     app::Layers layers;
     ConstraintId slider;
-    RigidBody *slider_box;
+    BodyId slider_box;
     int steps;
     int counter;
 } state;
 
 /** text centred on a world point, over the scene */
-static RigidBody *add_static_box(App &app, Vec3f half_extents, Vec3f position) {
+static BodyId add_static_box(App &app, Vec3f half_extents, Vec3f position) {
     RigidBodySettings settings;
     settings.shape = app::keep(app, box::create({.half_extents = half_extents}));
     settings.object_layer = state.layers.not_moving;
@@ -39,7 +39,7 @@ static RigidBody *add_static_box(App &app, Vec3f half_extents, Vec3f position) {
 static void make_windmill(App &app) {
     const float center_x = -20.0f;
     const Vec3f center = vec3f::make(center_x, 10.0f, 0.0f);
-    RigidBody *hub = add_static_box(app, vec3f::splat(0.25f), center);
+    BodyId hub = add_static_box(app, vec3f::splat(0.25f), center);
 
     const float wing_half_extent = 4.0f;
     const float wing_thickness = 0.5f;
@@ -59,7 +59,7 @@ static void make_windmill(App &app) {
     settings.position = center;
     settings.restitution = 0.0f;
     settings.friction = 0.5f;
-    RigidBody *rotor = rigid_body::create(*app.world, settings);
+    BodyId rotor = rigid_body::create(*app.world, settings);
 
     const ConstraintId hinge_id = hinge_constraint::create(*app.world, hub, rotor,
                                                                           {.point_a = center,
@@ -79,7 +79,7 @@ static void make_windmill(App &app) {
     ball.position = vec3f::make(center_x - 20.0f, 2.0f, 0.0f);
     ball.restitution = 0.45f;
     ball.friction = 0.5f;
-    RigidBody *ball_body = rigid_body::create(*app.world, ball);
+    BodyId ball_body = rigid_body::create(*app.world, ball);
     rigid_body::set_linear_velocity(*app.world, ball_body, vec3f::make(25.0f, 0.0f, 0.0f));
 
     // a wall behind the ball, and walls right and above keeping it in
@@ -91,7 +91,7 @@ static void make_windmill(App &app) {
 /** a box on a platform, driven along it by a position motor to each marker in turn */
 static void make_slider(App &app) {
     add_static_box(app, vec3f::make(12.5f, 0.25f, 2.0f), vec3f::make(18.0f, 0.25f, 0.0f));
-    RigidBody *target = add_static_box(app, vec3f::make(0.5f, 2.0f, 2.0f), vec3f::make(30.0f, 2.0f, 0.0f));
+    BodyId target = add_static_box(app, vec3f::make(0.5f, 2.0f, 2.0f), vec3f::make(30.0f, 2.0f, 0.0f));
 
     RigidBodySettings settings;
     settings.shape = app::keep(app, box::create({.half_extents = vec3f::splat(0.75f)}));

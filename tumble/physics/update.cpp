@@ -56,7 +56,7 @@ static void read_motions(World &world, SolverBodies &solver_bodies, BodyMotion *
         const MotionProperties &mp = body->motion_properties;
         BodyMotion &motion = motions[i];
         const bool dynamic = body->motion_type == MotionType::DYNAMIC;
-        motion.accelerates = dynamic && !rigid_body::is_sleeping(*body);
+        motion.accelerates = dynamic && !bodies::is_sleeping(*body);
         motion.max_linear_velocity = dynamic ? mp.max_linear_velocity : scalar::INF;
         motion.max_angular_velocity = dynamic ? mp.max_angular_velocity : scalar::INF;
         motion.allowed_degrees_of_freedom = mp.allowed_degrees_of_freedom;
@@ -485,8 +485,8 @@ static PairEvent make_pair_event(const RigidBody &more_active, const RigidBody &
 
         // a contact constraint wakes the sleeping dynamic bodies
         if (any_constraints_created) {
-            if (body_a->motion_type == MotionType::DYNAMIC && rigid_body::is_sleeping(*body_a)) rigid_body::wake(world, body_a);
-            if (body_b->motion_type == MotionType::DYNAMIC && rigid_body::is_sleeping(*body_b)) rigid_body::wake(world, body_b);
+            if (body_a->motion_type == MotionType::DYNAMIC && bodies::is_sleeping(*body_a)) sleep::wake(world.bodies, body_a);
+            if (body_b->motion_type == MotionType::DYNAMIC && bodies::is_sleeping(*body_b)) sleep::wake(world.bodies, body_b);
         }
 
         // contacts not stamped this step (sub shapes no longer colliding); a cache hit stamped every one
@@ -521,19 +521,19 @@ static void wake_bodies_in_user_constraints(World &world) {
             RigidBody *body_b = world.bodies.pool[constraint.body_index_b];
 
             // a static body is never active: a sleeping body jointed to one stays asleep
-            const bool has_active_body = rigid_body::is_active(*body_a) || rigid_body::is_active(*body_b);
+            const bool has_active_body = bodies::is_active(*body_a) || bodies::is_active(*body_b);
             const bool has_dynamic_body = body_a->motion_type == MotionType::DYNAMIC || body_b->motion_type == MotionType::DYNAMIC;
             if (has_active_body && has_dynamic_body) {
-                if (body_a->motion_type == MotionType::DYNAMIC && rigid_body::is_sleeping(*body_a)) rigid_body::wake(world, body_a);
-                if (body_b->motion_type == MotionType::DYNAMIC && rigid_body::is_sleeping(*body_b)) rigid_body::wake(world, body_b);
+                if (body_a->motion_type == MotionType::DYNAMIC && bodies::is_sleeping(*body_a)) sleep::wake(world.bodies, body_a);
+                if (body_b->motion_type == MotionType::DYNAMIC && bodies::is_sleeping(*body_b)) sleep::wake(world.bodies, body_b);
             }
         }
     }
 }
 
 static bool wakes_a_body(const RigidBody &body_a, const RigidBody &body_b) {
-    return (body_a.motion_type == MotionType::DYNAMIC && rigid_body::is_sleeping(body_a)) ||
-           (body_b.motion_type == MotionType::DYNAMIC && rigid_body::is_sleeping(body_b));
+    return (body_a.motion_type == MotionType::DYNAMIC && bodies::is_sleeping(body_a)) ||
+           (body_b.motion_type == MotionType::DYNAMIC && bodies::is_sleeping(body_b));
 }
 
 /**
@@ -549,7 +549,7 @@ static void collect_joints(World &world, const JointContext &context, bool may_w
         ConstraintBase &constraint = *constraints::get(world.constraints, world.constraints.list[i]);
         const RigidBody &body_a = *world.bodies.pool[constraint.body_index_a];
         const RigidBody &body_b = *world.bodies.pool[constraint.body_index_b];
-        const bool has_active_body = rigid_body::is_active(body_a) || rigid_body::is_active(body_b);
+        const bool has_active_body = bodies::is_active(body_a) || bodies::is_active(body_b);
         constraint.sleeping = !has_active_body;
         if (!constraint.enabled || !has_active_body) continue;
         if (body_a.motion_type != MotionType::DYNAMIC && body_b.motion_type != MotionType::DYNAMIC) continue;
@@ -618,7 +618,7 @@ static void integrate_positions(uint32_t count, const BodyMotion *motions, BodyS
 
                 // Rotate around the centre of mass before casting its pending translation.
                 const Vec3f offset = vec3f::transform_quat(body->shape->center_of_mass, rotated);
-                rigid_body::set_transform(world, body, vec3f::subtract(body->center_of_mass_position, offset), rotated, false);
+                bodies::set_transform(world, *body, vec3f::subtract(body->center_of_mass_position, offset), rotated, false);
                 continue;
             }
         }
@@ -847,7 +847,7 @@ static bool on_ccd_contact_added(World &world, RigidBody &body_a, RigidBody &bod
         BodyVisitor visitor = body_visitor::create(visit_ccd_body, &sweep);
         visitor.early_out_fraction = ccd_body.fraction_plus_slop;
 
-        filter::set_from_body(body_filter, world.settings.layers, &body_a);
+        filter::set_from_layer(body_filter, world.settings.layers, body_a.object_layer, body_a.collision_groups, body_a.collision_mask);
         broadphase::cast_aabb(world.broadphase, world.bodies, swept_aabb, ccd_body.delta_position, body_filter, visitor);
 
         if (ccd_body.fraction_plus_slop < 1.0f) {
@@ -911,8 +911,8 @@ static void resolve_ccd_contact(World &world, const CCD::Body &ccd_body, RigidBo
     const Vec3f r1_plus_u = vec3f::subtract(contact_point, body_a_position_at_hit);
     const Vec3f r2 = vec3f::subtract(contact_point, body_b.center_of_mass_position);
 
-    const Vec3f v1 = rigid_body::get_velocity_at_point_com(&body_a, r1_plus_u);
-    const Vec3f v2 = TYPE_B != MotionType::STATIC ? rigid_body::get_velocity_at_point_com(&body_b, r2) : vec3f::zero();
+    const Vec3f v1 = bodies::get_velocity_at_point_com(body_a, r1_plus_u);
+    const Vec3f v2 = TYPE_B != MotionType::STATIC ? bodies::get_velocity_at_point_com(body_b, r2) : vec3f::zero();
     const Vec3f relative_velocity = vec3f::subtract(v2, v1);
     const float normal_velocity = vec3f::dot(relative_velocity, contact_normal);
 
@@ -1038,14 +1038,14 @@ static void sort_ccd_bodies(CCD &ccd, TempAllocator &temp) {
             // response. we still only move to the impact, the last position known to be free
             if (ccd_body_b == nullptr || ccd_body_b->fraction >= ccd_body.fraction) {
                 apply_ccd(world, ccd_body, body_a, body_b);
-                if (rigid_body::is_sleeping(body_b)) rigid_body::wake(world, &body_b);
+                if (bodies::is_sleeping(body_b)) sleep::wake(world.bodies, &body_b);
             }
         }
 
         // to the impact with the penetration allowance, or as far as an earlier hit by another body allows (only dynamic
         // bodies make ccd bodies, kinematic ones already moved in velocity integration)
         const Vec3f position = vec3f::scale_and_add(body_a.position, ccd_body.delta_position, ccd_body.fraction_plus_slop);
-        rigid_body::set_transform(world, &body_a, position, body_a.quaternion, false);
+        bodies::set_transform(world, body_a, position, body_a.quaternion, false);
     }
 }
 

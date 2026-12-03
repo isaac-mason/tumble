@@ -33,6 +33,8 @@ static Fixture make_fixture() {
 
 static void release_fixture(Fixture &f) { world::destroy(f.world); }
 
+static RigidBody &record_of(const Fixture &f, BodyId body_id) { return *bodies::get(f.world->bodies, body_id); }
+
 /** within eps of (x, y, z) by distance */
 static bool near_point(Vec3f a, float x, float y, float z, float eps = 1e-5f) { return vec3f::distance(a, vec3f::make(x, y, z)) <= eps; }
 
@@ -50,17 +52,17 @@ void test_rigid_body_create_box_mass(TestCtx &ctx) {
     Fixture f = make_fixture();
     // a 1 x 2 x 4 box at 500 kg/m^3: m = 4000, I = m/12 (b^2 + c^2) about each axis
     Ref<Shape> shape = box::create({.half_extents = vec3f::make(0.5f, 1.0f, 2.0f), .density = 500.0f});
-    RigidBody *body = rigid_body::create(*f.world,
+    BodyId body = rigid_body::create(*f.world,
                                          {.shape = shape, .object_layer = f.moving, .motion_type = MotionType::DYNAMIC, .user_data = 0x100000007ull});
-    CHECK(ctx, body != nullptr);
+    CHECK(ctx, body != body_id::INVALID_BODY_ID);
     const float mass = 4000.0f;
-    CHECK_NEAR(ctx, body->mass_properties.mass, mass, 1e-2f);
-    CHECK_NEAR(ctx, body->motion_properties.inv_mass, 1.0f / mass, 1e-9f);
+    CHECK_NEAR(ctx, rigid_body::get_mass(*f.world, body), mass, 1e-2f);
+    CHECK_NEAR(ctx, rigid_body::get_inverse_mass(*f.world, body), 1.0f / mass, 1e-9f);
     const float ixx = mass / 12.0f * (4.0f + 16.0f);
     const float iyy = mass / 12.0f * (1.0f + 16.0f);
     const float izz = mass / 12.0f * (1.0f + 4.0f);
     // unrotated, the world inverse inertia is the inverse of the diagonal
-    const Float4x4 inverse_inertia = elements(rigid_body::get_inverse_inertia(body));
+    const Float4x4 inverse_inertia = elements(rigid_body::get_inverse_inertia(*f.world, body));
     const float *m = inverse_inertia.m;
     CHECK_NEAR(ctx, m[0] * ixx, 1.0f, 1e-4f);
     CHECK_NEAR(ctx, m[5] * iyy, 1.0f, 1e-4f);
@@ -69,30 +71,32 @@ void test_rigid_body_create_box_mass(TestCtx &ctx) {
 
     // the settings' defaults
     // all 64 bits of the user data come through
-    CHECK(ctx, body->user_data == 0x100000007ull && body->shape == shape && body->object_layer == f.moving);
-    CHECK(ctx, body->friction == 0.2f && body->restitution == 0.0f);
-    CHECK(ctx, body->friction_combine_mode == MaterialCombineMode::GEOMETRIC_MEAN && body->restitution_combine_mode == MaterialCombineMode::MAX);
-    CHECK(ctx, body->collision_groups == 0xffffffffu && body->collision_mask == 0xffffffffu);
-    CHECK(ctx, body->motion_properties.linear_damping == 0.05f && body->motion_properties.angular_damping == 0.05f);
-    CHECK(ctx, body->motion_properties.max_linear_velocity == 500.0f);
-    CHECK_NEAR(ctx, body->motion_properties.max_angular_velocity, 0.25f * scalar::PI * 60.0f, 1e-5f);
-    CHECK(ctx, body->motion_properties.allowed_degrees_of_freedom == dof::DOF_ALL && body->motion_properties.allow_sleeping);
-    CHECK(ctx, body->use_manifold_reduction && !body->sensor && !rigid_body::is_sleeping(*body));
+    CHECK(ctx, rigid_body::get_user_data(*f.world, body) == 0x100000007ull && rigid_body::get_shape(*f.world, body) == shape &&
+                   rigid_body::get_object_layer(*f.world, body) == f.moving);
+    CHECK(ctx, rigid_body::get_friction(*f.world, body) == 0.2f && rigid_body::get_restitution(*f.world, body) == 0.0f);
+    CHECK(ctx, rigid_body::get_friction_combine_mode(*f.world, body) == MaterialCombineMode::GEOMETRIC_MEAN &&
+                   rigid_body::get_restitution_combine_mode(*f.world, body) == MaterialCombineMode::MAX);
+    CHECK(ctx, rigid_body::get_collision_groups(*f.world, body) == 0xffffffffu && rigid_body::get_collision_mask(*f.world, body) == 0xffffffffu);
+    CHECK(ctx, record_of(f, body).motion_properties.linear_damping == 0.05f && record_of(f, body).motion_properties.angular_damping == 0.05f);
+    CHECK(ctx, record_of(f, body).motion_properties.max_linear_velocity == 500.0f);
+    CHECK_NEAR(ctx, record_of(f, body).motion_properties.max_angular_velocity, 0.25f * scalar::PI * 60.0f, 1e-5f);
+    CHECK(ctx, record_of(f, body).motion_properties.allowed_degrees_of_freedom == dof::DOF_ALL && record_of(f, body).motion_properties.allow_sleeping);
+    CHECK(ctx, rigid_body::uses_manifold_reduction(*f.world, body) && !rigid_body::is_sensor(*f.world, body) && !rigid_body::is_sleeping(*f.world, body));
     // in the world: in its layer's broadphase tree and the move set, for the next find_pairs to pair
-    CHECK(ctx, body->broadphase_node != -1 && body->broadphase_layer == 0 && body->in_move_set);
-    CHECK(ctx, body->island_index == -1 && body->ccd_body_index == -1 && body->head_pair_key == -1 && body->constraint_ids.length == 0);
+    CHECK(ctx, record_of(f, body).broadphase_node != -1 && record_of(f, body).broadphase_layer == 0 && record_of(f, body).in_move_set);
+    CHECK(ctx, record_of(f, body).island_index == -1 && record_of(f, body).ccd_body_index == -1 && record_of(f, body).head_pair_key == -1 && record_of(f, body).constraint_ids.length == 0);
     // zero velocities and accumulators; the box is centred, so the centre of mass is the position
-    CHECK(ctx, vec3f::length(body->motion_properties.linear_velocity) == 0.0f && vec3f::length(vec3f::load(body->motion_properties.force)) == 0.0f);
-    CHECK(ctx, near_point(body->center_of_mass_position, 0.0f, 0.0f, 0.0f));
+    CHECK(ctx, vec3f::length(rigid_body::get_linear_velocity(*f.world, body)) == 0.0f && vec3f::length(vec3f::load(record_of(f, body).motion_properties.force)) == 0.0f);
+    CHECK(ctx, near_point(rigid_body::get_center_of_mass_position(*f.world, body), 0.0f, 0.0f, 0.0f));
     // dynamic and awake: on the active list
-    CHECK(ctx, body->active_index == 0 && f.world->bodies.active_body_count == 1);
+    CHECK(ctx, record_of(f, body).active_index == 0 && f.world->bodies.active_body_count == 1);
 
     // a static body gets no inverse mass or inertia and stays off the active list
-    RigidBody *ground = rigid_body::create(*f.world, {.shape = shape, .object_layer = f.moving, .motion_type = MotionType::STATIC});
-    CHECK(ctx, ground->motion_properties.inv_mass == 0.0f);
-    CHECK(ctx, vec3f::length(ground->motion_properties.inv_inertia_diagonal) == 0.0f);
-    CHECK(ctx, same_bits(rigid_body::get_inverse_inertia(ground), mat4f::zero()));
-    CHECK(ctx, ground->active_index == sleep::INACTIVE_BODY_INDEX && f.world->bodies.active_body_count == 1);
+    BodyId ground = rigid_body::create(*f.world, {.shape = shape, .object_layer = f.moving, .motion_type = MotionType::STATIC});
+    CHECK(ctx, rigid_body::get_inverse_mass(*f.world, ground) == 0.0f);
+    CHECK(ctx, vec3f::length(rigid_body::get_inverse_inertia_diagonal(*f.world, ground)) == 0.0f);
+    CHECK(ctx, same_bits(rigid_body::get_inverse_inertia(*f.world, ground), mat4f::zero()));
+    CHECK(ctx, record_of(f, ground).active_index == sleep::INACTIVE_BODY_INDEX && f.world->bodies.active_body_count == 1);
 
     release_fixture(f);
     shape = nullptr;
@@ -103,27 +107,27 @@ void test_rigid_body_mass_overrides(TestCtx &ctx) {
     Ref<Shape> shape = sphere::create({.radius = 1.0f, .density = 1000.0f});
 
     // computed: (4/3) pi r^3 density
-    RigidBody *computed = rigid_body::create(*f.world, {.shape = shape, .object_layer = f.moving, .motion_type = MotionType::DYNAMIC});
-    CHECK_NEAR(ctx, 1.0f / computed->motion_properties.inv_mass, 4.0f / 3.0f * scalar::PI * 1000.0f, 0.5f);
-    CHECK(ctx, computed->mass_properties_override == RigidBody::MassPropertiesOverride::CALCULATE_MASS_AND_INERTIA);
+    BodyId computed = rigid_body::create(*f.world, {.shape = shape, .object_layer = f.moving, .motion_type = MotionType::DYNAMIC});
+    CHECK_NEAR(ctx, 1.0f / rigid_body::get_inverse_mass(*f.world, computed), 4.0f / 3.0f * scalar::PI * 1000.0f, 0.5f);
+    CHECK(ctx, record_of(f, computed).mass_properties_override == RigidBody::MassPropertiesOverride::CALCULATE_MASS_AND_INERTIA);
 
     // full override: mass and inertia as given
     MassProperties provided = mass_properties::create();
     provided.mass = 500.0f;
     provided.inertia = mat4f::from_scaling(vec3f::splat(100.0f));
-    RigidBody *overridden = rigid_body::create(
+    BodyId overridden = rigid_body::create(
         *f.world,
         {.shape = shape, .object_layer = f.moving, .motion_type = MotionType::DYNAMIC, .mass = 3.0f, .mass_properties_override = &provided});
-    CHECK(ctx, overridden->mass_properties_override == RigidBody::MassPropertiesOverride::MASS_AND_INERTIA_PROVIDED);
-    CHECK_NEAR(ctx, overridden->motion_properties.inv_mass, 1.0f / 500.0f, 1e-8f);
-    CHECK_NEAR(ctx, vec3f::x(overridden->motion_properties.inv_inertia_diagonal), 1.0f / 100.0f, 1e-7f);
+    CHECK(ctx, record_of(f, overridden).mass_properties_override == RigidBody::MassPropertiesOverride::MASS_AND_INERTIA_PROVIDED);
+    CHECK_NEAR(ctx, rigid_body::get_inverse_mass(*f.world, overridden), 1.0f / 500.0f, 1e-8f);
+    CHECK_NEAR(ctx, vec3f::x(rigid_body::get_inverse_inertia_diagonal(*f.world, overridden)), 1.0f / 100.0f, 1e-7f);
 
     // mass only: the sphere's inertia 2/5 m r^2, scaled to the mass
-    RigidBody *mass_only =
+    BodyId mass_only =
         rigid_body::create(*f.world, {.shape = shape, .object_layer = f.moving, .motion_type = MotionType::DYNAMIC, .mass = 10.0f});
-    CHECK(ctx, mass_only->mass_properties_override == RigidBody::MassPropertiesOverride::CALCULATE_INERTIA);
-    CHECK_NEAR(ctx, mass_only->motion_properties.inv_mass, 0.1f, 1e-7f);
-    CHECK_NEAR(ctx, elements(mass_only->mass_properties.inertia).m[0], 0.4f * 10.0f, 1e-4f);
+    CHECK(ctx, record_of(f, mass_only).mass_properties_override == RigidBody::MassPropertiesOverride::CALCULATE_INERTIA);
+    CHECK_NEAR(ctx, rigid_body::get_inverse_mass(*f.world, mass_only), 0.1f, 1e-7f);
+    CHECK_NEAR(ctx, elements(rigid_body::get_mass_properties(*f.world, mass_only).inertia).m[0], 0.4f * 10.0f, 1e-4f);
 
     release_fixture(f);
     shape = nullptr;
@@ -131,13 +135,13 @@ void test_rigid_body_mass_overrides(TestCtx &ctx) {
 
 void test_rigid_body_null_shape_is_empty(TestCtx &ctx) {
     Fixture f = make_fixture();
-    RigidBody *body = rigid_body::create(*f.world, {.object_layer = f.moving, .motion_type = MotionType::STATIC, .position = vec3f::make(1.0f, 2.0f, 3.0f)});
-    CHECK(ctx, body->shape != nullptr && body->shape->type == ShapeType::EMPTY);
-    CHECK(ctx, near_point(body->center_of_mass_position, 1.0f, 2.0f, 3.0f));
+    BodyId body = rigid_body::create(*f.world, {.object_layer = f.moving, .motion_type = MotionType::STATIC, .position = vec3f::make(1.0f, 2.0f, 3.0f)});
+    CHECK(ctx, rigid_body::get_shape(*f.world, body) != nullptr && rigid_body::get_shape(*f.world, body)->type == ShapeType::EMPTY);
+    CHECK(ctx, near_point(rigid_body::get_center_of_mass_position(*f.world, body), 1.0f, 2.0f, 3.0f));
     // the pool's one shared empty shape, which a second shapeless body and a removed body hold too; the pool frees it
-    CHECK(ctx, body->shape == f.world->bodies.pooled_body_shape);
-    RigidBody *other = rigid_body::create(*f.world, {.object_layer = f.moving, .motion_type = MotionType::STATIC});
-    CHECK(ctx, other->shape == body->shape);
+    CHECK(ctx, rigid_body::get_shape(*f.world, body) == f.world->bodies.pooled_body_shape);
+    BodyId other = rigid_body::create(*f.world, {.object_layer = f.moving, .motion_type = MotionType::STATIC});
+    CHECK(ctx, rigid_body::get_shape(*f.world, other) == rigid_body::get_shape(*f.world, body));
     release_fixture(f);
 }
 
@@ -148,7 +152,7 @@ void test_rigid_body_aabb(TestCtx &ctx) {
     // 30 degrees about z: the extents in x and y mix by |cos| and |sin|, z keeps its own
     const float angle = scalar::PI / 6.0f;
     const Quatf turned = axis_angle(vec3f::axis_z(), angle);
-    RigidBody *body = rigid_body::create(*f.world, {.shape = shape,
+    BodyId body = rigid_body::create(*f.world, {.shape = shape,
                                                     .object_layer = f.moving,
                                                     .motion_type = MotionType::DYNAMIC,
                                                     .position = vec3f::make(1.0f, 2.0f, 3.0f),
@@ -157,19 +161,19 @@ void test_rigid_body_aabb(TestCtx &ctx) {
     const float s = scalar::sin(angle);
     const float ex = c * 1.0f + s * 0.5f;
     const float ey = s * 1.0f + c * 0.5f;
-    CHECK(ctx, near_point(body->aabb.min, 1.0f - ex, 2.0f - ey, 3.0f - 0.25f));
-    CHECK(ctx, near_point(body->aabb.max, 1.0f + ex, 2.0f + ey, 3.0f + 0.25f));
+    CHECK(ctx, near_point(rigid_body::get_aabb(*f.world, body).min, 1.0f - ex, 2.0f - ey, 3.0f - 0.25f));
+    CHECK(ctx, near_point(rigid_body::get_aabb(*f.world, body).max, 1.0f + ex, 2.0f + ey, 3.0f + 0.25f));
 
     // any rotation: the box of the box through the rotation and translation matrix
     const Quatf tumbled = axis_angle(vec3f::make(0.3f, -0.8f, 0.5f), 1.3f);
     rigid_body::set_transform(*f.world, body, vec3f::make(-4.0f, 0.5f, 9.0f), tumbled, false);
     const Mat4f transform = mat4f::from_rotation_translation(tumbled, vec3f::make(-4.0f, 0.5f, 9.0f));
     const AABox expected = aabox::transform_mat4(shape->aabb, transform);
-    CHECK(ctx, vec3f::distance(body->aabb.min, expected.min) < 1e-5f && vec3f::distance(body->aabb.max, expected.max) < 1e-5f);
+    CHECK(ctx, vec3f::distance(rigid_body::get_aabb(*f.world, body).min, expected.min) < 1e-5f && vec3f::distance(rigid_body::get_aabb(*f.world, body).max, expected.max) < 1e-5f);
 
     // set_position moves the aabb with the body
     rigid_body::set_position(*f.world, body, vec3f::make(0.0f, 0.0f, 0.0f), false);
-    CHECK(ctx, vec3f::distance(body->aabb.min, vec3f::add(expected.min, vec3f::make(4.0f, -0.5f, -9.0f))) < 1e-5f);
+    CHECK(ctx, vec3f::distance(rigid_body::get_aabb(*f.world, body).min, vec3f::add(expected.min, vec3f::make(4.0f, -0.5f, -9.0f))) < 1e-5f);
 
     release_fixture(f);
     shape = nullptr;
@@ -179,36 +183,37 @@ void test_rigid_body_remove_and_ids(TestCtx &ctx) {
     Fixture f = make_fixture();
     Ref<Shape> shape = box::create({.half_extents = vec3f::splat(0.5f)});
     const RigidBodySettings settings = {.shape = shape, .object_layer = f.moving, .motion_type = MotionType::DYNAMIC};
-    RigidBody *a = rigid_body::create(*f.world, settings);
-    RigidBody *b = rigid_body::create(*f.world, settings);
-    CHECK(ctx, a->index == 0 && b->index == 1 && body_id::index(b->id) == 1 && body_id::sequence(b->id) == b->sequence);
-    CHECK(ctx, rigid_body::get(*f.world, a->id) == a && rigid_body::get(*f.world, b->id) == b);
+    BodyId a = rigid_body::create(*f.world, settings);
+    BodyId b = rigid_body::create(*f.world, settings);
+    RigidBody *const first_record = &record_of(f, a);
+    CHECK(ctx, record_of(f, a).index == 0 && record_of(f, b).index == 1 && body_id::index(b) == 1 && body_id::sequence(b) == record_of(f, b).sequence);
+    CHECK(ctx, rigid_body::is_valid(*f.world, a) && rigid_body::is_valid(*f.world, b));
 
     // remove frees the slot and takes the body off the active list
-    const BodyId old_id = a->id;
+    const BodyId old_id = a;
     CHECK(ctx, rigid_body::remove(*f.world, a));
-    CHECK(ctx, rigid_body::get(*f.world, old_id) == nullptr);
-    CHECK(ctx, f.world->bodies.active_body_count == 1 && b->active_index == 0 && active_list_consistent(f.world->bodies));
+    CHECK(ctx, !rigid_body::is_valid(*f.world, old_id));
+    CHECK(ctx, f.world->bodies.active_body_count == 1 && record_of(f, b).active_index == 0 && active_list_consistent(f.world->bodies));
     CHECK(ctx, !rigid_body::remove(*f.world, a));
 
     // the next body takes the same slot and record, under a fresh id the old one does not match
-    RigidBody *c = rigid_body::create(*f.world, settings);
-    CHECK(ctx, c == a && c->index == 0);
-    CHECK(ctx, c->id != old_id);
-    CHECK(ctx, rigid_body::get(*f.world, c->id) == c && rigid_body::get(*f.world, old_id) == nullptr);
+    BodyId c = rigid_body::create(*f.world, settings);
+    CHECK(ctx, &record_of(f, c) == first_record && record_of(f, c).index == 0);
+    CHECK(ctx, c != old_id);
+    CHECK(ctx, rigid_body::is_valid(*f.world, c) && !rigid_body::is_valid(*f.world, old_id));
     CHECK(ctx, f.world->bodies.active_body_count == 2 && active_list_consistent(f.world->bodies));
 
     // a reused slot carries nothing of the old body's motion state: a static made where a dynamic was has no inverse mass
-    CHECK(ctx, c->motion_properties.inv_mass > 0.0f);
+    CHECK(ctx, rigid_body::get_inverse_mass(*f.world, c) > 0.0f);
     CHECK(ctx, rigid_body::remove(*f.world, c));
-    RigidBody *ground = rigid_body::create(*f.world, {.shape = shape, .object_layer = f.moving, .motion_type = MotionType::STATIC});
-    CHECK(ctx, ground == c && ground->index == 0);
-    CHECK(ctx, ground->motion_properties.inv_mass == 0.0f);
-    CHECK(ctx, vec3f::length(ground->motion_properties.inv_inertia_diagonal) == 0.0f);
-    CHECK(ctx, ground->motion_properties.world_inverse_inertia_stamp == motion_properties::STEP_STAMP_NONE);
+    BodyId ground = rigid_body::create(*f.world, {.shape = shape, .object_layer = f.moving, .motion_type = MotionType::STATIC});
+    CHECK(ctx, &record_of(f, ground) == first_record && record_of(f, ground).index == 0);
+    CHECK(ctx, rigid_body::get_inverse_mass(*f.world, ground) == 0.0f);
+    CHECK(ctx, vec3f::length(rigid_body::get_inverse_inertia_diagonal(*f.world, ground)) == 0.0f);
+    CHECK(ctx, record_of(f, ground).motion_properties.world_inverse_inertia_stamp == motion_properties::STEP_STAMP_NONE);
     CHECK(ctx, rigid_body::remove(*f.world, ground));
-    RigidBody *d = rigid_body::create(*f.world, settings);
-    CHECK(ctx, d == c && d->motion_properties.inv_mass > 0.0f);
+    BodyId d = rigid_body::create(*f.world, settings);
+    CHECK(ctx, &record_of(f, d) == first_record && rigid_body::get_inverse_mass(*f.world, d) > 0.0f);
 
     release_fixture(f);
     shape = nullptr;
@@ -219,20 +224,23 @@ void test_rigid_body_remove_drops_shape(TestCtx &ctx) {
     Fixture f = make_fixture();
     Ref<Shape> shape = box::create({.half_extents = vec3f::splat(0.5f)});
 
-    RigidBody *a = rigid_body::create(*f.world, {.shape = shape, .object_layer = f.moving, .motion_type = MotionType::DYNAMIC});
-    RigidBody *b = rigid_body::create(*f.world, {.shape = shape, .object_layer = f.moving, .motion_type = MotionType::DYNAMIC});
+    BodyId a = rigid_body::create(*f.world, {.shape = shape, .object_layer = f.moving, .motion_type = MotionType::DYNAMIC});
+    BodyId b = rigid_body::create(*f.world, {.shape = shape, .object_layer = f.moving, .motion_type = MotionType::DYNAMIC});
+    const RigidBody *const record_a = &record_of(f, a);
+    const RigidBody *const record_b = &record_of(f, b);
 
     // removed bodies let go of the shape they were given and hold one shared empty shape
     CHECK(ctx, f.world->bodies.pooled_body_shape == nullptr);
     CHECK(ctx, rigid_body::remove(*f.world, a));
-    CHECK(ctx, a->shape != shape && a->shape != nullptr && a->shape->type == ShapeType::EMPTY);
+    CHECK(ctx, record_a->shape != shape && record_a->shape != nullptr && record_a->shape->type == ShapeType::EMPTY);
     CHECK(ctx, rigid_body::remove(*f.world, b));
-    CHECK(ctx, b->shape == a->shape && b->shape == f.world->bodies.pooled_body_shape);
+    CHECK(ctx, record_b->shape == record_a->shape && record_b->shape == f.world->bodies.pooled_body_shape);
 
     // a reused slot takes its new shape
-    RigidBody *c = rigid_body::create(*f.world, {.shape = shape, .object_layer = f.moving, .motion_type = MotionType::DYNAMIC});
-    RigidBody *d = rigid_body::create(*f.world, {.shape = shape, .object_layer = f.moving, .motion_type = MotionType::DYNAMIC});
-    CHECK(ctx, (c == a || d == a) && c->shape == shape && d->shape == shape);
+    BodyId c = rigid_body::create(*f.world, {.shape = shape, .object_layer = f.moving, .motion_type = MotionType::DYNAMIC});
+    BodyId d = rigid_body::create(*f.world, {.shape = shape, .object_layer = f.moving, .motion_type = MotionType::DYNAMIC});
+    CHECK(ctx, (&record_of(f, c) == record_a || &record_of(f, d) == record_a) && rigid_body::get_shape(*f.world, c) == shape &&
+                   rigid_body::get_shape(*f.world, d) == shape);
 
     // the shared empty shape goes with the world: nothing is left once the box goes too
     release_fixture(f);
@@ -244,8 +252,8 @@ void test_rigid_body_remove_drops_shape(TestCtx &ctx) {
 void test_rigid_body_forces_and_impulses(TestCtx &ctx) {
     Fixture f = make_fixture();
     Ref<Shape> shape = sphere::create({.radius = 1.0f});
-    RigidBody *body = rigid_body::create(*f.world, {.shape = shape, .object_layer = f.moving, .motion_type = MotionType::DYNAMIC});
-    MotionProperties &mp = body->motion_properties;
+    BodyId body = rigid_body::create(*f.world, {.shape = shape, .object_layer = f.moving, .motion_type = MotionType::DYNAMIC});
+    MotionProperties &mp = record_of(f, body).motion_properties;
 
     // forces accumulate
     rigid_body::add_force(*f.world, body, vec3f::make(5.0f, 0.0f, 0.0f), true);
@@ -253,7 +261,7 @@ void test_rigid_body_forces_and_impulses(TestCtx &ctx) {
     CHECK(ctx, near_point(mp.force, 8.0f, -1.0f, 0.0f));
     rigid_body::add_torque(*f.world, body, vec3f::make(0.0f, 2.0f, 0.0f), true);
     CHECK(ctx, near_point(mp.torque, 0.0f, 2.0f, 0.0f));
-    rigid_body::clear_forces(body);
+    bodies::clear_forces(record_of(f, body));
     CHECK(ctx, vec3f::length(vec3f::load(mp.force)) == 0.0f && vec3f::length(vec3f::load(mp.torque)) == 0.0f);
 
     // a force off the centre of mass adds r x f
@@ -281,21 +289,22 @@ void test_rigid_body_forces_and_impulses(TestCtx &ctx) {
     CHECK(ctx, vec3f::length(mp.linear_velocity) <= 10.0f + 1e-4f);
 
     // static and kinematic bodies take no forces; static takes no impulses or velocities
-    RigidBody *ground = rigid_body::create(*f.world, {.shape = shape, .object_layer = f.moving, .motion_type = MotionType::STATIC});
-    RigidBody *mover = rigid_body::create(*f.world, {.shape = shape, .object_layer = f.moving, .motion_type = MotionType::KINEMATIC});
+    BodyId ground = rigid_body::create(*f.world, {.shape = shape, .object_layer = f.moving, .motion_type = MotionType::STATIC});
+    BodyId mover = rigid_body::create(*f.world, {.shape = shape, .object_layer = f.moving, .motion_type = MotionType::KINEMATIC});
     rigid_body::add_force(*f.world, ground, vec3f::make(10.0f, 0.0f, 0.0f), true);
     rigid_body::add_force(*f.world, mover, vec3f::make(10.0f, 0.0f, 0.0f), true);
     rigid_body::add_impulse(*f.world, ground, vec3f::make(10.0f, 0.0f, 0.0f));
     rigid_body::add_angular_impulse(*f.world, ground, vec3f::make(10.0f, 0.0f, 0.0f));
     rigid_body::set_linear_velocity(*f.world, ground, vec3f::make(10.0f, 0.0f, 0.0f));
-    CHECK(ctx, vec3f::length(vec3f::load(ground->motion_properties.force)) == 0.0f && vec3f::length(vec3f::load(mover->motion_properties.force)) == 0.0f);
-    CHECK(ctx, vec3f::length(ground->motion_properties.linear_velocity) == 0.0f);
-    CHECK(ctx, vec3f::length(ground->motion_properties.angular_velocity) == 0.0f);
+    CHECK(ctx, vec3f::length(vec3f::load(record_of(f, ground).motion_properties.force)) == 0.0f &&
+                   vec3f::length(vec3f::load(record_of(f, mover).motion_properties.force)) == 0.0f);
+    CHECK(ctx, vec3f::length(rigid_body::get_linear_velocity(*f.world, ground)) == 0.0f);
+    CHECK(ctx, vec3f::length(rigid_body::get_angular_velocity(*f.world, ground)) == 0.0f);
     // a kinematic body takes velocities
     rigid_body::set_linear_velocity(*f.world, mover, vec3f::make(0.0f, 3.0f, 0.0f));
     rigid_body::add_angular_velocity(*f.world, mover, vec3f::make(0.0f, 0.0f, 1.0f));
-    CHECK(ctx, near_point(mover->motion_properties.linear_velocity, 0.0f, 3.0f, 0.0f));
-    CHECK(ctx, near_point(mover->motion_properties.angular_velocity, 0.0f, 0.0f, 1.0f));
+    CHECK(ctx, near_point(rigid_body::get_linear_velocity(*f.world, mover), 0.0f, 3.0f, 0.0f));
+    CHECK(ctx, near_point(rigid_body::get_angular_velocity(*f.world, mover), 0.0f, 0.0f, 1.0f));
 
     release_fixture(f);
     shape = nullptr;
@@ -304,25 +313,25 @@ void test_rigid_body_forces_and_impulses(TestCtx &ctx) {
 void test_rigid_body_velocity_at_point(TestCtx &ctx) {
     Fixture f = make_fixture();
     Ref<Shape> shape = sphere::create({.radius = 1.0f});
-    RigidBody *body = rigid_body::create(*f.world,
+    BodyId body = rigid_body::create(*f.world,
                                          {.shape = shape, .object_layer = f.moving, .motion_type = MotionType::DYNAMIC, .position = vec3f::make(5.0f, 0.0f, 0.0f)});
     rigid_body::set_linear_velocity(*f.world, body, vec3f::make(5.0f, 0.0f, 0.0f));
     rigid_body::set_angular_velocity(*f.world, body, vec3f::make(0.0f, 0.0f, 2.0f));
 
     // v = v_linear + w x r: (5, 0, 0) + (0, 0, 2) x (0, 1, 0) = (3, 0, 0)
-    Vec3f velocity = rigid_body::get_velocity_at_point_com(body, vec3f::make(0.0f, 1.0f, 0.0f));
+    Vec3f velocity = rigid_body::get_velocity_at_point_com(*f.world, body, vec3f::make(0.0f, 1.0f, 0.0f));
     CHECK(ctx, near_point(velocity, 3.0f, 0.0f, 0.0f));
     // at the centre of mass only the linear part
-    velocity = rigid_body::get_velocity_at_point_com(body, vec3f::make(0.0f, 0.0f, 0.0f));
+    velocity = rigid_body::get_velocity_at_point_com(*f.world, body, vec3f::make(0.0f, 0.0f, 0.0f));
     CHECK(ctx, near_point(velocity, 5.0f, 0.0f, 0.0f));
     // the world point (6, 0, 0) is r = (1, 0, 0) from the centre of mass at (5, 0, 0): + (0, 2, 0)
-    velocity = rigid_body::get_velocity_at_point(body, vec3f::make(6.0f, 0.0f, 0.0f));
+    velocity = rigid_body::get_velocity_at_point(*f.world, body, vec3f::make(6.0f, 0.0f, 0.0f));
     CHECK(ctx, near_point(velocity, 5.0f, 2.0f, 0.0f));
 
     // a static body has none anywhere
-    RigidBody *ground = rigid_body::create(*f.world, {.shape = shape, .object_layer = f.moving, .motion_type = MotionType::STATIC});
-    ground->motion_properties.linear_velocity = vec3f::splat(1.0f);
-    velocity = rigid_body::get_velocity_at_point(ground, vec3f::make(15.0f, 10.0f, 2.0f));
+    BodyId ground = rigid_body::create(*f.world, {.shape = shape, .object_layer = f.moving, .motion_type = MotionType::STATIC});
+    record_of(f, ground).motion_properties.linear_velocity = vec3f::splat(1.0f);
+    velocity = rigid_body::get_velocity_at_point(*f.world, ground, vec3f::make(15.0f, 10.0f, 2.0f));
     CHECK(ctx, vec3f::length(velocity) == 0.0f);
 
     release_fixture(f);
@@ -333,48 +342,48 @@ void test_rigid_body_sleep_and_active_list(TestCtx &ctx) {
     Fixture f = make_fixture();
     Ref<Shape> shape = box::create({.half_extents = vec3f::splat(0.5f)});
     const RigidBodySettings settings = {.shape = shape, .object_layer = f.moving, .motion_type = MotionType::DYNAMIC};
-    RigidBody *bodies[4];
-    for (int i = 0; i < 4; i++) bodies[i] = rigid_body::create(*f.world, settings);
+    BodyId body_ids[4];
+    for (int i = 0; i < 4; i++) body_ids[i] = rigid_body::create(*f.world, settings);
     CHECK(ctx, f.world->bodies.active_body_count == 4 && active_list_consistent(f.world->bodies));
 
     // sleeping a body in the middle swaps the last one into its place
-    rigid_body::set_linear_velocity(*f.world, bodies[1], vec3f::make(1.0f, 0.0f, 0.0f));
-    bodies[1]->island_index = 3;
-    rigid_body::sleep(*f.world, bodies[1]);
-    CHECK(ctx, rigid_body::is_sleeping(*bodies[1]) && bodies[1]->active_index == sleep::INACTIVE_BODY_INDEX && bodies[1]->island_index == -1);
-    CHECK(ctx, vec3f::length(bodies[1]->motion_properties.linear_velocity) == 0.0f);
+    rigid_body::set_linear_velocity(*f.world, body_ids[1], vec3f::make(1.0f, 0.0f, 0.0f));
+    record_of(f, body_ids[1]).island_index = 3;
+    rigid_body::sleep(*f.world, body_ids[1]);
+    CHECK(ctx, rigid_body::is_sleeping(*f.world, body_ids[1]) && record_of(f, body_ids[1]).active_index == sleep::INACTIVE_BODY_INDEX && record_of(f, body_ids[1]).island_index == -1);
+    CHECK(ctx, vec3f::length(rigid_body::get_linear_velocity(*f.world, body_ids[1])) == 0.0f);
     CHECK(ctx, f.world->bodies.active_body_count == 3);
-    CHECK(ctx, bodies[3]->active_index == 1 && f.world->bodies.active_body_indices[1] == bodies[3]->index);
+    CHECK(ctx, record_of(f, body_ids[3]).active_index == 1 && f.world->bodies.active_body_indices[1] == record_of(f, body_ids[3]).index);
     CHECK(ctx, active_list_consistent(f.world->bodies));
     // sleeping again changes nothing
-    rigid_body::sleep(*f.world, bodies[1]);
+    rigid_body::sleep(*f.world, body_ids[1]);
     CHECK(ctx, f.world->bodies.active_body_count == 3);
 
     // sleeping the last needs no swap
-    rigid_body::sleep(*f.world, bodies[2]);
+    rigid_body::sleep(*f.world, body_ids[2]);
     CHECK(ctx, f.world->bodies.active_body_count == 2 && active_list_consistent(f.world->bodies));
-    CHECK(ctx, bodies[0]->active_index == 0 && bodies[3]->active_index == 1);
+    CHECK(ctx, record_of(f, body_ids[0]).active_index == 0 && record_of(f, body_ids[3]).active_index == 1);
 
     // waking appends at the end
-    rigid_body::wake(*f.world, bodies[1]);
-    CHECK(ctx, !rigid_body::is_sleeping(*bodies[1]) && bodies[1]->active_index == 2 && f.world->bodies.active_body_count == 3);
+    rigid_body::wake(*f.world, body_ids[1]);
+    CHECK(ctx, !rigid_body::is_sleeping(*f.world, body_ids[1]) && record_of(f, body_ids[1]).active_index == 2 && f.world->bodies.active_body_count == 3);
     CHECK(ctx, active_list_consistent(f.world->bodies));
 
     // set_position wakes a sleeping body only when asked
-    rigid_body::set_position(*f.world, bodies[2], vec3f::make(0.0f, 3.0f, 0.0f), false);
-    CHECK(ctx, rigid_body::is_sleeping(*bodies[2]) && near_point(bodies[2]->center_of_mass_position, 0.0f, 3.0f, 0.0f));
-    rigid_body::set_position(*f.world, bodies[2], vec3f::make(0.0f, 4.0f, 0.0f), true);
-    CHECK(ctx, !rigid_body::is_sleeping(*bodies[2]) && bodies[2]->active_index == 3 && active_list_consistent(f.world->bodies));
+    rigid_body::set_position(*f.world, body_ids[2], vec3f::make(0.0f, 3.0f, 0.0f), false);
+    CHECK(ctx, rigid_body::is_sleeping(*f.world, body_ids[2]) && near_point(rigid_body::get_center_of_mass_position(*f.world, body_ids[2]), 0.0f, 3.0f, 0.0f));
+    rigid_body::set_position(*f.world, body_ids[2], vec3f::make(0.0f, 4.0f, 0.0f), true);
+    CHECK(ctx, !rigid_body::is_sleeping(*f.world, body_ids[2]) && record_of(f, body_ids[2]).active_index == 3 && active_list_consistent(f.world->bodies));
     // a wake resets the sleep timer and recentres the test spheres
-    CHECK(ctx, bodies[2]->motion_properties.sleep_test_timer == 0.0f);
-    CHECK(ctx, near_point(bodies[2]->motion_properties.sleep_test_spheres[0].center, 0.0f, 4.0f, 0.0f));
+    CHECK(ctx, record_of(f, body_ids[2]).motion_properties.sleep_test_timer == 0.0f);
+    CHECK(ctx, near_point(record_of(f, body_ids[2]).motion_properties.sleep_test_spheres[0].center, 0.0f, 4.0f, 0.0f));
 
     // static bodies neither sleep nor join the list
-    RigidBody *ground = rigid_body::create(*f.world, {.shape = shape, .object_layer = f.moving, .motion_type = MotionType::STATIC});
+    BodyId ground = rigid_body::create(*f.world, {.shape = shape, .object_layer = f.moving, .motion_type = MotionType::STATIC});
     rigid_body::sleep(*f.world, ground);
-    CHECK(ctx, !rigid_body::is_sleeping(*ground));
+    CHECK(ctx, !rigid_body::is_sleeping(*f.world, ground));
     rigid_body::wake(*f.world, ground);
-    CHECK(ctx, ground->active_index == sleep::INACTIVE_BODY_INDEX && f.world->bodies.active_body_count == 4);
+    CHECK(ctx, record_of(f, ground).active_index == sleep::INACTIVE_BODY_INDEX && f.world->bodies.active_body_count == 4);
 
     release_fixture(f);
     shape = nullptr;
@@ -383,33 +392,33 @@ void test_rigid_body_sleep_and_active_list(TestCtx &ctx) {
 void test_rigid_body_set_motion_type(TestCtx &ctx) {
     Fixture f = make_fixture();
     Ref<Shape> shape = box::create({.half_extents = vec3f::splat(0.5f)});
-    RigidBody *body = rigid_body::create(*f.world, {.shape = shape, .object_layer = f.moving, .motion_type = MotionType::STATIC});
-    CHECK(ctx, body->motion_properties.inv_mass == 0.0f && f.world->bodies.active_body_count == 0);
+    BodyId body = rigid_body::create(*f.world, {.shape = shape, .object_layer = f.moving, .motion_type = MotionType::STATIC});
+    CHECK(ctx, rigid_body::get_inverse_mass(*f.world, body) == 0.0f && f.world->bodies.active_body_count == 0);
 
     // static to dynamic: on the active list, with the box's inverse mass (1 m^3 at 1000 kg/m^3)
     rigid_body::set_motion_type(*f.world, body, MotionType::DYNAMIC, false);
-    CHECK(ctx, body->active_index == 0 && f.world->bodies.active_body_count == 1);
-    CHECK_NEAR(ctx, body->motion_properties.inv_mass, 1.0f / 1000.0f, 1e-8f);
+    CHECK(ctx, record_of(f, body).active_index == 0 && f.world->bodies.active_body_count == 1);
+    CHECK_NEAR(ctx, rigid_body::get_inverse_mass(*f.world, body), 1.0f / 1000.0f, 1e-8f);
 
     // dynamic to static: off the list and stopped
     rigid_body::set_linear_velocity(*f.world, body, vec3f::make(1.0f, 2.0f, 3.0f));
     rigid_body::set_angular_velocity(*f.world, body, vec3f::make(1.0f, 0.0f, 0.0f));
-    body->motion_properties.world_inverse_inertia_stamp = 5;
+    record_of(f, body).motion_properties.world_inverse_inertia_stamp = 5;
     rigid_body::set_motion_type(*f.world, body, MotionType::STATIC, true);
-    CHECK(ctx, body->active_index == sleep::INACTIVE_BODY_INDEX && f.world->bodies.active_body_count == 0);
-    CHECK(ctx, vec3f::length(body->motion_properties.linear_velocity) == 0.0f && vec3f::length(body->motion_properties.angular_velocity) == 0.0f);
-    CHECK(ctx, body->motion_properties.world_inverse_inertia_stamp == motion_properties::STEP_STAMP_NONE);
+    CHECK(ctx, record_of(f, body).active_index == sleep::INACTIVE_BODY_INDEX && f.world->bodies.active_body_count == 0);
+    CHECK(ctx, vec3f::length(rigid_body::get_linear_velocity(*f.world, body)) == 0.0f && vec3f::length(rigid_body::get_angular_velocity(*f.world, body)) == 0.0f);
+    CHECK(ctx, record_of(f, body).motion_properties.world_inverse_inertia_stamp == motion_properties::STEP_STAMP_NONE);
 
     // a static body made kinematic starts active, woken or not, and stays so made dynamic
     rigid_body::set_motion_type(*f.world, body, MotionType::KINEMATIC, false);
-    CHECK(ctx, body->active_index == 0 && f.world->bodies.active_body_count == 1);
+    CHECK(ctx, record_of(f, body).active_index == 0 && f.world->bodies.active_body_count == 1);
     rigid_body::set_motion_type(*f.world, body, MotionType::DYNAMIC, true);
-    CHECK(ctx, !rigid_body::is_sleeping(*body) && body->active_index == 0);
+    CHECK(ctx, !rigid_body::is_sleeping(*f.world, body) && record_of(f, body).active_index == 0);
 
     // the object layer is a plain write here; the broadphase is the caller's
     const uint32_t other = layers::add_object_layer(f.world->settings.layers, 0);
     rigid_body::set_object_layer(*f.world, body, other);
-    CHECK(ctx, body->object_layer == other);
+    CHECK(ctx, rigid_body::get_object_layer(*f.world, body) == other);
 
     release_fixture(f);
     shape = nullptr;
@@ -420,8 +429,8 @@ void test_rigid_body_move_kinematic(TestCtx &ctx) {
     // a centre of mass off the origin, so the linear part has to follow the rotated offset
     Ref<Shape> shape = box::create({.half_extents = vec3f::splat(0.5f)});
     shape->center_of_mass = vec3f::make(1.0f, 0.0f, 0.0f);
-    RigidBody *body = rigid_body::create(*f.world, {.shape = shape, .object_layer = f.moving, .motion_type = MotionType::KINEMATIC});
-    CHECK(ctx, near_point(body->center_of_mass_position, 1.0f, 0.0f, 0.0f));
+    BodyId body = rigid_body::create(*f.world, {.shape = shape, .object_layer = f.moving, .motion_type = MotionType::KINEMATIC});
+    CHECK(ctx, near_point(rigid_body::get_center_of_mass_position(*f.world, body), 1.0f, 0.0f, 0.0f));
 
     // to (1, 2, 3), a quarter turn about y, in half a second
     const float dt = 0.5f;
@@ -429,21 +438,22 @@ void test_rigid_body_move_kinematic(TestCtx &ctx) {
     const Quatf target_quaternion = axis_angle(vec3f::axis_y(), scalar::PI * 0.5f);
     // asleep: the move wakes it, or the next step would leave it where it is
     rigid_body::sleep(*f.world, body);
-    CHECK(ctx, rigid_body::is_sleeping(*body));
+    CHECK(ctx, rigid_body::is_sleeping(*f.world, body));
     rigid_body::move_kinematic(*f.world, body, target_position, target_quaternion, dt);
-    CHECK(ctx, !rigid_body::is_sleeping(*body));
+    CHECK(ctx, !rigid_body::is_sleeping(*f.world, body));
     // the offset (1, 0, 0) turned a quarter about y is (0, 0, -1): the com goes (1, 0, 0) -> (1, 2, 2)
-    CHECK(ctx, near_point(body->motion_properties.linear_velocity, 0.0f, 4.0f, 4.0f, 1e-4f));
-    CHECK(ctx, near_point(body->motion_properties.angular_velocity, 0.0f, scalar::PI, 0.0f, 1e-4f));
+    CHECK(ctx, near_point(rigid_body::get_linear_velocity(*f.world, body), 0.0f, 4.0f, 4.0f, 1e-4f));
+    CHECK(ctx, near_point(rigid_body::get_angular_velocity(*f.world, body), 0.0f, scalar::PI, 0.0f, 1e-4f));
 
     // stepping those velocities over dt lands on the target
-    const Vec3f linear_step = vec3f::scale(body->motion_properties.linear_velocity, dt);
-    const Vec3f angular_step = vec3f::scale(body->motion_properties.angular_velocity, dt);
-    rigid_body_step::add_position_step(body, linear_step);
-    rigid_body_step::add_rotation_step(body, angular_step);
-    rigid_body_step::derive_transform(body);
-    CHECK(ctx, vec3f::distance(body->position, target_position) < 1e-4f);
-    CHECK(ctx, scalar::abs(quatf::dot(body->quaternion, target_quaternion)) > 1.0f - 1e-5f);
+    const Vec3f linear_step = vec3f::scale(rigid_body::get_linear_velocity(*f.world, body), dt);
+    const Vec3f angular_step = vec3f::scale(rigid_body::get_angular_velocity(*f.world, body), dt);
+    RigidBody *const record = &record_of(f, body);
+    rigid_body_step::add_position_step(record, linear_step);
+    rigid_body_step::add_rotation_step(record, angular_step);
+    rigid_body_step::derive_transform(record);
+    CHECK(ctx, vec3f::distance(rigid_body::get_position(*f.world, body), target_position) < 1e-4f);
+    CHECK(ctx, scalar::abs(quatf::dot(rigid_body::get_quaternion(*f.world, body), target_quaternion)) > 1.0f - 1e-5f);
 
     release_fixture(f);
     shape = nullptr;
@@ -454,31 +464,31 @@ void test_rigid_body_inverse_inertia_outside_the_step(TestCtx &ctx) {
     Fixture f = make_fixture();
     Ref<Shape> shape = box::create({.half_extents = vec3f::make(0.5f, 1.0f, 2.0f)});
     const Quatf rotation = axis_angle(vec3f::make(0.3f, 0.8f, -0.5f), 0.9f);
-    RigidBody *body = rigid_body::create(*f.world, {.shape = shape,
+    BodyId body = rigid_body::create(*f.world, {.shape = shape,
                                                     .object_layer = f.moving,
                                                     .motion_type = MotionType::DYNAMIC,
                                                     .position = vec3f::make(0.0f, 10.0f, 0.0f),
                                                     .quaternion = rotation,
                                                     .allowed_degrees_of_freedom = dof::DOF_ALL & ~dof::ROTATION_Y,
                                                     .angular_damping = 0.0f});
-    const Mat4f inverse_inertia = rigid_body::get_inverse_inertia(body);
-    const Mat4f fresh = motion_properties::get_inverse_inertia_for_rotation(body->motion_properties, mat4f::from_quat(rotation));
+    const Mat4f inverse_inertia = rigid_body::get_inverse_inertia(*f.world, body);
+    const Mat4f fresh = motion_properties::get_inverse_inertia_for_rotation(record_of(f, body).motion_properties, mat4f::from_quat(rotation));
     CHECK(ctx, same_bits(inverse_inertia, fresh));
     // a torque gets no response about the locked world y axis
     const Vec3f response = mat4f::multiply3x3_vec(inverse_inertia, vec3f::make(3.0f, -2.0f, 5.0f));
     CHECK(ctx, vec3f::y(response) == 0.0f && (vec3f::x(response) != 0.0f || vec3f::z(response) != 0.0f));
     // the public getter does not touch the memo
-    CHECK(ctx, body->motion_properties.world_inverse_inertia_stamp == motion_properties::STEP_STAMP_NONE);
+    CHECK(ctx, record_of(f, body).motion_properties.world_inverse_inertia_stamp == motion_properties::STEP_STAMP_NONE);
 
     // a rotation written between steps resets the memo; a position does not need to
-    body->motion_properties.world_inverse_inertia_stamp = 3;
+    record_of(f, body).motion_properties.world_inverse_inertia_stamp = 3;
     rigid_body::set_position(*f.world, body, vec3f::make(0.0f, 0.0f, 0.0f), false);
-    CHECK(ctx, body->motion_properties.world_inverse_inertia_stamp == 3);
+    CHECK(ctx, record_of(f, body).motion_properties.world_inverse_inertia_stamp == 3);
     rigid_body::set_quaternion(*f.world, body, axis_angle(vec3f::make(0.0f, 1.0f, 0.0f), scalar::PI * 0.5f), true);
-    CHECK(ctx, body->motion_properties.world_inverse_inertia_stamp == motion_properties::STEP_STAMP_NONE);
-    body->motion_properties.world_inverse_inertia_stamp = 4;
+    CHECK(ctx, record_of(f, body).motion_properties.world_inverse_inertia_stamp == motion_properties::STEP_STAMP_NONE);
+    record_of(f, body).motion_properties.world_inverse_inertia_stamp = 4;
     rigid_body::set_transform(*f.world, body, vec3f::make(0.0f, 1.0f, 0.0f), rotation, false);
-    CHECK(ctx, body->motion_properties.world_inverse_inertia_stamp == motion_properties::STEP_STAMP_NONE);
+    CHECK(ctx, record_of(f, body).motion_properties.world_inverse_inertia_stamp == motion_properties::STEP_STAMP_NONE);
 
     release_fixture(f);
     shape = nullptr;
@@ -490,22 +500,23 @@ void test_rigid_body_center_of_mass_and_surface_normal(TestCtx &ctx) {
     shape->center_of_mass = vec3f::make(2.0f, 0.0f, 0.0f);
     // a quarter turn about z at (5, 10, 0): the com offset (2, 0, 0) turns to (0, 2, 0)
     const Quatf turned = axis_angle(vec3f::axis_z(), scalar::PI * 0.5f);
-    RigidBody *body = rigid_body::create(*f.world, {.shape = shape,
+    BodyId body = rigid_body::create(*f.world, {.shape = shape,
                                                     .object_layer = f.moving,
                                                     .motion_type = MotionType::DYNAMIC,
                                                     .position = vec3f::make(5.0f, 10.0f, 0.0f),
                                                     .quaternion = turned});
-    CHECK(ctx, near_point(body->center_of_mass_position, 5.0f, 12.0f, 0.0f));
-    body->position = vec3f::zero();
-    rigid_body::update_center_of_mass_position(body);
-    CHECK(ctx, near_point(body->center_of_mass_position, 0.0f, 2.0f, 0.0f));
+    CHECK(ctx, near_point(rigid_body::get_center_of_mass_position(*f.world, body), 5.0f, 12.0f, 0.0f));
+    RigidBody &record = record_of(f, body);
+    record.position = vec3f::zero();
+    bodies::update_center_of_mass_position(record);
+    CHECK(ctx, near_point(rigid_body::get_center_of_mass_position(*f.world, body), 0.0f, 2.0f, 0.0f));
 
     // the local +x face turned onto world +y: its normal comes back in world space
-    Vec3f normal = rigid_body::get_world_space_surface_normal(body, sub_shape::EMPTY_SUB_SHAPE_ID, vec3f::make(0.0f, 1.0f, 0.0f));
+    Vec3f normal = rigid_body::get_world_space_surface_normal(*f.world, body, sub_shape::EMPTY_SUB_SHAPE_ID, vec3f::make(0.0f, 1.0f, 0.0f));
     CHECK(ctx, near_point(normal, 0.0f, 1.0f, 0.0f));
     // and relative to the shape origin, not the centre of mass
     rigid_body::set_position(*f.world, body, vec3f::make(5.0f, 10.0f, 0.0f), false);
-    normal = rigid_body::get_world_space_surface_normal(body, sub_shape::EMPTY_SUB_SHAPE_ID, vec3f::make(5.0f, 9.0f, 0.0f));
+    normal = rigid_body::get_world_space_surface_normal(*f.world, body, sub_shape::EMPTY_SUB_SHAPE_ID, vec3f::make(5.0f, 9.0f, 0.0f));
     CHECK(ctx, near_point(normal, 0.0f, -1.0f, 0.0f));
 
     // a leaf shape is itself; the sub-shape transform starts from the one given
@@ -526,19 +537,19 @@ void test_rigid_body_bodies_share_constraint(TestCtx &ctx) {
     RigidBody a = {};
     RigidBody b = {};
     // no constraints on either: not connected
-    CHECK(ctx, !rigid_body::bodies_share_constraint(&a, &b));
+    CHECK(ctx, !bodies::share_constraint(a, b));
     const ConstraintId hinge = constraint_id::ser(0, ConstraintType::HINGE, 1);
     const ConstraintId point = constraint_id::ser(0, ConstraintType::POINT, 1);
     const ConstraintId fixed = constraint_id::ser(4, ConstraintType::FIXED, 2);
     a.constraint_ids.push(hinge);
-    CHECK(ctx, !rigid_body::bodies_share_constraint(&a, &b));
+    CHECK(ctx, !bodies::share_constraint(a, b));
     // same index, different type: a different constraint
     b.constraint_ids.push(point);
     b.constraint_ids.push(fixed);
-    CHECK(ctx, !rigid_body::bodies_share_constraint(&a, &b) && !rigid_body::bodies_share_constraint(&b, &a));
+    CHECK(ctx, !bodies::share_constraint(a, b) && !bodies::share_constraint(b, a));
     // a shared id connects them, whichever list is shorter
     b.constraint_ids.push(hinge);
-    CHECK(ctx, rigid_body::bodies_share_constraint(&a, &b) && rigid_body::bodies_share_constraint(&b, &a));
+    CHECK(ctx, bodies::share_constraint(a, b) && bodies::share_constraint(b, a));
     a.constraint_ids.release();
     b.constraint_ids.release();
 }
@@ -550,12 +561,10 @@ void test_rigid_body_filter_from_body(TestCtx &ctx) {
     const uint32_t still = layers::add_object_layer(f.world->settings.layers, broadphase_static);
     const uint32_t ghost = layers::add_object_layer(f.world->settings.layers, broadphase_static);
     layers::enable_collision(f.world->settings.layers, f.moving, still);
-    RigidBody body = {};
-    body.object_layer = f.moving;
-    body.collision_groups = 0b0110;
-    body.collision_mask = 0b0011;
+    const BodyId body = rigid_body::create(
+        *f.world, {.object_layer = f.moving, .motion_type = MotionType::STATIC, .collision_groups = 0b0110, .collision_mask = 0b0011});
     Filter query = filter::create(f.world->settings.layers);
-    filter::set_from_body(query, f.world->settings.layers, &body);
+    filter::set_from_body(query, *f.world, body);
     CHECK(ctx, filter::filter_object_layer(query, f.moving) && filter::filter_object_layer(query, still));
     CHECK(ctx, !filter::filter_object_layer(query, ghost));
     CHECK(ctx, filter::filter_broadphase_layer(query, 0) && filter::filter_broadphase_layer(query, broadphase_static));

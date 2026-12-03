@@ -6,6 +6,7 @@
 #include "tumble/math/transform.h"
 #include "tumble/math/vec3f.h"
 #include "tumble/physics/body/bodies.h"
+#include "tumble/util/assert.h"
 #include "tumble/physics/body/motion_type.h"
 #include "tumble/physics/character/kcc.h"
 #include "tumble/physics/constraints/cone_constraint.h"
@@ -135,7 +136,7 @@ static Color body_color(const RigidBody &body, DebugDraw::BodyColorMode mode) {
         }
 
         case DebugDraw::BodyColorMode::SLEEPING:
-            return rigid_body::is_sleeping(body) ? SOFT_BLUE : SOFT_RED;
+            return bodies::is_sleeping(body) ? SOFT_BLUE : SOFT_RED;
 
         case DebugDraw::BodyColorMode::ISLAND: {
             if (body.island_index < 0) return color::WHITE;
@@ -410,7 +411,11 @@ void bodies(DebugDraw &out, const World &world, const DebugDraw::BodiesOptions &
     }
 }
 
-void body(DebugDraw &out, const RigidBody &body, const DebugDraw::BodyOptions &options) {
+void body(DebugDraw &out, const World &world, BodyId body_id, const DebugDraw::BodyOptions &options) {
+    const RigidBody *found = bodies::get(world.bodies, body_id);
+    TUMBLE_ASSERT(found != nullptr);
+    if (found == nullptr) return;
+    const RigidBody &body = *found;
     const Color color = options.has_color ? options.color : body_color(body, options.color_mode);
     draw_body_lines(out, body, color, options.show_linear_velocity, options.show_angular_velocity);
 }

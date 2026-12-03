@@ -30,13 +30,13 @@ int main() {
     World *world = world::create(settings);
     Ref<Shape> ground_shape = box::create({.half_extents = vec3f::make(5.0f, 0.5f, 5.0f)});
     Ref<Shape> ball_shape = sphere::create({.radius = 0.5f});
-    RigidBody *ground = rigid_body::create(*world, {
+    BodyId ground = rigid_body::create(*world, {
         .shape = ground_shape,
         .object_layer = not_moving,
         .motion_type = MotionType::STATIC,
         .position = vec3f::make(0.0f, -0.5f, 0.0f),
     });
-    RigidBody *ball = rigid_body::create(*world, {
+    BodyId ball = rigid_body::create(*world, {
         .shape = ball_shape,
         .object_layer = moving,
         .motion_type = MotionType::DYNAMIC,

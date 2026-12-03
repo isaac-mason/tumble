@@ -38,7 +38,7 @@ int main() {
     {
         /* SNIPPET_START: create */
         // a body joins the world at create, and the next step finds it. the body holds its shape
-        RigidBody *crate = rigid_body::create(*world, {
+        BodyId crate = rigid_body::create(*world, {
             .shape = box_shape,
             .object_layer = moving,
             .motion_type = MotionType::DYNAMIC,
@@ -46,16 +46,15 @@ int main() {
             .friction = 0.6f,
         });
 
-        // its id names it while it exists. get returns the body for an id, or null once it is gone
-        const BodyId id = crate->id;
-        rigid_body::get(*world, id);
+        // its id names it while it exists. is_valid is false once the body is gone
+        const bool exists = rigid_body::is_valid(*world, crate);
 
         // remove takes the body out of the world, with its constraints. its contacts' removal
         // events come with the next step
         rigid_body::remove(*world, crate);
         /* SNIPPET_END: create */
         /* HIDE_START */
-        if (rigid_body::get(*world, id) != nullptr) return 1;
+        if (!exists || rigid_body::is_valid(*world, crate)) return 1;
         /* HIDE_END */
     }
 
@@ -63,7 +62,7 @@ int main() {
         /* SNIPPET_START: motion-types */
         // a static body never moves. a kinematic body moves by its velocity and pushes dynamic bodies
         // aside. a dynamic body is moved by gravity, forces and contacts
-        RigidBody *platform = rigid_body::create(*world, {
+        BodyId platform = rigid_body::create(*world, {
             .shape = box_shape,
             .object_layer = moving,
             .motion_type = MotionType::KINEMATIC,
@@ -75,12 +74,12 @@ int main() {
         /* SNIPPET_END: motion-types */
         /* HIDE_START */
         steps(*world, 60);
-        if (!near(vec3f::y(platform->position), 0.5f, 0.05f)) return 1;
+        if (!near(vec3f::y(rigid_body::get_position(*world, platform)), 0.5f, 0.05f)) return 1;
         rigid_body::remove(*world, platform);
         /* HIDE_END */
     }
 
-    RigidBody *body = rigid_body::create(*world, {
+    BodyId body = rigid_body::create(*world, {
         .shape = box_shape,
         .object_layer = moving,
         .motion_type = MotionType::DYNAMIC,
@@ -94,13 +93,13 @@ int main() {
         rigid_body::set_quaternion(*world, body, turned, true);
         rigid_body::set_transform(*world, body, vec3f::make(0.0f, 0.5f, 0.0f), quatf::identity(), true);
 
-        // read the pose from the body's fields. position is the shape's origin, and
-        // center_of_mass_position is its centre of mass
-        const Vec3f position = body->position;
+        // read the pose with get_position, the shape's origin, and get_quaternion.
+        // get_center_of_mass_position is its centre of mass
+        const Vec3f position = rigid_body::get_position(*world, body);
         printf("at %.2f %.2f %.2f\n", vec3f::x(position), vec3f::y(position), vec3f::z(position));
         /* SNIPPET_END: transform */
         /* HIDE_START */
-        if (vec3f::y(body->position) != 0.5f || quatf::w(body->quaternion) != 1.0f) return 1;
+        if (vec3f::y(rigid_body::get_position(*world, body)) != 0.5f || quatf::w(rigid_body::get_quaternion(*world, body)) != 1.0f) return 1;
         /* HIDE_END */
     }
 
@@ -113,10 +112,10 @@ int main() {
 
         // the velocity of any point on the body, from its linear and angular velocity
         const Vec3f corner = vec3f::make(0.5f, 1.0f, 0.5f);
-        const Vec3f corner_velocity = rigid_body::get_velocity_at_point(body, corner);
+        const Vec3f corner_velocity = rigid_body::get_velocity_at_point(*world, body, corner);
         /* SNIPPET_END: velocity */
         /* HIDE_START */
-        if (!near(vec3f::x(corner_velocity), 2.5f, 1e-5f) || vec3f::y(body->motion_properties.linear_velocity) != 1.0f) return 1;
+        if (!near(vec3f::x(corner_velocity), 2.5f, 1e-5f) || vec3f::y(rigid_body::get_linear_velocity(*world, body)) != 1.0f) return 1;
         rigid_body::set_linear_velocity(*world, body, vec3f::zero());
         rigid_body::set_angular_velocity(*world, body, vec3f::zero());
         /* HIDE_END */
@@ -139,9 +138,9 @@ int main() {
         /* SNIPPET_END: forces */
         /* HIDE_START */
         // a 1000 kg box: the impulse alone is 0.5 m/s up
-        if (!near(vec3f::y(body->motion_properties.linear_velocity), 0.5f, 1e-4f)) return 1;
+        if (!near(vec3f::y(rigid_body::get_linear_velocity(*world, body)), 0.5f, 1e-4f)) return 1;
         world::step(*world, 1.0f / 60.0f);
-        if (body->motion_properties.force.y != 0.0f) return 1;
+        if (bodies::get(world->bodies, body)->motion_properties.force.y != 0.0f) return 1;
         steps(*world, 120);
         rigid_body::set_transform(*world, body, vec3f::make(0.0f, 0.5f, 0.0f), quatf::identity(), true);
         rigid_body::set_linear_velocity(*world, body, vec3f::zero());
@@ -153,7 +152,7 @@ int main() {
         /* SNIPPET_START: mass */
         // the mass comes from the shape's density by default, which is 1000 kg/m3, so the unit box
         // weighs 1000 kg. `mass` scales the shape's inertia to a mass you choose
-        RigidBody *light = rigid_body::create(*world, {
+        BodyId light = rigid_body::create(*world, {
             .shape = box_shape,
             .object_layer = moving,
             .motion_type = MotionType::DYNAMIC,
@@ -164,7 +163,7 @@ int main() {
         // mass_properties_override sets the mass and inertia directly
         MassProperties heavy = mass_properties::create();
         mass_properties::set_mass_and_inertia_of_solid_box(heavy, vec3f::make(1.0f, 1.0f, 1.0f), 200.0f);
-        RigidBody *given = rigid_body::create(*world, {
+        BodyId given = rigid_body::create(*world, {
             .shape = box_shape,
             .object_layer = moving,
             .motion_type = MotionType::DYNAMIC,
@@ -173,7 +172,7 @@ int main() {
         });
         /* SNIPPET_END: mass */
         /* HIDE_START */
-        if (!near(1.0f / light->motion_properties.inv_mass, 10.0f, 1e-3f) || !near(1.0f / given->motion_properties.inv_mass, 200.0f, 1e-2f)) {
+        if (!near(rigid_body::get_mass(*world, light), 10.0f, 1e-3f) || !near(rigid_body::get_mass(*world, given), 200.0f, 1e-2f)) {
             return 1;
         }
         rigid_body::remove(*world, light);
@@ -186,7 +185,7 @@ int main() {
         // damping slows a body a little every step, and the limits clamp its velocities.
         // gravity_factor scales gravity for this body alone, and 0 makes it float.
         // allowed_degrees_of_freedom locks axes: this body only slides in x and y
-        RigidBody *puck = rigid_body::create(*world, {
+        BodyId puck = rigid_body::create(*world, {
             .shape = box_shape,
             .object_layer = moving,
             .motion_type = MotionType::DYNAMIC,
@@ -202,7 +201,7 @@ int main() {
         /* HIDE_START */
         world::step(*world, 1.0f / 60.0f);
         // the limit clamped the velocity to 20 m/s, then the lock zeroed z; nothing fell
-        const Vec3f velocity = puck->motion_properties.linear_velocity;
+        const Vec3f velocity = rigid_body::get_linear_velocity(*world, puck);
         if (vec3f::z(velocity) != 0.0f || vec3f::x(velocity) > 20.0f || vec3f::x(velocity) < 19.0f || vec3f::y(velocity) != 0.0f) {
             return 1;
         }
@@ -218,9 +217,9 @@ int main() {
         rigid_body::wake(*world, body);
         /* SNIPPET_END: sleeping */
         /* HIDE_START */
-        if (rigid_body::is_sleeping(*body)) return 1;
+        if (rigid_body::is_sleeping(*world, body)) return 1;
         steps(*world, 120);
-        if (!rigid_body::is_sleeping(*body)) return 1;
+        if (!rigid_body::is_sleeping(*world, body)) return 1;
         /* HIDE_END */
     }
 
@@ -228,7 +227,7 @@ int main() {
         /* SNIPPET_START: kinematic */
         // a kinematic body follows a path by its velocities. move_kinematic sets the velocities that
         // reach the target in one step
-        RigidBody *lift = rigid_body::create(*world, {
+        BodyId lift = rigid_body::create(*world, {
             .shape = box_shape,
             .object_layer = moving,
             .motion_type = MotionType::KINEMATIC,
@@ -243,7 +242,7 @@ int main() {
         }
         /* SNIPPET_END: kinematic */
         /* HIDE_START */
-        if (!near(vec3f::y(lift->position), 2.5f, 1e-3f)) return 1;
+        if (!near(vec3f::y(rigid_body::get_position(*world, lift)), 2.5f, 1e-3f)) return 1;
         rigid_body::remove(*world, lift);
         /* HIDE_END */
     }
@@ -253,7 +252,7 @@ int main() {
         // a small fast body can pass through a thin one between two steps. linear casting sweeps
         // it, so it stops at what it would hit. this costs more
         Ref<Shape> pellet_shape = sphere::create({.radius = 0.05f});
-        RigidBody *pellet = rigid_body::create(*world, {
+        BodyId pellet = rigid_body::create(*world, {
             .shape = pellet_shape,
             .object_layer = moving,
             .motion_type = MotionType::DYNAMIC,
@@ -264,7 +263,7 @@ int main() {
         /* SNIPPET_END: ccd */
         /* HIDE_START */
         steps(*world, 30);
-        if (vec3f::y(pellet->position) < 0.0f) return 1;
+        if (vec3f::y(rigid_body::get_position(*world, pellet)) < 0.0f) return 1;
         rigid_body::remove(*world, pellet);
         pellet_shape = nullptr;
         /* HIDE_END */
@@ -274,14 +273,14 @@ int main() {
         /* SNIPPET_START: user-data */
         // your own value for the body, such as an entity id, an index or a pointer. every event with
         // the body carries it
-        RigidBody *tagged = rigid_body::create(*world, {
+        BodyId tagged = rigid_body::create(*world, {
             .shape = box_shape,
             .object_layer = moving,
             .motion_type = MotionType::DYNAMIC,
             .user_data = 42,
             .position = vec3f::make(0.0f, 0.5f, 6.0f),
         });
-        tagged->user_data = 43;
+        rigid_body::set_user_data(*world, tagged, 43);
         /* SNIPPET_END: user-data */
         /* HIDE_START */
         bool seen = false;
@@ -305,7 +304,7 @@ int main() {
         constexpr uint32_t PLAYERS = 1u << 0;
         constexpr uint32_t PROJECTILES = 1u << 1;
 
-        RigidBody *player = rigid_body::create(*world, {
+        BodyId player = rigid_body::create(*world, {
             .shape = box_shape,
             .object_layer = moving,
             .motion_type = MotionType::DYNAMIC,
@@ -315,7 +314,7 @@ int main() {
         });
 
         // the player's own shots pass through the player
-        RigidBody *shot = rigid_body::create(*world, {
+        BodyId shot = rigid_body::create(*world, {
             .shape = box_shape,
             .object_layer = moving,
             .motion_type = MotionType::DYNAMIC,
@@ -327,7 +326,7 @@ int main() {
         /* HIDE_START */
         steps(*world, 90);
         // the shot fell through the player to the ground
-        if (!near(vec3f::y(shot->position), 0.5f, 0.05f) || !near(vec3f::y(player->position), 0.5f, 0.05f)) return 1;
+        if (!near(vec3f::y(rigid_body::get_position(*world, shot)), 0.5f, 0.05f) || !near(vec3f::y(rigid_body::get_position(*world, player)), 0.5f, 0.05f)) return 1;
         rigid_body::remove(*world, player);
         rigid_body::remove(*world, shot);
         /* HIDE_END */
@@ -337,7 +336,7 @@ int main() {
         /* SNIPPET_START: materials */
         // each body's combine mode decides how friction and restitution combine in a contact. the
         // more restrictive mode wins
-        RigidBody *bouncy = rigid_body::create(*world, {
+        BodyId bouncy = rigid_body::create(*world, {
             .shape = box_shape,
             .object_layer = moving,
             .motion_type = MotionType::DYNAMIC,
@@ -352,9 +351,9 @@ int main() {
         bool fell = false;
         for (int i = 0; i < 120; i++) {
             world::step(*world, 1.0f / 60.0f);
-            if (vec3f::y(bouncy->motion_properties.linear_velocity) < -1.0f) fell = true;
-            if (fell && vec3f::y(bouncy->motion_properties.linear_velocity) > 0.0f && vec3f::y(bouncy->position) > highest_after_bounce) {
-                highest_after_bounce = vec3f::y(bouncy->position);
+            if (vec3f::y(rigid_body::get_linear_velocity(*world, bouncy)) < -1.0f) fell = true;
+            if (fell && vec3f::y(rigid_body::get_linear_velocity(*world, bouncy)) > 0.0f && vec3f::y(rigid_body::get_position(*world, bouncy)) > highest_after_bounce) {
+                highest_after_bounce = vec3f::y(rigid_body::get_position(*world, bouncy));
             }
         }
         if (highest_after_bounce < 1.5f) return 1;
@@ -365,7 +364,7 @@ int main() {
     {
         /* SNIPPET_START: sensors */
         // a sensor reports its contacts but pushes nothing. use it as a trigger volume
-        RigidBody *trigger = rigid_body::create(*world, {
+        BodyId trigger = rigid_body::create(*world, {
             .shape = box_shape,
             .object_layer = moving,
             .motion_type = MotionType::KINEMATIC,
@@ -374,7 +373,7 @@ int main() {
         });
         /* SNIPPET_END: sensors */
         /* HIDE_START */
-        RigidBody *visitor = rigid_body::create(*world, {
+        BodyId visitor = rigid_body::create(*world, {
             .shape = box_shape,
             .object_layer = moving,
             .motion_type = MotionType::DYNAMIC,
@@ -383,7 +382,7 @@ int main() {
         struct Seen {
             BodyId trigger;
             bool reported;
-        } seen_trigger = {trigger->id, false};
+        } seen_trigger = {trigger, false};
         ContactListener sensor_listener = {};
         sensor_listener.on_contact_added = [](ContactListener &l, const ContactEvent &event, ContactSettings &) {
             Seen &seen = *static_cast<Seen *>(l.context);
@@ -395,7 +394,7 @@ int main() {
         world::set_contact_listener(*world, nullptr);
         const bool reported = seen_trigger.reported;
         // it fell through the sensor to the ground, and the sensor saw it
-        if (!reported || !near(vec3f::y(visitor->position), 0.5f, 0.05f)) return 1;
+        if (!reported || !near(vec3f::y(rigid_body::get_position(*world, visitor)), 0.5f, 0.05f)) return 1;
         rigid_body::remove(*world, visitor);
         rigid_body::remove(*world, trigger);
         /* HIDE_END */
@@ -414,7 +413,8 @@ int main() {
         rigid_body::set_shape(*world, body, bigger, true);
         /* SNIPPET_END: shape */
         /* HIDE_START */
-        if (body->shape != bigger || !near(vec3f::y(body->aabb.max) - vec3f::y(body->aabb.min), 4.0f, 1e-3f)) return 1;
+        if (rigid_body::get_shape(*world, body) != bigger ||
+            !near(vec3f::y(rigid_body::get_aabb(*world, body).max) - vec3f::y(rigid_body::get_aabb(*world, body).min), 4.0f, 1e-3f)) return 1;
         rigid_body::set_shape(*world, body, box_shape, false);
         bigger = nullptr;
         /* HIDE_END */
@@ -427,7 +427,7 @@ int main() {
         rigid_body::set_object_layer(*world, body, not_moving);
         /* SNIPPET_END: layer */
         /* HIDE_START */
-        if (body->object_layer != not_moving) return 1;
+        if (rigid_body::get_object_layer(*world, body) != not_moving) return 1;
         /* HIDE_END */
     }
 

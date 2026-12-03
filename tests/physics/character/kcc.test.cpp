@@ -16,14 +16,14 @@ constexpr float DT = 1.0f / 60.0f;
 const Float3 GRAVITY = {0.0f, -10.0f, 0.0f};
 const Float4 IDENTITY = {0.0f, 0.0f, 0.0f, 1.0f};
 
-RigidBody *add_static_box(WorldScene &scene, const Float3 &half_extents, const Float3 &position, const Float4 &quaternion = IDENTITY) {
+BodyId add_static_box(WorldScene &scene, const Float3 &half_extents, const Float3 &position, const Float4 &quaternion = IDENTITY) {
     RigidBodySettings settings =
         body_settings(box::create({.half_extents = vec3f::load(half_extents)}), scene.not_moving, MotionType::STATIC, position);
     settings.quaternion = quatf::load(quaternion);
     return rigid_body::create(*scene.world, settings);
 }
 
-RigidBody *add_floor(WorldScene &scene) { return add_static_box(scene, {50.0f, 0.5f, 50.0f}, {0.0f, -0.5f, 0.0f}); }
+BodyId add_floor(WorldScene &scene) { return add_static_box(scene, {50.0f, 0.5f, 50.0f}, {0.0f, -0.5f, 0.0f}); }
 
 /** a capsule character (half height 0.5, radius 0.3) at its centre */
 Ref<KCC> make_capsule_character(const Float3 &position, KCC::BackFaceMode back_face_mode = KCC::BackFaceMode::COLLIDE) {
@@ -149,8 +149,8 @@ void test_kcc_wedged_between_two_bodies_keeps_both_contacts(TestCtx &ctx) {
     add_floor(scene);
     // a corridor narrower than the capsule: inner faces at x = +-0.25, 0.05 penetration per side, past the 1.25 x
     // padding conflict threshold
-    RigidBody *wall_a = add_static_box(scene, {0.5f, 1.0f, 1.0f}, {-0.75f, 0.5f, 0.0f});
-    RigidBody *wall_b = add_static_box(scene, {0.5f, 1.0f, 1.0f}, {0.75f, 0.5f, 0.0f});
+    const BodyId wall_a = add_static_box(scene, {0.5f, 1.0f, 1.0f}, {-0.75f, 0.5f, 0.0f});
+    const BodyId wall_b = add_static_box(scene, {0.5f, 1.0f, 1.0f}, {0.75f, 0.5f, 0.0f});
 
     step_world(world, DT);
 
@@ -160,8 +160,8 @@ void test_kcc_wedged_between_two_bodies_keeps_both_contacts(TestCtx &ctx) {
 
     // after the first update, still deep in both walls: discarding one would push the character through the other
     step_falling(world, *character, settings, filter);
-    CHECK(ctx, kcc::has_collided_with(*character, wall_a->id));
-    CHECK(ctx, kcc::has_collided_with(*character, wall_b->id));
+    CHECK(ctx, kcc::has_collided_with(*character, wall_a));
+    CHECK(ctx, kcc::has_collided_with(*character, wall_b));
 
     // it settles centred in the corridor
     for (int step = 0; step < 5; step++) step_falling(world, *character, settings, filter);
@@ -176,7 +176,7 @@ void test_kcc_recycled_body_slot_is_a_new_contact(TestCtx &ctx) {
     WorldScene scene = make_world_scene(ctx);
     World &world = *scene.world;
 
-    RigidBody *floor_a = add_floor(scene);
+    const BodyId floor_a = add_floor(scene);
     step_world(world, DT);
 
     Ref<KCC> character = make_capsule_character({0.0f, 0.01f, 0.0f});
@@ -186,21 +186,21 @@ void test_kcc_recycled_body_slot_is_a_new_contact(TestCtx &ctx) {
 
     // settle onto floor a: added once, then persisted
     for (int i = 0; i < 5; i++) step_falling(world, *character, settings, filter, &log);
-    CHECK(ctx, log_has(log.added, log.added_count, floor_a->id));
-    CHECK(ctx, log_has(log.persisted, log.persisted_count, floor_a->id));
+    CHECK(ctx, log_has(log.added, log.added_count, floor_a));
+    CHECK(ctx, log_has(log.persisted, log.persisted_count, floor_a));
 
     // floor a goes and floor b takes its slot: same index, a new sequence
-    const BodyId floor_a_id = floor_a->id;
+    const BodyId floor_a_id = floor_a;
     CHECK(ctx, rigid_body::remove(world, floor_a));
-    RigidBody *floor_b = add_floor(scene);
-    CHECK(ctx, floor_b->index == body_id::index(floor_a_id));
-    CHECK(ctx, floor_b->id != floor_a_id);
+    const BodyId floor_b = add_floor(scene);
+    CHECK(ctx, body_id::index(floor_b) == body_id::index(floor_a_id));
+    CHECK(ctx, floor_b != floor_a_id);
 
     log = {};
     for (int i = 0; i < 3; i++) step_falling(world, *character, settings, filter, &log);
 
     // the recycled slot is a new contact, and the old id never persists
-    CHECK(ctx, log_has(log.added, log.added_count, floor_b->id));
+    CHECK(ctx, log_has(log.added, log.added_count, floor_b));
     CHECK(ctx, !log_has(log.persisted, log.persisted_count, floor_a_id));
     CHECK(ctx, log_has(log.removed, log.removed_count, floor_a_id));
 
@@ -213,7 +213,7 @@ void test_kcc_destroying_the_ground_reports_its_removal(TestCtx &ctx) {
     WorldScene scene = make_world_scene(ctx);
     World &world = *scene.world;
 
-    RigidBody *floor = add_floor(scene);
+    const BodyId floor = add_floor(scene);
     step_world(world, DT);
 
     Ref<KCC> character = make_capsule_character({0.0f, 0.01f, 0.0f});
@@ -224,9 +224,9 @@ void test_kcc_destroying_the_ground_reports_its_removal(TestCtx &ctx) {
     for (int i = 0; i < 5; i++) step_falling(world, *character, settings, filter, &log);
     CHECK(ctx, log.removed_count == 0);
     CHECK(ctx, character->ground.state == KCC::GroundState::ON_GROUND);
-    CHECK(ctx, character->ground.body_id == floor->id);
+    CHECK(ctx, character->ground.body_id == floor);
 
-    const BodyId floor_id = floor->id;
+    const BodyId floor_id = floor;
     CHECK(ctx, rigid_body::remove(world, floor));
     step_falling(world, *character, settings, filter, &log);
     CHECK(ctx, log_has(log.removed, log.removed_count, floor_id));
@@ -250,14 +250,14 @@ uint32_t contacts_with_down_facing_quad(TestCtx &ctx, KCC::BackFaceMode back_fac
     mesh.num_positions = 4;
     mesh.indices = indices;
     mesh.num_indices = 6;
-    RigidBody *quad = add_body(scene, triangle_mesh::create(mesh), MotionType::STATIC, {0.0f, 0.0f, 0.0f});
+    const BodyId quad = add_body(scene, triangle_mesh::create(mesh), MotionType::STATIC, {0.0f, 0.0f, 0.0f});
 
     step_world(world, DT);
 
     Ref<KCC> character = make_capsule_character({0.0f, 0.75f, 0.0f}, back_face_mode);
     Filter filter = filter::create(world.settings.layers);
     kcc::refresh_contacts(world, *character, filter, nullptr);
-    const uint32_t count = contacts_with(*character, quad->id);
+    const uint32_t count = contacts_with(*character, quad);
 
     character = nullptr;
     release_world_scene(scene);
@@ -317,7 +317,7 @@ void test_kcc_defaults_and_slope_test(TestCtx &ctx) {
 void test_kcc_falls_and_lands_on_the_floor(TestCtx &ctx) {
     WorldScene scene = make_world_scene(ctx);
     World &world = *scene.world;
-    RigidBody *floor = add_floor(scene);
+    const BodyId floor = add_floor(scene);
     step_world(world, DT);
 
     Ref<KCC> character = make_footed_character({0.0f, 1.0f, 0.0f});
@@ -328,11 +328,11 @@ void test_kcc_falls_and_lands_on_the_floor(TestCtx &ctx) {
 
     // resting on the floor at the padding, supported by it with an upward normal
     CHECK(ctx, character->ground.state == KCC::GroundState::ON_GROUND);
-    CHECK(ctx, character->ground.body_id == floor->id);
+    CHECK(ctx, character->ground.body_id == floor);
     CHECK_NEAR(ctx, vec3f::y(character->ground.normal), 1.0f, 1e-3f);
     CHECK_NEAR(ctx, vec3f::y(character->position), 0.0f, 0.03f);
     CHECK(ctx, vec3f::y(character->position) >= -1e-3f);
-    CHECK(ctx, kcc::has_collided_with(*character, floor->id));
+    CHECK(ctx, kcc::has_collided_with(*character, floor));
 
     character = nullptr;
     release_world_scene(scene);
@@ -343,7 +343,7 @@ void test_kcc_walking_into_a_wall_slides_along_it(TestCtx &ctx) {
     World &world = *scene.world;
     add_floor(scene);
     // the wall's face at x = 1
-    RigidBody *wall = add_static_box(scene, {0.5f, 2.0f, 20.0f}, {1.5f, 2.0f, 0.0f});
+    const BodyId wall = add_static_box(scene, {0.5f, 2.0f, 20.0f}, {1.5f, 2.0f, 0.0f});
     step_world(world, DT);
 
     Ref<KCC> character = make_footed_character({0.0f, 0.0f, 0.0f});
@@ -353,7 +353,7 @@ void test_kcc_walking_into_a_wall_slides_along_it(TestCtx &ctx) {
     // diagonally into the wall: x stops at the wall, z keeps going at the input speed
     for (int i = 0; i < 60; i++) step_walking(world, *character, {2.0f, 0.0f, 2.0f}, settings, filter);
 
-    CHECK(ctx, kcc::has_collided_with(*character, wall->id));
+    CHECK(ctx, kcc::has_collided_with(*character, wall));
     CHECK(ctx, vec3f::x(character->position) < 1.0f - 0.3f + 1e-3f);
     CHECK(ctx, vec3f::x(character->position) > 1.0f - 0.3f - 0.05f);
     CHECK(ctx, vec3f::z(character->position) > 1.8f);
@@ -478,7 +478,7 @@ void test_kcc_rides_a_moving_kinematic_platform(TestCtx &ctx) {
     WorldScene scene = make_world_scene(ctx);
     World &world = *scene.world;
     add_floor(scene);
-    RigidBody *platform = add_body(scene, box::create({.half_extents = vec3f::make(2.0f, 0.25f, 2.0f)}), MotionType::KINEMATIC, {0.0f, 1.0f, 0.0f});
+    const BodyId platform = add_body(scene, box::create({.half_extents = vec3f::make(2.0f, 0.25f, 2.0f)}), MotionType::KINEMATIC, {0.0f, 1.0f, 0.0f});
     rigid_body::set_linear_velocity(world, platform, vec3f::make(1.0f, 0.0f, 0.0f));
     step_world(world, DT);
 
@@ -488,16 +488,16 @@ void test_kcc_rides_a_moving_kinematic_platform(TestCtx &ctx) {
 
     for (int i = 0; i < 10; i++) step_walking(world, *character, {0.0f, 0.0f, 0.0f}, settings, filter);
     CHECK(ctx, character->ground.state == KCC::GroundState::ON_GROUND);
-    CHECK(ctx, character->ground.body_id == platform->id);
+    CHECK(ctx, character->ground.body_id == platform);
     CHECK_NEAR(ctx, vec3f::x(character->ground.velocity), 1.0f, 1e-3f);
 
-    const float platform_start = vec3f::x(platform->position);
+    const float platform_start = vec3f::x(rigid_body::get_position(world, platform));
     const float character_start = vec3f::x(character->position);
     for (int i = 0; i < 60; i++) step_walking(world, *character, {0.0f, 0.0f, 0.0f}, settings, filter);
 
     // it moved with the platform, standing on its top
-    CHECK_NEAR(ctx, vec3f::x(platform->position) - platform_start, 1.0f, 1e-3f);
-    CHECK_NEAR(ctx, vec3f::x(character->position) - character_start, vec3f::x(platform->position) - platform_start, 0.02f);
+    CHECK_NEAR(ctx, vec3f::x(rigid_body::get_position(world, platform)) - platform_start, 1.0f, 1e-3f);
+    CHECK_NEAR(ctx, vec3f::x(character->position) - character_start, vec3f::x(rigid_body::get_position(world, platform)) - platform_start, 0.02f);
     CHECK_NEAR(ctx, vec3f::y(character->position), 1.25f, 0.03f);
     CHECK(ctx, character->ground.state == KCC::GroundState::ON_GROUND);
 
@@ -512,7 +512,7 @@ void test_kcc_reports_a_sensor_and_walks_through_it(TestCtx &ctx) {
     RigidBodySettings sensor_settings =
         body_settings(box::create({.half_extents = vec3f::make(0.5f, 1.0f, 2.0f)}), scene.not_moving, MotionType::STATIC, {1.5f, 1.0f, 0.0f});
     sensor_settings.sensor = true;
-    RigidBody *sensor = rigid_body::create(world, sensor_settings);
+    const BodyId sensor = rigid_body::create(world, sensor_settings);
     step_world(world, DT);
 
     Ref<KCC> character = make_footed_character({0.0f, 0.0f, 0.0f});
@@ -524,13 +524,13 @@ void test_kcc_reports_a_sensor_and_walks_through_it(TestCtx &ctx) {
     bool saw_sensor_contact = false;
     for (int i = 0; i < 90; i++) {
         step_walking(world, *character, {2.0f, 0.0f, 0.0f}, settings, filter, &log);
-        if (contacts_with(*character, sensor->id) > 0) saw_sensor_contact = true;
+        if (contacts_with(*character, sensor) > 0) saw_sensor_contact = true;
     }
 
     // reported in the events and the contacts, but it never blocked the walk
     CHECK(ctx, saw_sensor_contact);
-    CHECK(ctx, log_has(log.added, log.added_count, sensor->id));
-    CHECK(ctx, log_has(log.removed, log.removed_count, sensor->id));
+    CHECK(ctx, log_has(log.added, log.added_count, sensor));
+    CHECK(ctx, log_has(log.removed, log.removed_count, sensor));
     CHECK(ctx, vec3f::x(character->position) > 2.9f);
     CHECK_NEAR(ctx, vec3f::y(character->position), 0.0f, 0.03f);
 
@@ -543,10 +543,10 @@ void test_kcc_pushes_a_dynamic_box(TestCtx &ctx) {
     World &world = *scene.world;
     add_floor(scene);
     // 10 kg: the character's 100 N strength moves it against friction
-    RigidBody *crate =
+    const BodyId crate =
         add_body(scene, box::create({.half_extents = vec3f::splat(0.5f), .density = 10.0f}), MotionType::DYNAMIC, {1.5f, 0.5f, 0.0f});
     for (int i = 0; i < 30; i++) step_world(world, DT);
-    const float crate_start = vec3f::x(crate->position);
+    const float crate_start = vec3f::x(rigid_body::get_position(world, crate));
 
     Ref<KCC> character = make_footed_character({0.0f, 0.0f, 0.0f});
     Filter filter = filter::create(world.settings.layers);
@@ -555,12 +555,12 @@ void test_kcc_pushes_a_dynamic_box(TestCtx &ctx) {
     bool collided = false;
     for (int i = 0; i < 60; i++) {
         step_walking(world, *character, {2.0f, 0.0f, 0.0f}, settings, filter);
-        if (kcc::has_collided_with(*character, crate->id)) collided = true;
+        if (kcc::has_collided_with(*character, crate)) collided = true;
     }
 
     // the character's impulses moved the box along +x, and the character followed it
     CHECK(ctx, collided);
-    CHECK(ctx, vec3f::x(crate->position) > crate_start + 0.1f);
+    CHECK(ctx, vec3f::x(rigid_body::get_position(world, crate)) > crate_start + 0.1f);
     CHECK(ctx, vec3f::x(character->position) > 0.8f);
 
     character = nullptr;
@@ -582,11 +582,11 @@ void test_kcc_inner_body_follows_and_is_ignored_by_its_own_queries(TestCtx &ctx)
     Ref<KCC> character = kcc::create(character_settings, vec3f::make(0.0f, 0.0f, 0.0f), quatf::load(IDENTITY));
 
     kcc::add(world, *character);
-    RigidBody *inner = rigid_body::get(world, character->inner_rigid_body_id);
-    CHECK(ctx, inner != nullptr);
-    if (inner == nullptr) return;
-    CHECK(ctx, inner->motion_type == MotionType::KINEMATIC);
-    CHECK(ctx, inner->user_data == 42);
+    const BodyId inner = character->inner_rigid_body_id;
+    CHECK(ctx, rigid_body::is_valid(world, inner));
+    if (!rigid_body::is_valid(world, inner)) return;
+    CHECK(ctx, rigid_body::get_motion_type(world, inner) == MotionType::KINEMATIC);
+    CHECK(ctx, rigid_body::get_user_data(world, inner) == 42);
     // add again is a no-op
     const BodyId inner_id = character->inner_rigid_body_id;
     kcc::add(world, *character);
@@ -600,8 +600,8 @@ void test_kcc_inner_body_follows_and_is_ignored_by_its_own_queries(TestCtx &ctx)
     CHECK_NEAR(ctx, vec3f::x(character->position), 1.0f, 0.03f);
     CHECK_NEAR(ctx, vec3f::y(character->position), 0.0f, 0.03f);
     CHECK(ctx, !kcc::has_collided_with(*character, inner_id));
-    CHECK_NEAR(ctx, vec3f::x(inner->position), vec3f::x(character->position), 1e-5f);
-    CHECK_NEAR(ctx, vec3f::y(inner->position), vec3f::y(character->position) + 0.8f + character->character_padding, 1e-5f);
+    CHECK_NEAR(ctx, vec3f::x(rigid_body::get_position(world, inner)), vec3f::x(character->position), 1e-5f);
+    CHECK_NEAR(ctx, vec3f::y(rigid_body::get_position(world, inner)), vec3f::y(character->position) + 0.8f + character->character_padding, 1e-5f);
 
     // a ray down onto the character hits the inner body
     CastRayCollector rays = cast_ray::create_collector(CollectorKind::CLOSEST);
@@ -611,7 +611,7 @@ void test_kcc_inner_body_follows_and_is_ignored_by_its_own_queries(TestCtx &ctx)
 
     kcc::remove(world, *character);
     CHECK(ctx, character->inner_rigid_body_id == body_id::INVALID_BODY_ID);
-    CHECK(ctx, rigid_body::get(world, inner_id) == nullptr);
+    CHECK(ctx, !rigid_body::is_valid(world, inner_id));
 
     character = nullptr;
     release_world_scene(scene);
@@ -676,7 +676,7 @@ void test_kcc_is_deterministic(TestCtx &ctx) {
 namespace {
 
 /** a static triangle mesh at the origin from flat positions and indices */
-RigidBody *add_static_mesh(WorldScene &scene, const float *positions, uint32_t num_positions, const uint32_t *indices, uint32_t num_indices) {
+BodyId add_static_mesh(WorldScene &scene, const float *positions, uint32_t num_positions, const uint32_t *indices, uint32_t num_indices) {
     TriangleMeshShapeSettings mesh;
     mesh.positions = positions;
     mesh.num_positions = num_positions;
@@ -782,7 +782,7 @@ void test_kcc_hit_reduction_keeps_the_deepest_contact_on_one_body(TestCtx &ctx) 
     World &world = *scene.world;
     const float positions[] = {-4, 0, -2, 0, 0, 4, 4, 0, -2, -3, 0, -3, 0, 0, 5, 3, 0, -3, -4, 0.05f, -2, 0, 0.05f, 4, 4, 0.05f, -2};
     const uint32_t indices[] = {0, 1, 2, 3, 4, 5, 6, 7, 8};
-    RigidBody *mesh = add_static_mesh(scene, positions, 9, indices, 9);
+    const BodyId mesh = add_static_mesh(scene, positions, 9, indices, 9);
     step_world(world, DT);
 
     // sphere bottom at 0.03: 0.02 into the upper triangle, 0.03 above the lower two
@@ -793,7 +793,7 @@ void test_kcc_hit_reduction_keeps_the_deepest_contact_on_one_body(TestCtx &ctx) 
     CHECK(ctx, character->contacts.length == 2);
     float deepest = __FLT_MAX__;
     for (uint32_t i = 0; i < character->contacts.length; i++) {
-        CHECK(ctx, character->contacts[i].body_id == mesh->id);
+        CHECK(ctx, character->contacts[i].body_id == mesh);
         deepest = scalar::min(deepest, character->contacts[i].distance);
     }
     // penetration 0.02, less the 0.02 padding
@@ -831,8 +831,8 @@ void test_kcc_max_hits_does_not_stop_the_query_while_reduction_can_free_a_slot(T
     World &world = *scene.world;
     const float positions[] = {-4, 0, -2, 0, 0, 4, 4, 0, -2, -3, 0, -3, 0, 0, 5, 3, 0, -3};
     const uint32_t indices[] = {0, 1, 2, 3, 4, 5};
-    RigidBody *mesh = add_static_mesh(scene, positions, 6, indices, 6);
-    RigidBody *block = add_static_box(scene, {1.0f, 0.5f, 1.0f}, {0.0f, -0.45f, 0.0f});
+    const BodyId mesh = add_static_mesh(scene, positions, 6, indices, 6);
+    const BodyId block = add_static_box(scene, {1.0f, 0.5f, 1.0f}, {0.0f, -0.45f, 0.0f});
     step_world(world, DT);
 
     // sphere bottom at 0.03: 0.02 into the box, 0.03 above the triangles
@@ -841,10 +841,10 @@ void test_kcc_max_hits_does_not_stop_the_query_while_reduction_can_free_a_slot(T
     kcc::refresh_contacts(world, *character, filter, nullptr);
 
     CHECK(ctx, character->contacts.length == 2);
-    CHECK(ctx, contacts_with(*character, mesh->id) == 1);
-    CHECK(ctx, contacts_with(*character, block->id) == 1);
+    CHECK(ctx, contacts_with(*character, mesh) == 1);
+    CHECK(ctx, contacts_with(*character, block) == 1);
     for (uint32_t i = 0; i < character->contacts.length; i++) {
-        if (character->contacts[i].body_id == block->id) CHECK_NEAR(ctx, character->contacts[i].distance, -0.04f, 1e-4f);
+        if (character->contacts[i].body_id == block) CHECK_NEAR(ctx, character->contacts[i].distance, -0.04f, 1e-4f);
     }
 
     character = nullptr;
@@ -892,7 +892,7 @@ void test_kcc_toolkit_one_way_platform(TestCtx &ctx) {
     WorldScene scene = make_world_scene(ctx);
     World &world = *scene.world;
     add_floor(scene);
-    RigidBody *platform = add_static_box(scene, {2.0f, 0.1f, 2.0f}, {0.0f, 2.0f, 0.0f});
+    const BodyId platform = add_static_box(scene, {2.0f, 0.1f, 2.0f}, {0.0f, 2.0f, 0.0f});
     step_world(world, DT);
 
     Ref<KCC> character = make_footed_character({0.0f, 0.0f, 0.0f});
@@ -901,7 +901,7 @@ void test_kcc_toolkit_one_way_platform(TestCtx &ctx) {
     float highest = 0.0f;
     for (int i = 0; i < 120; i++) {
         character->linear_velocity = vec3f::scale_and_add(character->linear_velocity, vec3f::load(GRAVITY), DT);
-        one_way_move(world, *character, platform->id, filter);
+        one_way_move(world, *character, platform, filter);
         // landed only coming down: rising out through the platform's top it is under the character, but not yet stood on
         if (character->ground.state == KCC::GroundState::ON_GROUND && vec3f::y(character->linear_velocity) <= 0.0f) {
             character->linear_velocity = vec3f::make(0.0f, 0.0f, 0.0f);
@@ -911,7 +911,7 @@ void test_kcc_toolkit_one_way_platform(TestCtx &ctx) {
     }
     // up past the platform's top at 2.1, then down onto it
     CHECK(ctx, highest > 2.5f);
-    CHECK(ctx, character->ground.body_id == platform->id);
+    CHECK(ctx, character->ground.body_id == platform);
     CHECK_NEAR(ctx, vec3f::y(character->position), 2.1f, 0.01f);
 
     character = nullptr;

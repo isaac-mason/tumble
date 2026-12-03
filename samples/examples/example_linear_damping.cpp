@@ -17,7 +17,7 @@ static constexpr int RESET_DELAY_STEPS = 60;
 
 static struct {
     app::Layers layers;
-    RigidBody *boxes[BOX_COUNT];
+    BodyId boxes[BOX_COUNT];
     int steps;
     /** steps until the boxes are launched again, 0 while they are moving */
     int reset_countdown;
@@ -30,7 +30,7 @@ static float x_of(int i) { return START_X + SPACING * (float)i; }
 static void launch(App &app) {
     for (int i = 0; i < BOX_COUNT; i++) {
         rigid_body::set_position(*app.world, state.boxes[i], vec3f::make(x_of(i), START_HEIGHT, 0.0f), true);
-        app::snap(app, *state.boxes[i]);
+        app::snap(app, state.boxes[i]);
         rigid_body::set_linear_velocity(*app.world, state.boxes[i], vec3f::make(0.0f, 0.0f, LAUNCH_SPEED));
         rigid_body::set_angular_velocity(*app.world, state.boxes[i], vec3f::zero());
     }
@@ -67,8 +67,9 @@ static void step(App &app, float) {
     // stopped, or far enough away
     bool all_stopped = true;
     for (int i = 0; i < BOX_COUNT; i++) {
-        const RigidBody *box = state.boxes[i];
-        all_stopped = all_stopped && (scalar::abs(vec3f::z(box->motion_properties.linear_velocity)) < 0.01f || vec3f::z(box->position) > 15.0f);
+        const BodyId box = state.boxes[i];
+        all_stopped = all_stopped && (scalar::abs(vec3f::z(rigid_body::get_linear_velocity(*app.world, box))) < 0.01f ||
+                                      vec3f::z(rigid_body::get_position(*app.world, box)) > 15.0f);
     }
     if (all_stopped && state.steps > 60) state.reset_countdown = RESET_DELAY_STEPS;
 }

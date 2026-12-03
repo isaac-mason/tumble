@@ -59,11 +59,13 @@ static void reset_constraint(SliderConstraint &constraint) {
     zero_impulses(constraint);
 }
 
-ConstraintId create(World &world, RigidBody *body_a, RigidBody *body_b,
+ConstraintId create(World &world, BodyId body_id_a, BodyId body_id_b,
                     const SliderConstraintSettings &settings) {
     Constraints &constraints = world.constraints;
-    TUMBLE_ASSERT(is_body_live(world.bodies, body_a->index) && world.bodies.pool[body_a->index] == body_a);
-    TUMBLE_ASSERT(is_body_live(world.bodies, body_b->index) && world.bodies.pool[body_b->index] == body_b);
+    RigidBody *body_a = bodies::get(world.bodies, body_id_a);
+    RigidBody *body_b = bodies::get(world.bodies, body_id_b);
+    TUMBLE_ASSERT(body_a != nullptr && body_b != nullptr);
+    if (body_a == nullptr || body_b == nullptr) return constraint_id::INVALID_CONSTRAINT_ID;
     Constraints::Pool &pool = constraints::ensure_pool(constraints, ConstraintType::SLIDER);
 
     const uint32_t index = constraints::allocate_index(pool);

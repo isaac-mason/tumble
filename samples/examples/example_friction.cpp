@@ -51,7 +51,7 @@ static void init(App &app) {
             if (kind == 2) settings.quaternion = quatf::make(0.0f, 0.0f, scalar::sin(0.25f * scalar::PI), scalar::cos(0.25f * scalar::PI));
             settings.restitution = 0.0f;
             settings.friction = friction_of(i);
-            RigidBody *body = rigid_body::create(*app.world, settings);
+            BodyId body = rigid_body::create(*app.world, settings);
             rigid_body::set_linear_velocity(*app.world, body, vec3f::make(0.0f, 0.0f, 10.0f));
         }
     }

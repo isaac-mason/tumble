@@ -40,7 +40,7 @@ struct Spinner {
 namespace {
 
 struct MeshObject {
-    RigidBody *body;
+    BodyId body;
     /** in the container's space */
     Float3 position;
     Spinner spin;

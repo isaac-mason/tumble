@@ -50,7 +50,7 @@ static struct {
     app::Layers layers;
     collections::Array<Chunk *> chunks;
     Kind kinds[KIND_COUNT];
-    collections::Array<RigidBody *> spawned;
+    collections::Array<BodyId> spawned;
     int count;
     int respawn_steps;
     int steps;
@@ -257,7 +257,7 @@ static void make_kinds(App &app) {
     state.kinds[5] = {app::keep(app, convex_hull::create({.positions = pyramid, .num_positions = 5})), hex(0x9b59b6)};
 }
 
-static RigidBody *spawn(App &app, float restitution) {
+static BodyId spawn(App &app, float restitution) {
     const Kind &kind = state.kinds[(uint32_t)(seeded::next(state.random) * KIND_COUNT) % KIND_COUNT];
     RigidBodySettings settings;
     settings.shape = kind.shape;
@@ -270,7 +270,7 @@ static RigidBody *spawn(App &app, float restitution) {
     settings.quaternion = quatf::set_axis_angle(vec3f::normalize(vec3f::load(axis)), seeded::next(state.random) * 2.0f * scalar::PI);
     settings.restitution = restitution;
     settings.friction = 0.5f;
-    RigidBody *body = rigid_body::create(*app.world, settings);
+    BodyId body = rigid_body::create(*app.world, settings);
     app::set_color(app, body, kind.color);
     return body;
 }
@@ -301,7 +301,7 @@ static void step(App &app, float) {
     // round robin: the oldest body goes, a new one of any kind drops in
     if (++state.steps < state.respawn_steps || state.spawned.length == 0) return;
     state.steps = 0;
-    RigidBody *&oldest = state.spawned[state.next_respawn++ % state.spawned.length];
+    BodyId &oldest = state.spawned[state.next_respawn++ % state.spawned.length];
     rigid_body::remove(*app.world, oldest);
     oldest = spawn(app, 0.3f);
 }

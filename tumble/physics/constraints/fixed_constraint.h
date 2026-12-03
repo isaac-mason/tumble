@@ -10,7 +10,6 @@
 
 TUMBLE_NAMESPACE_BEGIN
 
-struct RigidBody;
 
 // two bodies welded to move as one: all six degrees of freedom
 
@@ -66,8 +65,7 @@ struct FixedConstraintSettings {
 namespace fixed_constraint {
 
 /** a fixed constraint between two live bodies, linked into both bodies' constraint_ids; INVALID_CONSTRAINT_ID (Error::QUOTA) when the pool is at its most */
-ConstraintId create(World &world, RigidBody *body_a,
-                                   RigidBody *body_b, const FixedConstraintSettings &settings);
+ConstraintId create(World &world, BodyId body_id_a, BodyId body_id_b, const FixedConstraintSettings &settings);
 /** null when the id is stale or not a fixed constraint */
 FixedConstraint *get(World &world, ConstraintId id);
 

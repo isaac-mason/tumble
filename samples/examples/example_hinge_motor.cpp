@@ -21,7 +21,7 @@ static constexpr float CHASSIS_DEPTH = 6.0f;
 
 static struct {
     app::Layers layers;
-    RigidBody *chassis;
+    BodyId chassis;
     ConstraintId crank_hinges[2];
     int num_crank_hinges;
     float motor_speed;
@@ -35,7 +35,7 @@ static void update_motor_targets(App &app) {
     }
 }
 
-static RigidBody *add_part(App &app, Vec3f full_extents, Vec3f position, float angle) {
+static BodyId add_part(App &app, Vec3f full_extents, Vec3f position, float angle) {
     RigidBodySettings settings;
     settings.shape = app::keep(app, box::create({.half_extents = vec3f::scale(full_extents, 0.5f)}));
     settings.object_layer = state.layers.moving;
@@ -51,7 +51,7 @@ static RigidBody *add_part(App &app, Vec3f full_extents, Vec3f position, float a
 }
 
 /** a hinge about z between points local to each body */
-static ConstraintId hinge(App &app, RigidBody *a, RigidBody *b, Vec3f point_a, Vec3f point_b, MotorSettings motor = {}) {
+static ConstraintId hinge(App &app, BodyId a, BodyId b, Vec3f point_a, Vec3f point_b, MotorSettings motor = {}) {
     return hinge_constraint::create(*app.world, a, b,
                                     {.point_a = point_a,
                                      .point_b = point_b,
@@ -72,26 +72,26 @@ static void make_leg_set(App &app, float side, float crank_phase) {
     const float crank_length = 1.0f;
     const float horizontal_bar_length = BODY_WIDTH;
 
-    RigidBody *upper_front_leg =
+    BodyId upper_front_leg =
         add_part(app, vec3f::make(1.0f, upper_front_leg_length, PART_DEPTH), vec3f::make(-2.0f, 0.5f, leg_z), scalar::PI / 3.0f);
     hinge(app, upper_front_leg, state.chassis, vec3f::make(0.0f, -0.5f * upper_front_leg_length, 0.0f),
           vec3f::make(0.0f, BODY_WIDTH * 0.2f, body_pivot_z));
 
-    RigidBody *crank = add_part(app, vec3f::make(0.5f, crank_length, PART_DEPTH), vec3f::make(BODY_WIDTH * -0.5f, -1.5f / 2.0f, leg_z), crank_phase);
+    BodyId crank = add_part(app, vec3f::make(0.5f, crank_length, PART_DEPTH), vec3f::make(BODY_WIDTH * -0.5f, -1.5f / 2.0f, leg_z), crank_phase);
     state.crank_hinges[state.num_crank_hinges++] =
         hinge(app, crank, state.chassis, vec3f::make(0.0f, 0.5f * crank_length, 0.0f), vec3f::make(0.0f, BODY_WIDTH * 0.5f, body_pivot_z),
               {.min_torque_limit = -1e6f, .max_torque_limit = 1e6f});
     hinge_constraint::set_motor_state(*hinge_constraint::get(*app.world, state.crank_hinges[state.num_crank_hinges - 1]), MotorState::VELOCITY);
     update_motor_targets(app);
 
-    RigidBody *front_leg = add_part(app, vec3f::make(1.0f, LEG_LENGTH, PART_DEPTH), vec3f::make(BODY_WIDTH * -0.5f, -1.0f, leg_z), scalar::PI / -6.0f);
+    BodyId front_leg = add_part(app, vec3f::make(1.0f, LEG_LENGTH, PART_DEPTH), vec3f::make(BODY_WIDTH * -0.5f, -1.0f, leg_z), scalar::PI / -6.0f);
     hinge(app, front_leg, crank, vec3f::zero(), vec3f::make(0.0f, -0.5f * crank_length, 0.0f));
 
-    RigidBody *horizontal_bar =
+    BodyId horizontal_bar =
         add_part(app, vec3f::make(1.0f, horizontal_bar_length, PART_DEPTH), vec3f::make(0.0f, 0.0f, leg_z), scalar::PI / -2.5f);
     hinge(app, horizontal_bar, front_leg, vec3f::make(0.0f, -0.5f * horizontal_bar_length, 0.0f), vec3f::zero());
 
-    RigidBody *back_leg = add_part(app, vec3f::make(1.0f, LEG_LENGTH, PART_DEPTH), vec3f::make(BODY_WIDTH * 0.5f, 0.0f, leg_z), scalar::PI / 4.0f);
+    BodyId back_leg = add_part(app, vec3f::make(1.0f, LEG_LENGTH, PART_DEPTH), vec3f::make(BODY_WIDTH * 0.5f, 0.0f, leg_z), scalar::PI / 4.0f);
     hinge(app, back_leg, state.chassis, vec3f::zero(), vec3f::make(0.0f, -BODY_WIDTH * 0.5f, body_pivot_z));
 
     // closing the linkage's loops
@@ -141,7 +141,7 @@ static void init(App &app) {
 static void follow_robot(App &app, float) {
     // the camera stays where it is and turns to follow the robot
     Float3 target;
-    vec3f::store(target, state.chassis->center_of_mass_position);
+    vec3f::store(target, rigid_body::get_center_of_mass_position(*app.world, state.chassis));
     camera::look_at(app.camera, app.camera.eye, target);
 }
 

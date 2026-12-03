@@ -103,13 +103,13 @@ int main() {
         .motion_type = MotionType::STATIC,
         .position = vec3f::make(0.0f, -0.5f, 0.0f),
     });
-    RigidBody *ball = rigid_body::create(*world, {
+    BodyId ball = rigid_body::create(*world, {
         .shape = ball_shape,
         .object_layer = layers.moving,
         .motion_type = MotionType::DYNAMIC,
         .position = vec3f::make(0.0f, 3.0f, 0.0f),
     });
-    RigidBody *ghost = rigid_body::create(*world, {
+    BodyId ghost = rigid_body::create(*world, {
         .shape = ball_shape,
         .object_layer = layers.moving,
         .motion_type = MotionType::DYNAMIC,
@@ -174,8 +174,8 @@ int main() {
 
     /* HIDE_START */
     // the ball came to rest on the ground; the ghost, whose pairs were rejected, fell through it
-    const bool ball_rests = vec3f::y(ball->position) > 0.45f && vec3f::y(ball->position) < 0.55f;
-    if (!ball_rests || vec3f::y(ghost->position) > 0.0f || preview == world) return 1;
+    const bool ball_rests = vec3f::y(rigid_body::get_position(*world, ball)) > 0.45f && vec3f::y(rigid_body::get_position(*world, ball)) < 0.55f;
+    if (!ball_rests || vec3f::y(rigid_body::get_position(*world, ghost)) > 0.0f || preview == world) return 1;
     /* HIDE_END */
 
     world::destroy(preview);

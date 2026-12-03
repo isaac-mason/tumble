@@ -50,11 +50,11 @@ RigidBody *body_at(const TreeScene &world, uint32_t index) { return world.physic
 RigidBody *make_body(TreeScene &world, float min_x, float min_y, float min_z, float max_x, float max_y, float max_z) {
     const Vec3f half_extents = vec3f::make((max_x - min_x) * 0.5f, (max_y - min_y) * 0.5f, (max_z - min_z) * 0.5f);
     const Vec3f center = vec3f::make((min_x + max_x) * 0.5f, (min_y + max_y) * 0.5f, (min_z + max_z) * 0.5f);
-    RigidBody *body = rigid_body::create(*world.physics,
+    RigidBody *body = bodies::get(world.physics->bodies, rigid_body::create(*world.physics,
                                          {.shape = box::create({.half_extents = half_extents}),
                                           .object_layer = 0,
                                           .motion_type = MotionType::DYNAMIC,
-                                          .position = center});
+                                          .position = center}));
     // a body sits in one tree: out of the world's broadphase, so this test's tree can hold it
     broadphase::remove_body(world.physics->broadphase, body);
     world.count++;
@@ -62,7 +62,7 @@ RigidBody *make_body(TreeScene &world, float min_x, float min_y, float min_z, fl
 }
 
 void move_by(TreeScene &world, RigidBody *body, const Float3 &delta) {
-    rigid_body::set_position(*world.physics, body, vec3f::add(body->position, vec3f::load(delta)), false);
+    rigid_body::set_position(*world.physics, body->id, vec3f::add(body->position, vec3f::load(delta)), false);
 }
 
 /** the unit boxes [2i, 2i+1] on a grid of `side` per axis; `side_y` layers high. */

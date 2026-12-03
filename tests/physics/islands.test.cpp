@@ -17,16 +17,21 @@ IslandScene make_island_scene() { return {make_contact_scene()}; }
 
 void release_island_scene(IslandScene &scene) { release_contact_scene(scene.contact); }
 
-RigidBody *add_sphere(IslandScene &scene, MotionType motion_type, const Float3 &position) {
+BodyId add_sphere(IslandScene &scene, MotionType motion_type, const Float3 &position) {
     return add_contact_body(scene.contact, sphere::create({.radius = 0.5f}), motion_type, position);
 }
 
+RigidBody &record_of(IslandScene &scene, BodyId body_id) { return *bodies::get(scene.contact.world->bodies, body_id); }
+
 /** a touching contact between two unit spheres side by side along x */
-void touch(TestCtx &ctx, IslandScene &scene, RigidBody *a, RigidBody *b) {
+void touch(TestCtx &ctx, IslandScene &scene, BodyId a, BodyId b) {
+    const World &world = *scene.contact.world;
+    const Vec3f position_a = rigid_body::get_position(world, a);
+    const Vec3f position_b = rigid_body::get_position(world, b);
     Float3 point;
-    vec3f::store(point, vec3f::lerp(a->position, b->position, 0.5f));
+    vec3f::store(point, vec3f::lerp(position_a, position_b, 0.5f));
     Float3 normal;
-    vec3f::store(normal, unit(vec3f::subtract(b->position, a->position)));
+    vec3f::store(normal, unit(vec3f::subtract(position_b, position_a)));
     CHECK(ctx, add_contact(scene.contact, a, b, touching_manifold(&point, 1, normal)));
 }
 
@@ -43,7 +48,7 @@ void build(IslandScene &scene, bool link_user) {
             const ConstraintBase &constraint = *constraints::get(world.constraints, world.constraints.list[i]);
             const RigidBody &body_a = *world.bodies.pool[constraint.body_index_a];
             const RigidBody &body_b = *world.bodies.pool[constraint.body_index_b];
-            const bool has_active_body = rigid_body::is_active(body_a) || rigid_body::is_active(body_b);
+            const bool has_active_body = bodies::is_active(body_a) || bodies::is_active(body_b);
             const bool has_dynamic_body = body_a.motion_type == MotionType::DYNAMIC || body_b.motion_type == MotionType::DYNAMIC;
             if (constraint.enabled && has_active_body && has_dynamic_body) world.islands.joints.push(constraint.id);
         }
@@ -54,7 +59,8 @@ void build(IslandScene &scene, bool link_user) {
 }
 
 /** the island holding the body, by its active index; -1 when none does */
-int32_t island_of(const IslandScene &scene, const RigidBody *body) {
+int32_t island_of(const IslandScene &scene, BodyId body_id) {
+    const RigidBody *body = bodies::get(scene.contact.world->bodies, body_id);
     for (uint32_t i = 0; i < scene.contact.world->islands.islands.length; i++) {
         const Islands::Island &island = islands::sorted_island(scene.contact.world->islands, i);
         for (uint32_t b = 0; b < island.num_bodies; b++) {
@@ -97,12 +103,11 @@ void test_islands_link_bodies_unions_to_the_lowest(TestCtx &ctx) {
 
 void test_islands_three_touching_bodies_one_island(TestCtx &ctx) {
     IslandScene scene = make_island_scene();
-    RigidBody *ground =
-        add_contact_body(scene.contact, box::create({.half_extents = vec3f::make(20.0f, 0.5f, 20.0f)}), MotionType::STATIC, {0.0f, -0.5f, 0.0f});
-    RigidBody *a = add_sphere(scene, MotionType::DYNAMIC, {0.0f, 0.5f, 0.0f});
-    RigidBody *b = add_sphere(scene, MotionType::DYNAMIC, {1.0f, 0.5f, 0.0f});
-    RigidBody *c = add_sphere(scene, MotionType::DYNAMIC, {2.0f, 0.5f, 0.0f});
-    RigidBody *distant = add_sphere(scene, MotionType::DYNAMIC, {10.0f, 0.5f, 0.0f});
+    BodyId ground = add_contact_body(scene.contact, box::create({.half_extents = vec3f::make(20.0f, 0.5f, 20.0f)}), MotionType::STATIC, {0.0f, -0.5f, 0.0f});
+    BodyId a = add_sphere(scene, MotionType::DYNAMIC, {0.0f, 0.5f, 0.0f});
+    BodyId b = add_sphere(scene, MotionType::DYNAMIC, {1.0f, 0.5f, 0.0f});
+    BodyId c = add_sphere(scene, MotionType::DYNAMIC, {2.0f, 0.5f, 0.0f});
+    BodyId distant = add_sphere(scene, MotionType::DYNAMIC, {10.0f, 0.5f, 0.0f});
 
     begin_contact_step(scene.contact);
     touch(ctx, scene, a, b);
@@ -114,30 +119,30 @@ void test_islands_three_touching_bodies_one_island(TestCtx &ctx) {
     build(scene, false);
 
     // the static ground joins no island and links nothing: the far sphere is on its own
-    CHECK(ctx, ground->active_index == sleep::INACTIVE_BODY_INDEX && ground->island_index == -1);
+    CHECK(ctx, record_of(scene, ground).active_index == sleep::INACTIVE_BODY_INDEX && record_of(scene, ground).island_index == -1);
     CHECK(ctx, scene.contact.world->islands.islands.length == 2);
 
     // the bigger island first: a, b, c with their two contacts and c's ground contact
     const Islands::Island &chain = islands::sorted_island(scene.contact.world->islands, 0);
     CHECK(ctx, island_of(scene, a) == 0 && island_of(scene, b) == 0 && island_of(scene, c) == 0);
     CHECK(ctx, chain.num_bodies == 3 && chain.num_contacts == 3);
-    CHECK(ctx, a->island_index == b->island_index && b->island_index == c->island_index);
+    CHECK(ctx, record_of(scene, a).island_index == record_of(scene, b).island_index && record_of(scene, b).island_index == record_of(scene, c).island_index);
 
     const Islands::Island &alone = islands::sorted_island(scene.contact.world->islands, 1);
     CHECK(ctx, island_of(scene, distant) == 1);
     CHECK(ctx, alone.num_bodies == 1 && alone.num_contacts == 1);
-    CHECK(ctx, a->island_index == 0 && distant->island_index == 1);
-    CHECK(ctx, distant->island_index != a->island_index);
+    CHECK(ctx, record_of(scene, a).island_index == 0 && record_of(scene, distant).island_index == 1);
+    CHECK(ctx, record_of(scene, distant).island_index != record_of(scene, a).island_index);
 
     release_island_scene(scene);
 }
 
 void test_islands_sleeping_body_excluded(TestCtx &ctx) {
     IslandScene scene = make_island_scene();
-    RigidBody *awake = add_sphere(scene, MotionType::DYNAMIC, {0.0f, 0.5f, 0.0f});
-    RigidBody *asleep = add_sphere(scene, MotionType::DYNAMIC, {1.0f, 0.5f, 0.0f});
+    BodyId awake = add_sphere(scene, MotionType::DYNAMIC, {0.0f, 0.5f, 0.0f});
+    BodyId asleep = add_sphere(scene, MotionType::DYNAMIC, {1.0f, 0.5f, 0.0f});
     rigid_body::sleep(*scene.contact.world, asleep);
-    CHECK(ctx, asleep->active_index == sleep::INACTIVE_BODY_INDEX && scene.contact.world->bodies.active_body_count == 1);
+    CHECK(ctx, record_of(scene, asleep).active_index == sleep::INACTIVE_BODY_INDEX && scene.contact.world->bodies.active_body_count == 1);
 
     begin_contact_step(scene.contact);
     touch(ctx, scene, awake, asleep);
@@ -146,18 +151,18 @@ void test_islands_sleeping_body_excluded(TestCtx &ctx) {
     // the contact goes with the awake body; the sleeping one is in no island
     CHECK(ctx, scene.contact.world->islands.islands.length == 1);
     CHECK(ctx, islands::sorted_island(scene.contact.world->islands, 0).num_bodies == 1 && islands::sorted_island(scene.contact.world->islands, 0).num_contacts == 1);
-    CHECK(ctx, island_of(scene, awake) == 0 && awake->island_index == 0);
-    CHECK(ctx, asleep->island_index == -1);
-    CHECK(ctx, scene.contact.world->islands.contact_links[0] == awake->active_index);
+    CHECK(ctx, island_of(scene, awake) == 0 && record_of(scene, awake).island_index == 0);
+    CHECK(ctx, record_of(scene, asleep).island_index == -1);
+    CHECK(ctx, scene.contact.world->islands.contact_links[0] == record_of(scene, awake).active_index);
 
     release_island_scene(scene);
 }
 
 void test_islands_user_constraint_links_two_islands(TestCtx &ctx) {
     IslandScene scene = make_island_scene();
-    RigidBody *a = add_sphere(scene, MotionType::DYNAMIC, {0.0f, 0.0f, 0.0f});
-    RigidBody *b = add_sphere(scene, MotionType::DYNAMIC, {5.0f, 0.0f, 0.0f});
-    RigidBody *anchor = add_sphere(scene, MotionType::STATIC, {0.0f, 10.0f, 0.0f});
+    BodyId a = add_sphere(scene, MotionType::DYNAMIC, {0.0f, 0.0f, 0.0f});
+    BodyId b = add_sphere(scene, MotionType::DYNAMIC, {5.0f, 0.0f, 0.0f});
+    BodyId anchor = add_sphere(scene, MotionType::STATIC, {0.0f, 10.0f, 0.0f});
 
     begin_contact_step(scene.contact);
     build(scene, false);
@@ -179,7 +184,7 @@ void test_islands_user_constraint_links_two_islands(TestCtx &ctx) {
     build(scene, true);
     CHECK(ctx, scene.contact.world->islands.islands.length == 1 && islands::sorted_island(scene.contact.world->islands, 0).num_constraints == 2);
     CHECK(ctx, islands::sorted_island(scene.contact.world->islands, 0).num_bodies == 2);
-    CHECK(ctx, anchor->island_index == -1);
+    CHECK(ctx, record_of(scene, anchor).island_index == -1);
 
     // a disabled joint links nothing
     constraints::get(scene.contact.world->constraints, joint)->enabled = false;
@@ -193,10 +198,10 @@ void test_islands_user_constraint_links_two_islands(TestCtx &ctx) {
 
 void test_islands_sorted_largest_first_and_reused(TestCtx &ctx) {
     IslandScene scene = make_island_scene();
-    RigidBody *lone = add_sphere(scene, MotionType::DYNAMIC, {-10.0f, 0.0f, 0.0f});
-    RigidBody *pair_a = add_sphere(scene, MotionType::DYNAMIC, {0.0f, 0.0f, 0.0f});
-    RigidBody *pair_b = add_sphere(scene, MotionType::DYNAMIC, {1.0f, 0.0f, 0.0f});
-    RigidBody *row[3];
+    BodyId lone = add_sphere(scene, MotionType::DYNAMIC, {-10.0f, 0.0f, 0.0f});
+    BodyId pair_a = add_sphere(scene, MotionType::DYNAMIC, {0.0f, 0.0f, 0.0f});
+    BodyId pair_b = add_sphere(scene, MotionType::DYNAMIC, {1.0f, 0.0f, 0.0f});
+    BodyId row[3];
     for (uint32_t i = 0; i < 3; i++) row[i] = add_sphere(scene, MotionType::DYNAMIC, {10.0f + (float)i, 0.0f, 0.0f});
 
     begin_contact_step(scene.contact);
@@ -210,8 +215,8 @@ void test_islands_sorted_largest_first_and_reused(TestCtx &ctx) {
     CHECK(ctx, island_of(scene, row[0]) == 0 && island_of(scene, pair_a) == 1 && island_of(scene, lone) == 2);
 
     // each body's island index names the sorted island that lists it, not its island in build order
-    const RigidBody *all[] = {lone, pair_a, pair_b, row[0], row[1], row[2]};
-    for (const RigidBody *body : all) CHECK(ctx, body->island_index == island_of(scene, body));
+    const BodyId all[] = {lone, pair_a, pair_b, row[0], row[1], row[2]};
+    for (const BodyId body : all) CHECK(ctx, bodies::get(scene.contact.world->bodies, body)->island_index == island_of(scene, body));
 
     begin_contact_step(scene.contact);
     touch(ctx, scene, lone, pair_a);

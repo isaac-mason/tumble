@@ -24,7 +24,7 @@ static struct {
     float hit_shown_for;
 } state;
 
-static RigidBody *add_body(App &app, Shape *shape, Float3 position, bool dynamic) {
+static BodyId add_body(App &app, Shape *shape, Float3 position, bool dynamic) {
     RigidBodySettings settings;
     settings.shape = shape;
     settings.object_layer = dynamic ? state.layers.moving : state.layers.not_moving;
@@ -62,8 +62,8 @@ static void update(App &app, float delta_time) {
                     {vec3f::load(ray.origin), vec3f::load(ray.direction), MAX_DISTANCE}, state.filter);
     const CastRayHit *hit = cast_ray::hit(state.collector);
     if (hit == nullptr) return;
-    RigidBody *body = rigid_body::get(*app.world, hit->body_id_b);
-    if (body == nullptr || body->motion_type != MotionType::DYNAMIC) return;
+    const BodyId body = hit->body_id_b;
+    if (!rigid_body::is_valid(*app.world, body) || rigid_body::get_motion_type(*app.world, body) != MotionType::DYNAMIC) return;
 
     // pushed along the ray, where it hit
     const Float3 position = vec::scale_and_add(ray.origin, ray.direction, hit->fraction * MAX_DISTANCE);

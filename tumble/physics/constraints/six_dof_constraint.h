@@ -15,7 +15,6 @@
 
 TUMBLE_NAMESPACE_BEGIN
 
-struct RigidBody;
 
 // each of the six axes free, fixed or limited, with optional friction and a velocity or position motor
 
@@ -130,8 +129,7 @@ struct SixDOFConstraintSettings {
 namespace six_dof_constraint {
 
 /** a six dof constraint between two live bodies, linked into both bodies' constraint_ids; INVALID_CONSTRAINT_ID (Error::QUOTA) when the pool is at its most */
-ConstraintId create(World &world, RigidBody *body_a,
-                                   RigidBody *body_b, const SixDOFConstraintSettings &settings);
+ConstraintId create(World &world, BodyId body_id_a, BodyId body_id_b, const SixDOFConstraintSettings &settings);
 /** null when the id is stale or not a six dof constraint */
 SixDOFConstraint *get(World &world, ConstraintId id);
 

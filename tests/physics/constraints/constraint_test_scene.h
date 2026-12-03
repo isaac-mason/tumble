@@ -33,7 +33,7 @@ inline void release_constraint_scene(ConstraintScene &scene) {
 }
 
 /** a sphere of radius 0.5 (mass 1000 * 4/3 pi 0.125, about 523.6), or a shapeless body when static */
-inline RigidBody *add_body(ConstraintScene &scene, MotionType motion_type, const Float3 &position,
+inline BodyId add_body(ConstraintScene &scene, MotionType motion_type, const Float3 &position,
                                        const Float4 &quaternion = {0.0f, 0.0f, 0.0f, 1.0f}) {
     RigidBodySettings settings;
     settings.shape = motion_type == MotionType::STATIC ? nullptr : sphere::create({.radius = 0.5f});
@@ -47,13 +47,15 @@ inline RigidBody *add_body(ConstraintScene &scene, MotionType motion_type, const
 }
 
 /** turns the body by rotation, in world space: q = rotation * q */
-inline void rotate_body(RigidBody *body, Quatf rotation) {
+inline void rotate_body(ConstraintScene &scene, BodyId body_id, Quatf rotation) {
+    RigidBody *body = bodies::get(scene.world->bodies, body_id);
     body->quaternion = quatf::multiply(rotation, body->quaternion);
 }
 
 /** a world point on the body, given relative to its center of mass in body space */
-inline Vec3f world_point(const RigidBody *body, Vec3f local) {
-    return vec3f::add(vec3f::transform_quat(local, body->quaternion), body->center_of_mass_position);
+inline Vec3f world_point(const ConstraintScene &scene, BodyId body_id, Vec3f local) {
+    return vec3f::add(vec3f::transform_quat(local, rigid_body::get_quaternion(*scene.world, body_id)),
+                      rigid_body::get_center_of_mass_position(*scene.world, body_id));
 }
 
 /** one soft step over scene.ids: prepared once, then the world's substeps, each integrating gravity, solving softly, moving and relaxing */

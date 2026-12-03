@@ -17,9 +17,6 @@
 
 TUMBLE_NAMESPACE_BEGIN
 
-namespace rigid_body {
-
-/** a new body with default properties */
 /** the one empty shape every shapeless or removed body of the pool holds, made on first use and freed with the pool */
 static Shape *shared_empty_shape(Bodies &bodies) {
     if (bodies.pooled_body_shape == nullptr) bodies.pooled_body_shape = empty::create();
@@ -191,80 +188,111 @@ static RigidBody *create_in_pool(Bodies &bodies, const RigidBodySettings &settin
     return body;
 }
 
-RigidBody *create(World &world, const RigidBodySettings &settings) {
-    TUMBLE_ASSERT(settings.object_layer < world.settings.layers.object_layers);
-    RigidBody *body = create_in_pool(world.bodies, settings);
-    if (body == nullptr) return nullptr;
-    // a new body is a move: it finds its overlaps, and a static one added beside dynamic ones is paired with them
-    pairs::mark_moved(world.pairs, *body);
-    broadphase::add_body(world.broadphase, world.bodies, body, world.settings.layers);
-    return body;
+namespace bodies {
+
+Mat4f get_inverse_inertia(RigidBody &body) {
+    if (body.motion_type != MotionType::DYNAMIC) return mat4f::zero();
+    return motion_properties::get_world_inverse_inertia(body.motion_properties, body.quaternion, motion_properties::STEP_STAMP_NONE);
 }
 
-bool remove(World &world, RigidBody *body) {
-    Bodies &bodies = world.bodies;
-    if (!bodies::is_valid(bodies, body->id)) return false;
-
-    sleep::sleep(bodies, body);
-    constraints::destroy_body_constraints(world.constraints, bodies, *body);
-    pairs::purge_body_pairs(world.pairs, world.contacts, bodies, *body, world.events);
-    broadphase::remove_body(world.broadphase, body);
-
-    // release references to user owned objects
-    body->user_data = 0;
-    body->shape = shared_empty_shape(bodies);
-
-    bodies::remove_slot(bodies, body->id);
-    body->id = body_id::INVALID_BODY_ID;
-    return true;
-}
-
-RigidBody *get(const World &world, BodyId body_id) { return bodies::get(world.bodies, body_id); }
-
-Mat4f get_inverse_inertia(RigidBody *body) {
-    if (body->motion_type != MotionType::DYNAMIC) return mat4f::zero();
-    return motion_properties::get_world_inverse_inertia(body->motion_properties, body->quaternion, motion_properties::STEP_STAMP_NONE);
-}
-
-void update_center_of_mass_position(RigidBody *body) {
+void update_center_of_mass_position(RigidBody &body) {
     // the shape-local center of mass, rotated to world space and translated to the body's position
-    const Vec3f rotated = vec3f::transform_quat(body->shape->center_of_mass, body->quaternion);
-    body->center_of_mass_position = vec3f::add(rotated, body->position);
+    const Vec3f rotated = vec3f::transform_quat(body.shape->center_of_mass, body.quaternion);
+    body.center_of_mass_position = vec3f::add(rotated, body.position);
 }
 
-void update_aabb(RigidBody *body) {
-    const AABox shape_aabb = body->shape->aabb;
+void update_aabb(RigidBody &body) {
+    const AABox shape_aabb = body.shape->aabb;
 
     // empty input -> empty output (preserve the sentinel rather than producing a bogus transformed
     // box from negative extents)
     if (aabox::is_empty(shape_aabb)) {
-        body->aabb = aabox::empty();
+        body.aabb = aabox::empty();
         return;
     }
 
-    if (body->shape->type == ShapeType::SPHERE) {
-        const Vec3f radius = vec3f::splat(static_cast<const SphereShape *>(body->shape.get())->radius);
-        body->aabb = aabox::make(vec3f::subtract(body->position, radius), vec3f::add(body->position, radius));
+    if (body.shape->type == ShapeType::SPHERE) {
+        const Vec3f radius = vec3f::splat(static_cast<const SphereShape *>(body.shape.get())->radius);
+        body.aabb = aabox::make(vec3f::subtract(body.position, radius), vec3f::add(body.position, radius));
         return;
     }
-    if (body->shape->type == ShapeType::CAPSULE) {
-        const CapsuleShape *capsule = static_cast<const CapsuleShape *>(body->shape.get());
-        const Vec3f half_segment = vec3f::transform_quat(vec3f::make(0.0f, capsule->half_height_of_cylinder, 0.0f), body->quaternion);
-        const Vec3f top = vec3f::add(body->position, half_segment);
-        const Vec3f bottom = vec3f::subtract(body->position, half_segment);
+    if (body.shape->type == ShapeType::CAPSULE) {
+        const CapsuleShape *capsule = static_cast<const CapsuleShape *>(body.shape.get());
+        const Vec3f half_segment = vec3f::transform_quat(vec3f::make(0.0f, capsule->half_height_of_cylinder, 0.0f), body.quaternion);
+        const Vec3f top = vec3f::add(body.position, half_segment);
+        const Vec3f bottom = vec3f::subtract(body.position, half_segment);
         const Vec3f radius = vec3f::splat(capsule->radius);
-        body->aabb = aabox::make(vec3f::subtract(vec3f::min(top, bottom), radius), vec3f::add(vec3f::max(top, bottom), radius));
+        body.aabb = aabox::make(vec3f::subtract(vec3f::min(top, bottom), radius), vec3f::add(vec3f::max(top, bottom), radius));
         return;
     }
 
     // centre and half-extents through the body's rotation and translation: the transformed extent of an axis is the sum
     // of the absolute contributions of each source axis
-    const Mat4f transform = mat4f::from_rotation_translation(body->quaternion, body->position);
+    const Mat4f transform = mat4f::from_rotation_translation(body.quaternion, body.position);
     const Mat4f absolute_rotation = {{v4f::abs(transform.c[0]), v4f::abs(transform.c[1]), v4f::abs(transform.c[2]), transform.c[3]}};
     const Vec3f center = mat4f::multiply_vec3(transform, aabox::center(shape_aabb));
     const Vec3f extents = mat4f::multiply3x3_vec(absolute_rotation, aabox::extents(shape_aabb));
-    body->aabb = aabox::make(vec3f::subtract(center, extents), vec3f::add(center, extents));
+    body.aabb = aabox::make(vec3f::subtract(center, extents), vec3f::add(center, extents));
 }
+
+void clear_forces(RigidBody &body) {
+    body.motion_properties.force = {0.0f, 0.0f, 0.0f};
+    body.motion_properties.torque = {0.0f, 0.0f, 0.0f};
+}
+
+Vec3f get_world_space_surface_normal(const RigidBody &body, SubShapeId sub_shape_id, Vec3f world_position) {
+    // transform world position to local space (relative to shape origin)
+    const Quatf rotation = body.quaternion;
+    const Vec3f local_position = vec3f::transform_quat(vec3f::subtract(world_position, body.position), quatf::conjugate(rotation));
+
+    // get normal in local space
+    const Vec3f normal = shapes::get_shape_surface_normal(body.shape, local_position, sub_shape_id);
+
+    // transform normal to world space (rotation only, no translation)
+    return vec3f::transform_quat(normal, rotation);
+}
+
+Vec3f get_velocity_at_point_com(const RigidBody &body, Vec3f point_relative_to_com) {
+    if (body.motion_type != MotionType::STATIC) {
+        const MotionProperties &mp = body.motion_properties;
+
+        // v_point = v_linear + w x r
+        return vec3f::add(mp.linear_velocity, vec3f::cross(mp.angular_velocity, point_relative_to_com));
+    }
+
+    return vec3f::zero();
+}
+
+bool share_constraint(const RigidBody &body_a, const RigidBody &body_b) {
+    // fast path: if either has no constraints, they can't be connected
+    if (body_a.constraint_ids.length == 0 || body_b.constraint_ids.length == 0) {
+        return false;
+    }
+
+    // iterate the shorter list and check if any id exists in the longer list
+    const bool a_shorter = body_a.constraint_ids.length <= body_b.constraint_ids.length;
+    const collections::Array<ConstraintId> &shorter = a_shorter ? body_a.constraint_ids : body_b.constraint_ids;
+    const collections::Array<ConstraintId> &longer = a_shorter ? body_b.constraint_ids : body_a.constraint_ids;
+
+    for (uint32_t i = 0; i < shorter.length; i++) {
+        for (uint32_t j = 0; j < longer.length; j++) {
+            if (shorter[i] == longer[j]) return true;
+        }
+    }
+    return false;
+}
+
+void set_transform(World &world, RigidBody &body, Vec3f position, Quatf quaternion, bool wake) {
+    body.position = position;
+    body.quaternion = quaternion;
+    body.motion_properties.world_inverse_inertia_stamp = motion_properties::STEP_STAMP_NONE;
+    update_center_of_mass_position(body);
+    update_aabb(body);
+    notify_bounds_changed(world, &body);
+    if (wake) sleep::wake(world.bodies, &body);
+}
+
+}  // namespace bodies
 
 static thread_local PolytopeScratch g_reach_scratch;
 
@@ -303,15 +331,287 @@ static void update_body_shape(RigidBody *body) {
     }
 
     // recompute world-space center of mass after shape changes
-    update_center_of_mass_position(body);
+    bodies::update_center_of_mass_position(*body);
 
     // recompute world-space aabb after shape changes
-    update_aabb(body);
+    bodies::update_aabb(*body);
 
     body->shape_center_of_mass = body->shape->center_of_mass;
 }
 
-void set_shape(World &world, RigidBody *body, Shape *shape, bool wake) {
+namespace rigid_body {
+
+static RigidBody *resolve(const World &world, BodyId body_id) {
+    RigidBody *body = bodies::get(world.bodies, body_id);
+    TUMBLE_ASSERT(body != nullptr);
+    return body;
+}
+
+bool is_valid(const World &world, BodyId body_id) { return bodies::is_valid(world.bodies, body_id); }
+
+BodyId create(World &world, const RigidBodySettings &settings) {
+    TUMBLE_ASSERT(settings.object_layer < world.settings.layers.object_layers);
+    RigidBody *body = create_in_pool(world.bodies, settings);
+    if (body == nullptr) return body_id::INVALID_BODY_ID;
+    // a new body is a move: it finds its overlaps, and a static one added beside dynamic ones is paired with them
+    pairs::mark_moved(world.pairs, *body);
+    broadphase::add_body(world.broadphase, world.bodies, body, world.settings.layers);
+    return body->id;
+}
+
+bool remove(World &world, BodyId body_id) {
+    Bodies &bodies = world.bodies;
+    RigidBody *body = bodies::get(bodies, body_id);
+    if (body == nullptr) return false;
+
+    sleep::sleep(bodies, body);
+    constraints::destroy_body_constraints(world.constraints, bodies, *body);
+    pairs::purge_body_pairs(world.pairs, world.contacts, bodies, *body, world.events);
+    broadphase::remove_body(world.broadphase, body);
+
+    // release references to user owned objects
+    body->user_data = 0;
+    body->shape = shared_empty_shape(bodies);
+
+    bodies::remove_slot(bodies, body->id);
+    body->id = body_id::INVALID_BODY_ID;
+    return true;
+}
+
+bool is_active(const World &world, BodyId body_id) {
+    const RigidBody *body = resolve(world, body_id);
+    return body != nullptr ? bodies::is_active(*body) : false;
+}
+
+bool is_sleeping(const World &world, BodyId body_id) {
+    const RigidBody *body = resolve(world, body_id);
+    return body != nullptr ? bodies::is_sleeping(*body) : false;
+}
+
+Vec3f get_position(const World &world, BodyId body_id) {
+    const RigidBody *body = resolve(world, body_id);
+    return body != nullptr ? body->position : vec3f::zero();
+}
+
+Quatf get_quaternion(const World &world, BodyId body_id) {
+    const RigidBody *body = resolve(world, body_id);
+    return body != nullptr ? body->quaternion : quatf::identity();
+}
+
+Vec3f get_center_of_mass_position(const World &world, BodyId body_id) {
+    const RigidBody *body = resolve(world, body_id);
+    return body != nullptr ? body->center_of_mass_position : vec3f::zero();
+}
+
+Vec3f get_linear_velocity(const World &world, BodyId body_id) {
+    const RigidBody *body = resolve(world, body_id);
+    return body != nullptr ? body->motion_properties.linear_velocity : vec3f::zero();
+}
+
+Vec3f get_angular_velocity(const World &world, BodyId body_id) {
+    const RigidBody *body = resolve(world, body_id);
+    return body != nullptr ? body->motion_properties.angular_velocity : vec3f::zero();
+}
+
+AABox get_aabb(const World &world, BodyId body_id) {
+    const RigidBody *body = resolve(world, body_id);
+    return body != nullptr ? body->aabb : aabox::empty();
+}
+
+MotionType get_motion_type(const World &world, BodyId body_id) {
+    const RigidBody *body = resolve(world, body_id);
+    return body != nullptr ? body->motion_type : MotionType::STATIC;
+}
+
+uint64_t get_user_data(const World &world, BodyId body_id) {
+    const RigidBody *body = resolve(world, body_id);
+    return body != nullptr ? body->user_data : 0;
+}
+
+Shape * get_shape(const World &world, BodyId body_id) {
+    const RigidBody *body = resolve(world, body_id);
+    return body != nullptr ? body->shape.get() : nullptr;
+}
+
+uint32_t get_object_layer(const World &world, BodyId body_id) {
+    const RigidBody *body = resolve(world, body_id);
+    return body != nullptr ? body->object_layer : 0;
+}
+
+float get_friction(const World &world, BodyId body_id) {
+    const RigidBody *body = resolve(world, body_id);
+    return body != nullptr ? body->friction : 0.0f;
+}
+
+float get_restitution(const World &world, BodyId body_id) {
+    const RigidBody *body = resolve(world, body_id);
+    return body != nullptr ? body->restitution : 0.0f;
+}
+
+MaterialCombineMode get_friction_combine_mode(const World &world, BodyId body_id) {
+    const RigidBody *body = resolve(world, body_id);
+    return body != nullptr ? body->friction_combine_mode : MaterialCombineMode::AVERAGE;
+}
+
+MaterialCombineMode get_restitution_combine_mode(const World &world, BodyId body_id) {
+    const RigidBody *body = resolve(world, body_id);
+    return body != nullptr ? body->restitution_combine_mode : MaterialCombineMode::AVERAGE;
+}
+
+uint32_t get_collision_groups(const World &world, BodyId body_id) {
+    const RigidBody *body = resolve(world, body_id);
+    return body != nullptr ? body->collision_groups : 0;
+}
+
+uint32_t get_collision_mask(const World &world, BodyId body_id) {
+    const RigidBody *body = resolve(world, body_id);
+    return body != nullptr ? body->collision_mask : 0;
+}
+
+float get_gravity_factor(const World &world, BodyId body_id) {
+    const RigidBody *body = resolve(world, body_id);
+    return body != nullptr ? body->motion_properties.gravity_factor : 0.0f;
+}
+
+uint32_t get_allowed_degrees_of_freedom(const World &world, BodyId body_id) {
+    const RigidBody *body = resolve(world, body_id);
+    return body != nullptr ? body->motion_properties.allowed_degrees_of_freedom : 0;
+}
+
+bool is_sensor(const World &world, BodyId body_id) {
+    const RigidBody *body = resolve(world, body_id);
+    return body != nullptr ? body->sensor : false;
+}
+
+bool uses_manifold_reduction(const World &world, BodyId body_id) {
+    const RigidBody *body = resolve(world, body_id);
+    return body != nullptr ? body->use_manifold_reduction : false;
+}
+
+bool has_enhanced_internal_edge_removal(const World &world, BodyId body_id) {
+    const RigidBody *body = resolve(world, body_id);
+    return body != nullptr ? body->enhanced_internal_edge_removal : false;
+}
+
+bool collides_kinematic_vs_non_dynamic(const World &world, BodyId body_id) {
+    const RigidBody *body = resolve(world, body_id);
+    return body != nullptr ? body->collide_kinematic_vs_non_dynamic : false;
+}
+
+bool observes_contacts(const World &world, BodyId body_id) {
+    const RigidBody *body = resolve(world, body_id);
+    return body != nullptr ? body->observes_contacts : false;
+}
+
+float get_inverse_mass(const World &world, BodyId body_id) {
+    const RigidBody *body = resolve(world, body_id);
+    return body != nullptr ? (body->motion_type == MotionType::DYNAMIC ? body->motion_properties.inv_mass : 0.0f) : 0.0f;
+}
+
+float get_mass(const World &world, BodyId body_id) {
+    const RigidBody *body = resolve(world, body_id);
+    return body != nullptr ? body->mass_properties.mass : 0.0f;
+}
+
+MassProperties get_mass_properties(const World &world, BodyId body_id) {
+    const RigidBody *body = resolve(world, body_id);
+    return body != nullptr ? body->mass_properties : mass_properties::create();
+}
+
+Vec3f get_inverse_inertia_diagonal(const World &world, BodyId body_id) {
+    const RigidBody *body = resolve(world, body_id);
+    return body != nullptr ? body->motion_properties.inv_inertia_diagonal : vec3f::zero();
+}
+
+uint32_t get_constraint_count(const World &world, BodyId body_id) {
+    const RigidBody *body = resolve(world, body_id);
+    return body != nullptr ? body->constraint_ids.length : 0;
+}
+
+Mat4f get_inverse_inertia(const World &world, BodyId body_id) {
+    RigidBody *body = resolve(world, body_id);
+    return body != nullptr ? bodies::get_inverse_inertia(*body) : mat4f::zero();
+}
+
+void set_user_data(World &world, BodyId body_id, uint64_t user_data) {
+    RigidBody *body = resolve(world, body_id);
+    if (body == nullptr) return;
+    body->user_data = user_data;
+}
+
+void set_gravity_factor(World &world, BodyId body_id, float gravity_factor) {
+    RigidBody *body = resolve(world, body_id);
+    if (body == nullptr) return;
+    body->motion_properties.gravity_factor = gravity_factor;
+}
+
+void set_mass_properties(World &world, BodyId body_id, const MassProperties &mass_properties) {
+    RigidBody *body = resolve(world, body_id);
+    if (body == nullptr) return;
+    mass_properties::copy(body->mass_properties, mass_properties);
+    body->mass_properties_override = RigidBody::MassPropertiesOverride::MASS_AND_INERTIA_PROVIDED;
+    if (body->motion_type == MotionType::STATIC) return;
+    motion_properties::set_mass_properties(body->motion_properties, body->motion_properties.allowed_degrees_of_freedom, body->mass_properties);
+    body->motion_properties.world_inverse_inertia_stamp = motion_properties::STEP_STAMP_NONE;
+}
+
+void set_allowed_degrees_of_freedom(World &world, BodyId body_id, uint32_t allowed_degrees_of_freedom) {
+    RigidBody *body = resolve(world, body_id);
+    if (body == nullptr) return;
+    if (body->motion_type == MotionType::STATIC) {
+        body->motion_properties.allowed_degrees_of_freedom = allowed_degrees_of_freedom;
+        return;
+    }
+    motion_properties::set_mass_properties(body->motion_properties, allowed_degrees_of_freedom, body->mass_properties);
+    body->motion_properties.world_inverse_inertia_stamp = motion_properties::STEP_STAMP_NONE;
+}
+
+void set_collide_kinematic_vs_non_dynamic(World &world, BodyId body_id, bool collide) {
+    RigidBody *body = resolve(world, body_id);
+    if (body == nullptr) return;
+    body->collide_kinematic_vs_non_dynamic = collide;
+}
+
+int32_t get_material(const World &world, BodyId body_id, SubShapeId sub_shape_id) {
+    const RigidBody *body = resolve(world, body_id);
+    return body != nullptr ? shapes::get_shape_material(body->shape, sub_shape_id) : -1;
+}
+
+Vec3f get_world_space_surface_normal(const World &world, BodyId body_id, SubShapeId sub_shape_id, Vec3f world_position) {
+    const RigidBody *body = resolve(world, body_id);
+    return body != nullptr ? bodies::get_world_space_surface_normal(*body, sub_shape_id, world_position) : vec3f::zero();
+}
+
+Vec3f get_velocity_at_point_com(const World &world, BodyId body_id, Vec3f point_relative_to_com) {
+    const RigidBody *body = resolve(world, body_id);
+    return body != nullptr ? bodies::get_velocity_at_point_com(*body, point_relative_to_com) : vec3f::zero();
+}
+
+Vec3f get_velocity_at_point(const World &world, BodyId body_id, Vec3f world_point) {
+    const RigidBody *body = resolve(world, body_id);
+    if (body == nullptr) return vec3f::zero();
+    return bodies::get_velocity_at_point_com(*body, vec3f::subtract(world_point, body->center_of_mass_position));
+}
+
+void sleep(World &world, BodyId body_id) {
+    RigidBody *body = resolve(world, body_id);
+    if (body != nullptr) sleep::sleep(world.bodies, body);
+}
+
+void wake(World &world, BodyId body_id) {
+    RigidBody *body = resolve(world, body_id);
+    if (body != nullptr) sleep::wake(world.bodies, body);
+}
+
+bool bodies_share_constraint(const World &world, BodyId body_id_a, BodyId body_id_b) {
+    const RigidBody *body_a = resolve(world, body_id_a);
+    const RigidBody *body_b = resolve(world, body_id_b);
+    return body_a != nullptr && body_b != nullptr && bodies::share_constraint(*body_a, *body_b);
+}
+
+void set_shape(World &world, BodyId body_id, Shape *shape, bool wake) {
+    RigidBody *body = resolve(world, body_id);
+    if (body == nullptr) return;
     // from the body, not the shape, which after a change in place already has its new centre of mass
     const Vec3f previous_center_of_mass = body->shape_center_of_mass;
     body->shape = shape;
@@ -333,34 +633,36 @@ void set_shape(World &world, RigidBody *body, Shape *shape, bool wake) {
     if (wake) sleep::wake(world.bodies, body);
 }
 
-void set_position(World &world, RigidBody *body, Vec3f position, bool wake) {
+void set_position(World &world, BodyId body_id, Vec3f position, bool wake) {
+    RigidBody *body = resolve(world, body_id);
+    if (body == nullptr) return;
     body->position = position;
-    update_center_of_mass_position(body);
-    update_aabb(body);
+    bodies::update_center_of_mass_position(*body);
+    bodies::update_aabb(*body);
     notify_bounds_changed(world, body);
     if (wake) sleep::wake(world.bodies, body);
 }
 
-void set_quaternion(World &world, RigidBody *body, Quatf quaternion, bool wake) {
+void set_quaternion(World &world, BodyId body_id, Quatf quaternion, bool wake) {
+    RigidBody *body = resolve(world, body_id);
+    if (body == nullptr) return;
     body->quaternion = quaternion;
     body->motion_properties.world_inverse_inertia_stamp = motion_properties::STEP_STAMP_NONE;
-    update_center_of_mass_position(body);
-    update_aabb(body);
+    bodies::update_center_of_mass_position(*body);
+    bodies::update_aabb(*body);
     notify_bounds_changed(world, body);
     if (wake) sleep::wake(world.bodies, body);
 }
 
-void set_transform(World &world, RigidBody *body, Vec3f position, Quatf quaternion, bool wake) {
-    body->position = position;
-    body->quaternion = quaternion;
-    body->motion_properties.world_inverse_inertia_stamp = motion_properties::STEP_STAMP_NONE;
-    update_center_of_mass_position(body);
-    update_aabb(body);
-    notify_bounds_changed(world, body);
-    if (wake) sleep::wake(world.bodies, body);
+void set_transform(World &world, BodyId body_id, Vec3f position, Quatf quaternion, bool wake) {
+    RigidBody *body = resolve(world, body_id);
+    if (body == nullptr) return;
+    bodies::set_transform(world, *body, position, quaternion, wake);
 }
 
-void set_object_layer(World &world, RigidBody *body, uint32_t object_layer) {
+void set_object_layer(World &world, BodyId body_id, uint32_t object_layer) {
+    RigidBody *body = resolve(world, body_id);
+    if (body == nullptr) return;
     TUMBLE_ASSERT(object_layer < world.settings.layers.object_layers);
     body->object_layer = object_layer;
     // a layer change is a move: the body finds its overlaps in the new layer's tree
@@ -368,27 +670,37 @@ void set_object_layer(World &world, RigidBody *body, uint32_t object_layer) {
     broadphase::reinsert_body(world.broadphase, world.bodies, body, world.settings.layers);
 }
 
-void set_friction(World &world, RigidBody *body, float friction) {
+void set_friction(World &world, BodyId body_id, float friction) {
+    RigidBody *body = resolve(world, body_id);
+    if (body == nullptr) return;
     body->friction = friction;
     pairs::invalidate_recycling(world.pairs, *body);
 }
 
-void set_restitution(World &world, RigidBody *body, float restitution) {
+void set_restitution(World &world, BodyId body_id, float restitution) {
+    RigidBody *body = resolve(world, body_id);
+    if (body == nullptr) return;
     body->restitution = restitution;
     pairs::invalidate_recycling(world.pairs, *body);
 }
 
-void set_friction_combine_mode(World &world, RigidBody *body, MaterialCombineMode mode) {
+void set_friction_combine_mode(World &world, BodyId body_id, MaterialCombineMode mode) {
+    RigidBody *body = resolve(world, body_id);
+    if (body == nullptr) return;
     body->friction_combine_mode = mode;
     pairs::invalidate_recycling(world.pairs, *body);
 }
 
-void set_restitution_combine_mode(World &world, RigidBody *body, MaterialCombineMode mode) {
+void set_restitution_combine_mode(World &world, BodyId body_id, MaterialCombineMode mode) {
+    RigidBody *body = resolve(world, body_id);
+    if (body == nullptr) return;
     body->restitution_combine_mode = mode;
     pairs::invalidate_recycling(world.pairs, *body);
 }
 
-void set_motion_type(World &world, RigidBody *body, MotionType motion_type, bool wake) {
+void set_motion_type(World &world, BodyId body_id, MotionType motion_type, bool wake) {
+    RigidBody *body = resolve(world, body_id);
+    if (body == nullptr) return;
     Bodies &bodies = world.bodies;
     const MotionType old_motion_type = body->motion_type;
     if (old_motion_type == motion_type) return;
@@ -412,75 +724,92 @@ void set_motion_type(World &world, RigidBody *body, MotionType motion_type, bool
     body->motion_properties.world_inverse_inertia_stamp = motion_properties::STEP_STAMP_NONE;
 }
 
-void add_force(World &world, RigidBody *body, Vec3f force, bool wake) {
+void add_force(World &world, BodyId body_id, Vec3f force, bool wake) {
+    RigidBody *body = resolve(world, body_id);
+    if (body == nullptr) return;
     if (body->motion_type != MotionType::DYNAMIC) return;
     motion_properties::add_force(body->motion_properties, force);
     if (wake) sleep::wake(world.bodies, body);
 }
 
-void add_torque(World &world, RigidBody *body, Vec3f torque, bool wake) {
+void add_torque(World &world, BodyId body_id, Vec3f torque, bool wake) {
+    RigidBody *body = resolve(world, body_id);
+    if (body == nullptr) return;
     if (body->motion_type != MotionType::DYNAMIC) return;
     motion_properties::add_torque(body->motion_properties, torque);
     if (wake) sleep::wake(world.bodies, body);
 }
 
-void add_force_at_position(World &world, RigidBody *body, Vec3f force, Vec3f world_position, bool wake) {
+void add_force_at_position(World &world, BodyId body_id, Vec3f force, Vec3f world_position, bool wake) {
+    RigidBody *body = resolve(world, body_id);
+    if (body == nullptr) return;
     if (body->motion_type != MotionType::DYNAMIC) return;
     motion_properties::add_force_at_position(body->motion_properties, force, world_position,
                                              body->center_of_mass_position);
     if (wake) sleep::wake(world.bodies, body);
 }
 
-void add_impulse(World &world, RigidBody *body, Vec3f impulse) {
+void add_impulse(World &world, BodyId body_id, Vec3f impulse) {
+    RigidBody *body = resolve(world, body_id);
+    if (body == nullptr) return;
     if (body->motion_type != MotionType::DYNAMIC) return;
     if (body->motion_properties.inv_mass <= 0.0f) return;
     motion_properties::add_impulse(body->motion_properties, impulse);
     sleep::wake(world.bodies, body);
 }
 
-void add_impulse_at_position(World &world, RigidBody *body, Vec3f impulse, Vec3f world_position) {
+void add_impulse_at_position(World &world, BodyId body_id, Vec3f impulse, Vec3f world_position) {
+    RigidBody *body = resolve(world, body_id);
+    if (body == nullptr) return;
     if (body->motion_type != MotionType::DYNAMIC) return;
     motion_properties::add_impulse_at_position(body->motion_properties, impulse, world_position,
                                                body->center_of_mass_position, body->quaternion);
     sleep::wake(world.bodies, body);
 }
 
-void add_angular_impulse(World &world, RigidBody *body, Vec3f impulse) {
+void add_angular_impulse(World &world, BodyId body_id, Vec3f impulse) {
+    RigidBody *body = resolve(world, body_id);
+    if (body == nullptr) return;
     if (body->motion_type != MotionType::DYNAMIC) return;
     motion_properties::add_angular_impulse(body->motion_properties, impulse, body->quaternion);
     sleep::wake(world.bodies, body);
 }
 
-void set_linear_velocity(World &world, RigidBody *body, Vec3f velocity) {
+void set_linear_velocity(World &world, BodyId body_id, Vec3f velocity) {
+    RigidBody *body = resolve(world, body_id);
+    if (body == nullptr) return;
     if (body->motion_type == MotionType::STATIC) return;
     motion_properties::set_linear_velocity(body->motion_properties, velocity);
     sleep::wake(world.bodies, body);
 }
 
-void add_linear_velocity(World &world, RigidBody *body, Vec3f velocity_delta) {
+void add_linear_velocity(World &world, BodyId body_id, Vec3f velocity_delta) {
+    RigidBody *body = resolve(world, body_id);
+    if (body == nullptr) return;
     if (body->motion_type == MotionType::STATIC) return;
     motion_properties::add_linear_velocity(body->motion_properties, velocity_delta);
     sleep::wake(world.bodies, body);
 }
 
-void set_angular_velocity(World &world, RigidBody *body, Vec3f velocity) {
+void set_angular_velocity(World &world, BodyId body_id, Vec3f velocity) {
+    RigidBody *body = resolve(world, body_id);
+    if (body == nullptr) return;
     if (body->motion_type == MotionType::STATIC) return;
     motion_properties::set_angular_velocity(body->motion_properties, velocity);
     sleep::wake(world.bodies, body);
 }
 
-void add_angular_velocity(World &world, RigidBody *body, Vec3f velocity_delta) {
+void add_angular_velocity(World &world, BodyId body_id, Vec3f velocity_delta) {
+    RigidBody *body = resolve(world, body_id);
+    if (body == nullptr) return;
     if (body->motion_type == MotionType::STATIC) return;
     motion_properties::add_angular_velocity(body->motion_properties, velocity_delta);
     sleep::wake(world.bodies, body);
 }
 
-void clear_forces(RigidBody *body) {
-    body->motion_properties.force = {0.0f, 0.0f, 0.0f};
-    body->motion_properties.torque = {0.0f, 0.0f, 0.0f};
-}
-
-void move_kinematic(World &world, RigidBody *body, Vec3f target_position, Quatf target_quaternion, float delta_time) {
+void move_kinematic(World &world, BodyId body_id, Vec3f target_position, Quatf target_quaternion, float delta_time) {
+    RigidBody *body = resolve(world, body_id);
+    if (body == nullptr) return;
     // calculate center of mass at target situation
     const Quatf target_rotation = target_quaternion;
     const Vec3f new_com = vec3f::add(target_position, vec3f::transform_quat(body->shape->center_of_mass, target_rotation));
@@ -493,20 +822,6 @@ void move_kinematic(World &world, RigidBody *body, Vec3f target_position, Quatf 
 
     motion_properties::move_kinematic(body->motion_properties, delta_position, delta_rotation, delta_time);
     sleep::wake(world.bodies, body);
-}
-
-int32_t get_material(const RigidBody *body, SubShapeId sub_shape_id) { return shapes::get_shape_material(body->shape, sub_shape_id); }
-
-Vec3f get_world_space_surface_normal(const RigidBody *body, SubShapeId sub_shape_id, Vec3f world_position) {
-    // transform world position to local space (relative to shape origin)
-    const Quatf rotation = body->quaternion;
-    const Vec3f local_position = vec3f::transform_quat(vec3f::subtract(world_position, body->position), quatf::conjugate(rotation));
-
-    // get normal in local space
-    const Vec3f normal = shapes::get_shape_surface_normal(body->shape, local_position, sub_shape_id);
-
-    // transform normal to world space (rotation only, no translation)
-    return vec3f::transform_quat(normal, rotation);
 }
 
 GetLeafShapeResult create_get_leaf_shape_result() { return {nullptr, sub_shape::EMPTY_SUB_SHAPE_ID}; }
@@ -531,44 +846,17 @@ void get_sub_shape_transformed_shape(GetSubShapeTransformedShapeResult &out, con
     shapes::get_sub_shape_transformed_shape(out, root_shape, sub_shape_id);
 }
 
-Vec3f get_velocity_at_point_com(const RigidBody *body, Vec3f point_relative_to_com) {
-    if (body->motion_type != MotionType::STATIC) {
-        const MotionProperties &mp = body->motion_properties;
-
-        // v_point = v_linear + w x r
-        return vec3f::add(mp.linear_velocity, vec3f::cross(mp.angular_velocity, point_relative_to_com));
-    }
-
-    return vec3f::zero();
-}
-
-Vec3f get_velocity_at_point(const RigidBody *body, Vec3f world_point) {
-    return get_velocity_at_point_com(body, vec3f::subtract(world_point, body->center_of_mass_position));
-}
-
-void sleep(World &world, RigidBody *body) { sleep::sleep(world.bodies, body); }
-
-void wake(World &world, RigidBody *body) { sleep::wake(world.bodies, body); }
-
-bool bodies_share_constraint(const RigidBody *body_a, const RigidBody *body_b) {
-    // fast path: if either has no constraints, they can't be connected
-    if (body_a->constraint_ids.length == 0 || body_b->constraint_ids.length == 0) {
-        return false;
-    }
-
-    // iterate the shorter list and check if any id exists in the longer list
-    const bool a_shorter = body_a->constraint_ids.length <= body_b->constraint_ids.length;
-    const collections::Array<ConstraintId> &shorter = a_shorter ? body_a->constraint_ids : body_b->constraint_ids;
-    const collections::Array<ConstraintId> &longer = a_shorter ? body_b->constraint_ids : body_a->constraint_ids;
-
-    for (uint32_t i = 0; i < shorter.length; i++) {
-        for (uint32_t j = 0; j < longer.length; j++) {
-            if (shorter[i] == longer[j]) return true;
-        }
-    }
-    return false;
-}
-
 }  // namespace rigid_body
+
+namespace filter {
+
+void set_from_body(Filter &filter, const World &world, BodyId body_id) {
+    const RigidBody *body = bodies::get(world.bodies, body_id);
+    TUMBLE_ASSERT(body != nullptr);
+    if (body == nullptr) return;
+    set_from_layer(filter, world.settings.layers, body->object_layer, body->collision_groups, body->collision_mask);
+}
+
+}  // namespace filter
 
 TUMBLE_NAMESPACE_END

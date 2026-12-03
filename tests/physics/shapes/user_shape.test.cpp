@@ -92,7 +92,7 @@ WorldScene make_floor_scene() {
     return scene;
 }
 
-RigidBody *add_awake_body(WorldScene &scene, Shape *shape, const Float3 &position) {
+BodyId add_awake_body(WorldScene &scene, Shape *shape, const Float3 &position) {
     RigidBodySettings settings = body_settings(shape, scene.moving, MotionType::DYNAMIC, position);
     settings.allow_sleeping = false;
     return rigid_body::create(*scene.world, settings);
@@ -106,13 +106,13 @@ void test_user_shape_rests_through_the_generic_rows(TestCtx &ctx) {
 
     // on its own it collides with the box as any convex shape does, and its contacts report its material
     WorldScene scene = make_floor_scene();
-    RigidBody *alone = add_awake_body(scene, shape, {0.0f, 2.0f, 0.0f});
+    const BodyId alone = add_awake_body(scene, shape, {0.0f, 2.0f, 0.0f});
     for (uint32_t i = 0; i < 120; i++) step_world(*scene.world);
-    CHECK_NEAR(ctx, vec3f::y(alone->position), 0.5f, 0.02f);
+    CHECK_NEAR(ctx, vec3f::y(rigid_body::get_position(*scene.world, alone)), 0.5f, 0.02f);
     bool material_reported = step_events(*scene.world).contacts_persisted.length > 0;
     for (uint32_t i = 0; i < step_events(*scene.world).contacts_persisted.length; i++) {
         const ContactEvent &event = step_events(*scene.world).contacts_persisted[i];
-        const int32_t material = event.body_id_a == alone->id ? event.material_id_a : event.material_id_b;
+        const int32_t material = event.body_id_a == alone ? event.material_id_a : event.material_id_b;
         material_reported = material_reported && material == 7;
     }
     CHECK(ctx, material_reported);
@@ -123,11 +123,11 @@ void test_user_shape_rests_through_the_generic_rows(TestCtx &ctx) {
     Ref<Shape> compound_shape = compound::create({.children = &child, .num_children = 1});
     Ref<Shape> scaled_shape = scaled::create({.shape = shape, .scale = vec3f::splat(2.0f)});
     scene = make_floor_scene();
-    RigidBody *in_compound = add_awake_body(scene, compound_shape, {-3.0f, 2.0f, 0.0f});
-    RigidBody *scaled_body = add_awake_body(scene, scaled_shape, {3.0f, 3.0f, 0.0f});
+    const BodyId in_compound = add_awake_body(scene, compound_shape, {-3.0f, 2.0f, 0.0f});
+    const BodyId scaled_body = add_awake_body(scene, scaled_shape, {3.0f, 3.0f, 0.0f});
     for (uint32_t i = 0; i < 120; i++) step_world(*scene.world);
-    CHECK_NEAR(ctx, vec3f::y(in_compound->position), 0.5f, 0.02f);
-    CHECK_NEAR(ctx, vec3f::y(scaled_body->position), 1.0f, 0.02f);
+    CHECK_NEAR(ctx, vec3f::y(rigid_body::get_position(*scene.world, in_compound)), 0.5f, 0.02f);
+    CHECK_NEAR(ctx, vec3f::y(rigid_body::get_position(*scene.world, scaled_body)), 1.0f, 0.02f);
     release_world_scene(scene);
 
     compound_shape = nullptr;
@@ -192,10 +192,10 @@ void test_user_shape_own_pair_row_replaces_the_generic_one(TestCtx &ctx) {
 
     Ref<Shape> shape = create_ball(0.5f);
     WorldScene scene = make_floor_scene();
-    RigidBody *body = add_awake_body(scene, shape, {0.0f, 0.5f, 0.0f});
+    const BodyId body = add_awake_body(scene, shape, {0.0f, 0.5f, 0.0f});
     for (uint32_t i = 0; i < 10; i++) step_world(*scene.world);
     CHECK(ctx, counters.own_collides == 10);
-    CHECK_NEAR(ctx, vec3f::y(body->position), 0.5f, 0.02f);
+    CHECK_NEAR(ctx, vec3f::y(rigid_body::get_position(*scene.world, body)), 0.5f, 0.02f);
     release_world_scene(scene);
     shape = nullptr;
 

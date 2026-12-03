@@ -9,10 +9,8 @@
 
 TUMBLE_NAMESPACE_BEGIN
 
-struct RigidBody;
-
 /** a body filter: true to keep the body. context is the caller's. */
-typedef bool (*BodyFilter)(const RigidBody *body, void *context);
+typedef bool (*BodyFilter)(BodyId body_id, void *context);
 
 struct Filter {
     /** one byte per object layer, 1 when enabled */

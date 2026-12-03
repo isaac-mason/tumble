@@ -31,7 +31,7 @@ struct Kind {
 }  // namespace
 
 struct Spawned {
-    RigidBody *body;
+    BodyId body;
 };
 
 static struct {
@@ -89,7 +89,7 @@ static void make_kinds(App &app) {
     state.kinds[7] = {app::keep(app, convex_hull::create({.positions = pyramid, .num_positions = 5})), hex(0x9b59b6)};
 }
 
-static RigidBody *spawn(App &app, float restitution) {
+static BodyId spawn(App &app, float restitution) {
     const Kind &kind = state.kinds[(uint32_t)(seeded::next(state.random) * KIND_COUNT) % KIND_COUNT];
     const Float3 axis = {seeded::next(state.random) - 0.5f, seeded::next(state.random) - 0.5f, seeded::next(state.random) - 0.5f};
     RigidBodySettings settings;
@@ -102,7 +102,7 @@ static RigidBody *spawn(App &app, float restitution) {
     settings.quaternion = quatf::set_axis_angle(vec3f::normalize(vec3f::load(axis)), seeded::next(state.random) * 2.0f * scalar::PI);
     settings.restitution = restitution;
     settings.friction = 0.5f;
-    RigidBody *body = rigid_body::create(*app.world, settings);
+    BodyId body = rigid_body::create(*app.world, settings);
     app::set_color(app, body, kind.color);
     return body;
 }

@@ -13,7 +13,7 @@ static constexpr float FREQUENCY = 1.0f;
 
 static struct {
     app::Layers layers;
-    RigidBody *sensor;
+    BodyId sensor;
     bool intersecting;
     int steps;
 } state;
@@ -66,7 +66,7 @@ static void step(App &app, float) {
 }
 
 static void note_sensor_contact(ContactListener &, const ContactEvent &contact, ContactSettings &) {
-    if (contact.body_id_a == state.sensor->id || contact.body_id_b == state.sensor->id) state.intersecting = true;
+    if (contact.body_id_a == state.sensor || contact.body_id_b == state.sensor) state.intersecting = true;
 }
 
 /** the step's contacts, added or kept, tell whether anything touches the sensor */
@@ -81,11 +81,14 @@ static void step_world(App &app, float delta_time) {
 }
 
 static void update(App &app, float) {
-    app::label(app, {vec3f::x(state.sensor->position), 3.5f, 0.0f}, state.intersecting ? "hit" : "no hit", {4.0f, 1.0f, 0.5f, hex(0x5f5f5f),
+    app::label(app, {vec3f::x(rigid_body::get_position(*app.world, state.sensor)), 3.5f, 0.0f}, state.intersecting ? "hit" : "no hit", {4.0f, 1.0f, 0.5f, hex(0x5f5f5f),
           state.intersecting ? hex(0x4caf50) : hex(0xf44336)});
 }
 
-static void ui(App &) { ImGui::Checkbox("Collide with Non-Dynamic", &state.sensor->collide_kinematic_vs_non_dynamic); }
+static void ui(App &app) {
+    bool collide = rigid_body::collides_kinematic_vs_non_dynamic(*app.world, state.sensor);
+    if (ImGui::Checkbox("Collide with Non-Dynamic", &collide)) rigid_body::set_collide_kinematic_vs_non_dynamic(*app.world, state.sensor, collide);
+}
 
 static const Example EXAMPLE_SENSOR = {"Sensor", init, step, update, ui, nullptr, step_world};
 static const examples::Registration REGISTERED(EXAMPLE_SENSOR);

@@ -27,13 +27,13 @@ int main() {
         // a door hinged along y at its left edge. it opens a quarter turn at most, and its motor
         // drives it open. a motor's torque is unbounded unless you limit it. an unbounded motor
         // pushes past the hinge limit, so this one has a limit
-        RigidBody *frame = rigid_body::create(*world, {
+        BodyId frame = rigid_body::create(*world, {
             .shape = nothing,
             .object_layer = not_moving,
             .motion_type = MotionType::STATIC,
             .position = vec3f::make(0.0f, 1.0f, 0.0f),
         });
-        RigidBody *door = rigid_body::create(*world, {
+        BodyId door = rigid_body::create(*world, {
             .shape = door_shape,
             .object_layer = moving,
             .motion_type = MotionType::DYNAMIC,
@@ -77,13 +77,13 @@ int main() {
         /* SNIPPET_START: point */
         // a pendulum. the ball hangs 2 m below the point it swings about. a static body with an
         // empty shape is the anchor
-        RigidBody *anchor = rigid_body::create(*world, {
+        BodyId anchor = rigid_body::create(*world, {
             .shape = nothing,
             .object_layer = not_moving,
             .motion_type = MotionType::STATIC,
             .position = vec3f::make(10.0f, 5.0f, 0.0f),
         });
-        RigidBody *bob = rigid_body::create(*world, {
+        BodyId bob = rigid_body::create(*world, {
             .shape = ball_shape,
             .object_layer = moving,
             .motion_type = MotionType::DYNAMIC,
@@ -96,13 +96,13 @@ int main() {
         /* SNIPPET_END: point */
         /* HIDE_START */
         steps(*world, 90);
-        const float dx = vec3f::x(bob->position) - 10.0f, dy = vec3f::y(bob->position) - 5.0f;
-        if (!near(scalar::sqrt(dx * dx + dy * dy), 2.0f, 0.02f) || vec3f::y(bob->position) > 4.9f) return 1;
+        const float dx = vec3f::x(rigid_body::get_position(*world, bob)) - 10.0f, dy = vec3f::y(rigid_body::get_position(*world, bob)) - 5.0f;
+        if (!near(scalar::sqrt(dx * dx + dy * dy), 2.0f, 0.02f) || vec3f::y(rigid_body::get_position(*world, bob)) > 4.9f) return 1;
         /* HIDE_END */
 
         /* SNIPPET_START: distance */
         // a bungee. a spring pulls it back past 3 m. a min or max of -1 keeps the starting distance
-        RigidBody *jumper = rigid_body::create(*world, {
+        BodyId jumper = rigid_body::create(*world, {
             .shape = ball_shape,
             .object_layer = moving,
             .motion_type = MotionType::DYNAMIC,
@@ -122,7 +122,7 @@ int main() {
         /* SNIPPET_END: distance */
         /* HIDE_START */
         steps(*world, 240);
-        const float jx = vec3f::x(jumper->position) - 10.0f, jy = vec3f::y(jumper->position) - 5.0f;
+        const float jx = vec3f::x(rigid_body::get_position(*world, jumper)) - 10.0f, jy = vec3f::y(rigid_body::get_position(*world, jumper)) - 5.0f;
         if (scalar::sqrt(jx * jx + jy * jy) > 3.3f) return 1;
         /* HIDE_END */
     }
@@ -132,13 +132,13 @@ int main() {
         // a lift. the platform slides along y only, and its position motor holds it 2 m up the
         // rail. a position motor drives through a spring, so a load makes it sag. at 10 Hz this
         // spring sags by only millimetres
-        RigidBody *rail = rigid_body::create(*world, {
+        BodyId rail = rigid_body::create(*world, {
             .shape = nothing,
             .object_layer = not_moving,
             .motion_type = MotionType::STATIC,
             .position = vec3f::make(20.0f, 0.0f, 0.0f),
         });
-        RigidBody *platform = rigid_body::create(*world, {
+        BodyId platform = rigid_body::create(*world, {
             .shape = block_shape,
             .object_layer = moving,
             .motion_type = MotionType::DYNAMIC,
@@ -162,20 +162,20 @@ int main() {
         /* HIDE_START */
         steps(*world, 240);
         if (!near(slider_constraint::get_current_position(*world, *slider_constraint::get(*world, lift_id)), 2.0f, 0.005f)) return 1;
-        if (!near(vec3f::y(platform->position), 2.0f, 0.005f)) return 1;
+        if (!near(vec3f::y(rigid_body::get_position(*world, platform)), 2.0f, 0.005f)) return 1;
         /* HIDE_END */
     }
 
     {
         /* SNIPPET_START: fixed */
         // a weld. the two bodies keep their relative pose and move as one
-        RigidBody *left = rigid_body::create(*world, {
+        BodyId left = rigid_body::create(*world, {
             .shape = block_shape,
             .object_layer = moving,
             .motion_type = MotionType::DYNAMIC,
             .position = vec3f::make(30.0f, 3.0f, 0.0f),
         });
-        RigidBody *right = rigid_body::create(*world, {
+        BodyId right = rigid_body::create(*world, {
             .shape = block_shape,
             .object_layer = moving,
             .motion_type = MotionType::DYNAMIC,
@@ -185,8 +185,8 @@ int main() {
         /* SNIPPET_END: fixed */
         /* HIDE_START */
         steps(*world, 60);
-        const Vec3f apart = vec3f::subtract(right->position, left->position);
-        if (!near(vec3f::x(apart), 1.0f, 0.01f) || !near(vec3f::y(apart), 0.0f, 0.01f) || vec3f::y(left->position) > 2.5f) return 1;
+        const Vec3f apart = vec3f::subtract(rigid_body::get_position(*world, right), rigid_body::get_position(*world, left));
+        if (!near(vec3f::x(apart), 1.0f, 0.01f) || !near(vec3f::y(apart), 0.0f, 0.01f) || vec3f::y(rigid_body::get_position(*world, left)) > 2.5f) return 1;
         /* HIDE_END */
     }
 
@@ -194,13 +194,13 @@ int main() {
         /* SNIPPET_START: ragdoll */
         // a shoulder. the arm swings within a 45 degree cone around the twist axis, here x. it
         // twists up to 30 degrees either way. a cone constraint is the same without the twist limits
-        RigidBody *torso = rigid_body::create(*world, {
+        BodyId torso = rigid_body::create(*world, {
             .shape = nothing,
             .object_layer = not_moving,
             .motion_type = MotionType::STATIC,
             .position = vec3f::make(40.0f, 3.0f, 0.0f),
         });
-        RigidBody *arm = rigid_body::create(*world, {
+        BodyId arm = rigid_body::create(*world, {
             .shape = ball_shape,
             .object_layer = moving,
             .motion_type = MotionType::DYNAMIC,
@@ -222,15 +222,15 @@ int main() {
         /* HIDE_START */
         steps(*world, 120);
         // gravity pulls the arm down until the cone stops it 45 degrees below the twist axis
-        const float ax = vec3f::x(arm->position) - 40.0f, ay = vec3f::y(arm->position) - 3.0f;
+        const float ax = vec3f::x(rigid_body::get_position(*world, arm)) - 40.0f, ay = vec3f::y(rigid_body::get_position(*world, arm)) - 3.0f;
         if (!near(scalar::atan2(-ay, ax), 0.25f * scalar::PI, 0.05f)) return 1;
-        RigidBody *cone_arm = rigid_body::create(*world, {
+        BodyId cone_arm = rigid_body::create(*world, {
             .shape = ball_shape,
             .object_layer = moving,
             .motion_type = MotionType::DYNAMIC,
             .position = vec3f::make(40.5f, 6.0f, 0.0f),
         });
-        RigidBody *cone_anchor = rigid_body::create(*world, {
+        BodyId cone_anchor = rigid_body::create(*world, {
             .shape = nothing,
             .object_layer = not_moving,
             .motion_type = MotionType::STATIC,
@@ -249,7 +249,7 @@ int main() {
         /* SNIPPET_END: cone */
         /* HIDE_START */
         steps(*world, 120);
-        const float cx = vec3f::x(cone_arm->position) - 40.0f, cy = vec3f::y(cone_arm->position) - 6.0f;
+        const float cx = vec3f::x(rigid_body::get_position(*world, cone_arm)) - 40.0f, cy = vec3f::y(rigid_body::get_position(*world, cone_arm)) - 6.0f;
         if (!near(scalar::atan2(-cy, cx), 0.25f * scalar::PI, 0.05f)) return 1;
         /* HIDE_END */
     }
@@ -258,13 +258,13 @@ int main() {
         /* SNIPPET_START: six-dof */
         // each axis has its own setting. here the body slides along x up to a metre either way and
         // turns about y. the other axes are locked
-        RigidBody *base = rigid_body::create(*world, {
+        BodyId base = rigid_body::create(*world, {
             .shape = nothing,
             .object_layer = not_moving,
             .motion_type = MotionType::STATIC,
             .position = vec3f::make(50.0f, 3.0f, 0.0f),
         });
-        RigidBody *cart = rigid_body::create(*world, {
+        BodyId cart = rigid_body::create(*world, {
             .shape = block_shape,
             .object_layer = moving,
             .motion_type = MotionType::DYNAMIC,
@@ -289,7 +289,7 @@ int main() {
         /* HIDE_START */
         steps(*world, 60);
         // held up against gravity, stopped at the end of its rail
-        if (!near(vec3f::y(cart->position), 3.0f, 0.02f) || vec3f::x(cart->position) > 51.05f) return 1;
+        if (!near(vec3f::y(rigid_body::get_position(*world, cart)), 3.0f, 0.02f) || vec3f::x(rigid_body::get_position(*world, cart)) > 51.05f) return 1;
         /* HIDE_END */
     }
 
@@ -298,13 +298,13 @@ int main() {
         // a breakable joint. a constraint whose force or torque reaches its threshold in a step
         // makes a joint event for that step. here each one disables its constraint, so it holds
         // nothing until you enable it again
-        RigidBody *hook = rigid_body::create(*world, {
+        BodyId hook = rigid_body::create(*world, {
             .shape = nothing,
             .object_layer = not_moving,
             .motion_type = MotionType::STATIC,
             .position = vec3f::make(60.0f, 5.0f, 0.0f),
         });
-        RigidBody *weight = rigid_body::create(*world, {
+        BodyId weight = rigid_body::create(*world, {
             .shape = block_shape,
             .object_layer = moving,
             .motion_type = MotionType::DYNAMIC,
@@ -326,14 +326,14 @@ int main() {
             const Vec3f force = constraints::get_constraint_force(world->constraints, rope);
             /* HIDE_START */
             if (i == 59 && (!constraints::get(world->constraints, rope)->enabled ||
-                            !near(vec3f::y(force), 9.81f / weight->motion_properties.inv_mass, 10.0f))) {
+                            !near(vec3f::y(force), 9.81f * rigid_body::get_mass(*world, weight), 10.0f))) {
                 return 1;
             }
             /* HIDE_END */
         }
         /* SNIPPET_END: breaking */
         /* HIDE_START */
-        if (constraints::get(world->constraints, rope)->enabled || vec3f::y(weight->position) > 3.0f) return 1;
+        if (constraints::get(world->constraints, rope)->enabled || vec3f::y(rigid_body::get_position(*world, weight)) > 3.0f) return 1;
         /* HIDE_END */
     }
 
@@ -341,13 +341,13 @@ int main() {
         /* SNIPPET_START: collide-connected */
         // a lid hinged to the box it rests on. bodies a constraint joins do not collide unless it has
         // collide_connected, so without it the lid would swing down through the box
-        RigidBody *crate = rigid_body::create(*world, {
+        BodyId crate = rigid_body::create(*world, {
             .shape = block_shape,
             .object_layer = not_moving,
             .motion_type = MotionType::STATIC,
             .position = vec3f::make(70.0f, 0.9f, 0.0f),
         });
-        RigidBody *lid = rigid_body::create(*world, {
+        BodyId lid = rigid_body::create(*world, {
             .shape = block_shape,
             .object_layer = moving,
             .motion_type = MotionType::DYNAMIC,
@@ -364,14 +364,14 @@ int main() {
         });
         /* SNIPPET_END: collide-connected */
         steps(*world, 60);
-        if (!near(vec3f::y(lid->position), 1.1f, 0.02f)) return 1;
+        if (!near(vec3f::y(rigid_body::get_position(*world, lid)), 1.1f, 0.02f)) return 1;
         /* SNIPPET_START: collide-connected-off */
         // turned off, the pair between them and its contacts are dropped at once. it wakes neither body
         constraints::set_collide_connected(*world, lid_hinge, false);
         rigid_body::wake(*world, lid);
         /* SNIPPET_END: collide-connected-off */
         steps(*world, 60);
-        if (vec3f::x(lid->position) > 69.9f || constraints::get_collide_connected(world->constraints, lid_hinge)) return 1;
+        if (vec3f::x(rigid_body::get_position(*world, lid)) > 69.9f || constraints::get_collide_connected(world->constraints, lid_hinge)) return 1;
     }
 
     world::destroy(world);

@@ -48,7 +48,7 @@ struct ContactBodySettings {
 };
 
 /** a body with no damping; the shape is the body's to keep (the tests never free bodies one by one) */
-inline RigidBody *add_contact_body(ContactScene &scene, Shape *shape, MotionType motion_type, const Float3 &position,
+inline BodyId add_contact_body(ContactScene &scene, Shape *shape, MotionType motion_type, const Float3 &position,
                                                const ContactBodySettings &body_settings = {}) {
     RigidBodySettings settings;
     settings.shape = shape;
@@ -85,8 +85,10 @@ inline void begin_contact_step(ContactScene &scene) {
 }
 
 /** the narrowphase's call for one manifold, through the pair's record (made on first use) */
-inline bool add_contact(ContactScene &scene, RigidBody *body_a, RigidBody *body_b,
+inline bool add_contact(ContactScene &scene, BodyId body_id_a, BodyId body_id_b,
                         const ContactManifold &manifold) {
+    RigidBody *body_a = bodies::get(scene.world->bodies, body_id_a);
+    RigidBody *body_b = bodies::get(scene.world->bodies, body_id_b);
     int32_t record = pairs::find_pair_record(scene.world->pairs, *body_a, *body_b);
     if (record == pairs::INVALID_PAIR_KEY) record = pairs::add_pair_record(scene.world->pairs, *body_a, *body_b);
     return contact_constraints::add_contact_constraint(scene.world->contact_constraints, scene.world->contacts, scene.world->pairs, record, *body_a, *body_b,

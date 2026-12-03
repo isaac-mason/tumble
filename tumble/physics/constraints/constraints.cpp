@@ -267,7 +267,7 @@ void update_sleeping(Constraints &constraints, const Bodies &bodies) {
             const RigidBody *body_a = bodies.pool[constraint->body_index_a];
             const RigidBody *body_b = bodies.pool[constraint->body_index_b];
             // asleep unless a body is active; a static body never is
-            constraint->sleeping = !rigid_body::is_active(*body_a) && !rigid_body::is_active(*body_b);
+            constraint->sleeping = !bodies::is_active(*body_a) && !bodies::is_active(*body_b);
         }
     }
 }

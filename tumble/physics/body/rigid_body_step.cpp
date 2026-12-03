@@ -46,7 +46,7 @@ void derive_transform(RigidBody *body) {
         vec3f::transform_quat(body->shape->center_of_mass, body->quaternion);
     body->position = vec3f::subtract(body->center_of_mass_position, shape_center_of_mass_in_world_space);
 
-    rigid_body::update_aabb(body);
+    bodies::update_aabb(*body);
 }
 
 }  // namespace rigid_body_step

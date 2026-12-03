@@ -13,7 +13,6 @@
 
 TUMBLE_NAMESPACE_BEGIN
 
-struct RigidBody;
 
 
 struct HingeConstraint {
@@ -95,8 +94,7 @@ struct HingeConstraintSettings {
 namespace hinge_constraint {
 
 /** a hinge constraint between two live bodies, linked into both bodies' constraint_ids; INVALID_CONSTRAINT_ID (Error::QUOTA) when the pool is at its most */
-ConstraintId create(World &world, RigidBody *body_a,
-                                   RigidBody *body_b, const HingeConstraintSettings &settings);
+ConstraintId create(World &world, BodyId body_id_a, BodyId body_id_b, const HingeConstraintSettings &settings);
 /** null when the id is stale or not a hinge constraint */
 HingeConstraint *get(World &world, ConstraintId id);
 

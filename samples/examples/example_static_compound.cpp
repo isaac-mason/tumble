@@ -28,7 +28,7 @@ static constexpr float CORNER_SPHERE_RADIUS = 0.12f;
 static struct {
     app::Layers layers;
     Shape *sphere_box;
-    collections::Array<RigidBody *> boxes;
+    collections::Array<BodyId> boxes;
     int count;
     int respawn_interval_ms;
     float since_respawn_ms;
@@ -113,7 +113,7 @@ static Shape *make_sphere_box(App &app) {
     return app::keep(app, static_compound::create({.children = corners, .num_children = 8}));
 }
 
-static RigidBody *spawn_box(App &app) {
+static BodyId spawn_box(App &app) {
     RigidBodySettings settings;
     settings.shape = state.sphere_box;
     settings.object_layer = state.layers.moving;
@@ -152,7 +152,7 @@ static void step(App &app, float delta_time) {
     state.since_respawn_ms += delta_time * 1000.0f;
     if (state.boxes.length == 0 || state.since_respawn_ms < (float)state.respawn_interval_ms) return;
     state.since_respawn_ms = 0.0f;
-    RigidBody *&oldest = state.boxes[state.respawn_index++ % state.boxes.length];
+    BodyId &oldest = state.boxes[state.respawn_index++ % state.boxes.length];
     rigid_body::remove(*app.world, oldest);
     oldest = spawn_box(app);
 }

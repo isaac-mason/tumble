@@ -16,7 +16,7 @@ static constexpr float START_Y = 0.0f;
 static constexpr int RESET_DELAY_STEPS = 60;
 
 static struct {
-    RigidBody *boxes[BOX_COUNT];
+    BodyId boxes[BOX_COUNT];
     int steps;
     /** steps until the boxes are spun again, 0 while they are spinning */
     int reset_countdown;
@@ -29,7 +29,7 @@ static float x_of(int i) { return START_X + SPACING * (float)i; }
 static void spin(App &app) {
     for (int i = 0; i < BOX_COUNT; i++) {
         rigid_body::set_transform(*app.world, state.boxes[i], vec3f::make(x_of(i), START_Y, 0.0f), quatf::identity(), true);
-        app::snap(app, *state.boxes[i]);
+        app::snap(app, state.boxes[i]);
         rigid_body::set_linear_velocity(*app.world, state.boxes[i], vec3f::zero());
         rigid_body::set_angular_velocity(*app.world, state.boxes[i], vec3f::make(3.0f, 5.0f, 2.0f));
     }
@@ -68,7 +68,7 @@ static void step(App &app, float) {
     }
     bool all_stopped = true;
     for (int i = 0; i < BOX_COUNT; i++) {
-        all_stopped = all_stopped && vec3f::length(state.boxes[i]->motion_properties.angular_velocity) < 0.05f;
+        all_stopped = all_stopped && vec3f::length(rigid_body::get_angular_velocity(*app.world, state.boxes[i])) < 0.05f;
     }
     if (all_stopped && state.steps > 60) state.reset_countdown = RESET_DELAY_STEPS;
 }

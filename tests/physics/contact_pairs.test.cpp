@@ -14,7 +14,7 @@ namespace {
 /** a world with a static ground, its top at y = 1, that observes nothing */
 struct GroundScene {
     WorldScene scene;
-    RigidBody *ground;
+    BodyId ground;
 };
 
 GroundScene make_scene(TestCtx &ctx) {
@@ -27,7 +27,7 @@ GroundScene make_scene(TestCtx &ctx) {
 void release_scene(GroundScene &s) { release_world_scene(s.scene); }
 
 /** a dynamic box that never sleeps, observing its contacts unless `observes` is false */
-RigidBody *add_box(GroundScene &s, float half_extent, const Float3 &position, uint64_t user_data, bool observes = true) {
+BodyId add_box(GroundScene &s, float half_extent, const Float3 &position, uint64_t user_data, bool observes = true) {
     RigidBodySettings settings =
         body_settings(box::create({.half_extents = vec3f::splat(half_extent)}), s.scene.moving, MotionType::DYNAMIC, position);
     settings.user_data = user_data;
@@ -63,10 +63,10 @@ const ContactPair &active_pair(const ContactPairs &pairs, uint32_t i) { return p
 void test_contact_pairs_a_resting_body_keeps_its_handle_while_it_persists(TestCtx &ctx) {
     // a box on the ground: one pair, added, then the same handle each step, persisted, none removed
     GroundScene s = make_scene(ctx);
-    RigidBody *box = add_box(s, 0.4f, {0.5f, 1.39f, 0.5f}, 7);
+    const BodyId box = add_box(s, 0.4f, {0.5f, 1.39f, 0.5f}, 7);
     step(*s.scene.world);
     const ContactPairs &pairs = s.scene.world->contact_pairs;
-    CHECK(ctx, pairs.active.length == 1 && active_pair(pairs, 0).added && count_pairs(pairs, *box, *s.ground) == 1);
+    CHECK(ctx, pairs.active.length == 1 && active_pair(pairs, 0).added && count_pairs(pairs, *bodies::get(s.scene.world->bodies, box), *bodies::get(s.scene.world->bodies, s.ground)) == 1);
     const uint32_t first = pairs.active[0];
     for (uint32_t n = 0; n < 5; n++) {
         step(*s.scene.world);
@@ -79,30 +79,30 @@ void test_contact_pairs_a_resting_body_keeps_its_handle_while_it_persists(TestCt
 void test_contact_pairs_sides_carry_their_bodies_and_user_data(TestCtx &ctx) {
     // a box of user data above 2^32 on the ground: its side names its body, sub shape and user data; the ground's its own
     GroundScene s = make_scene(ctx);
-    RigidBody *box = add_box(s, 0.4f, {0.5f, 1.39f, 0.5f}, 0x200000009ull);
+    const BodyId box = add_box(s, 0.4f, {0.5f, 1.39f, 0.5f}, 0x200000009ull);
     step(*s.scene.world);
     const ContactPairs &pairs = s.scene.world->contact_pairs;
     CHECK(ctx, pairs.active.length == 1);
     const ContactPair &pair = active_pair(pairs, 0);
-    const ContactPair::Side &box_side = pair.a.body_id == box->id ? pair.a : pair.b;
-    const ContactPair::Side &ground_side = pair.a.body_id == box->id ? pair.b : pair.a;
+    const ContactPair::Side &box_side = pair.a.body_id == box ? pair.a : pair.b;
+    const ContactPair::Side &ground_side = pair.a.body_id == box ? pair.b : pair.a;
     CHECK(ctx, box_side.user_data == 0x200000009ull && sub_shape::is_empty(box_side.sub_shape_id) && !box_side.is_sensor);
-    CHECK(ctx, ground_side.body_id == s.ground->id && ground_side.user_data == 0);
+    CHECK(ctx, ground_side.body_id == s.ground && ground_side.user_data == 0);
     // the normal runs a to b, so it points from the box down when the box is a
-    CHECK(ctx, pair.a.body_id == box->id ? vec3f::y(pair.normal) < -0.9f : vec3f::y(pair.normal) > 0.9f);
+    CHECK(ctx, pair.a.body_id == box ? vec3f::y(pair.normal) < -0.9f : vec3f::y(pair.normal) > 0.9f);
     release_scene(s);
 }
 
 void test_contact_pairs_removed_in_the_order_added_then_freed_a_step_later(TestCtx &ctx) {
     // two boxes land, then are lifted clear: every pair is removed that step, in the order added, and freed by the next
     GroundScene s = make_scene(ctx);
-    RigidBody *left = add_box(s, 0.4f, {-3.5f, 1.39f, 0.5f}, 7);
+    const BodyId left = add_box(s, 0.4f, {-3.5f, 1.39f, 0.5f}, 7);
     step(*s.scene.world);
-    RigidBody *right = add_box(s, 0.4f, {3.5f, 1.39f, 0.5f}, 8);
+    const BodyId right = add_box(s, 0.4f, {3.5f, 1.39f, 0.5f}, 8);
     step(*s.scene.world);
     const ContactPairs &pairs = s.scene.world->contact_pairs;
     CHECK(ctx, pairs.active.length == 2);
-    const uint32_t left_handle = active_pair(pairs, 0).a.body_id == left->id || active_pair(pairs, 0).b.body_id == left->id ? pairs.active[0]
+    const uint32_t left_handle = active_pair(pairs, 0).a.body_id == left || active_pair(pairs, 0).b.body_id == left ? pairs.active[0]
                                                                                                                               : pairs.active[1];
     const uint32_t right_handle = left_handle == pairs.active[0] ? pairs.active[1] : pairs.active[0];
 
@@ -142,22 +142,22 @@ void test_contact_pairs_only_a_pair_a_side_observes_is_recorded(TestCtx &ctx) {
     // a box on the ground and one on it, neither observing: no pairs. the upper observing: its pair with the lower, not the
     // lower's with the ground. the lower too: both. both cleared: every pair removed
     GroundScene s = make_scene(ctx);
-    RigidBody *lower = add_box(s, 0.4f, {0.5f, 1.39f, 0.5f}, 7, false);
-    RigidBody *upper = add_box(s, 0.4f, {0.5f, 2.18f, 0.5f}, 8, false);
+    const BodyId lower = add_box(s, 0.4f, {0.5f, 1.39f, 0.5f}, 7, false);
+    const BodyId upper = add_box(s, 0.4f, {0.5f, 2.18f, 0.5f}, 8, false);
     const ContactPairs &pairs = s.scene.world->contact_pairs;
     step(*s.scene.world);
     CHECK(ctx, pairs.active.length == 0 && pairs.live == 0);
 
-    upper->observes_contacts = true;
+    bodies::get(s.scene.world->bodies, upper)->observes_contacts = true;
     step(*s.scene.world);
-    CHECK(ctx, pairs.active.length == 1 && count_pairs(pairs, *lower, *upper) == 1 && active_pair(pairs, 0).added);
+    CHECK(ctx, pairs.active.length == 1 && count_pairs(pairs, *bodies::get(s.scene.world->bodies, lower), *bodies::get(s.scene.world->bodies, upper)) == 1 && active_pair(pairs, 0).added);
 
-    lower->observes_contacts = true;
+    bodies::get(s.scene.world->bodies, lower)->observes_contacts = true;
     step(*s.scene.world);
-    CHECK(ctx, pairs.active.length == 2 && count_pairs(pairs, *lower, *upper) == 1 && count_pairs(pairs, *lower, *s.ground) == 1);
+    CHECK(ctx, pairs.active.length == 2 && count_pairs(pairs, *bodies::get(s.scene.world->bodies, lower), *bodies::get(s.scene.world->bodies, upper)) == 1 && count_pairs(pairs, *bodies::get(s.scene.world->bodies, lower), *bodies::get(s.scene.world->bodies, s.ground)) == 1);
 
-    upper->observes_contacts = false;
-    lower->observes_contacts = false;
+    bodies::get(s.scene.world->bodies, upper)->observes_contacts = false;
+    bodies::get(s.scene.world->bodies, lower)->observes_contacts = false;
     step(*s.scene.world);
     CHECK(ctx, pairs.active.length == 0 && pairs.removed.length == 2);
     release_scene(s);
@@ -166,7 +166,7 @@ void test_contact_pairs_only_a_pair_a_side_observes_is_recorded(TestCtx &ctx) {
 void test_contact_pairs_a_rejected_contact_is_not_recorded(TestCtx &ctx) {
     // a box on the ground whose contacts the listener rejects: no pair. not rejected the next step: the pair, added
     GroundScene s = make_scene(ctx);
-    RigidBody *box = add_box(s, 0.4f, {0.5f, 1.39f, 0.5f}, 7);
+    const BodyId box = add_box(s, 0.4f, {0.5f, 1.39f, 0.5f}, 7);
     World &world = *s.scene.world;
     step_events(world).reject_contact = reject_all;
     step(world);
@@ -175,7 +175,7 @@ void test_contact_pairs_a_rejected_contact_is_not_recorded(TestCtx &ctx) {
     CHECK(ctx, world.contact_pairs.active.length == 0);
 
     step(world);
-    CHECK(ctx, count_pairs(world.contact_pairs, *box, *s.ground) == 1 && active_pair(world.contact_pairs, 0).added);
+    CHECK(ctx, count_pairs(world.contact_pairs, *bodies::get(s.scene.world->bodies, box), *bodies::get(s.scene.world->bodies, s.ground)) == 1 && active_pair(world.contact_pairs, 0).added);
     release_scene(s);
 }
 
@@ -183,16 +183,16 @@ void test_contact_pairs_a_body_made_again_is_a_new_pair(TestCtx &ctx) {
     // pairs are keyed by body id: a box removed and made again in its place is a new body, so its old pair is removed
     // and the new one added, even with the same user data
     GroundScene s = make_scene(ctx);
-    RigidBody *box = add_box(s, 0.4f, {0.5f, 1.39f, 0.5f}, 7);
+    const BodyId box = add_box(s, 0.4f, {0.5f, 1.39f, 0.5f}, 7);
     step(*s.scene.world);
     const ContactPairs &pairs = s.scene.world->contact_pairs;
     CHECK(ctx, pairs.active.length == 1);
-    const BodyId old_id = box->id;
+    const BodyId old_id = box;
     CHECK(ctx, rigid_body::remove(*s.scene.world, box));
-    RigidBody *again = add_box(s, 0.4f, {0.5f, 1.39f, 0.5f}, 7);
-    CHECK(ctx, again->id != old_id);
+    const BodyId again = add_box(s, 0.4f, {0.5f, 1.39f, 0.5f}, 7);
+    CHECK(ctx, again != old_id);
     step(*s.scene.world);
-    CHECK(ctx, pairs.active.length == 1 && active_pair(pairs, 0).added && count_pairs(pairs, *again, *s.ground) == 1);
+    CHECK(ctx, pairs.active.length == 1 && active_pair(pairs, 0).added && count_pairs(pairs, *bodies::get(s.scene.world->bodies, again), *bodies::get(s.scene.world->bodies, s.ground)) == 1);
     CHECK(ctx, pairs.removed.length == 1);
     release_scene(s);
 }
@@ -236,15 +236,15 @@ void test_contact_pairs_a_character_records_through_its_inner_body(TestCtx &ctx)
     GroundScene s = make_scene(ctx);
     World &world = *s.scene.world;
     // a wall whose face is at x = 0.5, the character touching it from the left
-    RigidBody *wall = add_body(s.scene, box::create({.half_extents = vec3f::make(0.5f, 2.0f, 2.0f)}), MotionType::STATIC, {1.0f, 2.0f, 0.0f});
+    const BodyId wall = add_body(s.scene, box::create({.half_extents = vec3f::make(0.5f, 2.0f, 2.0f)}), MotionType::STATIC, {1.0f, 2.0f, 0.0f});
     Ref<KCC> character = add_character(s, 0.2f, true, true);
     Filter filter = filter::create(world.settings.layers);
     step_world(world);
 
     character_frame(world, *character, filter);
     const ContactPairs &pairs = world.contact_pairs;
-    const ContactPair *with_wall = pair_of(pairs, character->inner_rigid_body_id, wall->id);
-    const ContactPair *with_ground = pair_of(pairs, character->inner_rigid_body_id, s.ground->id);
+    const ContactPair *with_wall = pair_of(pairs, character->inner_rigid_body_id, wall);
+    const ContactPair *with_ground = pair_of(pairs, character->inner_rigid_body_id, s.ground);
     CHECK(ctx, with_wall != nullptr && with_ground != nullptr);
     if (with_wall != nullptr) {
         // the character is side a, its inner body's user data on it; the normal runs from it into the wall
@@ -257,15 +257,15 @@ void test_contact_pairs_a_character_records_through_its_inner_body(TestCtx &ctx)
     // the next frame finds them again: persisted, the handles kept
     const uint32_t wall_handle = with_wall != nullptr ? (uint32_t)(with_wall - pairs.pairs.data) : 0;
     character_frame(world, *character, filter);
-    with_wall = pair_of(pairs, character->inner_rigid_body_id, wall->id);
+    with_wall = pair_of(pairs, character->inner_rigid_body_id, wall);
     CHECK(ctx, with_wall != nullptr && !with_wall->added && (uint32_t)(with_wall - pairs.pairs.data) == wall_handle);
 
     // stepped away from the wall: its pair is removed, the ground's stays
     kcc::set_position(world, *character, vec3f::make(-3.0f, 1.8f, 0.0f));
     character_frame(world, *character, filter);
-    CHECK(ctx, pair_of(pairs, character->inner_rigid_body_id, wall->id) == nullptr);
+    CHECK(ctx, pair_of(pairs, character->inner_rigid_body_id, wall) == nullptr);
     CHECK(ctx, pairs.removed.length == 1 && pairs.removed[0] == wall_handle);
-    CHECK(ctx, pair_of(pairs, character->inner_rigid_body_id, s.ground->id) != nullptr);
+    CHECK(ctx, pair_of(pairs, character->inner_rigid_body_id, s.ground) != nullptr);
 
     kcc::remove(world, *character);
     character = nullptr;
@@ -292,15 +292,15 @@ void test_contact_pairs_a_character_records_only_when_a_side_observes(TestCtx &c
     CHECK(ctx, world.contact_pairs.active.length == 0);
 
     // a body that observes is enough on its own
-    RigidBody *crate = add_box(s, 0.5f, {0.8f, 1.5f, 0.0f}, 7, true);
+    const BodyId crate = add_box(s, 0.5f, {0.8f, 1.5f, 0.0f}, 7, true);
     step_world(world);
     contact_pairs::begin(world);
     kcc::refresh_contacts(world, *unobserved, filter, nullptr);
     contact_pairs::record_character_contacts(world, *unobserved);
     contact_pairs::end(world);
-    const ContactPair *with_crate = pair_of(world.contact_pairs, unobserved->inner_rigid_body_id, crate->id);
+    const ContactPair *with_crate = pair_of(world.contact_pairs, unobserved->inner_rigid_body_id, crate);
     CHECK(ctx, with_crate != nullptr && with_crate->b.user_data == 7);
-    CHECK(ctx, pair_of(world.contact_pairs, unobserved->inner_rigid_body_id, s.ground->id) == nullptr);
+    CHECK(ctx, pair_of(world.contact_pairs, unobserved->inner_rigid_body_id, s.ground) == nullptr);
 
     kcc::remove(world, *unobserved);
     unobserved = nullptr;
@@ -314,18 +314,18 @@ void test_recycling_separated_pair_keeps_body_asleep(TestCtx &ctx) {
     Ref<Shape> slab = box::create({.half_extents = vec3f::make(1.0f, 0.1f, 0.5f)});
     auto settings = body_settings(slab, scene.moving, MotionType::DYNAMIC, {0, 0, 0});
     settings.quaternion = quatf::set_axis_angle(vec3f::make(0, 0, 1), 0.75f);
-    RigidBody *awake = rigid_body::create(*scene.world, settings);
+    const BodyId awake = rigid_body::create(*scene.world, settings);
     settings.position = vec3f::transform_quat(vec3f::make(0, 0.25f, 0), settings.quaternion);
-    RigidBody *asleep = rigid_body::create(*scene.world, settings);
+    const BodyId asleep = rigid_body::create(*scene.world, settings);
     rigid_body::sleep(*scene.world, asleep);
     step_world(*scene.world);
-    const int32_t record = pairs::find_pair_record(scene.world->pairs, *awake, *asleep);
+    const int32_t record = pairs::find_pair_record(scene.world->pairs, *bodies::get(scene.world->bodies, awake), *bodies::get(scene.world->bodies, asleep));
     CHECK(ctx, record != pairs::INVALID_PAIR_KEY);
     if (record != pairs::INVALID_PAIR_KEY) {
         CHECK(ctx, scene.world->pairs.pose_cache[record].valid && !scene.world->pairs.pose_cache[record].touching);
-        CHECK(ctx, rigid_body::is_sleeping(*asleep));
+        CHECK(ctx, rigid_body::is_sleeping(*scene.world, asleep));
         step_world(*scene.world);
-        CHECK(ctx, rigid_body::is_sleeping(*asleep));
+        CHECK(ctx, rigid_body::is_sleeping(*scene.world, asleep));
     }
     release_world_scene(scene);
 }
@@ -335,20 +335,20 @@ void test_listener_sensor_contact_expires_after_return_to_separated_pose(TestCtx
     Ref<Shape> slab = box::create({.half_extents = vec3f::make(1.0f, 0.1f, 0.5f)});
     auto settings = body_settings(slab, scene.moving, MotionType::DYNAMIC, {0, 0, 0});
     settings.quaternion = quatf::set_axis_angle(vec3f::make(0, 0, 1), 0.75f);
-    RigidBody *a = rigid_body::create(*scene.world, settings);
+    const BodyId a = rigid_body::create(*scene.world, settings);
     const Vec3f separated = vec3f::transform_quat(vec3f::make(0, 0.30f, 0), settings.quaternion);
     settings.position = separated;
-    RigidBody *b = rigid_body::create(*scene.world, settings);
+    const BodyId b = rigid_body::create(*scene.world, settings);
     step_events(*scene.world).change_contact = [](EventLog &, const ContactEvent &, ContactSettings &contact) { contact.is_sensor = true; };
     step_world(*scene.world);
-    CHECK(ctx, pair_contact_count(*scene.world, *a, *b) == 0);
+    CHECK(ctx, pair_contact_count(*scene.world, a, b) == 0);
     rigid_body::set_position(*scene.world, b, vec3f::scale(separated, 0.5f), false);
     step_world(*scene.world);
     CHECK(ctx, step_events(*scene.world).contacts_added.length == 1);
     CHECK(ctx, scene.world->contact_constraints.contact_indices.length == 0);
     rigid_body::set_position(*scene.world, b, separated, false);
     step_world(*scene.world);
-    CHECK(ctx, pair_contact_count(*scene.world, *a, *b) == 0);
+    CHECK(ctx, pair_contact_count(*scene.world, a, b) == 0);
     CHECK(ctx, step_events(*scene.world).contacts_removed.length == 1);
     release_world_scene(scene);
 }
@@ -363,7 +363,7 @@ void test_mixed_compound_contacts_follow_listener_per_child(TestCtx &ctx) {
         Ref<Shape> ball = sphere::create({.radius = 0.5f});
         CompoundShapeSettings::Child children[] = {{vec3f::make(-1,0,0), quatf::identity(), ball},
                                                    {vec3f::make(1,0,0), quatf::identity(), ball}};
-        RigidBody *body = add_body(scene, compound::create({.children = children, .num_children = 2}), MotionType::DYNAMIC, {0,0.49f,0});
+        const BodyId body = add_body(scene, compound::create({.children = children, .num_children = 2}), MotionType::DYNAMIC, {0,0.49f,0});
         EventLog &log = step_events(world);
         log.change_contact = [](EventLog &, const ContactEvent &e, ContactSettings &s) { s.is_sensor = vec3f::x(e.points_b[0]) > 0; };
         step_world(world);
@@ -380,7 +380,7 @@ void test_mixed_compound_contacts_follow_listener_per_child(TestCtx &ctx) {
                 const auto &contact = world.contacts.contacts[world.contact_constraints.contact_indices[0]];
                 CHECK(ctx, contact.sub_shape_id_b == expected);
                 CHECK(ctx, contact.constraint.contact_points[0].normal_lambda > 0);
-                CHECK(ctx, !rigid_body::is_sleeping(*body));
+                CHECK(ctx, !rigid_body::is_sleeping(*scene.world, body));
             };
             check_solid(left);
             log.change_contact = nullptr;
@@ -406,21 +406,21 @@ void test_stationary_pair_tracks_layer_and_mask_changes(TestCtx &ctx) {
     Ref<Shape> ball = sphere::create({.radius = 0.5f});
     auto sensor = body_settings(ball, scene.not_moving, MotionType::STATIC, {0,0,0});
     sensor.sensor = true;
-    RigidBody *a = rigid_body::create(world, sensor);
-    RigidBody *b = add_body(scene, ball, MotionType::DYNAMIC, {0.5f,0,0});
+    const BodyId a = rigid_body::create(world, sensor);
+    const BodyId b = add_body(scene, ball, MotionType::DYNAMIC, {0.5f,0,0});
     auto step_and_check = [&](uint32_t contacts) {
         step_world(world);
-        CHECK(ctx, pair_contact_count(world, *a, *b) == contacts);
+        CHECK(ctx, pair_contact_count(world, a, b) == contacts);
     };
     step_and_check(1);
     rigid_body::set_object_layer(world, b, scene.not_moving);
     step_and_check(0);
     rigid_body::set_object_layer(world, b, scene.moving);
     step_and_check(1);
-    const uint32_t mask = b->collision_mask;
-    b->collision_mask = 0;
+    const uint32_t mask = bodies::get(scene.world->bodies, b)->collision_mask;
+    bodies::get(scene.world->bodies, b)->collision_mask = 0;
     step_and_check(0);
-    b->collision_mask = mask;
+    bodies::get(scene.world->bodies, b)->collision_mask = mask;
     step_and_check(1);
     release_world_scene(scene);
 }
@@ -440,8 +440,8 @@ void test_mesh_replacement_refreshes_triangle_and_material(TestCtx &ctx) {
         auto mesh = [&](const uint32_t *indices) {
             return triangle_mesh::create({.positions = vertices, .num_positions = 6, .indices = indices, .num_indices = 6, .material_ids = ids});
         };
-        RigidBody *floor = add_body(scene, mesh(original), MotionType::STATIC, {0,0,0});
-        RigidBody *ball = add_body(scene, sphere::create({.radius = 0.5f}), MotionType::DYNAMIC, {0,0.5f,0});
+        const BodyId floor = add_body(scene, mesh(original), MotionType::STATIC, {0,0,0});
+        const BodyId ball = add_body(scene, sphere::create({.radius = 0.5f}), MotionType::DYNAMIC, {0,0.5f,0});
         rigid_body::set_friction(world, ball, 1);
         auto check = [&](float friction) {
             step_world(world);
@@ -467,23 +467,23 @@ void test_moving_sensors_match_exhaustive_overlap(TestCtx &ctx) {
         WorldScene scene = make_world_scene(ctx, [](WorldSettings &settings) { settings.gravity_enabled = false; });
         World &world = *scene.world;
         Ref<Shape> ball = sphere::create({.radius = 0.5f});
-        RigidBody *bodies[count];
+        BodyId body_ids[count];
         for (int i = 0; i < count; ++i) {
             auto settings = body_settings(ball, scene.moving, MotionType::DYNAMIC, {float(i),0,0});
             settings.sensor = true;
-            bodies[i] = rigid_body::create(world, settings);
+            body_ids[i] = rigid_body::create(world, settings);
         }
         for (int frame = 0; frame < 24; ++frame) {
             for (int i = 0; i < count; ++i) {
                 const int x = (i * 7 + frame * (1 + i % 3)) % 17;
                 const int z = (i * 5 + frame * (1 + i % 2)) % 9;
-                rigid_body::set_position(world, bodies[i], vec3f::make(x * 0.38f, 0, z * 0.31f), false);
+                rigid_body::set_position(world, body_ids[i], vec3f::make(x * 0.38f, 0, z * 0.31f), false);
             }
             step_world(world);
             for (int a = 0; a < count; ++a) {
                 for (int b = a + 1; b < count; ++b) {
-                    const bool overlap = vec3f::squared_distance(bodies[a]->position, bodies[b]->position) < 1.0f;
-                    CHECK(ctx, pair_contact_count(world, *bodies[a], *bodies[b]) == uint32_t(overlap));
+                    const bool overlap = vec3f::squared_distance(rigid_body::get_position(world, body_ids[a]), rigid_body::get_position(world, body_ids[b])) < 1.0f;
+                    CHECK(ctx, pair_contact_count(world, body_ids[a], body_ids[b]) == uint32_t(overlap));
                 }
             }
             uint32_t hash = 2166136261u;

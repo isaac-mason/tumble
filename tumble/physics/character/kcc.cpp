@@ -52,10 +52,10 @@ struct IgnoreSingleBodyChainedBodyFilter {
     void *inner_body_filter_context;
 };
 
-static bool ignore_single_body_chained_body_filter(const RigidBody *body, void *context) {
+static bool ignore_single_body_chained_body_filter(BodyId body_id, void *context) {
     const IgnoreSingleBodyChainedBodyFilter &state = *static_cast<const IgnoreSingleBodyChainedBodyFilter *>(context);
-    if (body->id == state.body_id) return false;
-    if (state.inner_body_filter != nullptr) return state.inner_body_filter(body, state.inner_body_filter_context);
+    if (body_id == state.body_id) return false;
+    if (state.inner_body_filter != nullptr) return state.inner_body_filter(body_id, state.inner_body_filter_context);
     return true;
 }
 
@@ -199,17 +199,16 @@ void add(World &world, KCC &character) {
     // disable sleeping so sensor contacts keep coming
     settings.allow_sleeping = false;
 
-    RigidBody *inner_rigid_body = rigid_body::create(world, settings);
-    if (inner_rigid_body == nullptr) return;
-    character.inner_rigid_body_id = inner_rigid_body->id;
+    const BodyId inner_rigid_body_id = rigid_body::create(world, settings);
+    if (inner_rigid_body_id == body_id::INVALID_BODY_ID) return;
+    character.inner_rigid_body_id = inner_rigid_body_id;
     character.world = &world;
 }
 
 void remove(World &world, KCC &character) {
     if (character.inner_rigid_body_id == body_id::INVALID_BODY_ID) return;
 
-    RigidBody *inner_rigid_body = rigid_body::get(world, character.inner_rigid_body_id);
-    if (inner_rigid_body != nullptr) rigid_body::remove(world, inner_rigid_body);
+    rigid_body::remove(world, character.inner_rigid_body_id);
 
     character.inner_rigid_body_id = body_id::INVALID_BODY_ID;
     character.world = nullptr;
@@ -270,7 +269,7 @@ static void get_adjusted_body_velocity(const KCC &character, const RigidBody &bo
     }
 
     if (listener != nullptr && listener->on_adjust_body_velocity != nullptr) {
-        listener->on_adjust_body_velocity(character, body, out_linear_velocity, out_angular_velocity, listener->context);
+        listener->on_adjust_body_velocity(character, body.id, out_linear_velocity, out_angular_velocity, listener->context);
     }
 }
 
@@ -282,7 +281,7 @@ static void fill_contact_properties(KCC::Contact &contact, const KCC &character,
     contact.contact_normal = contact_normal;
 
     // the geometric surface normal, more stable than the contact normal from the collision
-    contact.surface_normal = rigid_body::get_world_space_surface_normal(&body, sub_shape_id, contact.position);
+    contact.surface_normal = bodies::get_world_space_surface_normal(body, sub_shape_id, contact.position);
 
     // flip surface normal if hitting back face
     if (vec3f::dot(contact.contact_normal, contact.surface_normal) < BACK_FACE_FLIP_THRESHOLD) {
@@ -313,10 +312,10 @@ static void fill_contact_properties(KCC::Contact &contact, const KCC &character,
 /** false when the listener rejects the contact; a removed body's contact is kept */
 static bool validate_contact(World &world, const KCC &character, const KCC::Contact &contact, const KCC::Listener *listener) {
     if (listener == nullptr || listener->on_contact_validate == nullptr) return true;
-    const RigidBody *body = rigid_body::get(world, contact.body_id);
+    const RigidBody *body = bodies::get(world.bodies, contact.body_id);
     if (body == nullptr) return true;
     // the contact normal points toward the character, the callback's into the body
-    return listener->on_contact_validate(character, *body, contact.sub_shape_id, contact.position, vec3f::negate(contact.contact_normal),
+    return listener->on_contact_validate(character, body->id, contact.sub_shape_id, contact.position, vec3f::negate(contact.contact_normal),
                                          listener->context);
 }
 
@@ -330,7 +329,7 @@ static void push_event(KCC &character, KCC::ContactEventKind kind, const KCC::Co
  */
 static void contact_added(World &world, KCC &character, const KCC::Contact &contact, const KCC::Listener *listener,
                           KCC::ContactSettings &io_settings) {
-    const RigidBody *body = rigid_body::get(world, contact.body_id);
+    const RigidBody *body = bodies::get(world.bodies, contact.body_id);
     const Vec3f normal = vec3f::negate(contact.contact_normal);
 
     KCC::TrackedContact *tracked = find_tracked_contact(character, contact.body_id, contact.sub_shape_id);
@@ -338,7 +337,7 @@ static void contact_added(World &world, KCC &character, const KCC::Contact &cont
         if (++tracked->count == 1) {
             if (body != nullptr) {
                 if (listener != nullptr && listener->on_contact_persisted != nullptr) {
-                    listener->on_contact_persisted(character, *body, contact.sub_shape_id, contact.position, normal, io_settings, listener->context);
+                    listener->on_contact_persisted(character, body->id, contact.sub_shape_id, contact.position, normal, io_settings, listener->context);
                 }
                 push_event(character, KCC::ContactEventKind::PERSISTED, contact);
             }
@@ -349,7 +348,7 @@ static void contact_added(World &world, KCC &character, const KCC::Contact &cont
     } else {
         if (body != nullptr) {
             if (listener != nullptr && listener->on_contact_added != nullptr) {
-                listener->on_contact_added(character, *body, contact.sub_shape_id, contact.position, normal, io_settings, listener->context);
+                listener->on_contact_added(character, body->id, contact.sub_shape_id, contact.position, normal, io_settings, listener->context);
             }
             push_event(character, KCC::ContactEventKind::ADDED, contact);
         }
@@ -411,7 +410,7 @@ static void character_collide_add_hit(CollideShapeCollector &collector, const Co
         }
     }
 
-    const RigidBody *body = rigid_body::get(*context.world, hit.body_id_b);
+    const RigidBody *body = bodies::get(context.world->bodies, hit.body_id_b);
     if (body == nullptr) return;
 
     KCC::Contact *contact = acquire_contact(contacts);
@@ -520,7 +519,7 @@ static void character_cast_add_hit(CastShapeCollector &collector, const CastShap
         }
     }
 
-    const RigidBody *body = rigid_body::get(*context.world, hit.body_id_b);
+    const RigidBody *body = bodies::get(context.world->bodies, hit.body_id_b);
     if (body == nullptr) return;
 
     // sensors don't affect character movement, only detection
@@ -647,7 +646,7 @@ static bool validate_movement(KCC::Contact &out, KCC &character, World &world, V
 
     // correct the fraction so the padding, not the shape, touches the face hit
     bool corrected = false;
-    const RigidBody *hit_body = rigid_body::get(world, out.body_id);
+    const RigidBody *hit_body = bodies::get(world.bodies, out.body_id);
     if (hit_body != nullptr) {
         // the supporting face against the contact normal, the direction in the body's local space
         Vec3f direction = vec3f::negate(out.contact_normal);
@@ -831,7 +830,7 @@ static void apply_impulse_to_body(World &world, const KCC &character, const KCC:
     if (contact.is_sensor) return;
     if (!contact.can_receive_impulses) return;
 
-    RigidBody *body = rigid_body::get(world, contact.body_id);
+    RigidBody *body = bodies::get(world.bodies, contact.body_id);
     if (body == nullptr) return;
 
     const MotionProperties &mp = body->motion_properties;
@@ -866,7 +865,7 @@ static void apply_impulse_to_body(World &world, const KCC &character, const KCC:
     const float impulse_dot_up = vec3f::dot(world_impulse, character.up);
     if (impulse_dot_up < 0.0f) world_impulse = vec3f::scale_and_add(world_impulse, character.up, -impulse_dot_up);
 
-    rigid_body::add_impulse_at_position(world, body, world_impulse, contact.position);
+    rigid_body::add_impulse_at_position(world, body->id, world_impulse, contact.position);
 }
 
 /**
@@ -1043,9 +1042,9 @@ static float solve_constraints(KCC &character, World &world, Vec3f &velocity, fl
         // the listener may change the new velocity
         if (listener != nullptr && listener->on_contact_solve != nullptr) {
             const KCC::Contact &contact = *active_constraint->contact;
-            const RigidBody *body = rigid_body::get(world, contact.body_id);
+            const RigidBody *body = bodies::get(world.bodies, contact.body_id);
             if (body != nullptr) {
-                listener->on_contact_solve(character, *body, contact.sub_shape_id, contact.position, contact.contact_normal, contact.linear_velocity,
+                listener->on_contact_solve(character, body->id, contact.sub_shape_id, contact.position, contact.contact_normal, contact.linear_velocity,
                                            velocity, new_velocity, listener->context);
             }
         }
@@ -1148,7 +1147,7 @@ static void update_supporting_contact(KCC &character, World &world, bool skip_co
             if (contact.motion_type != MotionType::KINEMATIC || !supported) {
                 avg_velocity = vec3f::add(avg_velocity, contact.linear_velocity);
             } else {
-                const RigidBody *body = rigid_body::get(world, contact.body_id);
+                const RigidBody *body = bodies::get(world.bodies, contact.body_id);
                 if (body != nullptr) {
                     Vec3f linear_velocity, angular_velocity;
                     get_adjusted_body_velocity(character, *body, listener, linear_velocity, angular_velocity);
@@ -1363,10 +1362,10 @@ void end_contact_tracking(KCC &character, const KCC::Listener *listener) {
 static void update_inner_body_transform(KCC &character, World &world) {
     if (character.inner_rigid_body_id == body_id::INVALID_BODY_ID) return;
 
-    RigidBody *inner_rigid_body = rigid_body::get(world, character.inner_rigid_body_id);
+    RigidBody *inner_rigid_body = bodies::get(world.bodies, character.inner_rigid_body_id);
     if (inner_rigid_body == nullptr) return;
 
-    rigid_body::set_transform(world, inner_rigid_body, get_inner_body_position(character), character.quaternion, false);
+    bodies::set_transform(world, *inner_rigid_body, get_inner_body_position(character), character.quaternion, false);
 }
 
 void set_position(World &world, KCC &character, Vec3f position) {
@@ -1382,7 +1381,7 @@ void set_quaternion(World &world, KCC &character, Quatf quaternion) {
 void update_ground_velocity(World &world, KCC &character, const KCC::Listener *listener) {
     if (character.ground.body_id == body_id::INVALID_BODY_ID) return;
 
-    const RigidBody *ground_body = rigid_body::get(world, character.ground.body_id);
+    const RigidBody *ground_body = bodies::get(world.bodies, character.ground.body_id);
     if (ground_body == nullptr) {
         // body was removed - clear ground info
         character.ground.body_id = body_id::INVALID_BODY_ID;
@@ -1456,9 +1455,9 @@ bool set_shape(World &world, KCC &character, Shape *new_shape, const Filter &fil
     }
 
     if (character.inner_rigid_body_id != body_id::INVALID_BODY_ID) {
-        RigidBody *inner_body = rigid_body::get(world, character.inner_rigid_body_id);
+        RigidBody *inner_body = bodies::get(world.bodies, character.inner_rigid_body_id);
         if (inner_body != nullptr) {
-            rigid_body::set_shape(world, inner_body, new_shape, true);
+            rigid_body::set_shape(world, inner_body->id, new_shape, true);
         }
     }
 
@@ -1468,12 +1467,12 @@ bool set_shape(World &world, KCC &character, Shape *new_shape, const Filter &fil
 void apply_weight(World &world, KCC &character, Vec3f gravity, float delta_time) {
     // p = f dt = m g dt, along the normal
     if (character.ground.body_id == body_id::INVALID_BODY_ID || character.mass <= 0.0f) return;
-    RigidBody *ground_body = rigid_body::get(world, character.ground.body_id);
+    RigidBody *ground_body = bodies::get(world.bodies, character.ground.body_id);
     if (ground_body == nullptr || ground_body->motion_type != MotionType::DYNAMIC) return;
     const float normal_dot_gravity = vec3f::dot(character.ground.normal, gravity);
     if (normal_dot_gravity < 0.0f) {
         Vec3f impulse = vec3f::scale(gravity, -(character.mass * normal_dot_gravity / vec3f::length(gravity) * delta_time));
-        rigid_body::add_impulse_at_position(world, ground_body, impulse, character.ground.position);
+        rigid_body::add_impulse_at_position(world, ground_body->id, impulse, character.ground.position);
     }
 }
 

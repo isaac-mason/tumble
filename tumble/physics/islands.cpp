@@ -262,7 +262,7 @@ void begin_finish(Islands &islands, const Bodies &bodies) {
 void finish_body(Islands &islands, RigidBody *body, Broadphase &broadphase, Pairs &pairs, const WorldSettings &settings, float delta_time,
                  bool refit_after) {
     if (refit_after ? broadphase::escape_body(broadphase, body) : broadphase::update_body(broadphase, body)) pairs::mark_moved(pairs, *body);
-    rigid_body::clear_forces(body);
+    bodies::clear_forces(*body);
 
     if (settings.sleeping.allow_sleeping && body->motion_type == MotionType::DYNAMIC) {
         const float time_before_sleep = settings.sleeping.time_before_sleep;

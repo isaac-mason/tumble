@@ -21,7 +21,8 @@ using namespace tumble;
 static constexpr float PI = 3.14159265f;
 
 struct Character {
-    RigidBody *body;
+    World *world;
+    BodyId body;
 
     float capsule_radius;
     float capsule_half_height;
@@ -94,10 +95,10 @@ static struct {
     Character character;
     Filter filter;
     CastRayCollector collector;
-    RigidBody *spinning_platform;
-    RigidBody *sliding_platform;
-    RigidBody *diagonal_platform;
-    RigidBody *windmill;
+    BodyId spinning_platform;
+    BodyId sliding_platform;
+    BodyId diagonal_platform;
+    BodyId windmill;
     int steps;
 } state;
 
@@ -111,11 +112,30 @@ static Float3 stored(Vec3f v) {
     return out;
 }
 
-static bool not_this_body(const RigidBody *body, void *context) { return body != static_cast<const RigidBody *>(context); }
+static bool not_this_body(BodyId body, void *context) { return body != *static_cast<const BodyId *>(context); }
+
+static BodyId create_character_body(App &app, const Character &c, Shape *shape, Vec3f position) {
+    RigidBodySettings settings;
+    settings.shape = shape;
+    settings.motion_type = MotionType::DYNAMIC;
+    settings.position = position;
+    settings.object_layer = state.layers.moving;
+    settings.friction = 0.5f;
+    settings.restitution = 0.0f;
+    settings.linear_damping = 0.0f;
+    settings.angular_damping = 0.0f;
+    settings.mass = 1.0f;
+    settings.allowed_degrees_of_freedom = c.enable_auto_balance ? dof::DOF_ALL : dof::DOF_TRANSLATION_ONLY;
+    settings.gravity_factor = c.normal_gravity_scale;
+    const BodyId body = rigid_body::create(*app.world, settings);
+    app::set_color(app, body, hex(0x4488ff));
+    return body;
+}
 
 static void make_character(App &app, Vec3f position) {
     Character &c = state.character;
     c = {};
+    c.world = app.world;
     c.capsule_radius = 0.5f;
     c.capsule_half_height = 0.5f;
     c.float_height = 0.3f;
@@ -152,20 +172,7 @@ static void make_character(App &app, Vec3f position) {
     c.mass_ratio = 1.0f;
     c.rotated = true;
 
-    RigidBodySettings settings;
-    settings.shape = app::keep(app, capsule::create({.half_height_of_cylinder = c.capsule_half_height, .radius = c.capsule_radius}));
-    settings.motion_type = MotionType::DYNAMIC;
-    settings.position = position;
-    settings.object_layer = state.layers.moving;
-    settings.friction = 0.5f;
-    settings.restitution = 0.0f;
-    settings.linear_damping = 0.0f;
-    settings.angular_damping = 0.0f;
-    settings.mass = 1.0f;
-    settings.allowed_degrees_of_freedom = c.enable_auto_balance ? dof::DOF_ALL : dof::DOF_TRANSLATION_ONLY;
-    settings.gravity_factor = c.normal_gravity_scale;
-    c.body = rigid_body::create(*app.world, settings);
-    app::set_color(app, c.body, hex(0x4488ff));
+    c.body = create_character_body(app, c, app::keep(app, capsule::create({.half_height_of_cylinder = c.capsule_half_height, .radius = c.capsule_radius})), position);
 }
 
 /** the closest hit straight down from origin, ignoring the character; its distance, or -1 */
@@ -187,7 +194,7 @@ static void leave_ground(Character &c) {
 }
 
 static void update_ground_detection(App &app, Character &c) {
-    const Vec3f origin = vec3f::subtract(c.body->position, vec3f::make(0.0f, c.capsule_half_height, 0.0f));
+    const Vec3f origin = vec3f::subtract(rigid_body::get_position(*c.world, c.body), vec3f::make(0.0f, c.capsule_half_height, 0.0f));
     const float distance = cast_down(app, origin, c.capsule_radius + 2.0f);
     const float floating_distance = c.capsule_radius + c.float_height;
     if (distance < 0.0f || distance >= floating_distance + c.ray_hit_forgiveness) {
@@ -202,7 +209,7 @@ static void update_ground_detection(App &app, Character &c) {
     c.ground_sub_shape_id = hit->sub_shape_id;
 }
 
-static Vec3f body_forward(const Character &c) { return vec3f::transform_quat(vec3f::axis_z(), c.body->quaternion); }
+static Vec3f body_forward(const Character &c) { return vec3f::transform_quat(vec3f::axis_z(), rigid_body::get_quaternion(*c.world, c.body)); }
 
 static void update_slope_detection(App &app, Character &c) {
     if (!c.is_on_ground) {
@@ -212,7 +219,7 @@ static void update_slope_detection(App &app, Character &c) {
         return;
     }
     const Vec3f ahead = vec3f::scale(body_forward(c), c.slope_ray_offset);
-    const Vec3f origin = vec3f::add(c.body->position, vec3f::make(vec3f::x(ahead), -c.capsule_half_height, vec3f::z(ahead)));
+    const Vec3f origin = vec3f::add(rigid_body::get_position(*c.world, c.body), vec3f::make(vec3f::x(ahead), -c.capsule_half_height, vec3f::z(ahead)));
     const float distance = cast_down(app, origin, c.capsule_radius + 3.0f);
     const float floating_distance = c.capsule_radius + c.float_height;
     if (distance < 0.0f || distance >= floating_distance + 0.5f) {
@@ -224,31 +231,32 @@ static void update_slope_detection(App &app, Character &c) {
     }
     // crashcat rounds it to two places
     c.slope_angle = roundf(atanf((c.ground_distance - distance) / c.slope_ray_offset) * 100.0f) / 100.0f;
-    const RigidBody *ground = rigid_body::get(*app.world, c.ground_body_id);
-    if (ground == nullptr) {
+    const BodyId ground = c.ground_body_id;
+    if (!rigid_body::is_valid(*c.world, ground)) {
         c.can_jump = false;
         return;
     }
-    c.actual_slope_normal = rigid_body::get_world_space_surface_normal(ground, c.ground_sub_shape_id, c.ground_position);
+    c.actual_slope_normal = rigid_body::get_world_space_surface_normal(*c.world, ground, c.ground_sub_shape_id, c.ground_position);
     c.actual_slope_angle = acosf(clamp_unit(vec3f::y(c.actual_slope_normal)));
     c.can_jump = c.actual_slope_angle < c.max_slope_angle;
 }
 
-static bool is_moving_body(const RigidBody *body) {
-    return body->motion_type == MotionType::DYNAMIC || body->motion_type == MotionType::KINEMATIC;
+static bool is_moving_body(const World &world, BodyId body) {
+    const MotionType motion_type = rigid_body::get_motion_type(world, body);
+    return motion_type == MotionType::DYNAMIC || motion_type == MotionType::KINEMATIC;
 }
 
 static void apply_floating_force(App &app, Character &c) {
     if (!c.is_on_ground) return;
-    RigidBody *ground = rigid_body::get(*app.world, c.ground_body_id);
-    if (ground == nullptr) return;
+    const BodyId ground = c.ground_body_id;
+    if (!rigid_body::is_valid(*c.world, ground)) return;
     const float displacement = c.capsule_radius + c.float_height - c.ground_distance;
     // a spring and damper, applied as this step's impulse
-    const float force = c.float_spring_k * displacement - c.float_damping_c * vec3f::y(c.body->motion_properties.linear_velocity);
+    const float force = c.float_spring_k * displacement - c.float_damping_c * vec3f::y(rigid_body::get_linear_velocity(*c.world, c.body));
     rigid_body::add_impulse(*app.world, c.body, vec3f::make(0.0f, force, 0.0f));
     c.character_mass_force = vec3f::make(0.0f, force > 0.0f ? -force : 0.0f, 0.0f);
     // and the ground pushed back
-    if (is_moving_body(ground)) {
+    if (is_moving_body(*c.world, ground)) {
         rigid_body::add_impulse_at_position(*app.world, ground, c.character_mass_force, c.ground_position);
     }
 }
@@ -267,7 +275,7 @@ static void apply_movement_force(App &app, Character &c) {
     }
     moving_direction = vec3f::transform_quat(moving_direction, quatf::set_axis_angle(vec3f::axis_y(), c.indicator_y));
 
-    const Vec3f velocity = c.body->motion_properties.linear_velocity;
+    const Vec3f velocity = rigid_body::get_linear_velocity(*c.world, c.body);
     const float object_along = vec3f::dot(c.moving_object_velocity, moving_direction);
     const Vec3f object_velocity_along = vec3f::scale(moving_direction, object_along);
     const float angle_to_object =
@@ -292,13 +300,13 @@ static void apply_movement_force(App &app, Character &c) {
     }
     // a mass of 1: the acceleration is the force
     const Vec3f impulse = vec3f::with_y(vec3f::scale(acceleration, control_mult * air_mult), slope_impulse_y);
-    const Vec3f point = vec3f::add(c.body->position, vec3f::make(0.0f, c.move_impulse_point_y, 0.0f));
+    const Vec3f point = vec3f::add(rigid_body::get_position(*c.world, c.body), vec3f::make(0.0f, c.move_impulse_point_y, 0.0f));
     rigid_body::add_impulse_at_position(*app.world, c.body, impulse, point);
 
     // the platform stood on is dragged back
     if (c.is_on_moving_object) {
-        RigidBody *ground = rigid_body::get(*app.world, c.ground_body_id);
-        if (ground != nullptr && ground->motion_type == MotionType::DYNAMIC) {
+        const BodyId ground = c.ground_body_id;
+        if (rigid_body::is_valid(*c.world, ground) && rigid_body::get_motion_type(*c.world, ground) == MotionType::DYNAMIC) {
             const float share = fminf(1.0f, 1.0f / c.mass_ratio);
             rigid_body::add_impulse_at_position(*app.world, ground, vec3f::scale(vec3f::with_y(impulse, 0.0f), -share), c.ground_position);
         }
@@ -307,7 +315,7 @@ static void apply_movement_force(App &app, Character &c) {
 
 static void apply_auto_balance_torque(App &app, Character &c) {
     if (!c.enable_auto_balance) return;
-    const Vec3f up = vec3f::transform_quat(vec3f::axis_y(), c.body->quaternion);
+    const Vec3f up = vec3f::transform_quat(vec3f::axis_y(), rigid_body::get_quaternion(*c.world, c.body));
     const Vec3f forward = body_forward(c);
     const Vec3f desired_up = vec3f::axis_y();
     const Vec3f desired_forward = vec3f::length(c.move_direction) > 0.001f ? vec3f::normalize(c.move_direction) : forward;
@@ -325,7 +333,7 @@ static void apply_auto_balance_torque(App &app, Character &c) {
     const Vec3f spring =
         vec3f::make(sign_x * c.balance_spring_k * angle_x, sign_y * c.balance_spring_on_y * angle_y, sign_z * c.balance_spring_k * angle_z);
     const Vec3f damping =
-        vec3f::multiply(c.body->motion_properties.angular_velocity, vec3f::make(c.balance_damping_c, c.balance_damping_on_y, c.balance_damping_c));
+        vec3f::multiply(rigid_body::get_angular_velocity(*c.world, c.body), vec3f::make(c.balance_damping_c, c.balance_damping_on_y, c.balance_damping_c));
     rigid_body::add_angular_impulse(*app.world, c.body, vec3f::subtract(spring, damping));
 }
 
@@ -341,42 +349,43 @@ static void update_moving_platform(App &app, Character &c, bool moving) {
         stand_still(c);
         return;
     }
-    RigidBody *ground = rigid_body::get(*app.world, c.ground_body_id);
-    if (ground == nullptr || !is_moving_body(ground)) {
+    const BodyId ground = c.ground_body_id;
+    if (!rigid_body::is_valid(*c.world, ground) || !is_moving_body(*c.world, ground)) {
         stand_still(c);
         return;
     }
     c.is_on_moving_object = true;
-    c.mass_ratio = c.body->mass_properties.mass / ground->mass_properties.mass;
+    c.mass_ratio = rigid_body::get_mass(*c.world, c.body) / rigid_body::get_mass(*c.world, ground);
 
     // the platform's velocity where the character stands
-    const Vec3f offset = vec3f::subtract(c.body->position, ground->position);
-    const Vec3f spin = vec3f::cross(ground->motion_properties.angular_velocity, offset);
+    const Vec3f offset = vec3f::subtract(rigid_body::get_position(*c.world, c.body), rigid_body::get_position(*c.world, ground));
+    const Vec3f spin = vec3f::cross(rigid_body::get_angular_velocity(*c.world, ground), offset);
     const float share = fminf(1.0f, 1.0f / c.mass_ratio);
-    c.moving_object_velocity = vec3f::scale(vec3f::add(ground->motion_properties.linear_velocity, vec3f::with_y(spin, 0.0f)), share);
-    const float difference = vec3f::length(vec3f::subtract(c.moving_object_velocity, c.body->motion_properties.linear_velocity));
+    c.moving_object_velocity = vec3f::scale(vec3f::add(rigid_body::get_linear_velocity(*c.world, ground), vec3f::with_y(spin, 0.0f)), share);
+    const float difference = vec3f::length(vec3f::subtract(c.moving_object_velocity, rigid_body::get_linear_velocity(*c.world, c.body)));
     if (difference > 30.0f) c.moving_object_velocity = vec3f::scale(c.moving_object_velocity, 1.0f / difference);
 
     // standing still on a dynamic platform: its drag comes from the contact force (moving, apply_movement_force drags it)
-    if (ground->motion_type == MotionType::DYNAMIC && !moving && vec3f::squared_length(c.move_direction) < 0.001f) {
+    if (rigid_body::get_motion_type(*c.world, ground) == MotionType::DYNAMIC && !moving && vec3f::squared_length(c.move_direction) < 0.001f) {
         rigid_body::add_impulse_at_position(*app.world, ground, vec3f::scale(c.body_contact_force, -share), c.ground_position);
         c.body_contact_force = vec3f::zero();
     }
 }
 
 static void update_gravity_scale(Character &c) {
-    const float vertical = vec3f::y(c.body->motion_properties.linear_velocity);
+    const float vertical = vec3f::y(rigid_body::get_linear_velocity(*c.world, c.body));
     c.is_falling = vertical < 0.0f && !c.can_jump;
-    float &gravity_factor = c.body->motion_properties.gravity_factor;
+    float gravity_factor;
     if (vertical < -c.max_fall_speed) gravity_factor = 0.0f;
     else if (c.is_falling) gravity_factor = c.falling_gravity_scale;
     else gravity_factor = c.normal_gravity_scale;
+    rigid_body::set_gravity_factor(*c.world, c.body, gravity_factor);
 }
 
 static void handle_jump(App &app, Character &c) {
     if (!c.want_to_jump || !c.can_jump) return;
     const float jump = c.want_to_run ? c.sprint_jump_mult * c.jump_velocity : c.jump_velocity;
-    const Vec3f jump_velocity = vec3f::with_y(c.body->motion_properties.linear_velocity, jump);
+    const Vec3f jump_velocity = vec3f::with_y(rigid_body::get_linear_velocity(*c.world, c.body), jump);
     // a little more along the slope's normal
     Vec3f along_normal = vec3f::make(0.0f, jump * c.slope_jump_mult, 0.0f);
     const float normal_length = vec3f::length(c.actual_slope_normal);
@@ -385,8 +394,8 @@ static void handle_jump(App &app, Character &c) {
     }
     rigid_body::set_linear_velocity(*app.world, c.body, vec3f::add(jump_velocity, along_normal));
 
-    RigidBody *ground = rigid_body::get(*app.world, c.ground_body_id);
-    if (ground != nullptr && is_moving_body(ground)) {
+    const BodyId ground = c.ground_body_id;
+    if (rigid_body::is_valid(*c.world, ground) && is_moving_body(*c.world, ground)) {
         const Vec3f push = vec3f::with_y(c.character_mass_force, vec3f::y(c.character_mass_force) * c.jump_force_to_ground_mult);
         rigid_body::add_impulse_at_position(*app.world, ground, push, c.ground_position);
     }
@@ -409,7 +418,7 @@ static void apply_drag_force(App &app, Character &c) {
     if (!c.can_jump) return;
     // towards rest, or towards the platform's velocity
     const Vec3f target = c.is_on_moving_object ? c.moving_object_velocity : vec3f::zero();
-    const Vec3f drag = vec3f::scale(vec3f::subtract(target, c.body->motion_properties.linear_velocity), c.drag_damping_c);
+    const Vec3f drag = vec3f::scale(vec3f::subtract(target, rigid_body::get_linear_velocity(*c.world, c.body)), c.drag_damping_c);
     rigid_body::add_impulse(*app.world, c.body, vec3f::with_y(drag, 0.0f));
 }
 
@@ -432,7 +441,7 @@ static void update_character(App &app, Character &c, Vec3f direction, bool run, 
     update_gravity_scale(c);
 }
 
-static RigidBody *add_static(App &app, Shape *shape, Vec3f position, Quatf quaternion = quatf::identity()) {
+static BodyId add_static(App &app, Shape *shape, Vec3f position, Quatf quaternion = quatf::identity()) {
     RigidBodySettings settings;
     settings.shape = shape;
     settings.position = position;
@@ -442,7 +451,7 @@ static RigidBody *add_static(App &app, Shape *shape, Vec3f position, Quatf quate
     return rigid_body::create(*app.world, settings);
 }
 
-static RigidBody *add_kinematic(App &app, Shape *shape, Vec3f position) {
+static BodyId add_kinematic(App &app, Shape *shape, Vec3f position) {
     RigidBodySettings settings;
     settings.shape = shape;
     settings.position = position;
@@ -577,14 +586,14 @@ static void make_level(App &app) {
     hung.object_layer = state.layers.moving;
     hung.linear_damping = 0.5f;
     hung.angular_damping = 0.5f;
-    RigidBody *suspended = rigid_body::create(*app.world, hung);
+    BodyId suspended = rigid_body::create(*app.world, hung);
     const float spring_length = 4.0f;
     for (int i = 0; i < 4; i++) {
         // a top corner of the platform, and the anchor above it
         const Vec3f corner = vec3f::multiply(half_extents, vec3f::make((i & 1) ? 1.0f : -1.0f, 1.0f, (i & 2) ? 1.0f : -1.0f));
         const Vec3f point_b = vec3f::add(centre, corner);
         const Vec3f anchor_position = vec3f::with_y(point_b, 12.0f);
-        RigidBody *anchor = add_static(app, nullptr, anchor_position);
+        BodyId anchor = add_static(app, nullptr, anchor_position);
         distance_constraint::create(*app.world, anchor, suspended,
                                     {.point_a = anchor_position,
                                      .point_b = point_b,
@@ -602,29 +611,29 @@ static void init(App &app) {
     make_level(app);
     make_character(app, vec3f::make(0.0f, 5.0f, 0.0f));
     state.filter.body_filter = not_this_body;
-    state.filter.body_filter_context = state.character.body;
+    state.filter.body_filter_context = &state.character.body;
     camera::look_at(app.camera, {0.0f, 5.0f, 10.0f}, {0.0f, 5.0f, 0.0f});
 }
 
 static void move_platforms(App &app, float delta_time) {
     const float time = (float)state.steps * delta_time;
 
-    RigidBody *spinning = state.spinning_platform;
-    const Quatf spun = quatf::multiply(spinning->quaternion, quatf::set_axis_angle(vec3f::axis_y(), 1.0f * delta_time));
-    rigid_body::move_kinematic(*app.world, spinning, spinning->position, spun, delta_time);
+    const BodyId spinning = state.spinning_platform;
+    const Quatf spun = quatf::multiply(rigid_body::get_quaternion(*app.world, spinning), quatf::set_axis_angle(vec3f::axis_y(), 1.0f * delta_time));
+    rigid_body::move_kinematic(*app.world, spinning, rigid_body::get_position(*app.world, spinning), spun, delta_time);
 
-    RigidBody *sliding = state.sliding_platform;
+    BodyId sliding = state.sliding_platform;
     const float slide = sinf(time * 0.15f * PI * 2.0f) * 8.0f;
-    rigid_body::move_kinematic(*app.world, sliding, vec3f::make(20.0f + slide, 2.0f, -5.0f), sliding->quaternion, delta_time);
+    rigid_body::move_kinematic(*app.world, sliding, vec3f::make(20.0f + slide, 2.0f, -5.0f), rigid_body::get_quaternion(*app.world, sliding), delta_time);
 
-    RigidBody *diagonal = state.diagonal_platform;
+    BodyId diagonal = state.diagonal_platform;
     const float phase = time * 0.12f * PI * 2.0f;
     rigid_body::move_kinematic(*app.world, diagonal, vec3f::make(20.0f + sinf(phase) * 6.0f, 3.0f + sinf(phase * 2.0f) * 2.0f, 5.0f),
-                               diagonal->quaternion, delta_time);
+                               rigid_body::get_quaternion(*app.world, diagonal), delta_time);
 
-    RigidBody *windmill = state.windmill;
-    const Quatf turned = quatf::multiply(windmill->quaternion, quatf::set_axis_angle(vec3f::axis_z(), 1.0f * delta_time));
-    rigid_body::move_kinematic(*app.world, windmill, windmill->position, turned, delta_time);
+    BodyId windmill = state.windmill;
+    const Quatf turned = quatf::multiply(rigid_body::get_quaternion(*app.world, windmill), quatf::set_axis_angle(vec3f::axis_z(), 1.0f * delta_time));
+    rigid_body::move_kinematic(*app.world, windmill, rigid_body::get_position(*app.world, windmill), turned, delta_time);
 }
 
 static void step(App &app, float delta_time) {
@@ -645,10 +654,10 @@ static void step(App &app, float delta_time) {
 static void update(App &app, float) {
     const Character &c = state.character;
     // the camera follows the character as drawn, keeping its orbit
-    app.camera.target = app::pose(app, *c.body).position;
+    app.camera.target = app::pose(app, c.body).position;
 
     DrawList &frame = app::frame(app);
-    const Vec3f feet = vec3f::subtract(c.body->position, vec3f::make(0.0f, c.capsule_half_height, 0.0f));
+    const Vec3f feet = vec3f::subtract(rigid_body::get_position(*c.world, c.body), vec3f::make(0.0f, c.capsule_half_height, 0.0f));
     const float ground_length = c.ground_distance > 0.0f ? c.ground_distance : 1.0f;
     const Color ground_color = c.is_on_ground ? hex(0x00ff00) : hex(0xff0000);
     renderer::arrow(frame, stored(feet), stored(vec3f::subtract(feet, vec3f::make(0.0f, ground_length, 0.0f))), ground_color);
@@ -660,14 +669,12 @@ static void update(App &app, float) {
 }
 
 static void set_auto_balance(App &app, Character &c) {
-    RigidBody *body = c.body;
-    motion_properties::set_mass_properties(body->motion_properties, c.enable_auto_balance ? dof::DOF_ALL : dof::DOF_TRANSLATION_ONLY,
-                                           body->mass_properties);
+    rigid_body::set_allowed_degrees_of_freedom(*app.world, c.body, c.enable_auto_balance ? dof::DOF_ALL : dof::DOF_TRANSLATION_ONLY);
     if (c.enable_auto_balance) return;
     // upright and not turning
-    rigid_body::set_angular_velocity(*app.world, body, vec3f::zero());
-    rigid_body::set_quaternion(*app.world, body, quatf::identity(), true);
-    app::snap(app, *body);
+    rigid_body::set_angular_velocity(*app.world, c.body, vec3f::zero());
+    rigid_body::set_quaternion(*app.world, c.body, quatf::identity(), true);
+    app::snap(app, c.body);
 }
 
 static void ui(App &app) {
@@ -709,10 +716,10 @@ static void ui(App &app) {
     }
     if (ImGui::CollapsingHeader("gravity")) {
         if (ImGui::SliderFloat("normal scale", &c.normal_gravity_scale, 0.0f, 3.0f) && !c.is_falling) {
-            c.body->motion_properties.gravity_factor = c.normal_gravity_scale;
+            rigid_body::set_gravity_factor(*app.world, c.body, c.normal_gravity_scale);
         }
         if (ImGui::SliderFloat("falling scale", &c.falling_gravity_scale, 0.0f, 5.0f) && c.is_falling) {
-            c.body->motion_properties.gravity_factor = c.falling_gravity_scale;
+            rigid_body::set_gravity_factor(*app.world, c.body, c.falling_gravity_scale);
         }
         ImGui::SliderFloat("max fall speed", &c.max_fall_speed, 0.0f, 50.0f);
     }

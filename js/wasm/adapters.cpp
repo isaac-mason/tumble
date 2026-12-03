@@ -256,210 +256,181 @@ BodyId create(tumble::World *world, const BodySettings &s) {
     settings.observes_contacts = s.observes_contacts;
     settings.mass = s.mass;
     settings.mass_properties_override = s.has_mass_properties ? &s.mass_properties : nullptr;
-    tumble::RigidBody *body = tumble::rigid_body::create(*world, settings);
-    return body == nullptr ? body_id::INVALID_BODY_ID : body->id;
+    return tumble::rigid_body::create(*world, settings);
 }
 
-/** the live body an id names, or null with the error set */
-static tumble::RigidBody *resolve(tumble::World *world, BodyId id) {
-    tumble::RigidBody *body = tumble::rigid_body::get(*world, id);
-    if (body == nullptr) util::set_error(Error::BAD_HANDLE);
-    return body;
+/** whether the id names a live body, with the error set when it does not */
+static bool is_live(const tumble::World *world, BodyId id) {
+    const bool live = tumble::rigid_body::is_valid(*world, id);
+    if (!live) util::set_error(Error::BAD_HANDLE);
+    return live;
 }
 
 bool remove(tumble::World *world, BodyId id) {
-    tumble::RigidBody *body = resolve(world, id);
-    return body != nullptr && tumble::rigid_body::remove(*world, body);
+    return is_live(world, id) && tumble::rigid_body::remove(*world, id);
 }
 
 bool get_velocity_at_point(Float3 &out, tumble::World *world, BodyId id, const Float3 &point) {
-    const tumble::RigidBody *body = resolve(world, id);
-    if (body == nullptr) return false;
-    vec3f::store(out, tumble::rigid_body::get_velocity_at_point(body, vec3f::load(point)));
+    if (!is_live(world, id)) return false;
+    vec3f::store(out, tumble::rigid_body::get_velocity_at_point(*world, id, vec3f::load(point)));
     return true;
 }
 
 int32_t get_material(tumble::World *world, BodyId id, uint32_t sub_shape_id) {
-    const tumble::RigidBody *body = resolve(world, id);
-    return body == nullptr ? -1 : tumble::rigid_body::get_material(body, sub_shape_id);
+    return is_live(world, id) ? tumble::rigid_body::get_material(*world, id, sub_shape_id) : -1;
 }
 
 bool get_surface_normal(Float3 &out, tumble::World *world, BodyId id, uint32_t sub_shape_id, const Float3 &position) {
-    const tumble::RigidBody *body = resolve(world, id);
-    if (body == nullptr) return false;
-    vec3f::store(out, tumble::rigid_body::get_world_space_surface_normal(body, sub_shape_id, vec3f::load(position)));
+    if (!is_live(world, id)) return false;
+    vec3f::store(out, tumble::rigid_body::get_world_space_surface_normal(*world, id, sub_shape_id, vec3f::load(position)));
     return true;
 }
 
 bool get_inverse_inertia(Float4x4 &out, tumble::World *world, BodyId id) {
-    tumble::RigidBody *body = resolve(world, id);
-    if (body == nullptr) return false;
-    mat4f::store(out, tumble::rigid_body::get_inverse_inertia(body));
+    if (!is_live(world, id)) return false;
+    mat4f::store(out, tumble::rigid_body::get_inverse_inertia(*world, id));
     return true;
 }
 
 float get_gravity_factor(tumble::World *world, BodyId id) {
-    const tumble::RigidBody *body = resolve(world, id);
-    return body == nullptr ? -1.0f : body->motion_properties.gravity_factor;
+    return is_live(world, id) ? tumble::rigid_body::get_gravity_factor(*world, id) : -1.0f;
 }
 
 bool bodies_share_constraint(tumble::World *world, BodyId a, BodyId b) {
-    const tumble::RigidBody *body_a = resolve(world, a);
-    const tumble::RigidBody *body_b = resolve(world, b);
-    return body_a != nullptr && body_b != nullptr && tumble::rigid_body::bodies_share_constraint(body_a, body_b);
+    const bool live_a = is_live(world, a);
+    const bool live_b = is_live(world, b);
+    return live_a && live_b && tumble::rigid_body::bodies_share_constraint(*world, a, b);
 }
 
 bool set_position(tumble::World *world, BodyId id, const Float3 &position, bool wake) {
-    tumble::RigidBody *body = resolve(world, id);
-    if (body == nullptr) return false;
-    tumble::rigid_body::set_position(*world, body, vec3f::load(position), wake);
+    if (!is_live(world, id)) return false;
+    tumble::rigid_body::set_position(*world, id, vec3f::load(position), wake);
     return true;
 }
 
 bool set_quaternion(tumble::World *world, BodyId id, const Float4 &quaternion, bool wake) {
-    tumble::RigidBody *body = resolve(world, id);
-    if (body == nullptr) return false;
-    tumble::rigid_body::set_quaternion(*world, body, quatf::load(quaternion), wake);
+    if (!is_live(world, id)) return false;
+    tumble::rigid_body::set_quaternion(*world, id, quatf::load(quaternion), wake);
     return true;
 }
 
 bool set_transform(tumble::World *world, BodyId id, const Float3 &position, const Float4 &quaternion, bool wake) {
-    tumble::RigidBody *body = resolve(world, id);
-    if (body == nullptr) return false;
-    tumble::rigid_body::set_transform(*world, body, vec3f::load(position), quatf::load(quaternion), wake);
+    if (!is_live(world, id)) return false;
+    tumble::rigid_body::set_transform(*world, id, vec3f::load(position), quatf::load(quaternion), wake);
     return true;
 }
 
 bool set_linear_velocity(tumble::World *world, BodyId id, const Float3 &velocity) {
-    tumble::RigidBody *body = resolve(world, id);
-    if (body == nullptr) return false;
-    tumble::rigid_body::set_linear_velocity(*world, body, vec3f::load(velocity));
+    if (!is_live(world, id)) return false;
+    tumble::rigid_body::set_linear_velocity(*world, id, vec3f::load(velocity));
     return true;
 }
 
 bool set_gravity_factor(tumble::World *world, BodyId id, float gravity_factor) {
-    tumble::RigidBody *body = resolve(world, id);
-    if (body == nullptr) return false;
-    body->motion_properties.gravity_factor = gravity_factor;
+    if (!is_live(world, id)) return false;
+    tumble::rigid_body::set_gravity_factor(*world, id, gravity_factor);
     return true;
 }
 
 bool set_friction(tumble::World *world, BodyId id, float friction) {
-    tumble::RigidBody *body = resolve(world, id);
-    if (body == nullptr) return false;
-    tumble::rigid_body::set_friction(*world, body, friction);
+    if (!is_live(world, id)) return false;
+    tumble::rigid_body::set_friction(*world, id, friction);
     return true;
 }
 
 bool set_restitution(tumble::World *world, BodyId id, float restitution) {
-    tumble::RigidBody *body = resolve(world, id);
-    if (body == nullptr) return false;
-    tumble::rigid_body::set_restitution(*world, body, restitution);
+    if (!is_live(world, id)) return false;
+    tumble::rigid_body::set_restitution(*world, id, restitution);
     return true;
 }
 
 bool set_angular_velocity(tumble::World *world, BodyId id, const Float3 &velocity) {
-    tumble::RigidBody *body = resolve(world, id);
-    if (body == nullptr) return false;
-    tumble::rigid_body::set_angular_velocity(*world, body, vec3f::load(velocity));
+    if (!is_live(world, id)) return false;
+    tumble::rigid_body::set_angular_velocity(*world, id, vec3f::load(velocity));
     return true;
 }
 
 bool add_linear_velocity(tumble::World *world, BodyId id, const Float3 &velocity) {
-    tumble::RigidBody *body = resolve(world, id);
-    if (body == nullptr) return false;
-    tumble::rigid_body::add_linear_velocity(*world, body, vec3f::load(velocity));
+    if (!is_live(world, id)) return false;
+    tumble::rigid_body::add_linear_velocity(*world, id, vec3f::load(velocity));
     return true;
 }
 
 bool add_angular_velocity(tumble::World *world, BodyId id, const Float3 &velocity) {
-    tumble::RigidBody *body = resolve(world, id);
-    if (body == nullptr) return false;
-    tumble::rigid_body::add_angular_velocity(*world, body, vec3f::load(velocity));
+    if (!is_live(world, id)) return false;
+    tumble::rigid_body::add_angular_velocity(*world, id, vec3f::load(velocity));
     return true;
 }
 
 bool add_force(tumble::World *world, BodyId id, const Float3 &force, bool wake) {
-    tumble::RigidBody *body = resolve(world, id);
-    if (body == nullptr) return false;
-    tumble::rigid_body::add_force(*world, body, vec3f::load(force), wake);
+    if (!is_live(world, id)) return false;
+    tumble::rigid_body::add_force(*world, id, vec3f::load(force), wake);
     return true;
 }
 
 bool add_torque(tumble::World *world, BodyId id, const Float3 &torque, bool wake) {
-    tumble::RigidBody *body = resolve(world, id);
-    if (body == nullptr) return false;
-    tumble::rigid_body::add_torque(*world, body, vec3f::load(torque), wake);
+    if (!is_live(world, id)) return false;
+    tumble::rigid_body::add_torque(*world, id, vec3f::load(torque), wake);
     return true;
 }
 
 bool add_force_at_position(tumble::World *world, BodyId id, const Float3 &force, const Float3 &position, bool wake) {
-    tumble::RigidBody *body = resolve(world, id);
-    if (body == nullptr) return false;
-    tumble::rigid_body::add_force_at_position(*world, body, vec3f::load(force), vec3f::load(position), wake);
+    if (!is_live(world, id)) return false;
+    tumble::rigid_body::add_force_at_position(*world, id, vec3f::load(force), vec3f::load(position), wake);
     return true;
 }
 
 bool add_impulse(tumble::World *world, BodyId id, const Float3 &impulse) {
-    tumble::RigidBody *body = resolve(world, id);
-    if (body == nullptr) return false;
-    tumble::rigid_body::add_impulse(*world, body, vec3f::load(impulse));
+    if (!is_live(world, id)) return false;
+    tumble::rigid_body::add_impulse(*world, id, vec3f::load(impulse));
     return true;
 }
 
 bool add_impulse_at_position(tumble::World *world, BodyId id, const Float3 &impulse, const Float3 &position) {
-    tumble::RigidBody *body = resolve(world, id);
-    if (body == nullptr) return false;
-    tumble::rigid_body::add_impulse_at_position(*world, body, vec3f::load(impulse), vec3f::load(position));
+    if (!is_live(world, id)) return false;
+    tumble::rigid_body::add_impulse_at_position(*world, id, vec3f::load(impulse), vec3f::load(position));
     return true;
 }
 
 bool add_angular_impulse(tumble::World *world, BodyId id, const Float3 &impulse) {
-    tumble::RigidBody *body = resolve(world, id);
-    if (body == nullptr) return false;
-    tumble::rigid_body::add_angular_impulse(*world, body, vec3f::load(impulse));
+    if (!is_live(world, id)) return false;
+    tumble::rigid_body::add_angular_impulse(*world, id, vec3f::load(impulse));
     return true;
 }
 
 bool set_motion_type(tumble::World *world, BodyId id, uint32_t motion_type, bool wake) {
-    tumble::RigidBody *body = resolve(world, id);
-    if (body == nullptr) return false;
-    tumble::rigid_body::set_motion_type(*world, body, (MotionType)motion_type, wake);
+    if (!is_live(world, id)) return false;
+    tumble::rigid_body::set_motion_type(*world, id, (MotionType)motion_type, wake);
     return true;
 }
 
 bool set_object_layer(tumble::World *world, BodyId id, uint32_t object_layer) {
-    tumble::RigidBody *body = resolve(world, id);
-    if (body == nullptr) return false;
-    tumble::rigid_body::set_object_layer(*world, body, object_layer);
+    if (!is_live(world, id)) return false;
+    tumble::rigid_body::set_object_layer(*world, id, object_layer);
     return true;
 }
 
 bool set_shape(tumble::World *world, BodyId id, Shape *shape, bool wake) {
-    tumble::RigidBody *body = resolve(world, id);
-    if (body == nullptr) return false;
-    tumble::rigid_body::set_shape(*world, body, shape, wake);
+    if (!is_live(world, id)) return false;
+    tumble::rigid_body::set_shape(*world, id, shape, wake);
     return true;
 }
 
 bool move_kinematic(tumble::World *world, BodyId id, const Float3 &position, const Float4 &quaternion, float delta_time) {
-    tumble::RigidBody *body = resolve(world, id);
-    if (body == nullptr) return false;
-    tumble::rigid_body::move_kinematic(*world, body, vec3f::load(position), quatf::load(quaternion), delta_time);
+    if (!is_live(world, id)) return false;
+    tumble::rigid_body::move_kinematic(*world, id, vec3f::load(position), quatf::load(quaternion), delta_time);
     return true;
 }
 
 bool sleep(tumble::World *world, BodyId id) {
-    tumble::RigidBody *body = resolve(world, id);
-    if (body == nullptr) return false;
-    tumble::rigid_body::sleep(*world, body);
+    if (!is_live(world, id)) return false;
+    tumble::rigid_body::sleep(*world, id);
     return true;
 }
 
 bool wake(tumble::World *world, BodyId id) {
-    tumble::RigidBody *body = resolve(world, id);
-    if (body == nullptr) return false;
-    tumble::rigid_body::wake(*world, body);
+    if (!is_live(world, id)) return false;
+    tumble::rigid_body::wake(*world, id);
     return true;
 }
 
@@ -650,12 +621,11 @@ static Record *found(Record *record) {
 
 template <typename Settings>
 static ConstraintId create_between(tumble::World *world, BodyId body_a, BodyId body_b, const Settings &settings,
-                                   ConstraintId (*create)(tumble::World &, tumble::RigidBody *,
-                                                          tumble::RigidBody *, const Settings &)) {
-    tumble::RigidBody *a = rigid_body::resolve(world, body_a);
-    tumble::RigidBody *b = rigid_body::resolve(world, body_b);
-    if (a == nullptr || b == nullptr) return tumble::constraint_id::INVALID_CONSTRAINT_ID;
-    return create(*world, a, b, settings);
+                                   ConstraintId (*create)(tumble::World &, BodyId, BodyId, const Settings &)) {
+    const bool live_a = rigid_body::is_live(world, body_a);
+    const bool live_b = rigid_body::is_live(world, body_b);
+    if (!live_a || !live_b) return tumble::constraint_id::INVALID_CONSTRAINT_ID;
+    return create(*world, body_a, body_b, settings);
 }
 
 namespace constraint {
@@ -1353,9 +1323,8 @@ bool is_broadphase_layer_enabled(const tumble::Filter *filter, uint32_t broadpha
 }
 
 bool set_from_body(tumble::Filter *filter, tumble::World *world, BodyId body) {
-    const tumble::RigidBody *found = rigid_body::resolve(world, body);
-    if (found == nullptr || !whole(*filter, world->settings.layers)) return false;
-    tumble::filter::set_from_body(*filter, world->settings.layers, found);
+    if (!rigid_body::is_live(world, body) || !whole(*filter, world->settings.layers)) return false;
+    tumble::filter::set_from_body(*filter, *world, body);
     return true;
 }
 
@@ -1813,9 +1782,8 @@ void bodies(tumble::DebugDraw *out, const tumble::World *world, const tumble::De
 }
 
 bool body(tumble::DebugDraw *out, tumble::World *world, BodyId body, const tumble::DebugDraw::BodyOptions &options) {
-    const tumble::RigidBody *found = rigid_body::resolve(world, body);
-    if (found == nullptr) return false;
-    tumble::debug::body(*out, *found, options);
+    if (!rigid_body::is_live(world, body)) return false;
+    tumble::debug::body(*out, *world, body, options);
     return true;
 }
 

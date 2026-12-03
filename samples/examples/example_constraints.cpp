@@ -27,7 +27,7 @@ static struct {
 } state;
 
 /** text centred on a world point, over the scene */
-static void connect(App &app, ChainKind kind, RigidBody *a, RigidBody *b, float x, float z) {
+static void connect(App &app, ChainKind kind, BodyId a, BodyId b, float x, float z) {
     World &world = *app.world;
     // between the two links, and at the second link's centre
     const Vec3f between = vec3f::make(x, START_Y, z - 0.5f);
@@ -114,7 +114,7 @@ static void connect(App &app, ChainKind kind, RigidBody *a, RigidBody *b, float 
 /** a chain hanging from a static first link, the last link pushed sideways */
 static void make_chain(App &app, ChainKind kind) {
     const float x = -15.0f + 5.0f * (float)kind;
-    RigidBody *previous = nullptr;
+    BodyId previous = body_id::INVALID_BODY_ID;
     for (int z = 0; z < CHAIN_LENGTH; z++) {
         RigidBodySettings settings;
         settings.shape = state.link;
@@ -123,8 +123,8 @@ static void make_chain(App &app, ChainKind kind) {
         settings.position = vec3f::make(x, START_Y, (float)z);
         settings.restitution = 0.0f;
         settings.friction = 0.5f;
-        RigidBody *body = rigid_body::create(*app.world, settings);
-        if (previous != nullptr) connect(app, kind, previous, body, x, (float)z);
+        BodyId body = rigid_body::create(*app.world, settings);
+        if (previous != body_id::INVALID_BODY_ID) connect(app, kind, previous, body, x, (float)z);
         if (z == CHAIN_LENGTH - 1) rigid_body::add_impulse(*app.world, body, vec3f::make(1000.0f, 0.0f, 0.0f));
         previous = body;
     }

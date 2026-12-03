@@ -30,7 +30,7 @@ int main() {
     });
     // a crate beside the way
     Ref<Shape> crate_shape = box::create({.half_extents = vec3f::splat(0.4f), .density = 20.0f});
-    RigidBody *crate = rigid_body::create(*world, {
+    BodyId crate = rigid_body::create(*world, {
         .shape = crate_shape,
         .object_layer = moving,
         .motion_type = MotionType::DYNAMIC,
@@ -68,7 +68,7 @@ int main() {
     // defaults. one policy can serve any number of characters. here the crate can be pushed, until
     // the character crouches below
     KCC::Policy policy = kcc_policy::create();
-    kcc_policy::set(policy, crate->id, {.can_receive_impulses = true});
+    kcc_policy::set(policy, crate, {.can_receive_impulses = true});
 
     // the character asks a listener. this one reads the policy, so changes to the policy apply at
     // once
@@ -119,10 +119,10 @@ int main() {
     });
 
     const bool crouched = kcc::set_shape(*world, *character, crouching, filter, &listener, 0.01f);
-    if (crouched) kcc_policy::set(policy, crate->id, {.can_receive_impulses = false});
+    if (crouched) kcc_policy::set(policy, crate, {.can_receive_impulses = false});
     /* SNIPPET_END: crouch */
     /* HIDE_START */
-    if (!crouched || character->shape != crouching || kcc_policy::get(&policy, crate->id).can_receive_impulses) return 1;
+    if (!crouched || character->shape != crouching || kcc_policy::get(&policy, crate).can_receive_impulses) return 1;
     /* HIDE_END */
 
     /* SNIPPET_START: events */
@@ -161,14 +161,14 @@ int main() {
     // one-way platform. from below, the loop discards the platform's contacts and the sweep's hit
     // on it
     Ref<Shape> platform_shape = box::create({.half_extents = vec3f::make(1.5f, 0.1f, 1.5f)});
-    RigidBody *platform = rigid_body::create(*world, {
+    BodyId platform = rigid_body::create(*world, {
         .shape = platform_shape,
         .object_layer = not_moving,
         .motion_type = MotionType::STATIC,
         .position = vec3f::make(vec3f::x(character->position), 1.8f, 0.0f),
     });
     const auto from_below = [&](const KCC::Contact &contact) {
-        return contact.body_id == platform->id && vec3f::y(contact.contact_normal) < 0.5f;
+        return contact.body_id == platform && vec3f::y(contact.contact_normal) < 0.5f;
     };
 
     character->linear_velocity = vec3f::make(0.0f, 7.0f, 0.0f);
@@ -219,7 +219,7 @@ int main() {
     /* SNIPPET_END: toolkit */
     /* HIDE_START */
     // up through the platform and stood on its top at 1.9, where it jumped
-    if (character->ground.body_id != platform->id || vec3f::y(character->position) < 1.89f || vec3f::y(character->position) > 1.91f) return 1;
+    if (character->ground.body_id != platform || vec3f::y(character->position) < 1.89f || vec3f::y(character->position) > 1.91f) return 1;
     if (vec3f::x(character->position) != under_x) return 1;
     /* HIDE_END */
 
@@ -241,7 +241,7 @@ int main() {
     // keeps the character from sliding on a still, walkable surface
     KCC::Listener standing_still = {};
     standing_still.on_contact_solve = [](
-            const KCC &self, const RigidBody &, SubShapeId, Vec3f, Vec3f contact_normal,
+            const KCC &self, BodyId, SubShapeId, Vec3f, Vec3f contact_normal,
             Vec3f contact_velocity, Vec3f, Vec3f &io_new_character_velocity, void *) {
         const bool still = vec3f::squared_length(contact_velocity) <= 1e-12f;
         if (still && !kcc::is_slope_too_steep(self, contact_normal)) {

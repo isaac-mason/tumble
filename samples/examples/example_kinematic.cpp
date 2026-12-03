@@ -26,10 +26,10 @@ static constexpr float RESPAWN_RADIUS = 15.0f;
 
 static struct {
     app::Layers layers;
-    RigidBody *maxwell;
+    BodyId maxwell;
     Shape *ball;
     /** oldest first */
-    collections::Array<RigidBody *> balls;
+    collections::Array<BodyId> balls;
     float time;
     int steps;
     Random random;
@@ -47,10 +47,10 @@ static Color hsl(float hue, float saturation, float lightness) {
 }
 
 /** somewhere over the cat's path, high up, at rest */
-static void reset_ball(App &app, RigidBody *ball) {
+static void reset_ball(App &app, BodyId ball) {
     const float x = (seeded::next(state.random) - 0.5f) * MOVEMENT_RANGE * 2.0f;
     rigid_body::set_position(*app.world, ball, vec3f::make(x, SPAWN_HEIGHT, 0.0f), true);
-    app::snap(app, *ball);
+    app::snap(app, ball);
     rigid_body::set_linear_velocity(*app.world, ball, vec3f::zero());
     rigid_body::set_angular_velocity(*app.world, ball, vec3f::zero());
 }
@@ -68,7 +68,7 @@ static void spawn_ball(App &app) {
     settings.position = vec3f::make(0.0f, SPAWN_HEIGHT, 0.0f);
     settings.restitution = 0.6f;
     settings.friction = 0.4f;
-    RigidBody *ball = rigid_body::create(*app.world, settings);
+    BodyId ball = rigid_body::create(*app.world, settings);
     reset_ball(app, ball);
     const float hue = seeded::next(state.random);
     const float saturation = 0.65f + seeded::next(state.random) * 0.25f;
@@ -111,7 +111,7 @@ static void init(App &app) {
         state.maxwell = rigid_body::create(*app.world, settings);
         app::set_color(app, state.maxwell, hex(0x66ccff));
     } else {
-        state.maxwell = nullptr;
+        state.maxwell = body_id::INVALID_BODY_ID;
     }
 
     state.ball = app::keep(app, sphere::create({.radius = 0.15f}));
@@ -121,14 +121,14 @@ static void init(App &app) {
 static void step(App &app, float delta_time) {
     // balls that rolled away start again from the top
     for (uint32_t i = 0; i < state.balls.length; i++) {
-        const Vec3f position = state.balls[i]->position;
+        const Vec3f position = rigid_body::get_position(*app.world, state.balls[i]);
         const float x = vec3f::x(position), z = vec3f::z(position);
         if (x * x + z * z > RESPAWN_RADIUS * RESPAWN_RADIUS) reset_ball(app, state.balls[i]);
     }
 
     // side to side along x, spinning about y
     state.time += delta_time;
-    if (state.maxwell != nullptr) {
+    if (state.maxwell != body_id::INVALID_BODY_ID) {
         const Vec3f target = vec3f::make(scalar::sin(state.time * MOVEMENT_SPEED) * MOVEMENT_RANGE, 3.0f, 0.0f);
         const Quatf rotation = quatf::set_axis_angle(vec3f::axis_y(), state.time * ROTATION_SPEED);
         rigid_body::move_kinematic(*app.world, state.maxwell, target, rotation, delta_time);

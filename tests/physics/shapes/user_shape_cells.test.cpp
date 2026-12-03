@@ -328,17 +328,17 @@ void make_floor(Floor &floor, Shape *cube) {
 }
 
 /** the floor's top at y 0, its cells at x and z in [-3, 3) */
-RigidBody *add_floor_body(WorldScene &scene, Shape *floor) {
+BodyId add_floor_body(WorldScene &scene, Shape *floor) {
     return add_body(scene, floor, MotionType::STATIC, {-3.0f, -1.0f, -3.0f});
 }
 
-RigidBody *add_awake_body(WorldScene &scene, Shape *shape, const Float3 &position) {
+BodyId add_awake_body(WorldScene &scene, Shape *shape, const Float3 &position) {
     RigidBodySettings settings = body_settings(shape, scene.moving, MotionType::DYNAMIC, position);
     settings.allow_sleeping = false;
     return rigid_body::create(*scene.world, settings);
 }
 
-float tilt(const RigidBody *body) { return 2.0f * scalar::acos(scalar::min(1.0f, scalar::abs(quatf::w(body->quaternion)))); }
+float tilt(const World &world, BodyId body) { return 2.0f * scalar::acos(scalar::min(1.0f, scalar::abs(quatf::w(rigid_body::get_quaternion(world, body))))); }
 
 }  // namespace
 
@@ -349,13 +349,13 @@ void test_user_shape_cells_hold_a_box_flat_and_their_contacts_name_cells(TestCtx
     // after the scene, whose making starts the tables over with the built-ins alone
     WorldScene scene = make_world_scene(ctx);
     init_cells();
-    RigidBody *ground = add_floor_body(scene, floor.shape);
-    RigidBody *crate = add_awake_body(scene, box::create({.half_extents = vec3f::splat(0.5f)}), {0.2f, 2.0f, 0.3f});
+    const BodyId ground = add_floor_body(scene, floor.shape);
+    const BodyId crate = add_awake_body(scene, box::create({.half_extents = vec3f::splat(0.5f)}), {0.2f, 2.0f, 0.3f});
     for (uint32_t i = 0; i < 120; i++) step_world(*scene.world);
 
     // resting flat on the cells' faces: the supporting faces the cells' ids name gave a manifold, not a point
-    CHECK_NEAR(ctx, vec3f::y(crate->position), 0.5f, 0.02f);
-    CHECK(ctx, tilt(crate) < 0.01f);
+    CHECK_NEAR(ctx, vec3f::y(rigid_body::get_position(*scene.world, crate)), 0.5f, 0.02f);
+    CHECK(ctx, tilt(*scene.world, crate) < 0.01f);
 
     // every contact names a top cell under the crate, and reports that cell's material; skipping the pair cache, the
     // pair collides anew each step and persists
@@ -363,7 +363,7 @@ void test_user_shape_cells_hold_a_box_flat_and_their_contacts_name_cells(TestCtx
     CHECK(ctx, events.contacts_persisted.length > 0);
     for (uint32_t i = 0; i < events.contacts_persisted.length; i++) {
         const ContactEvent &event = events.contacts_persisted[i];
-        const bool ground_is_a = event.body_id_a == ground->id;
+        const bool ground_is_a = event.body_id_a == ground;
         const SubShapeId id = ground_is_a ? event.sub_shape_id_a : event.sub_shape_id_b;
         uint32_t index;
         SubShapeId remainder;
@@ -399,15 +399,15 @@ void test_user_shape_cells_body_rests_on_cells_and_beside_a_user_sphere(TestCtx 
     WorldScene scene = make_world_scene(ctx);
     init_cells();
     add_floor_body(scene, floor.shape);
-    RigidBody *plank_body = add_awake_body(scene, plank, {-1.7f, 1.5f, 0.2f});
-    RigidBody *ball_body = add_awake_body(scene, ball, {1.5f, 2.0f, -1.5f});
-    CHECK_NEAR(ctx, plank_body->motion_properties.inv_mass, 1.0f / 2000.0f, 1e-9f);
+    const BodyId plank_body = add_awake_body(scene, plank, {-1.7f, 1.5f, 0.2f});
+    const BodyId ball_body = add_awake_body(scene, ball, {1.5f, 2.0f, -1.5f});
+    CHECK_NEAR(ctx, rigid_body::get_inverse_mass(*scene.world, plank_body), 1.0f / 2000.0f, 1e-9f);
     for (uint32_t i = 0; i < 180; i++) step_world(*scene.world);
 
     // the plank's origin is its low corner, so it rests at y 0, flat
-    CHECK_NEAR(ctx, vec3f::y(plank_body->position), 0.0f, 0.02f);
-    CHECK(ctx, tilt(plank_body) < 0.01f);
-    CHECK_NEAR(ctx, vec3f::y(ball_body->position), 0.5f, 0.02f);
+    CHECK_NEAR(ctx, vec3f::y(rigid_body::get_position(*scene.world, plank_body)), 0.0f, 0.02f);
+    CHECK(ctx, tilt(*scene.world, plank_body) < 0.01f);
+    CHECK_NEAR(ctx, vec3f::y(rigid_body::get_position(*scene.world, ball_body)), 0.5f, 0.02f);
     release_world_scene(scene);
 
     held_ball = nullptr;
@@ -422,7 +422,7 @@ void test_user_shape_cells_queries_name_the_cell_they_meet(TestCtx &ctx) {
     make_floor(floor, cube);
     WorldScene scene = make_world_scene(ctx);
     init_cells();
-    RigidBody *ground = add_floor_body(scene, floor.shape);
+    const BodyId ground = add_floor_body(scene, floor.shape);
     Filter filter = filter::create(scene.world->settings.layers);
 
     // straight down over the cell at x 4, z 1 (world x 1.5, z -1.5): the top at y 0, its normal up, read from the cell
@@ -438,7 +438,7 @@ void test_user_shape_cells_queries_name_the_cell_they_meet(TestCtx &ctx) {
         CHECK(ctx, pop_cell(index, remainder, cells_of(floor.shape), hit->sub_shape_id));
         CHECK(ctx, index == 1 * 6 + 4);
         const Vec3f point = vec3f::scale_and_add(ray.origin, ray.direction, ray.length * hit->fraction);
-        const Vec3f normal = rigid_body::get_world_space_surface_normal(ground, hit->sub_shape_id, point);
+        const Vec3f normal = rigid_body::get_world_space_surface_normal(*scene.world, ground, hit->sub_shape_id, point);
         CHECK(ctx, vec3f::y(normal) > 0.999f);
     }
     down = {};
@@ -499,15 +499,15 @@ static void slide_over_seams(TestCtx &ctx, float &out_max_vertical_speed, float 
     RigidBodySettings settings = body_settings(shape, scene.moving, MotionType::DYNAMIC, {-2.6f, rest_height, 0.1f});
     settings.allow_sleeping = false;
     settings.friction = 0.0f;
-    RigidBody *body = rigid_body::create(*scene.world, settings);
+    const BodyId body = rigid_body::create(*scene.world, settings);
     rigid_body::set_linear_velocity(*scene.world, body, vec3f::make(3.0f, 0.0f, 0.0f));
     out_max_vertical_speed = 0.0f;
     out_rise = 0.0f;
-    for (uint32_t i = 0; i < 90 && vec3f::x(body->position) < 2.4f; i++) {
+    for (uint32_t i = 0; i < 90 && vec3f::x(rigid_body::get_position(*scene.world, body)) < 2.4f; i++) {
         step_world(*scene.world);
         if (i < 10) continue;
-        out_max_vertical_speed = scalar::max(out_max_vertical_speed, scalar::abs(vec3f::y(body->motion_properties.linear_velocity)));
-        out_rise = scalar::max(out_rise, vec3f::y(body->position) - rest_height);
+        out_max_vertical_speed = scalar::max(out_max_vertical_speed, scalar::abs(vec3f::y(rigid_body::get_linear_velocity(*scene.world, body))));
+        out_rise = scalar::max(out_rise, vec3f::y(rigid_body::get_position(*scene.world, body)) - rest_height);
     }
     release_world_scene(scene);
     floor.shape = nullptr;
@@ -540,8 +540,8 @@ void test_user_shape_unreduced_cell_triangles_survive_recycling_and_edit(TestCtx
     World &world = *scene.world;
     world.settings.gravity_enabled = false;
     world.settings.narrowphase.use_manifold_reduction = false;
-    RigidBody *terrain = add_floor_body(scene, floor.shape);
-    RigidBody *box = add_awake_body(scene, box::create({.half_extents = vec3f::splat(0.125f)}), {0.5f, 0.125f, 0.5f});
+    const BodyId terrain = add_floor_body(scene, floor.shape);
+    const BodyId box = add_awake_body(scene, box::create({.half_extents = vec3f::splat(0.125f)}), {0.5f, 0.125f, 0.5f});
     for (int frame = 0; frame < 3; ++frame) {
         if (frame == 2) rigid_body::set_position(world, box, vec3f::make(.75f, .125f, .25f), false);
         step_world(world);
@@ -567,10 +567,10 @@ void test_user_shape_live_reduction_toggle_regroups_stationary_cells(TestCtx &ct
     init_cells();
     World &world = *scene.world;
     world.settings.gravity_enabled = false;
-    auto *terrain = add_floor_body(scene, floor.shape);
+    const auto terrain = add_floor_body(scene, floor.shape);
     add_awake_body(scene, box::create({.half_extents = vec3f::splat(.25f)}), {0, .25f, .5f});
     for (int frame = 0; frame < 3; ++frame) {
-        terrain->use_manifold_reduction = frame != 1;
+        bodies::get(world.bodies, terrain)->use_manifold_reduction = frame != 1;
         step_world(world);
         CHECK(ctx, world.contact_constraints.contact_indices.length == (frame == 1 ? 2u : 1u));
     }
@@ -586,11 +586,11 @@ void test_user_shape_exact_contacts_reuse_overflow_manifolds(TestCtx &ctx) {
     World &world = *scene.world;
     world.settings.gravity_enabled = false;
     world.settings.narrowphase.use_body_pair_contact_cache = false;
-    auto *terrain = add_floor_body(scene, floor.shape);
+    const auto terrain = add_floor_body(scene, floor.shape);
     add_awake_body(scene, box::create({.half_extents = vec3f::make(2.95f, .25f, 2.95f)}), {0, .25f, 0});
     const ContactManifold *storage = nullptr;
     for (int frame = 0; frame < 3; ++frame) {
-        terrain->use_manifold_reduction = frame == 1;
+        bodies::get(world.bodies, terrain)->use_manifold_reduction = frame == 1;
         step_world(world);
         const auto &rows = world.contact_constraints.contact_indices;
         CHECK(ctx, rows.length == (frame == 1 ? 1u : 36u));
@@ -619,8 +619,8 @@ void test_user_shape_material_overrides_follow_reported_manifold(TestCtx &ctx) {
         init_cells();
         World &world = *scene.world;
         world.settings.gravity_enabled = false;
-        auto *ground = add_floor_body(scene, floor.shape);
-        ground->use_manifold_reduction = reduce;
+        const auto ground = add_floor_body(scene, floor.shape);
+        bodies::get(world.bodies, ground)->use_manifold_reduction = reduce;
         add_awake_body(scene, box::create({.half_extents = vec3f::splat(.25f)}), {0,.25f,.5f});
         EventLog &log = step_events(world);
         int32_t sensor_material = -1;
@@ -639,7 +639,7 @@ void test_user_shape_material_overrides_follow_reported_manifold(TestCtx &ctx) {
             CHECK(ctx, rows.length == (reduce ? 0u : 1u));
             if (!reduce && rows.length == 1) {
                 const auto &c = world.contacts.contacts[rows[0]];
-                CHECK(ctx, shapes::get_shape_material(ground->shape, c.sub_shape_id_a) != sensor_material);
+                CHECK(ctx, shapes::get_shape_material(rigid_body::get_shape(world, ground), c.sub_shape_id_a) != sensor_material);
                 CHECK(ctx, c.constraint.friction == .875f);
             }
         }

@@ -93,8 +93,8 @@ void test_contact_geometry_reduced_seam_keeps_source_surfaces(TestCtx &ctx) {
 
 void test_contact_geometry_claims_each_old_impulse_once(TestCtx &ctx) {
     ContactScene scene = make_contact_scene();
-    RigidBody *a = add_contact_body(scene, box::create({.half_extents = vec3f::splat(1)}), MotionType::STATIC, {0,-1,0});
-    RigidBody *b = add_contact_body(scene, box::create({.half_extents = vec3f::splat(.004f)}), MotionType::DYNAMIC, {0,.004f,0});
+    const BodyId a = add_contact_body(scene, box::create({.half_extents = vec3f::splat(1)}), MotionType::STATIC, {0,-1,0});
+    const BodyId b = add_contact_body(scene, box::create({.half_extents = vec3f::splat(.004f)}), MotionType::DYNAMIC, {0,.004f,0});
     Float3 points[] = {{-.004f,0,0}, {.004f,0,0}};
     ContactManifold m = touching_manifold(points, 2, {0,1,0});
     for (int keyed = 0; keyed < 2; ++keyed) {
@@ -137,7 +137,7 @@ void test_contact_cached_rotation_keeps_witnesses_on_surfaces(TestCtx &ctx) {
     world.settings.gravity_enabled = false;
     world.settings.solver.velocity_iterations = world.settings.solver.position_iterations = 0;
     add_body(scene, box::create({.half_extents = vec3f::make(2,.5f,2)}), MotionType::STATIC, {0,-.5f,0});
-    auto *box_body = add_body(scene, box::create({.half_extents = vec3f::make(.25f,.2578125f,.25f)}), MotionType::DYNAMIC, {0,.25f,0});
+    const BodyId box_body = add_body(scene, box::create({.half_extents = vec3f::make(.25f,.2578125f,.25f)}), MotionType::DYNAMIC, {0,.25f,0});
     step_world(world);
     const Quatf rotation = quatf::set_axis_angle(vec3f::make(0,0,1), .025f);
     rigid_body::set_quaternion(world, box_body, rotation, false);
@@ -147,7 +147,7 @@ void test_contact_cached_rotation_keeps_witnesses_on_surfaces(TestCtx &ctx) {
     if (contacts.length) {
         for (uint32_t i = 0; i < contacts[0].num_points; ++i) {
             CHECK_NEAR(ctx, vec3f::y(contacts[0].points_a[i]), 0, 1e-6f);
-            const Vec3f local = vec3f::transform_quat(vec3f::subtract(contacts[0].points_b[i], box_body->position), quatf::conjugate(rotation));
+            const Vec3f local = vec3f::transform_quat(vec3f::subtract(contacts[0].points_b[i], rigid_body::get_position(*scene.world, box_body)), quatf::conjugate(rotation));
             CHECK_NEAR(ctx, vec3f::y(local), -.2578125f, 1e-6f);
         }
     }
@@ -167,7 +167,7 @@ static void check_sliding_box_impulse(TestCtx &ctx, float slide, float limit, bo
     World &world = *scene.world;
     world.settings.contacts.contact_point_preserve_lambda_max_dist_sq = limit * limit;
     add_body(scene, box::create({.half_extents = vec3f::make(2, .5f, 2)}), MotionType::STATIC, {0, -.5f, 0});
-    auto *body = add_body(scene, box::create({.half_extents = vec3f::splat(.25f)}), MotionType::DYNAMIC, {0, .25f, 0});
+    const BodyId body = add_body(scene, box::create({.half_extents = vec3f::splat(.25f)}), MotionType::DYNAMIC, {0, .25f, 0});
     step_world(world);
     auto &rows = world.contact_constraints.contact_indices;
     CHECK(ctx, rows.length == 1);
@@ -205,7 +205,7 @@ void test_contact_geometry_slide_across_material_seam(TestCtx &ctx) {
     Shape *mesh = triangle_mesh::create({.positions = vertices, .num_positions = 6, .indices = indices,
                                          .num_indices = 12, .material_ids = materials});
     add_body(scene, mesh, MotionType::STATIC, {0,0,0});
-    auto *body = add_body(scene, box::create({.half_extents = vec3f::splat(.25f)}), MotionType::DYNAMIC, {-.2505f,.249f,0});
+    const BodyId body = add_body(scene, box::create({.half_extents = vec3f::splat(.25f)}), MotionType::DYNAMIC, {-.2505f,.249f,0});
     step_world(world);
     auto &rows = world.contact_constraints.contact_indices;
     CHECK(ctx, rows.length == 1);

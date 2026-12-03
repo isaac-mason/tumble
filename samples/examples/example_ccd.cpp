@@ -56,7 +56,7 @@ static void init(App &app) {
     ball.restitution = 0.0f;
     ball.friction = 0.5f;
     ball.motion_quality = MotionQuality::LINEAR_CAST;
-    RigidBody *fast_ball = rigid_body::create(*app.world, ball);
+    BodyId fast_ball = rigid_body::create(*app.world, ball);
     rigid_body::add_impulse(*app.world, fast_ball, vec3f::make(150000000.0f, 0.0f, 0.0f));
 
     camera::look_at(app.camera, {-31.96f, 19.73f, -27.86f}, {-0.0505f, -0.4126f, -0.0229f});
