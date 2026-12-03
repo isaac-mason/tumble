@@ -103,7 +103,7 @@ struct Contacts {
     collections::Array<int32_t> free_leaf_caches;
     /**
      * a removed body's manifolds, reported at the start of the next step: [body_id_a, body_id_b, sub_shape_id_a,
-     * sub_shape_id_b] each
+     * sub_shape_id_b, began] each
      */
     collections::Array<uint32_t> pending_contact_removed;
     /** incremented at the top of every step; a manifold is fresh this step iff last_processed_frame == frame_stamp */

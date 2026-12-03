@@ -7,7 +7,7 @@
 import type { Instance } from '../module.js';
 
 /** fnv-1a of the description the manifest produced; the wasm carries the same and the loader refuses a mismatch. */
-export const SCHEMA_HASH = 0x5881cbb0;
+export const SCHEMA_HASH = 0x7a4e5398;
 /** bytes of scratch the loader allocates for value params: the most any one call needs. */
 export const SCRATCH_BYTES = 416;
 
@@ -1745,6 +1745,226 @@ export const ContactRemovedEvent = {
         out.bodyIdB = view.getUint32(offset + 4, true);
         out.subShapeIdA = view.getUint32(offset + 8, true);
         out.subShapeIdB = view.getUint32(offset + 12, true);
+        return out;
+    },
+};
+
+export type ContactBeginEvent = {
+    bodyIdA: number;
+    bodyIdB: number;
+    subShapeIdA: number;
+    subShapeIdB: number;
+    contactIndex: number;
+};
+export const ContactBeginEvent = {
+    size: 20,
+    create(): ContactBeginEvent {
+        return { bodyIdA: 0, bodyIdB: 0, subShapeIdA: 0, subShapeIdB: 0, contactIndex: 0 };
+    },
+    /** reads the value at a byte address of the wasm's memory into out, and returns out. */
+    read(out: ContactBeginEvent, address: number): ContactBeginEvent {
+        const mem = wasm.mem;
+        out.bodyIdA = mem.u32[(address + 0) >> 2]!;
+        out.bodyIdB = mem.u32[(address + 4) >> 2]!;
+        out.subShapeIdA = mem.u32[(address + 8) >> 2]!;
+        out.subShapeIdB = mem.u32[(address + 12) >> 2]!;
+        out.contactIndex = mem.i32[(address + 16) >> 2]!;
+        return out;
+    },
+    /** writes the value at a byte address of the wasm's memory. */
+    write(address: number, value: ContactBeginEvent): void {
+        const mem = wasm.mem;
+        mem.u32[(address + 0) >> 2] = value.bodyIdA;
+        mem.u32[(address + 4) >> 2] = value.bodyIdB;
+        mem.u32[(address + 8) >> 2] = value.subShapeIdA;
+        mem.u32[(address + 12) >> 2] = value.subShapeIdB;
+        mem.i32[(address + 16) >> 2] = value.contactIndex;
+    },
+    /** writes it at a byte offset of any buffer (little-endian), laid out as in the wasm's memory. */
+    writeTo(view: DataView, offset: number, value: ContactBeginEvent): void {
+        view.setUint32(offset + 0, value.bodyIdA, true);
+        view.setUint32(offset + 4, value.bodyIdB, true);
+        view.setUint32(offset + 8, value.subShapeIdA, true);
+        view.setUint32(offset + 12, value.subShapeIdB, true);
+        view.setInt32(offset + 16, value.contactIndex, true);
+    },
+    /** reads it at a byte offset of any buffer (little-endian) into out, and returns out. */
+    readFrom(out: ContactBeginEvent, view: DataView, offset: number): ContactBeginEvent {
+        out.bodyIdA = view.getUint32(offset + 0, true);
+        out.bodyIdB = view.getUint32(offset + 4, true);
+        out.subShapeIdA = view.getUint32(offset + 8, true);
+        out.subShapeIdB = view.getUint32(offset + 12, true);
+        out.contactIndex = view.getInt32(offset + 16, true);
+        return out;
+    },
+};
+
+export type ContactEndEvent = { bodyIdA: number; bodyIdB: number; subShapeIdA: number; subShapeIdB: number };
+export const ContactEndEvent = {
+    size: 16,
+    create(): ContactEndEvent {
+        return { bodyIdA: 0, bodyIdB: 0, subShapeIdA: 0, subShapeIdB: 0 };
+    },
+    /** reads the value at a byte address of the wasm's memory into out, and returns out. */
+    read(out: ContactEndEvent, address: number): ContactEndEvent {
+        const mem = wasm.mem;
+        out.bodyIdA = mem.u32[(address + 0) >> 2]!;
+        out.bodyIdB = mem.u32[(address + 4) >> 2]!;
+        out.subShapeIdA = mem.u32[(address + 8) >> 2]!;
+        out.subShapeIdB = mem.u32[(address + 12) >> 2]!;
+        return out;
+    },
+    /** writes the value at a byte address of the wasm's memory. */
+    write(address: number, value: ContactEndEvent): void {
+        const mem = wasm.mem;
+        mem.u32[(address + 0) >> 2] = value.bodyIdA;
+        mem.u32[(address + 4) >> 2] = value.bodyIdB;
+        mem.u32[(address + 8) >> 2] = value.subShapeIdA;
+        mem.u32[(address + 12) >> 2] = value.subShapeIdB;
+    },
+    /** writes it at a byte offset of any buffer (little-endian), laid out as in the wasm's memory. */
+    writeTo(view: DataView, offset: number, value: ContactEndEvent): void {
+        view.setUint32(offset + 0, value.bodyIdA, true);
+        view.setUint32(offset + 4, value.bodyIdB, true);
+        view.setUint32(offset + 8, value.subShapeIdA, true);
+        view.setUint32(offset + 12, value.subShapeIdB, true);
+    },
+    /** reads it at a byte offset of any buffer (little-endian) into out, and returns out. */
+    readFrom(out: ContactEndEvent, view: DataView, offset: number): ContactEndEvent {
+        out.bodyIdA = view.getUint32(offset + 0, true);
+        out.bodyIdB = view.getUint32(offset + 4, true);
+        out.subShapeIdA = view.getUint32(offset + 8, true);
+        out.subShapeIdB = view.getUint32(offset + 12, true);
+        return out;
+    },
+};
+
+export type BodyContactData = {
+    otherBodyId: number;
+    subShapeId: number;
+    otherSubShapeId: number;
+    normal: Vec3f;
+    penetration: number;
+    numPoints: number;
+    points: Vec3f[];
+};
+export const BodyContactData = {
+    size: 112,
+    create(): BodyContactData {
+        return {
+            otherBodyId: 0,
+            subShapeId: 0,
+            otherSubShapeId: 0,
+            normal: Vec3f.create(),
+            penetration: 0,
+            numPoints: 0,
+            points: Array.from({ length: 4 }, () => Vec3f.create()),
+        };
+    },
+    /** reads the value at a byte address of the wasm's memory into out, and returns out. */
+    read(out: BodyContactData, address: number): BodyContactData {
+        const mem = wasm.mem;
+        out.otherBodyId = mem.u32[(address + 0) >> 2]!;
+        out.subShapeId = mem.u32[(address + 4) >> 2]!;
+        out.otherSubShapeId = mem.u32[(address + 8) >> 2]!;
+        out.normal[0] = mem.f32[(address + 16) >> 2]!;
+        out.normal[1] = mem.f32[(address + 20) >> 2]!;
+        out.normal[2] = mem.f32[(address + 24) >> 2]!;
+        out.penetration = mem.f32[(address + 32) >> 2]!;
+        out.numPoints = mem.u32[(address + 36) >> 2]!;
+        out.points[0]![0] = mem.f32[(address + 48) >> 2]!;
+        out.points[0]![1] = mem.f32[(address + 52) >> 2]!;
+        out.points[0]![2] = mem.f32[(address + 56) >> 2]!;
+        out.points[1]![0] = mem.f32[(address + 64) >> 2]!;
+        out.points[1]![1] = mem.f32[(address + 68) >> 2]!;
+        out.points[1]![2] = mem.f32[(address + 72) >> 2]!;
+        out.points[2]![0] = mem.f32[(address + 80) >> 2]!;
+        out.points[2]![1] = mem.f32[(address + 84) >> 2]!;
+        out.points[2]![2] = mem.f32[(address + 88) >> 2]!;
+        out.points[3]![0] = mem.f32[(address + 96) >> 2]!;
+        out.points[3]![1] = mem.f32[(address + 100) >> 2]!;
+        out.points[3]![2] = mem.f32[(address + 104) >> 2]!;
+        return out;
+    },
+    /** writes the value at a byte address of the wasm's memory. */
+    write(address: number, value: BodyContactData): void {
+        const mem = wasm.mem;
+        mem.u32[(address + 0) >> 2] = value.otherBodyId;
+        mem.u32[(address + 4) >> 2] = value.subShapeId;
+        mem.u32[(address + 8) >> 2] = value.otherSubShapeId;
+        mem.f32[(address + 16) >> 2] = value.normal[0];
+        mem.f32[(address + 20) >> 2] = value.normal[1];
+        mem.f32[(address + 24) >> 2] = value.normal[2];
+        mem.f32[(address + 28) >> 2] = value.normal[2];
+        mem.f32[(address + 32) >> 2] = value.penetration;
+        mem.u32[(address + 36) >> 2] = value.numPoints;
+        mem.f32[(address + 48) >> 2] = value.points[0]![0];
+        mem.f32[(address + 52) >> 2] = value.points[0]![1];
+        mem.f32[(address + 56) >> 2] = value.points[0]![2];
+        mem.f32[(address + 60) >> 2] = value.points[0]![2];
+        mem.f32[(address + 64) >> 2] = value.points[1]![0];
+        mem.f32[(address + 68) >> 2] = value.points[1]![1];
+        mem.f32[(address + 72) >> 2] = value.points[1]![2];
+        mem.f32[(address + 76) >> 2] = value.points[1]![2];
+        mem.f32[(address + 80) >> 2] = value.points[2]![0];
+        mem.f32[(address + 84) >> 2] = value.points[2]![1];
+        mem.f32[(address + 88) >> 2] = value.points[2]![2];
+        mem.f32[(address + 92) >> 2] = value.points[2]![2];
+        mem.f32[(address + 96) >> 2] = value.points[3]![0];
+        mem.f32[(address + 100) >> 2] = value.points[3]![1];
+        mem.f32[(address + 104) >> 2] = value.points[3]![2];
+        mem.f32[(address + 108) >> 2] = value.points[3]![2];
+    },
+    /** writes it at a byte offset of any buffer (little-endian), laid out as in the wasm's memory. */
+    writeTo(view: DataView, offset: number, value: BodyContactData): void {
+        view.setUint32(offset + 0, value.otherBodyId, true);
+        view.setUint32(offset + 4, value.subShapeId, true);
+        view.setUint32(offset + 8, value.otherSubShapeId, true);
+        view.setFloat32(offset + 16, value.normal[0], true);
+        view.setFloat32(offset + 20, value.normal[1], true);
+        view.setFloat32(offset + 24, value.normal[2], true);
+        view.setFloat32(offset + 28, value.normal[2], true);
+        view.setFloat32(offset + 32, value.penetration, true);
+        view.setUint32(offset + 36, value.numPoints, true);
+        view.setFloat32(offset + 48, value.points[0]![0], true);
+        view.setFloat32(offset + 52, value.points[0]![1], true);
+        view.setFloat32(offset + 56, value.points[0]![2], true);
+        view.setFloat32(offset + 60, value.points[0]![2], true);
+        view.setFloat32(offset + 64, value.points[1]![0], true);
+        view.setFloat32(offset + 68, value.points[1]![1], true);
+        view.setFloat32(offset + 72, value.points[1]![2], true);
+        view.setFloat32(offset + 76, value.points[1]![2], true);
+        view.setFloat32(offset + 80, value.points[2]![0], true);
+        view.setFloat32(offset + 84, value.points[2]![1], true);
+        view.setFloat32(offset + 88, value.points[2]![2], true);
+        view.setFloat32(offset + 92, value.points[2]![2], true);
+        view.setFloat32(offset + 96, value.points[3]![0], true);
+        view.setFloat32(offset + 100, value.points[3]![1], true);
+        view.setFloat32(offset + 104, value.points[3]![2], true);
+        view.setFloat32(offset + 108, value.points[3]![2], true);
+    },
+    /** reads it at a byte offset of any buffer (little-endian) into out, and returns out. */
+    readFrom(out: BodyContactData, view: DataView, offset: number): BodyContactData {
+        out.otherBodyId = view.getUint32(offset + 0, true);
+        out.subShapeId = view.getUint32(offset + 4, true);
+        out.otherSubShapeId = view.getUint32(offset + 8, true);
+        out.normal[0] = view.getFloat32(offset + 16, true);
+        out.normal[1] = view.getFloat32(offset + 20, true);
+        out.normal[2] = view.getFloat32(offset + 24, true);
+        out.penetration = view.getFloat32(offset + 32, true);
+        out.numPoints = view.getUint32(offset + 36, true);
+        out.points[0]![0] = view.getFloat32(offset + 48, true);
+        out.points[0]![1] = view.getFloat32(offset + 52, true);
+        out.points[0]![2] = view.getFloat32(offset + 56, true);
+        out.points[1]![0] = view.getFloat32(offset + 64, true);
+        out.points[1]![1] = view.getFloat32(offset + 68, true);
+        out.points[1]![2] = view.getFloat32(offset + 72, true);
+        out.points[2]![0] = view.getFloat32(offset + 80, true);
+        out.points[2]![1] = view.getFloat32(offset + 84, true);
+        out.points[2]![2] = view.getFloat32(offset + 88, true);
+        out.points[3]![0] = view.getFloat32(offset + 96, true);
+        out.points[3]![1] = view.getFloat32(offset + 100, true);
+        out.points[3]![2] = view.getFloat32(offset + 104, true);
         return out;
     },
 };
@@ -5383,12 +5603,11 @@ export type KCCSettings = {
     hasSupportingVolumePlane: boolean;
     supportingVolumePlane: Plane3;
     userData: number;
-    observesContacts: boolean;
     innerRigidBodyShape: Shape | null;
     innerRigidBodyObjectLayer: number;
 };
 export const KCCSettings = {
-    size: 128,
+    size: 120,
     create(): KCCSettings {
         return {
             shape: null,
@@ -5411,7 +5630,6 @@ export const KCCSettings = {
             hasSupportingVolumePlane: false,
             supportingVolumePlane: Plane3.create(),
             userData: 0,
-            observesContacts: false,
             innerRigidBodyShape: null,
             innerRigidBodyObjectLayer: 0,
         };
@@ -5446,9 +5664,8 @@ export const KCCSettings = {
         out.supportingVolumePlane.normal[2] = mem.f32[(address + 92) >> 2]!;
         out.supportingVolumePlane.constant = mem.f32[(address + 96) >> 2]!;
         out.userData = mem.u32[(address + 104) >> 2]! + mem.u32[(address + 104 + 4) >> 2]! * 0x100000000;
-        out.observesContacts = mem.u8[address + 112]! !== 0;
-        out.innerRigidBodyShape = (mem.u32[(address + 116) >> 2]! || null) as Shape | null;
-        out.innerRigidBodyObjectLayer = mem.u32[(address + 120) >> 2]!;
+        out.innerRigidBodyShape = (mem.u32[(address + 112) >> 2]! || null) as Shape | null;
+        out.innerRigidBodyObjectLayer = mem.u32[(address + 116) >> 2]!;
         return out;
     },
     /** writes the value at a byte address of the wasm's memory. */
@@ -5482,9 +5699,8 @@ export const KCCSettings = {
         mem.f32[(address + 96) >> 2] = value.supportingVolumePlane.constant;
         mem.u32[(address + 104) >> 2] = value.userData >>> 0;
         mem.u32[(address + 104 + 4) >> 2] = Math.floor(value.userData / 0x100000000);
-        mem.u8[address + 112] = value.observesContacts ? 1 : 0;
-        mem.u32[(address + 116) >> 2] = value.innerRigidBodyShape ?? 0;
-        mem.u32[(address + 120) >> 2] = value.innerRigidBodyObjectLayer;
+        mem.u32[(address + 112) >> 2] = value.innerRigidBodyShape ?? 0;
+        mem.u32[(address + 116) >> 2] = value.innerRigidBodyObjectLayer;
     },
     /** writes it at a byte offset of any buffer (little-endian), laid out as in the wasm's memory. */
     writeTo(view: DataView, offset: number, value: KCCSettings): void {
@@ -5516,9 +5732,8 @@ export const KCCSettings = {
         view.setFloat32(offset + 96, value.supportingVolumePlane.constant, true);
         view.setUint32(offset + 104, value.userData >>> 0, true);
         view.setUint32(offset + 108, Math.floor(value.userData / 0x100000000), true);
-        view.setUint8(offset + 112, value.observesContacts ? 1 : 0);
-        view.setUint32(offset + 116, value.innerRigidBodyShape ?? 0, true);
-        view.setUint32(offset + 120, value.innerRigidBodyObjectLayer, true);
+        view.setUint32(offset + 112, value.innerRigidBodyShape ?? 0, true);
+        view.setUint32(offset + 116, value.innerRigidBodyObjectLayer, true);
     },
     /** reads it at a byte offset of any buffer (little-endian) into out, and returns out. */
     readFrom(out: KCCSettings, view: DataView, offset: number): KCCSettings {
@@ -5549,9 +5764,8 @@ export const KCCSettings = {
         out.supportingVolumePlane.normal[2] = view.getFloat32(offset + 92, true);
         out.supportingVolumePlane.constant = view.getFloat32(offset + 96, true);
         out.userData = view.getUint32(offset + 104, true) + view.getUint32(offset + 108, true) * 0x100000000;
-        out.observesContacts = view.getUint8(offset + 112) !== 0;
-        out.innerRigidBodyShape = (view.getUint32(offset + 116, true) || null) as Shape | null;
-        out.innerRigidBodyObjectLayer = view.getUint32(offset + 120, true);
+        out.innerRigidBodyShape = (view.getUint32(offset + 112, true) || null) as Shape | null;
+        out.innerRigidBodyObjectLayer = view.getUint32(offset + 116, true);
         return out;
     },
 };
@@ -6389,144 +6603,6 @@ export const DebugJointsOptions = {
     },
 };
 
-export type ContactPair = {
-    handle: number;
-    bodyA: number;
-    subShapeA: number;
-    userDataA: number;
-    sensorA: boolean;
-    bodyB: number;
-    subShapeB: number;
-    userDataB: number;
-    sensorB: boolean;
-    point: Vec3;
-    normal: Vec3;
-    penetrationDepth: number;
-    relativeVelocity: Vec3;
-    added: boolean;
-};
-export const ContactPair = {
-    size: 96,
-    create(): ContactPair {
-        return {
-            handle: 0,
-            bodyA: 0,
-            subShapeA: 0,
-            userDataA: 0,
-            sensorA: false,
-            bodyB: 0,
-            subShapeB: 0,
-            userDataB: 0,
-            sensorB: false,
-            point: Vec3.create(),
-            normal: Vec3.create(),
-            penetrationDepth: 0,
-            relativeVelocity: Vec3.create(),
-            added: false,
-        };
-    },
-    /** reads the value at a byte address of the wasm's memory into out, and returns out. */
-    read(out: ContactPair, address: number): ContactPair {
-        const mem = wasm.mem;
-        out.handle = mem.u32[(address + 0) >> 2]!;
-        out.bodyA = mem.u32[(address + 4) >> 2]!;
-        out.subShapeA = mem.u32[(address + 8) >> 2]!;
-        out.userDataA = mem.u32[(address + 16) >> 2]! + mem.u32[(address + 16 + 4) >> 2]! * 0x100000000;
-        out.sensorA = mem.u8[address + 24]! !== 0;
-        out.bodyB = mem.u32[(address + 28) >> 2]!;
-        out.subShapeB = mem.u32[(address + 32) >> 2]!;
-        out.userDataB = mem.u32[(address + 40) >> 2]! + mem.u32[(address + 40 + 4) >> 2]! * 0x100000000;
-        out.sensorB = mem.u8[address + 48]! !== 0;
-        out.point[0] = mem.f32[(address + 52) >> 2]!;
-        out.point[1] = mem.f32[(address + 56) >> 2]!;
-        out.point[2] = mem.f32[(address + 60) >> 2]!;
-        out.normal[0] = mem.f32[(address + 64) >> 2]!;
-        out.normal[1] = mem.f32[(address + 68) >> 2]!;
-        out.normal[2] = mem.f32[(address + 72) >> 2]!;
-        out.penetrationDepth = mem.f32[(address + 76) >> 2]!;
-        out.relativeVelocity[0] = mem.f32[(address + 80) >> 2]!;
-        out.relativeVelocity[1] = mem.f32[(address + 84) >> 2]!;
-        out.relativeVelocity[2] = mem.f32[(address + 88) >> 2]!;
-        out.added = mem.u8[address + 92]! !== 0;
-        return out;
-    },
-    /** writes the value at a byte address of the wasm's memory. */
-    write(address: number, value: ContactPair): void {
-        const mem = wasm.mem;
-        mem.u32[(address + 0) >> 2] = value.handle;
-        mem.u32[(address + 4) >> 2] = value.bodyA;
-        mem.u32[(address + 8) >> 2] = value.subShapeA;
-        mem.u32[(address + 16) >> 2] = value.userDataA >>> 0;
-        mem.u32[(address + 16 + 4) >> 2] = Math.floor(value.userDataA / 0x100000000);
-        mem.u8[address + 24] = value.sensorA ? 1 : 0;
-        mem.u32[(address + 28) >> 2] = value.bodyB;
-        mem.u32[(address + 32) >> 2] = value.subShapeB;
-        mem.u32[(address + 40) >> 2] = value.userDataB >>> 0;
-        mem.u32[(address + 40 + 4) >> 2] = Math.floor(value.userDataB / 0x100000000);
-        mem.u8[address + 48] = value.sensorB ? 1 : 0;
-        mem.f32[(address + 52) >> 2] = value.point[0];
-        mem.f32[(address + 56) >> 2] = value.point[1];
-        mem.f32[(address + 60) >> 2] = value.point[2];
-        mem.f32[(address + 64) >> 2] = value.normal[0];
-        mem.f32[(address + 68) >> 2] = value.normal[1];
-        mem.f32[(address + 72) >> 2] = value.normal[2];
-        mem.f32[(address + 76) >> 2] = value.penetrationDepth;
-        mem.f32[(address + 80) >> 2] = value.relativeVelocity[0];
-        mem.f32[(address + 84) >> 2] = value.relativeVelocity[1];
-        mem.f32[(address + 88) >> 2] = value.relativeVelocity[2];
-        mem.u8[address + 92] = value.added ? 1 : 0;
-    },
-    /** writes it at a byte offset of any buffer (little-endian), laid out as in the wasm's memory. */
-    writeTo(view: DataView, offset: number, value: ContactPair): void {
-        view.setUint32(offset + 0, value.handle, true);
-        view.setUint32(offset + 4, value.bodyA, true);
-        view.setUint32(offset + 8, value.subShapeA, true);
-        view.setUint32(offset + 16, value.userDataA >>> 0, true);
-        view.setUint32(offset + 20, Math.floor(value.userDataA / 0x100000000), true);
-        view.setUint8(offset + 24, value.sensorA ? 1 : 0);
-        view.setUint32(offset + 28, value.bodyB, true);
-        view.setUint32(offset + 32, value.subShapeB, true);
-        view.setUint32(offset + 40, value.userDataB >>> 0, true);
-        view.setUint32(offset + 44, Math.floor(value.userDataB / 0x100000000), true);
-        view.setUint8(offset + 48, value.sensorB ? 1 : 0);
-        view.setFloat32(offset + 52, value.point[0], true);
-        view.setFloat32(offset + 56, value.point[1], true);
-        view.setFloat32(offset + 60, value.point[2], true);
-        view.setFloat32(offset + 64, value.normal[0], true);
-        view.setFloat32(offset + 68, value.normal[1], true);
-        view.setFloat32(offset + 72, value.normal[2], true);
-        view.setFloat32(offset + 76, value.penetrationDepth, true);
-        view.setFloat32(offset + 80, value.relativeVelocity[0], true);
-        view.setFloat32(offset + 84, value.relativeVelocity[1], true);
-        view.setFloat32(offset + 88, value.relativeVelocity[2], true);
-        view.setUint8(offset + 92, value.added ? 1 : 0);
-    },
-    /** reads it at a byte offset of any buffer (little-endian) into out, and returns out. */
-    readFrom(out: ContactPair, view: DataView, offset: number): ContactPair {
-        out.handle = view.getUint32(offset + 0, true);
-        out.bodyA = view.getUint32(offset + 4, true);
-        out.subShapeA = view.getUint32(offset + 8, true);
-        out.userDataA = view.getUint32(offset + 16, true) + view.getUint32(offset + 20, true) * 0x100000000;
-        out.sensorA = view.getUint8(offset + 24) !== 0;
-        out.bodyB = view.getUint32(offset + 28, true);
-        out.subShapeB = view.getUint32(offset + 32, true);
-        out.userDataB = view.getUint32(offset + 40, true) + view.getUint32(offset + 44, true) * 0x100000000;
-        out.sensorB = view.getUint8(offset + 48) !== 0;
-        out.point[0] = view.getFloat32(offset + 52, true);
-        out.point[1] = view.getFloat32(offset + 56, true);
-        out.point[2] = view.getFloat32(offset + 60, true);
-        out.normal[0] = view.getFloat32(offset + 64, true);
-        out.normal[1] = view.getFloat32(offset + 68, true);
-        out.normal[2] = view.getFloat32(offset + 72, true);
-        out.penetrationDepth = view.getFloat32(offset + 76, true);
-        out.relativeVelocity[0] = view.getFloat32(offset + 80, true);
-        out.relativeVelocity[1] = view.getFloat32(offset + 84, true);
-        out.relativeVelocity[2] = view.getFloat32(offset + 88, true);
-        out.added = view.getUint8(offset + 92) !== 0;
-        return out;
-    },
-};
-
 export type WorldSettings = Handle<'WorldSettings'>;
 /** WorldSettings's fields as a plain object, for WorldSettings.writeTo / readFrom over another realm's buffer. */
 export type WorldSettingsValue = {
@@ -6760,6 +6836,26 @@ export const World = {
 
     jointEvents(world: World): Pointer<'u32'> {
         const r = wasm.exports.tumble_world_joint_events(world);
+        return r as Pointer<'u32'>;
+    },
+
+    contactBeginEventsCount(world: World): number {
+        const r = wasm.exports.tumble_world_contact_begin_events_count(world);
+        return r >>> 0;
+    },
+
+    contactBeginEvents(world: World): Pointer<'u32'> {
+        const r = wasm.exports.tumble_world_contact_begin_events(world);
+        return r as Pointer<'u32'>;
+    },
+
+    contactEndEventsCount(world: World): number {
+        const r = wasm.exports.tumble_world_contact_end_events_count(world);
+        return r >>> 0;
+    },
+
+    contactEndEvents(world: World): Pointer<'u32'> {
+        const r = wasm.exports.tumble_world_contact_end_events(world);
         return r as Pointer<'u32'>;
     },
 };
@@ -7000,6 +7096,16 @@ export const RigidBody = {
     isSleeping(world: World, body: number): boolean {
         const r = wasm.exports.tumble_rigid_body_is_sleeping(world, body);
         return r !== 0;
+    },
+
+    readContactData(world: World, body: number, capacity: number): number {
+        const r = wasm.exports.tumble_rigid_body_read_contact_data(world, body, capacity);
+        return r >>> 0;
+    },
+
+    contactData(world: World): Pointer<'u32'> {
+        const r = wasm.exports.tumble_rigid_body_contact_data(world);
+        return r as Pointer<'u32'>;
     },
 
     getVelocityAtPoint(out: Vec3, world: World, body: number, point: Vec3): boolean {
@@ -9534,54 +9640,6 @@ export const Debug = {
     },
 };
 
-export const ContactPairs = {
-    begin(world: World): void {
-        wasm.exports.tumble_contact_pairs_begin(world);
-        wasm.grew();
-    },
-
-    recordWorldContacts(world: World): void {
-        wasm.exports.tumble_contact_pairs_record_world_contacts(world);
-        wasm.grew();
-    },
-
-    recordCharacterContacts(world: World, character: KCC): void {
-        wasm.exports.tumble_contact_pairs_record_character_contacts(world, character);
-        wasm.grew();
-    },
-
-    end(world: World): void {
-        wasm.exports.tumble_contact_pairs_end(world);
-        wasm.grew();
-    },
-
-    activeCount(world: World): number {
-        const r = wasm.exports.tumble_contact_pairs_active_count(world);
-        return r >>> 0;
-    },
-
-    readActive(out: ContactPair, world: World, index: number): boolean {
-        const scratch = wasm.scratch;
-        const r = wasm.exports.tumble_contact_pairs_read_active(scratch + 0, world, index);
-        if (r === 0) return false;
-        ContactPair.read(out, scratch + 0);
-        return true;
-    },
-
-    removedCount(world: World): number {
-        const r = wasm.exports.tumble_contact_pairs_removed_count(world);
-        return r >>> 0;
-    },
-
-    readRemoved(out: ContactPair, world: World, index: number): boolean {
-        const scratch = wasm.scratch;
-        const r = wasm.exports.tumble_contact_pairs_read_removed(scratch + 0, world, index);
-        if (r === 0) return false;
-        ContactPair.read(out, scratch + 0);
-        return true;
-    },
-};
-
 /** the extern "C" surface, every function taking and returning numbers; the namespaces above call these. */
 export type WasmExports = {
     __heap_base: WebAssembly.Global;
@@ -9612,6 +9670,10 @@ export type WasmExports = {
     tumble_world_contacts_removed(world: number): number;
     tumble_world_joint_events_count(world: number): number;
     tumble_world_joint_events(world: number): number;
+    tumble_world_contact_begin_events_count(world: number): number;
+    tumble_world_contact_begin_events(world: number): number;
+    tumble_world_contact_end_events_count(world: number): number;
+    tumble_world_contact_end_events(world: number): number;
     tumble_activation_events(world: number): number;
     tumble_activation_read_event(out: number, world: number, index: number): number;
     tumble_activation_clear(world: number): void;
@@ -9629,6 +9691,8 @@ export type WasmExports = {
     tumble_rigid_body_get_bounds(out: number, world: number, body: number): number;
     tumble_rigid_body_get_inverse_mass(world: number, body: number): number;
     tumble_rigid_body_is_sleeping(world: number, body: number): number;
+    tumble_rigid_body_read_contact_data(world: number, body: number, capacity: number): number;
+    tumble_rigid_body_contact_data(world: number): number;
     tumble_rigid_body_get_velocity_at_point(out: number, world: number, body: number, point: number): number;
     tumble_rigid_body_get_material(world: number, body: number, subShapeId: number): number;
     tumble_rigid_body_get_surface_normal(out: number, world: number, body: number, subShapeId: number, position: number): number;
@@ -10009,12 +10073,4 @@ export type WasmExports = {
     tumble_debug_character_contacts(out: number, character: number): void;
     tumble_debug_contact_constraints(out: number, world: number): void;
     tumble_debug_joints(out: number, world: number, options: number): void;
-    tumble_contact_pairs_begin(world: number): void;
-    tumble_contact_pairs_record_world_contacts(world: number): void;
-    tumble_contact_pairs_record_character_contacts(world: number, character: number): void;
-    tumble_contact_pairs_end(world: number): void;
-    tumble_contact_pairs_active_count(world: number): number;
-    tumble_contact_pairs_read_active(out: number, world: number, index: number): number;
-    tumble_contact_pairs_removed_count(world: number): number;
-    tumble_contact_pairs_read_removed(out: number, world: number, index: number): number;
 };

@@ -46,14 +46,12 @@ int main() {
         .position = vec3f::make(0.0f, 0.8f, 0.0f),
     });
 
-    // the inner body represents the character in the world. rigid bodies and queries see it, and
-    // contact pairs use it
+    // the inner body represents the character in the world. rigid bodies and queries see it
     KCCSettings character_settings;
     character_settings.shape = standing;
     character_settings.max_slope_angle = 45.0f * scalar::DEGREES_TO_RADIANS;
     character_settings.inner_rigid_body_shape = standing;
     character_settings.inner_rigid_body_object_layer = moving;
-    character_settings.observes_contacts = true;
 
     Ref<KCC> character = kcc::create(character_settings, vec3f::zero(), quatf::identity());
     kcc::add(*world, *character);
@@ -137,19 +135,6 @@ int main() {
     /* SNIPPET_END: events */
     /* HIDE_START */
     if (touching == 0) return 1;
-    /* HIDE_END */
-
-    /* SNIPPET_START: contacts */
-    // read the character's contacts as data, through its inner body, in a contact pairs frame
-    contact_pairs::begin(*world);
-    kcc::refresh_contacts(*world, *character, filter, &listener);
-    contact_pairs::record_character_contacts(*world, *character);
-    contact_pairs::end(*world);
-    /* SNIPPET_END: contacts */
-    /* HIDE_START */
-    if (world->contact_pairs.active.length == 0) return 1;
-    const ContactPair &pair = world->contact_pairs.pairs[world->contact_pairs.active[0]];
-    if (pair.a.body_id != character->inner_rigid_body_id || vec3f::y(pair.normal) > -0.99f) return 1;
     /* HIDE_END */
 
     /* HIDE_START */

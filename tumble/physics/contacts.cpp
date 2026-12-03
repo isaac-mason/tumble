@@ -10,8 +10,8 @@ TUMBLE_NAMESPACE_BEGIN
 
 namespace contacts {
 
-/** a queued removal: [body_id_a, body_id_b, sub_shape_id_a, sub_shape_id_b] */
-static constexpr uint32_t PENDING_REMOVED_STRIDE = 4;
+/** a queued removal: [body_id_a, body_id_b, sub_shape_id_a, sub_shape_id_b, began] */
+static constexpr uint32_t PENDING_REMOVED_STRIDE = 5;
 
 Contacts create() {
     Contacts contacts = {};
@@ -20,7 +20,8 @@ Contacts create() {
 }
 
 static void push_removed_event(WorldEvents &events, BodyId body_id_a, BodyId body_id_b,
-                               SubShapeId sub_shape_id_a, SubShapeId sub_shape_id_b) {
+                               SubShapeId sub_shape_id_a, SubShapeId sub_shape_id_b, bool began) {
+    if (began) events.contact_ends.push({body_id_a, body_id_b, sub_shape_id_a, sub_shape_id_b});
     ContactListener *listener = events.listener;
     if (listener == nullptr || listener->on_contact_removed == nullptr) return;
     listener->on_contact_removed(*listener, {body_id_a, body_id_b, sub_shape_id_a, sub_shape_id_b});
@@ -33,6 +34,7 @@ static void queue_removed_event(Contacts &contacts, const Contacts::Contact &con
     pending.push(contact.body_id_b);
     pending.push(manifold.sub_shape_id_a);
     pending.push(manifold.sub_shape_id_b);
+    pending.push(manifold.began ? 1u : 0u);
 }
 
 void flush_pending_contact_removed(Contacts &contacts, WorldEvents &events) {
@@ -40,7 +42,7 @@ void flush_pending_contact_removed(Contacts &contacts, WorldEvents &events) {
     if (pending.length == 0) return;
 
     for (uint32_t i = 0; i < pending.length; i += PENDING_REMOVED_STRIDE) {
-        push_removed_event(events, pending[i], pending[i + 1], pending[i + 2], pending[i + 3]);
+        push_removed_event(events, pending[i], pending[i + 1], pending[i + 2], pending[i + 3], pending[i + 4] != 0);
     }
     pending.length = 0;
 }
@@ -235,7 +237,7 @@ void clear_manifolds(Contacts &contacts, Contacts::Contact &contact, WorldEvents
         if (queue_events) {
             queue_removed_event(contacts, contact, records[i]);
         } else {
-            push_removed_event(events, contact.body_id_a, contact.body_id_b, records[i].sub_shape_id_a, records[i].sub_shape_id_b);
+            push_removed_event(events, contact.body_id_a, contact.body_id_b, records[i].sub_shape_id_a, records[i].sub_shape_id_b, records[i].began);
         }
     }
     contact.manifold_count = 0;
@@ -247,7 +249,7 @@ void remove_stale_manifolds(Contacts &contacts, Contacts::Contact &contact, Worl
     uint32_t kept = 0;
     for (uint32_t i = 0; i < contact.manifold_count; i++) {
         if (records[i].last_processed_frame != contacts.frame_stamp) {
-            push_removed_event(events, contact.body_id_a, contact.body_id_b, records[i].sub_shape_id_a, records[i].sub_shape_id_b);
+            push_removed_event(events, contact.body_id_a, contact.body_id_b, records[i].sub_shape_id_a, records[i].sub_shape_id_b, records[i].began);
             continue;
         }
         if (kept != i) records[kept] = records[i];

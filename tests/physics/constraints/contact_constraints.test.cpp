@@ -631,13 +631,14 @@ void test_recycled_contact_keeps_normal_under_passive_reporting(TestCtx &ctx) {
         bodies::get(scene.world->bodies, pair.box)->observes_contacts = mode == 2;
         begin_contact_step(scene);
         CHECK(ctx, add_contact(scene, pair.ground, pair.box, pair.manifold));
+        if (mode == 2) CHECK(ctx, scene.world->events.contact_begins.length == 1);
         const int32_t contact_index = (int32_t)scene.world->contact_constraints.rows[0].contact_index;
         begin_contact_step(scene);
         bodies::set_transform(*scene.world, *bodies::get(scene.world->bodies, pair.box), rigid_body::get_position(*scene.world, pair.box), quatf::set_axis_angle(vec3f::make(0, 0, 1), 0.002f), false);
         CHECK(ctx, add_contact_from_cache(scene, pair.ground, pair.box, contact_index, 0));
         CHECK(ctx, vec3f::exact_equals(vec3f::load(first_manifold(*scene.world, (uint32_t)contact_index).normal), pair.manifold.world_space_normal));
         if (mode == 1) CHECK(ctx, step_events(*scene.world).contacts_persisted.length == 1);
-        if (mode == 2) CHECK(ctx, scene.world->events.observed_contacts.length > 0);
+        if (mode == 2) CHECK(ctx, scene.world->events.contact_begins.length == 1);
         release_contact_scene(scene);
     }
 }

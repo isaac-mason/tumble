@@ -148,6 +148,25 @@ TUMBLE_BINDINGS {
         .field(FIELD(ContactRemovedEvent, body_id_b))
         .field(FIELD(ContactRemovedEvent, sub_shape_id_a))
         .field(FIELD(ContactRemovedEvent, sub_shape_id_b));
+    VALUE(ContactBeginEvent)
+        .field(FIELD(ContactBeginEvent, body_id_a))
+        .field(FIELD(ContactBeginEvent, body_id_b))
+        .field(FIELD(ContactBeginEvent, sub_shape_id_a))
+        .field(FIELD(ContactBeginEvent, sub_shape_id_b))
+        .field(FIELD(ContactBeginEvent, contact_index));
+    VALUE(ContactEndEvent)
+        .field(FIELD(ContactEndEvent, body_id_a))
+        .field(FIELD(ContactEndEvent, body_id_b))
+        .field(FIELD(ContactEndEvent, sub_shape_id_a))
+        .field(FIELD(ContactEndEvent, sub_shape_id_b));
+    VALUE(BodyContactData)
+        .field(FIELD(BodyContactData, other_body_id))
+        .field(FIELD(BodyContactData, sub_shape_id))
+        .field(FIELD(BodyContactData, other_sub_shape_id))
+        .field(FIELD(BodyContactData, normal))
+        .field(FIELD(BodyContactData, penetration))
+        .field(FIELD(BodyContactData, num_points))
+        .field(FIELD(BodyContactData, points));
     VALUE(JointEvent)
         .field(FIELD(JointEvent, constraint_id))
         .field(FIELD(JointEvent, user_data));
@@ -156,6 +175,10 @@ TUMBLE_BINDINGS {
     bind::fn(b, BIND(adapters::world::contacts_removed), names("world"));
     bind::fn(b, BIND(adapters::world::joint_events_count), names("world"));
     bind::fn(b, BIND(adapters::world::joint_events), names("world"));
+    bind::fn(b, BIND(adapters::world::contact_begin_events_count), names("world"));
+    bind::fn(b, BIND(adapters::world::contact_begin_events), names("world"));
+    bind::fn(b, BIND(adapters::world::contact_end_events_count), names("world"));
+    bind::fn(b, BIND(adapters::world::contact_end_events), names("world"));
     bind::constant(b, "CONTACT_EVENT_BODY_ID_A", offsetof(ContactEvent, body_id_a));
     bind::constant(b, "CONTACT_EVENT_BODY_ID_B", offsetof(ContactEvent, body_id_b));
     bind::constant(b, "CONTACT_EVENT_USER_DATA_A", offsetof(ContactEvent, user_data_a));
@@ -281,6 +304,8 @@ TUMBLE_BINDINGS {
     bind::fn(b, BIND(adapters::rigid_body::get_bounds), names("out", "world", "body"));
     bind::fn(b, BIND(adapters::rigid_body::get_inverse_mass), names("world", "body"));
     bind::fn(b, BIND(adapters::rigid_body::is_sleeping), names("world", "body"));
+    bind::fn(b, BIND(adapters::rigid_body::read_contact_data), names("world", "body", "capacity"));
+    bind::fn(b, BIND(adapters::rigid_body::contact_data), names("world"));
     bind::fn(b, BIND(adapters::rigid_body::get_velocity_at_point), names("out", "world", "body", "point"));
     bind::fn(b, BIND(adapters::rigid_body::get_material), names("world", "body", "subShapeId"));
     bind::fn(b, BIND(adapters::rigid_body::get_surface_normal), names("out", "world", "body", "subShapeId", "position"));
@@ -942,7 +967,6 @@ TUMBLE_BINDINGS {
         .field(FIELD(adapters::KCCSettings, has_supporting_volume_plane))
         .field(FIELD(adapters::KCCSettings, supporting_volume_plane))
         .field(FIELD(adapters::KCCSettings, user_data))
-        .field(FIELD(adapters::KCCSettings, observes_contacts))
         .field(FIELD(adapters::KCCSettings, inner_rigid_body_shape))
         .field(FIELD(adapters::KCCSettings, inner_rigid_body_object_layer));
     VALUE_AS(KCCUpdateSettings, "KCCUpdateSettings")
@@ -1111,27 +1135,4 @@ TUMBLE_BINDINGS {
     bind::fn(b, BIND(adapters::debug::contact_constraints), names("out", "world"), GROWS);
     bind::fn(b, BIND(adapters::debug::joints), names("out", "world", "options"), GROWS);
 
-    VALUE_AS(adapters::ContactPair, "ContactPair")
-        .field(FIELD(adapters::ContactPair, handle))
-        .field(FIELD(adapters::ContactPair, body_a))
-        .field(FIELD(adapters::ContactPair, sub_shape_a))
-        .field(FIELD(adapters::ContactPair, user_data_a))
-        .field(FIELD(adapters::ContactPair, sensor_a))
-        .field(FIELD(adapters::ContactPair, body_b))
-        .field(FIELD(adapters::ContactPair, sub_shape_b))
-        .field(FIELD(adapters::ContactPair, user_data_b))
-        .field(FIELD(adapters::ContactPair, sensor_b))
-        .field(FIELD(adapters::ContactPair, point))
-        .field(FIELD(adapters::ContactPair, normal))
-        .field(FIELD(adapters::ContactPair, penetration_depth))
-        .field(FIELD(adapters::ContactPair, relative_velocity))
-        .field(FIELD(adapters::ContactPair, added));
-    bind::fn(b, BIND(adapters::contact_pairs::begin), names("world"), GROWS);
-    bind::fn(b, BIND(adapters::contact_pairs::record_world_contacts), names("world"), GROWS);
-    bind::fn(b, BIND(adapters::contact_pairs::record_character_contacts), names("world", "character"), GROWS);
-    bind::fn(b, BIND(adapters::contact_pairs::end), names("world"), GROWS);
-    bind::fn(b, BIND(adapters::contact_pairs::active_count), names("world"));
-    bind::fn(b, BIND(adapters::contact_pairs::read_active), names("out", "world", "index"));
-    bind::fn(b, BIND(adapters::contact_pairs::removed_count), names("world"));
-    bind::fn(b, BIND(adapters::contact_pairs::read_removed), names("out", "world", "index"));
 }

@@ -63,10 +63,11 @@ void combine_materials(ContactSettings &io_settings, const ContactConstraints &c
                        int32_t material_id_a, const RigidBody &body_b, int32_t material_id_b);
 
 /**
- * tells the contact listener of a manifold, which may reject it or change `contact_settings`, and records it for the bodies'
- * observers; false when the listener rejects it. the points are world space
+ * tells the contact listener of a manifold, which may reject it or change `contact_settings`; false when the listener
+ * rejects it. a kept manifold of a body observing contacts that has not `began` begins now, in the contact begin events.
+ * the points are world space
  */
-bool report_manifold(WorldEvents &events, int32_t contact_index, uint32_t manifold_index, bool persisted, const RigidBody &body_a,
+bool report_manifold(WorldEvents &events, int32_t contact_index, uint32_t manifold_index, bool persisted, bool &began, const RigidBody &body_a,
                      const RigidBody &body_b, SubShapeId sub_shape_id_a, SubShapeId sub_shape_id_b, int32_t material_id_a,
                      int32_t material_id_b, Vec3f normal, float penetration, uint32_t num_points, const Float3 *points_a,
                      const Float3 *points_b, ContactSettings &contact_settings);

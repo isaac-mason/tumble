@@ -22,7 +22,6 @@ World *create(const WorldSettings &settings) {
     world->contact_constraints = contact_constraints::create();
     world->constraints = constraints::create();
     world->contacts = contacts::create();
-    world->contact_pairs = contact_pairs::create();
     world->islands = islands::create();
     world->ccd = ccd::create();
     world->events = events::create_events();

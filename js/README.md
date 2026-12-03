@@ -20,7 +20,7 @@ WebAssembly, with a TypeScript API.
 - a character controller that walks up slopes and stairs, slides along walls and rides moving bodies
 - ray, point, overlap and sweep queries, with collision filtering
 - hooks that read and change contacts during a step
-- contact pairs that track only the contacts you care about
+- begin and end events for the contacts you care about
 - deterministic: the same steps give the same results in the browser, in Node and in the native library
 - getters fill arrays you keep, so reading state allocates nothing
 - works with three.js, babylon.js, playcanvas or your own engine
@@ -76,7 +76,7 @@ tumble is also a C++ library, with its own guide at
   - [Reading a shape](#reading-a-shape)
   - [Freeing shapes](#freeing-shapes)
 - [Events](#events)
-- [Contact pairs](#contact-pairs)
+  - [Begin and end events](#begin-and-end-events)
 - [Queries](#queries)
   - [Rays](#rays)
   - [Points](#points)
@@ -728,15 +728,14 @@ updateWorld(
 );
 ```
 
-## Contact pairs
+### Begin and end events
 
-A listener hears every contact in every step. Contact pairs track only the contacts you care about, across frames.
-
-Each pair is two body parts in contact. It has a stable handle while the contact lasts, and is marked added, persisted
-or removed each frame. A frame can cover several world steps and the character updates between them.
+The listener decides and reacts during the step. To react to the contacts of a few bodies after it, set
+`observesContacts` on them. Each manifold of a pair of sub shapes touching, where either body observes, gives one begin
+event when the listener keeps it and one end event when it is gone. A manifold that lasts gives no more events:
 
 ```ts
-// only pairs that include a body observing contacts are kept. these are the few a game reacts to
+// manifolds of a body observing contacts give events. observe the few a game reacts to
 const ball = rigidBody.create(world, {
     shape: ballShape,
     objectLayer: moving,
@@ -747,34 +746,43 @@ const ball = rigidBody.create(world, {
 });
 ```
 
+`getContactBeginEventCount` and `getContactEndEventCount` give the last step's events, which stay until the next
+step. Read each into an event you made once, so nothing is allocated. A body removed, or a contact dropped, between
+steps has its end events in the next step's list. A body asleep keeps its manifolds, so sleeping and waking give none.
+The events name the bodies and sub shapes, and an end event can name a body that is gone.
+
 ```ts
-// a contact pairs frame. begin it, record each world step and character update, then end it. a pair is added in the
-// frame it starts, persisted while it lasts, and removed in the frame after it was last recorded
-function frame(steps: number): void {
-    contactPairs.begin(world);
-    for (let i = 0; i < steps; i++) {
-        updateWorld(world, undefined, 1 / 60 / steps);
-        contactPairs.recordWorldContacts(world);
+// the last step's contacts that began and ended. the events are read into objects you keep
+const begin = createContactBeginEvent();
+const end = createContactEndEvent();
+function readEvents(): void {
+    for (let i = 0; i < getContactBeginEventCount(world); i++) {
+        getContactBeginEventAt(begin, world, i);
+        lines.push(`began: ${begin.bodyIdA} touches ${begin.bodyIdB}`);
     }
-    contactPairs.end(world);
+    for (let i = 0; i < getContactEndEventCount(world); i++) {
+        getContactEndEventAt(end, world, i);
+        lines.push(`ended: ${end.bodyIdA} and ${end.bodyIdB}`);
+    }
 }
 ```
 
+For what a body touches now, `rigidBody.getContactData` reads its touching manifolds: the other body, both sub shapes,
+the normal, the deepest penetration and the points in world space. It is valid until the next read.
+
 ```ts
-const pair = contactPairs.create();
-function read(): void {
-    for (let i = 0; i < contactPairs.activeCount(world); i++) {
-        contactPairs.readActive(pair, world, i);
-        lines.push(
-            `${pair.added ? 'added' : 'persisted'}: ${pair.bodyA} touches ${pair.bodyB}, ${pair.relativeVelocity[1].toFixed(2)} m/s apart`,
-        );
-    }
-    for (let i = 0; i < contactPairs.removedCount(world); i++) {
-        contactPairs.readRemoved(pair, world, i);
-        lines.push(`removed: ${pair.bodyA} and ${pair.bodyB}`);
+// what a body touches now, as the last step left it
+const contact = rigidBody.createContactData();
+function readTouching(): void {
+    const count = rigidBody.getContactData(world, ball, 8);
+    for (let i = 0; i < count; i++) {
+        rigidBody.getContactDataAt(contact, i);
+        lines.push(`touching ${contact.otherBodyId}, ${contact.numPoints} points, ${contact.penetration.toFixed(2)} m deep`);
     }
 }
 ```
+
+A character's contacts are in its `contactEvents`.
 
 ## Queries
 
@@ -1094,14 +1102,14 @@ rigidBody.wake(world, lid);
 floor going down, and stands on moving bodies.
 
 A character is not a rigid body. It can have an optional inner body. This is a kinematic body that follows the
-character, so other bodies, queries and contact pairs can see it.
+character, so other bodies and queries can see it.
 
 The character is a plain object. Its `position`, `quaternion`, `ground` and `contacts` show the result of its last call.
 You set its `linearVelocity`.
 
 ```ts
 // a capsule standing on its feet. the character's position is at its feet, so the capsule is raised 0.8 m. the inner
-// body represents the character in the world. bodies and queries see it, and contact pairs use it
+// body represents the character in the world. bodies and queries see it
 const standingCapsule = capsule.create({ halfHeightOfCylinder: 0.5, radius: 0.3 });
 const standing = transformed.create({ shape: standingCapsule, position: [0, 0.8, 0] });
 const character = kcc.create(
@@ -1109,7 +1117,6 @@ const character = kcc.create(
         shape: standing,
         maxSlopeAngle: (45 * Math.PI) / 180,
         innerRigidBody: { shape: standing, objectLayer: moving },
-        observesContacts: true,
     },
     [0, 0, 0],
     [0, 0, 0, 1],
@@ -1255,14 +1262,6 @@ character's policy instead.
 for (const event of character.contactEvents) {
     if (event.kind === kcc.KCCContactEventKind.ADDED) event.bodyId; // footsteps, say
 }
-```
-
-```ts
-// read the character's contacts as data, through its inner body, in a contact pairs frame
-contactPairs.begin(world);
-kcc.refreshContacts(world, character, queryFilter, policy);
-contactPairs.recordCharacterContacts(world, character);
-contactPairs.end(world);
 ```
 
 ```ts

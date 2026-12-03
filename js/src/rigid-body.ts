@@ -36,7 +36,7 @@ export type RigidBodySettings = {
     sensor?: boolean;
     /** a kinematic body that also collides with static and kinematic ones */
     collideKinematicVsNonDynamic?: boolean;
-    /** its contact pairs are recorded (see ContactPairs) */
+    /** its manifolds give begin and end events (see getContactBeginEventCount) */
     observesContacts?: boolean;
     /** the mass with the shape's inertia scaled to it; without it, from the shape's volume and density */
     mass?: number;
@@ -179,6 +179,31 @@ export function bodiesShareConstraint(world: World, bodyA: BodyId, bodyB: BodyId
 export function isSleeping(world: World, body: BodyId): boolean {
     return Low.RigidBody.isSleeping(world, body);
 }
+
+/** a manifold a body touches, from its side: the normal runs from the body to the other, the points are on the body */
+export type BodyContactData = Low.BodyContactData;
+
+/** a BodyContactData for getContactDataAt to fill, made once and reused */
+export function createContactData(): BodyContactData {
+    return Low.BodyContactData.create();
+}
+
+/**
+ * reads up to `capacity` of the manifolds the body touches now, as the last step left them, for getContactDataAt: how
+ * many. an id naming no body gives none. valid until the next read
+ */
+export function getContactData(world: World, body: BodyId, capacity = 16): number {
+    const count = Low.RigidBody.readContactData(world, body, capacity);
+    contactDataAt = Low.RigidBody.contactData(world);
+    return count;
+}
+
+/** the index-th manifold of the last getContactData read */
+export function getContactDataAt(out: BodyContactData, index: number): BodyContactData {
+    return Low.BodyContactData.read(out, contactDataAt + index * Low.BodyContactData.size);
+}
+
+let contactDataAt = 0;
 
 // writers: false when the id names no body
 

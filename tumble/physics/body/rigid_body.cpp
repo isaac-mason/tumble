@@ -5,7 +5,9 @@
 #include "tumble/math/quatf.h"
 #include "tumble/math/vec3f.h"
 #include "tumble/physics/broadphase/broadphase.h"
+#include "tumble/physics/constraints/contact_constraints.h"
 #include "tumble/physics/constraints/constraints.h"
+#include "tumble/physics/contacts.h"
 #include "tumble/physics/islands.h"
 #include "tumble/physics/pairs.h"
 #include "tumble/physics/shapes/capsule.h"
@@ -482,6 +484,43 @@ bool collides_kinematic_vs_non_dynamic(const World &world, BodyId body_id) {
 bool observes_contacts(const World &world, BodyId body_id) {
     const RigidBody *body = resolve(world, body_id);
     return body != nullptr ? body->observes_contacts : false;
+}
+
+uint32_t get_contact_data(BodyContactData *out, uint32_t capacity, const World &world, BodyId body_id) {
+    const RigidBody *body = resolve(world, body_id);
+    if (body == nullptr) return 0;
+    const Contacts &contacts = world.contacts;
+    uint32_t count = 0;
+    int32_t key = body->head_pair_key;
+    while (key != contacts::INVALID_CONTACT_KEY && count < capacity) {
+        const Contacts::Contact &contact = contacts.contacts[(uint32_t)contacts::edge_contact(key)];
+        const int32_t side = contacts::edge_side(key);
+        key = contact.edges[side].next;
+        const Manifold *manifolds = contacts::manifolds_of(contacts, contact);
+        for (uint32_t m = 0; m < contact.manifold_count && count < capacity; m++) {
+            const Manifold &manifold = manifolds[m];
+            BodyContactData &data = out[count++];
+            const Vec3f normal = vec3f::load(manifold.normal);
+            data.other_body_id = side == 0 ? contact.body_id_b : contact.body_id_a;
+            data.sub_shape_id = side == 0 ? manifold.sub_shape_id_a : manifold.sub_shape_id_b;
+            data.other_sub_shape_id = side == 0 ? manifold.sub_shape_id_b : manifold.sub_shape_id_a;
+            data.normal = side == 0 ? normal : vec3f::negate(normal);
+            data.num_points = manifold.point_count;
+            float deepest = -scalar::FLOAT_MAX;
+            for (uint32_t p = 0; p < manifold::MAX_CONTACT_POINTS; p++) {
+                if (p >= manifold.point_count) {
+                    data.points[p] = vec3f::zero();
+                    continue;
+                }
+                const ContactPoint &point = manifold.points[p];
+                data.points[p] = side == 0 ? contact_constraints::world_point_a(contact, point, world.bodies)
+                                           : contact_constraints::world_point_b(contact, point, world.bodies);
+                deepest = scalar::max(deepest, -point.separation);
+            }
+            data.penetration = manifold.point_count == 0 ? 0.0f : deepest;
+        }
+    }
+    return count;
 }
 
 float get_inverse_mass(const World &world, BodyId body_id) {

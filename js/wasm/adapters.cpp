@@ -146,6 +146,18 @@ uint32_t joint_events_count(const tumble::World *world) { return world->events.j
 
 const uint32_t *joint_events(const tumble::World *world) { return reinterpret_cast<const uint32_t *>(world->events.joints.data); }
 
+uint32_t contact_begin_events_count(const tumble::World *world) { return tumble::world::contact_begin_events(*world).length; }
+
+const uint32_t *contact_begin_events(const tumble::World *world) {
+    return reinterpret_cast<const uint32_t *>(tumble::world::contact_begin_events(*world).data);
+}
+
+uint32_t contact_end_events_count(const tumble::World *world) { return tumble::world::contact_end_events(*world).length; }
+
+const uint32_t *contact_end_events(const tumble::World *world) {
+    return reinterpret_cast<const uint32_t *>(tumble::world::contact_end_events(*world).data);
+}
+
 void set_materials(tumble::World *world, const float *friction_restitution, uint32_t count) {
     collections::Array<WorldMaterial> materials;
     materials.reserve(count);
@@ -276,6 +288,17 @@ bool get_velocity_at_point(Float3 &out, tumble::World *world, BodyId id, const F
     if (!is_live(world, id)) return false;
     vec3f::store(out, tumble::rigid_body::get_velocity_at_point(*world, id, vec3f::load(point)));
     return true;
+}
+
+uint32_t read_contact_data(tumble::World *world, BodyId id, uint32_t capacity) {
+    if (!is_live(world, id)) return 0;
+    collections::Array<tumble::BodyContactData> &data = state_of(world)->contact_data;
+    data.reserve(capacity);
+    return tumble::rigid_body::get_contact_data(data.data, capacity, *world, id);
+}
+
+const uint32_t *contact_data(const tumble::World *world) {
+    return reinterpret_cast<const uint32_t *>(state_of(world)->contact_data.data);
 }
 
 bool get_position(Float3 &out, tumble::World *world, BodyId id) {
@@ -1599,7 +1622,7 @@ void default_settings(KCCSettings &out) {
     out = {d.shape, float3_of(d.shape_offset), d.mass, d.max_strength, float3_of(d.up), d.max_slope_angle, d.predictive_contact_distance,
            d.character_padding, d.max_collision_iterations, d.max_constraint_iterations, d.collision_tolerance, d.penetration_recovery_speed,
            d.min_time_remaining, d.max_num_hits, d.hit_reduction_cos_max_angle, (uint32_t)d.back_face_mode, d.enhanced_internal_edge_removal,
-           d.has_supporting_volume_plane, supporting_volume_plane, d.user_data, d.observes_contacts, d.inner_rigid_body_shape,
+           d.has_supporting_volume_plane, supporting_volume_plane, d.user_data, d.inner_rigid_body_shape,
            d.inner_rigid_body_object_layer};
 }
 
@@ -1627,7 +1650,6 @@ KCC *create(const KCCSettings &s, const Float3 &position, const Float4 &quaterni
     settings.has_supporting_volume_plane = s.has_supporting_volume_plane;
     settings.supporting_volume_plane = plane3f::load(s.supporting_volume_plane);
     settings.user_data = s.user_data;
-    settings.observes_contacts = s.observes_contacts;
     settings.inner_rigid_body_shape = s.inner_rigid_body_shape;
     settings.inner_rigid_body_object_layer = s.inner_rigid_body_object_layer;
     KCC *character = tumble::kcc::create(settings, vec3f::load(position), quatf::load(quaternion));
@@ -1846,55 +1868,5 @@ void joints(tumble::DebugDraw *out, const tumble::World *world, const tumble::De
 }
 
 }  // namespace debug
-
-namespace contact_pairs {
-
-void begin(tumble::World *world) { tumble::contact_pairs::begin(*world); }
-
-void record_world_contacts(tumble::World *world) {
-    tumble::contact_pairs::record_world_contacts(*world);
-}
-
-void record_character_contacts(tumble::World *world, const tumble::KCC *character) {
-    tumble::contact_pairs::record_character_contacts(*world, *character);
-}
-
-void end(tumble::World *world) { tumble::contact_pairs::end(*world); }
-
-static void read_pair(ContactPair &out, const tumble::World *world, uint32_t handle) {
-    const tumble::ContactPair &pair = world->contact_pairs.pairs[handle];
-    out = {handle,
-           pair.a.body_id,
-           pair.a.sub_shape_id,
-           pair.a.user_data,
-           pair.a.is_sensor,
-           pair.b.body_id,
-           pair.b.sub_shape_id,
-           pair.b.user_data,
-           pair.b.is_sensor,
-           float3_of(pair.point),
-           float3_of(pair.normal),
-           pair.penetration_depth,
-           float3_of(pair.relative_velocity),
-           pair.added};
-}
-
-uint32_t active_count(const tumble::World *world) { return world->contact_pairs.active.length; }
-
-bool read_active(ContactPair &out, const tumble::World *world, uint32_t index) {
-    if (index >= world->contact_pairs.active.length) return false;
-    read_pair(out, world, world->contact_pairs.active[index]);
-    return true;
-}
-
-uint32_t removed_count(const tumble::World *world) { return world->contact_pairs.removed.length; }
-
-bool read_removed(ContactPair &out, const tumble::World *world, uint32_t index) {
-    if (index >= world->contact_pairs.removed.length) return false;
-    read_pair(out, world, world->contact_pairs.removed[index]);
-    return true;
-}
-
-}  // namespace contact_pairs
 
 }  // namespace adapters

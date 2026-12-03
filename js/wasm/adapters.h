@@ -10,7 +10,6 @@
 #include "tumble/physics/character/kcc.h"
 #include "tumble/physics/character/kcc_policy.h"
 #include "tumble/physics/constraints/cone_constraint.h"
-#include "tumble/physics/contact_pairs.h"
 #include "tumble/physics/constraints/contact_settings.h"
 #include "tumble/physics/constraints/distance_constraint.h"
 #include "tumble/physics/constraints/fixed_constraint.h"
@@ -93,6 +92,12 @@ const uint32_t *contacts_removed(const tumble::World *world);
 uint32_t joint_events_count(const tumble::World *world);
 /** the step's joint events, joint_events_count of them, until the next step */
 const uint32_t *joint_events(const tumble::World *world);
+uint32_t contact_begin_events_count(const tumble::World *world);
+/** the step's contact begin events, contact_begin_events_count of them, until the next step */
+const uint32_t *contact_begin_events(const tumble::World *world);
+uint32_t contact_end_events_count(const tumble::World *world);
+/** the contact end events of the step and of the calls before it, contact_end_events_count of them, until the next step */
+const uint32_t *contact_end_events(const tumble::World *world);
 
 /** the surfaces material ids name, as friction and restitution pairs */
 void set_materials(tumble::World *world, const float *friction_restitution, uint32_t count);
@@ -135,6 +140,8 @@ struct WorldState {
     /** the step's pairs and contacts to js through one import, but the removals, kept for js to read after the step */
     tumble::ContactListener listener;
     tumble::collections::Array<tumble::ContactRemovedEvent> removed;
+    /** what rigid_body::read_contact_data wrote last */
+    tumble::collections::Array<tumble::BodyContactData> contact_data;
 };
 
 namespace activation {
@@ -245,6 +252,11 @@ bool move_kinematic(tumble::World *world, tumble::BodyId id, const tumble::Float
                     float delta_time);
 bool sleep(tumble::World *world, tumble::BodyId id);
 bool wake(tumble::World *world, tumble::BodyId id);
+
+/** writes up to `capacity` of the body's touching manifolds where contact_data finds them: how many; zero for an id naming no body */
+uint32_t read_contact_data(tumble::World *world, tumble::BodyId id, uint32_t capacity);
+/** the manifolds the last read_contact_data of the world wrote, until the next */
+const uint32_t *contact_data(const tumble::World *world);
 
 }  // namespace rigid_body
 
@@ -717,7 +729,6 @@ struct KCCSettings {
     bool has_supporting_volume_plane;
     tumble::Plane3f supporting_volume_plane;
     uint64_t user_data;
-    bool observes_contacts;
     tumble::Shape *inner_rigid_body_shape;
     uint32_t inner_rigid_body_object_layer;
 };
@@ -887,41 +898,5 @@ void contact_constraints(tumble::DebugDraw *out, const tumble::World *world);
 void joints(tumble::DebugDraw *out, const tumble::World *world, const tumble::DebugDraw::JointsOptions &options);
 
 }  // namespace debug
-
-/** a tumble::ContactPair as js reads it: user data in halves */
-struct ContactPair {
-    /** stable while the pair lasts; reused the frame after it is removed */
-    uint32_t handle;
-    tumble::BodyId body_a;
-    uint32_t sub_shape_a;
-    uint64_t user_data_a;
-    bool sensor_a;
-    tumble::BodyId body_b;
-    uint32_t sub_shape_b;
-    uint64_t user_data_b;
-    bool sensor_b;
-    tumble::Float3 point;
-    tumble::Float3 normal;
-    float penetration_depth;
-    tumble::Float3 relative_velocity;
-    bool added;
-};
-
-// the pairs of body sub shapes in contact that a body observing contacts is a side of, kept between frames
-namespace contact_pairs {
-
-void begin(tumble::World *world);
-/** the last step's contact events from these indices of its added and persisted contacts on */
-void record_world_contacts(tumble::World *world);
-void record_character_contacts(tumble::World *world, const tumble::KCC *character);
-void end(tumble::World *world);
-/** this frame's pairs, in the order first recorded */
-uint32_t active_count(const tumble::World *world);
-bool read_active(ContactPair &out, const tumble::World *world, uint32_t index);
-/** live last frame and not recorded in this one */
-uint32_t removed_count(const tumble::World *world);
-bool read_removed(ContactPair &out, const tumble::World *world, uint32_t index);
-
-}  // namespace contact_pairs
 
 }  // namespace adapters

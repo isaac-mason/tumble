@@ -79,7 +79,7 @@ struct RigidBodySettings {
     /** a kinematic body that also collides with static and kinematic bodies */
     bool collide_kinematic_vs_non_dynamic = false;
 
-    /** the world's contact pairs record the pairs this body is a side of */
+    /** begin and end events for the manifolds this body is a side of, in world::contact_begin_events and world::contact_end_events */
     bool observes_contacts = false;
 
     /** the mass alone, negative for none: the inertia from the shape scaled to it. ignored with mass_properties_override */
@@ -159,7 +159,7 @@ struct RigidBody {
     /** a kinematic body that also collides with static and kinematic bodies */
     bool collide_kinematic_vs_non_dynamic;
 
-    /** the world's contact pairs record the pairs this body is a side of */
+    /** begin and end events for the manifolds this body is a side of */
     bool observes_contacts;
 
     /** read only: shapes::caches_pairs of its shape, worked out as the shape is set */
@@ -273,6 +273,20 @@ void set_transform(World &world, RigidBody &body, Vec3f position, Quatf quaterni
 
 }  // namespace bodies
 
+/** one manifold the body touches, from its side */
+struct BodyContactData {
+    BodyId other_body_id;
+    SubShapeId sub_shape_id;
+    SubShapeId other_sub_shape_id;
+    /** unit, world space, from the body to the other */
+    Vec3f normal;
+    /** the deepest point's, negative for a gap within the speculative distance */
+    float penetration;
+    uint32_t num_points;
+    /** on the body, world space */
+    Vec3f points[manifold::MAX_CONTACT_POINTS];
+};
+
 // every function here takes the id of a body: an id that does not resolve asserts, and a getter then gives zero
 
 namespace rigid_body {
@@ -357,6 +371,13 @@ bool uses_manifold_reduction(const World &world, BodyId body_id);
 bool collides_kinematic_vs_non_dynamic(const World &world, BodyId body_id);
 
 bool observes_contacts(const World &world, BodyId body_id);
+
+/**
+ * the manifolds the body touches now, up to `capacity` of them in `out`, and how many are written: one for each pair of
+ * sub shapes in contact, as of the last step, the points as the bodies have since moved when the step recycled them. a
+ * sleeping body keeps its manifolds
+ */
+uint32_t get_contact_data(BodyContactData *out, uint32_t capacity, const World &world, BodyId body_id);
 
 /** zero for a body that is not dynamic */
 float get_inverse_mass(const World &world, BodyId body_id);

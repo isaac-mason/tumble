@@ -57,6 +57,23 @@ struct ContactRemovedEvent {
     SubShapeId sub_shape_id_b;
 };
 
+/** a manifold of a body observing contacts that began touching: new, and kept by the listener */
+struct ContactBeginEvent {
+    BodyId body_id_a;
+    BodyId body_id_b;
+    SubShapeId sub_shape_id_a;
+    SubShapeId sub_shape_id_b;
+    int32_t contact_index;
+};
+
+/** a manifold reported in a begin event that is gone; the bodies may be gone too */
+struct ContactEndEvent {
+    BodyId body_id_a;
+    BodyId body_id_b;
+    SubShapeId sub_shape_id_a;
+    SubShapeId sub_shape_id_b;
+};
+
 /** a joint whose constraint force or torque reached its threshold this step */
 struct JointEvent {
     ConstraintId constraint_id;
@@ -87,24 +104,14 @@ struct ContactListener {
     void *context;
 };
 
-/** a contact a body observing contacts was a side of this step */
-struct ObservedContact {
-    uint32_t body_index_a;
-    uint32_t body_index_b;
-    SubShapeId sub_shape_id_a;
-    SubShapeId sub_shape_id_b;
-    /** the first point, on a */
-    Vec3f point;
-    Vec3f normal;
-    float penetration;
-};
-
 struct WorldEvents {
     ContactListener *listener;
     /** by the solve, in the solve's order */
     collections::Array<JointEvent> joints;
-    /** this step's, for contact_pairs::record_world_contacts */
-    collections::Array<ObservedContact> observed_contacts;
+    /** manifolds that began touching this step, one side observing contacts, in the order the narrowphase kept them */
+    collections::Array<ContactBeginEvent> contact_begins;
+    /** manifolds that stopped, as the listener hears them removed, and the ones removed since the last step */
+    collections::Array<ContactEndEvent> contact_ends;
 };
 
 namespace events {

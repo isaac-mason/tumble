@@ -9,7 +9,6 @@
 #include "tumble/physics/ccd.h"
 #include "tumble/physics/constraints/constraints.h"
 #include "tumble/physics/constraints/contact_constraints.h"
-#include "tumble/physics/contact_pairs.h"
 #include "tumble/physics/contacts.h"
 #include "tumble/physics/events.h"
 #include "tumble/physics/islands.h"
@@ -39,12 +38,6 @@ struct World {
     ContactConstraints contact_constraints;
     Constraints constraints;
     Contacts contacts;
-    /**
-     * the contact pairs a user observes, keyed by their sides, not by the contacts above, whose identities are not those
-     * pairs: a ccd contact reports a contact the narrowphase already reported this step, and a pair is added or persisted
-     * by whether it was there last step
-     */
-    ContactPairs contact_pairs;
     Islands islands;
     CCD ccd;
     NarrowphaseScratch narrowphase_scratch;
@@ -82,6 +75,15 @@ inline uint32_t get_num_active_bodies(const World &world) { return bodies::awake
  * changes, which a step, a body added or removed, or a body woken or put to sleep can do
  */
 inline BodyId get_active_body(const World &world, uint32_t position) { return bodies::awake_body(world.bodies, position).id; }
+
+/** the manifolds of bodies observing contacts that began touching in the last step, until the next */
+inline collections::Span<const ContactBeginEvent> contact_begin_events(const World &world) { return world.events.contact_begins; }
+
+/**
+ * the manifolds that began in an earlier step and ended in the last step, or since the step before it, until the next
+ * step: a removed body's manifolds are in the step after it was removed
+ */
+inline collections::Span<const ContactEndEvent> contact_end_events(const World &world) { return world.events.contact_ends; }
 
 /** told of the pairs and contacts of every step from now on; null for none. the listener stays the caller's */
 inline void set_contact_listener(World &world, ContactListener *listener) { world.events.listener = listener; }

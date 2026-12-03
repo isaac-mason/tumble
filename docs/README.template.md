@@ -13,7 +13,7 @@ tumble is a 3D physics engine in C++, built for games and simulations. It comes 
 - a character controller that walks up slopes and stairs, slides along walls and rides moving bodies
 - ray, point, overlap, sweep and bounds queries, with collision filtering
 - a step you can run phase by phase, reading, rejecting and changing its contacts in between
-- contact pairs that track only the contacts you care about
+- begin and end events for the contacts you care about
 - deterministic: the same steps give the same results natively and in WebAssembly, with or without SIMD
 - C++20 with no dependencies: no standard library, no exceptions and no RTTI
 - all memory through one allocator that you can replace
@@ -136,8 +136,9 @@ The rest of this guide leaves out the includes, `using namespace tumble;` and th
 
 These headers are tumble's API. The rest are internals. They can change without notice, and you never need them:
 
-- **The world:** `world.h`, `world_settings.h`, `layers.h`, `filter.h`, `events.h`, `contact_pairs.h` and
-  `debug.h`. `events.h` has the contact listener a step tells of its pairs and contacts.
+- **The world:** `world.h`, `world_settings.h`, `layers.h`, `filter.h`, `events.h` and
+  `debug.h`. `events.h` has the contact listener a step tells of its pairs and contacts, and the begin and end events
+  `world.h` reads.
 - **Bodies:** `body/rigid_body.h`, `body/body_id.h`, `body/motion_type.h`, `body/dof.h`, `body/mass_properties.h` and
   `body/sub_shape.h`. You can read a body's fields. Change them only through `rigid_body` functions, which keep the
   broadphase, the pairs and the sleep state up to date.
@@ -232,7 +233,6 @@ Every callback is optional, and a step with none set builds no events:
 - `on_contact_added` and `on_contact_persisted` hear the contacts that pass, new or kept from the last step, with the
   settings their constraint is built from: change them to solve the contact differently.
 - `on_contact_removed` hears each contact gone since the last step.
-- A rejected contact is not recorded in contact pairs.
 
 The callbacks run inside the step: read the world, but do not change it. The conveyor belt sample changes its contacts'
 surface velocities:
@@ -244,6 +244,28 @@ A listener can keep what it hears for after the step:
 <Snippet source="./cpp/world.cpp" select="events" />
 
 A body removed between steps has its contacts reported removed by the next step.
+
+#### Begin and end events
+
+The listener decides and reacts during the step. To react to the contacts of a few bodies after it, set
+`observes_contacts` on them. Each manifold of a pair of sub shapes touching, where either body observes, gives one begin
+event when the listener keeps it and one end event when it is gone. A manifold that lasts gives no more events:
+
+<Snippet source="./cpp/contacts.cpp" select="observe" />
+
+`world::contact_begin_events` and `world::contact_end_events` hold the last step's events until the next step. A body
+removed, or a contact dropped, between steps has its end events in the next step's list. A body asleep keeps its
+manifolds, so sleeping and waking give none.
+
+<Snippet source="./cpp/contacts.cpp" select="events" />
+
+The events name the bodies and sub shapes, and the end events can name bodies that are gone. For what a body touches
+now, `rigid_body::get_contact_data` writes its touching manifolds into your array: the other body, both sub shapes, the
+normal, the deepest penetration and the world points.
+
+<Snippet source="./cpp/contacts.cpp" select="data" />
+
+A character's contacts are in its `contact_events`.
 
 ### Active bodies
 
@@ -426,21 +448,6 @@ between two box children can still meet the next child's side face.
 
 <Snippet source="./cpp/shapes.cpp" select="freeing" />
 
-## Contact pairs
-
-Events report every contact in every step. Contact pairs track only the contacts you care about, across frames.
-
-Each pair is two body parts in contact. It has a stable handle while the contact lasts, and is marked added, persisted
-or removed each frame. A frame can cover several world steps and the character moves between them.
-
-<Snippet source="./cpp/contacts.cpp" select="observe" />
-
-<Snippet source="./cpp/contacts.cpp" select="frame" />
-
-<Snippet source="./cpp/contacts.cpp" select="read" />
-
-A removed pair's handle can be reused once the next frame begins.
-
 ## Queries
 
 A query searches the broadphase under a filter and tests every body it reaches. It reports hits to a collector:
@@ -590,7 +597,7 @@ constraint lets them collide again.
 floor going down, and stands on moving bodies.
 
 A character is not a rigid body. It can have an optional inner body. This is a kinematic body that follows the
-character, so other bodies, queries and contact pairs can see it.
+character, so other bodies and queries can see it.
 
 <Snippet source="./cpp/character.cpp" select="create" />
 
@@ -653,8 +660,6 @@ the ground check skip discarded contacts.
 ### Contacts
 
 <Snippet source="./cpp/character.cpp" select="events" />
-
-<Snippet source="./cpp/character.cpp" select="contacts" />
 
 <Snippet source="./cpp/character.cpp" select="remove" />
 

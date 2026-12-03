@@ -146,13 +146,7 @@ static ContactEvent make_contact_event(int32_t contact_index, uint32_t manifold_
     return event;
 }
 
-static void observe_contact(WorldEvents &events, const RigidBody &body_a, const RigidBody &body_b, SubShapeId sub_shape_id_a,
-                            SubShapeId sub_shape_id_b, const Float3 *points_a, uint32_t num_points, Vec3f normal, float penetration) {
-    events.observed_contacts.push({body_a.index, body_b.index, sub_shape_id_a, sub_shape_id_b,
-                                   num_points > 0 ? vec3f::load(points_a[0]) : vec3f::zero(), normal, penetration});
-}
-
-bool report_manifold(WorldEvents &events, int32_t contact_index, uint32_t manifold_index, bool persisted, const RigidBody &body_a,
+bool report_manifold(WorldEvents &events, int32_t contact_index, uint32_t manifold_index, bool persisted, bool &began, const RigidBody &body_a,
                      const RigidBody &body_b, SubShapeId sub_shape_id_a, SubShapeId sub_shape_id_b, int32_t material_id_a,
                      int32_t material_id_b, Vec3f normal, float penetration, uint32_t num_points, const Float3 *points_a,
                      const Float3 *points_b, ContactSettings &contact_settings) {
@@ -161,8 +155,9 @@ bool report_manifold(WorldEvents &events, int32_t contact_index, uint32_t manifo
                                                       material_id_b, normal, penetration, num_points, points_a, points_b);
         if (!events::report_contact(events, persisted, event, contact_settings)) return false;
     }
-    if (body_a.observes_contacts || body_b.observes_contacts) {
-        observe_contact(events, body_a, body_b, sub_shape_id_a, sub_shape_id_b, points_a, num_points, normal, penetration);
+    if (!began && (body_a.observes_contacts || body_b.observes_contacts)) {
+        began = true;
+        events.contact_begins.push({body_a.id, body_b.id, sub_shape_id_a, sub_shape_id_b, contact_index});
     }
     return true;
 }
@@ -243,9 +238,10 @@ static bool commit_draft(ContactConstraints &contact_constraints, Contacts &cont
     fresh.friction = contact_settings.combined_friction;
     fresh.restitution = contact_settings.combined_restitution;
 
-    const bool kept = report_manifold(events, contact_index, manifold_index, persisted, body_a, body_b, fresh.sub_shape_id_a, fresh.sub_shape_id_b,
+    const bool kept = report_manifold(events, contact_index, manifold_index, persisted, record->began, body_a, body_b, fresh.sub_shape_id_a, fresh.sub_shape_id_b,
                                       material_id_a, material_id_b, normal, draft.penetration, num_points, draft.world_a, draft.world_b,
                                       contact_settings);
+    fresh.began = record->began;
 
     const bool constrained = kept && !contact_settings.is_sensor && has_dynamic_mass(body_a, body_b, contact_settings);
     if (!constrained) {
@@ -359,7 +355,7 @@ bool add_contact_constraint_from_cache(ContactConstraints &contact_constraints, 
     contact_settings.is_sensor = body_a.sensor || body_b.sensor;
     const int32_t material_id_a = events::reports_contacts(events) ? shapes::get_shape_material(body_a.shape, manifold.sub_shape_id_a) : -1;
     const int32_t material_id_b = events::reports_contacts(events) ? shapes::get_shape_material(body_b.shape, manifold.sub_shape_id_b) : -1;
-    const bool kept = report_manifold(events, contact_index, manifold_index, true, body_a, body_b, manifold.sub_shape_id_a, manifold.sub_shape_id_b,
+    const bool kept = report_manifold(events, contact_index, manifold_index, true, manifold.began, body_a, body_b, manifold.sub_shape_id_a, manifold.sub_shape_id_b,
                                       material_id_a, material_id_b, normal, penetration, num_points, positions_a, positions_b, contact_settings);
 
     const bool constrained = kept && !contact_settings.is_sensor && has_dynamic_mass(body_a, body_b, contact_settings);

@@ -37,6 +37,10 @@ WASM_EXPORT uint32_t tumble_world_contacts_removed_count(const World * world) { 
 WASM_EXPORT const uint32_t * tumble_world_contacts_removed(const World * world) { return adapters::world::contacts_removed(world); }
 WASM_EXPORT uint32_t tumble_world_joint_events_count(const World * world) { return adapters::world::joint_events_count(world); }
 WASM_EXPORT const uint32_t * tumble_world_joint_events(const World * world) { return adapters::world::joint_events(world); }
+WASM_EXPORT uint32_t tumble_world_contact_begin_events_count(const World * world) { return adapters::world::contact_begin_events_count(world); }
+WASM_EXPORT const uint32_t * tumble_world_contact_begin_events(const World * world) { return adapters::world::contact_begin_events(world); }
+WASM_EXPORT uint32_t tumble_world_contact_end_events_count(const World * world) { return adapters::world::contact_end_events_count(world); }
+WASM_EXPORT const uint32_t * tumble_world_contact_end_events(const World * world) { return adapters::world::contact_end_events(world); }
 WASM_EXPORT uint32_t tumble_activation_events(const World * world) { return adapters::activation::events(world); }
 WASM_EXPORT bool tumble_activation_read_event(adapters::ActivationEvent * out, const World * world, uint32_t index) { return adapters::activation::read_event(*out, world, index); }
 WASM_EXPORT void tumble_activation_clear(World * world) { adapters::activation::clear(world); }
@@ -54,6 +58,8 @@ WASM_EXPORT bool tumble_rigid_body_get_angular_velocity(Float3 * out, World * wo
 WASM_EXPORT bool tumble_rigid_body_get_bounds(Box3f * out, World * world, uint32_t body) { return adapters::rigid_body::get_bounds(*out, world, body); }
 WASM_EXPORT float tumble_rigid_body_get_inverse_mass(World * world, uint32_t body) { return adapters::rigid_body::get_inverse_mass(world, body); }
 WASM_EXPORT bool tumble_rigid_body_is_sleeping(World * world, uint32_t body) { return adapters::rigid_body::is_sleeping(world, body); }
+WASM_EXPORT uint32_t tumble_rigid_body_read_contact_data(World * world, uint32_t body, uint32_t capacity) { return adapters::rigid_body::read_contact_data(world, body, capacity); }
+WASM_EXPORT const uint32_t * tumble_rigid_body_contact_data(const World * world) { return adapters::rigid_body::contact_data(world); }
 WASM_EXPORT bool tumble_rigid_body_get_velocity_at_point(Float3 * out, World * world, uint32_t body, const Float3 * point) { return adapters::rigid_body::get_velocity_at_point(*out, world, body, *point); }
 WASM_EXPORT int32_t tumble_rigid_body_get_material(World * world, uint32_t body, uint32_t subShapeId) { return adapters::rigid_body::get_material(world, body, subShapeId); }
 WASM_EXPORT bool tumble_rigid_body_get_surface_normal(Float3 * out, World * world, uint32_t body, uint32_t subShapeId, const Float3 * position) { return adapters::rigid_body::get_surface_normal(*out, world, body, subShapeId, *position); }
@@ -303,13 +309,5 @@ WASM_EXPORT void tumble_debug_contacts(DebugDraw * out, const World * world) { a
 WASM_EXPORT void tumble_debug_character_contacts(DebugDraw * out, const KCC * character) { adapters::debug::character_contacts(out, character); }
 WASM_EXPORT void tumble_debug_contact_constraints(DebugDraw * out, const World * world) { adapters::debug::contact_constraints(out, world); }
 WASM_EXPORT void tumble_debug_joints(DebugDraw * out, const World * world, const DebugDraw::JointsOptions * options) { adapters::debug::joints(out, world, *options); }
-WASM_EXPORT void tumble_contact_pairs_begin(World * world) { adapters::contact_pairs::begin(world); }
-WASM_EXPORT void tumble_contact_pairs_record_world_contacts(World * world) { adapters::contact_pairs::record_world_contacts(world); }
-WASM_EXPORT void tumble_contact_pairs_record_character_contacts(World * world, const KCC * character) { adapters::contact_pairs::record_character_contacts(world, character); }
-WASM_EXPORT void tumble_contact_pairs_end(World * world) { adapters::contact_pairs::end(world); }
-WASM_EXPORT uint32_t tumble_contact_pairs_active_count(const World * world) { return adapters::contact_pairs::active_count(world); }
-WASM_EXPORT bool tumble_contact_pairs_read_active(adapters::ContactPair * out, const World * world, uint32_t index) { return adapters::contact_pairs::read_active(*out, world, index); }
-WASM_EXPORT uint32_t tumble_contact_pairs_removed_count(const World * world) { return adapters::contact_pairs::removed_count(world); }
-WASM_EXPORT bool tumble_contact_pairs_read_removed(adapters::ContactPair * out, const World * world, uint32_t index) { return adapters::contact_pairs::read_removed(*out, world, index); }
 
 #endif

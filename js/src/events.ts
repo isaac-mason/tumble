@@ -16,6 +16,12 @@ export type ContactEvent = Low.ContactEvent;
 /** a contact that was there last step and is gone; its bodies may be gone too */
 export type ContactRemovedEvent = Low.ContactRemovedEvent;
 
+/** a manifold of a body observing contacts that began touching, and was kept by the listener, if any */
+export type ContactBeginEvent = Low.ContactBeginEvent;
+
+/** a manifold that began is gone; its bodies may be gone too */
+export type ContactEndEvent = Low.ContactEndEvent;
+
 /**
  * what a step tells you, and asks you, as it runs. every hook is optional, and a step with no pair or contact hook runs
  * as one call. the events a hook is given are reused: copy what you keep. the world is mid-step while the pair and
@@ -104,4 +110,32 @@ export function stepWith(world: World, listener: Listener | undefined, deltaTime
     }
     Low.Activation.clear(world);
     if (hasFailed()) throw takeFailure();
+}
+
+/** a ContactBeginEvent for getContactBeginEventAt to fill, made once and reused */
+export function createContactBeginEvent(): ContactBeginEvent {
+    return Low.ContactBeginEvent.create();
+}
+
+/** a ContactEndEvent for getContactEndEventAt to fill, made once and reused */
+export function createContactEndEvent(): ContactEndEvent {
+    return Low.ContactEndEvent.create();
+}
+
+/** the manifolds of bodies observing contacts that began touching in the last step, until the next */
+export function getContactBeginEventCount(world: World): number {
+    return Low.World.contactBeginEventsCount(world);
+}
+
+export function getContactBeginEventAt(out: ContactBeginEvent, world: World, index: number): ContactBeginEvent {
+    return Low.ContactBeginEvent.read(out, Low.World.contactBeginEvents(world) + index * Low.ContactBeginEvent.size);
+}
+
+/** the manifolds that ended in the last step, or since the step before it: a removed body's are in the next step's */
+export function getContactEndEventCount(world: World): number {
+    return Low.World.contactEndEventsCount(world);
+}
+
+export function getContactEndEventAt(out: ContactEndEvent, world: World, index: number): ContactEndEvent {
+    return Low.ContactEndEvent.read(out, Low.World.contactEndEvents(world) + index * Low.ContactEndEvent.size);
 }

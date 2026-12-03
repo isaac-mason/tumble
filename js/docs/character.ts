@@ -3,7 +3,6 @@ import {
     addObjectLayer,
     box,
     capsule,
-    contactPairs,
     createWorld,
     createWorldSettings,
     destroyWorld,
@@ -46,7 +45,7 @@ const check = (ok: boolean, what: string): void => {
 
 /* SNIPPET_START: create */
 // a capsule standing on its feet. the character's position is at its feet, so the capsule is raised 0.8 m. the inner
-// body represents the character in the world. bodies and queries see it, and contact pairs use it
+// body represents the character in the world. bodies and queries see it
 const standingCapsule = capsule.create({ halfHeightOfCylinder: 0.5, radius: 0.3 });
 const standing = transformed.create({ shape: standingCapsule, position: [0, 0.8, 0] });
 const character = kcc.create(
@@ -54,7 +53,6 @@ const character = kcc.create(
         shape: standing,
         maxSlopeAngle: (45 * Math.PI) / 180,
         innerRigidBody: { shape: standing, objectLayer: moving },
-        observesContacts: true,
     },
     [0, 0, 0],
     [0, 0, 0, 1],
@@ -120,19 +118,6 @@ check(character.shape === crouching, 'crouched');
 // settings can change after create. here the supporting point is lower while crouched
 kcc.setTuning(character, { supportingVolumePlane: [0, 1, 0, -0.3] });
 /* SNIPPET_END: tuning */
-
-/* SNIPPET_START: contacts */
-// read the character's contacts as data, through its inner body, in a contact pairs frame
-contactPairs.begin(world);
-kcc.refreshContacts(world, character, queryFilter, policy);
-contactPairs.recordCharacterContacts(world, character);
-contactPairs.end(world);
-/* SNIPPET_END: contacts */
-const pair = contactPairs.create();
-check(
-    contactPairs.readActive(pair, world, 0) && pair.bodyA === character.innerRigidBodyId && pair.normal[1] < -0.99,
-    'its floor pair',
-);
 
 /* SNIPPET_START: toolkit */
 // update does the whole move in one call. the toolkit splits it into phases, so your own loop can edit the contacts

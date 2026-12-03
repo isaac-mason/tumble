@@ -98,7 +98,8 @@ static void acceleration_integration_update(uint32_t count, const BodyMotion *mo
     world.delta_time = delta_time;
 
     world.events.joints.length = 0;
-    world.events.observed_contacts.length = 0;
+    world.events.contact_begins.length = 0;
+    world.events.contact_ends.length = 0;
 
     // a step of no time only brings the broadphase up to date, as jolt's: no collision, no events, the contacts and the
     // queued removals kept for the next step and the forces added for it left to it
@@ -624,7 +625,7 @@ static bool on_ccd_contact_added(World &world, RigidBody &body_a, RigidBody &bod
     }
     const uint32_t manifold_index = (uint32_t)(record - contacts::manifolds_of(world.contacts, contact));
     const bool kept = contact_constraints::report_manifold(
-        world.events, contact_index, manifold_index, persisted, *ordered_a, *ordered_b, ordered_manifold->sub_shape_id_a,
+        world.events, contact_index, manifold_index, persisted, record->began, *ordered_a, *ordered_b, ordered_manifold->sub_shape_id_a,
         ordered_manifold->sub_shape_id_b, shapes::get_shape_material(ordered_a->shape, ordered_manifold->sub_shape_id_a),
         shapes::get_shape_material(ordered_b->shape, ordered_manifold->sub_shape_id_b), ordered_manifold->world_space_normal,
         ordered_manifold->penetration_depth, num_points, points_a, points_b, contact_settings);

@@ -330,7 +330,7 @@ void test_contacts_clear_manifolds_immediate_and_queued(TestCtx &ctx) {
     step_events(world).contacts_removed.length = 0;
     contacts::add_manifold(world.contacts, contact, 2, 3);
     contacts::clear_manifolds(world.contacts, contact, world.events, true);
-    CHECK(ctx, step_events(world).contacts_removed.length == 0 && world.contacts.pending_contact_removed.length == 4);
+    CHECK(ctx, step_events(world).contacts_removed.length == 0 && world.contacts.pending_contact_removed.length == 5);
     contacts::flush_pending_contact_removed(world.contacts, world.events);
     CHECK(ctx, world.contacts.pending_contact_removed.length == 0);
     CHECK(ctx, step_events(world).contacts_removed.length == 1 && removed_event_is(step_events(world).contacts_removed[0], a, b, 2, 3));
@@ -420,7 +420,7 @@ void test_contacts_lifecycle_under_found_pair(TestCtx &ctx) {
     const BodyId id_b = b;
     rigid_body::remove(world, ball);
     CHECK(ctx, world.contacts.contact_count == 0 && active_contact_count(world.contacts) == 0);
-    CHECK(ctx, step_events(world).contacts_removed.length == 0 && world.contacts.pending_contact_removed.length == 4);
+    CHECK(ctx, step_events(world).contacts_removed.length == 0 && world.contacts.pending_contact_removed.length == 5);
 
     // the next step's flush reports it, with the removed body's id
     contacts::flush_pending_contact_removed(world.contacts, world.events);

@@ -38,6 +38,8 @@ struct Manifold {
     SubShapeId sub_shape_id_b;
     /** made of several parts of one normal, so the next narrowphase's manifold of that normal continues it, not the one of its sub shapes */
     bool merged;
+    /** its begin event was pushed, so its removal pushes the end event */
+    bool began;
     /** the combined materials of its last narrowphase, which a recycled step solves with */
     float friction;
     float restitution;

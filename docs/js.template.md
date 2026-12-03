@@ -18,7 +18,7 @@ WebAssembly, with a TypeScript API.
 - a character controller that walks up slopes and stairs, slides along walls and rides moving bodies
 - ray, point, overlap and sweep queries, with collision filtering
 - hooks that read and change contacts during a step
-- contact pairs that track only the contacts you care about
+- begin and end events for the contacts you care about
 - deterministic: the same steps give the same results in the browser, in Node and in the native library
 - getters fill arrays you keep, so reading state allocates nothing
 - works with three.js, babylon.js, playcanvas or your own engine
@@ -275,18 +275,27 @@ back.
 
 <Snippet source="../js/docs/events.ts" select="rules" />
 
-## Contact pairs
+### Begin and end events
 
-A listener hears every contact in every step. Contact pairs track only the contacts you care about, across frames.
+The listener decides and reacts during the step. To react to the contacts of a few bodies after it, set
+`observesContacts` on them. Each manifold of a pair of sub shapes touching, where either body observes, gives one begin
+event when the listener keeps it and one end event when it is gone. A manifold that lasts gives no more events:
 
-Each pair is two body parts in contact. It has a stable handle while the contact lasts, and is marked added, persisted
-or removed each frame. A frame can cover several world steps and the character updates between them.
+<Snippet source="../js/docs/contact_events.ts" select="observe" />
 
-<Snippet source="../js/docs/contact_pairs.ts" select="observe" />
+`getContactBeginEventCount` and `getContactEndEventCount` give the last step's events, which stay until the next
+step. Read each into an event you made once, so nothing is allocated. A body removed, or a contact dropped, between
+steps has its end events in the next step's list. A body asleep keeps its manifolds, so sleeping and waking give none.
+The events name the bodies and sub shapes, and an end event can name a body that is gone.
 
-<Snippet source="../js/docs/contact_pairs.ts" select="frame" />
+<Snippet source="../js/docs/contact_events.ts" select="read" />
 
-<Snippet source="../js/docs/contact_pairs.ts" select="read" />
+For what a body touches now, `rigidBody.getContactData` reads its touching manifolds: the other body, both sub shapes,
+the normal, the deepest penetration and the points in world space. It is valid until the next read.
+
+<Snippet source="../js/docs/contact_events.ts" select="data" />
+
+A character's contacts are in its `contactEvents`.
 
 ## Queries
 
@@ -401,7 +410,7 @@ them collide again.
 floor going down, and stands on moving bodies.
 
 A character is not a rigid body. It can have an optional inner body. This is a kinematic body that follows the
-character, so other bodies, queries and contact pairs can see it.
+character, so other bodies and queries can see it.
 
 The character is a plain object. Its `position`, `quaternion`, `ground` and `contacts` show the result of its last call.
 You set its `linearVelocity`.
@@ -455,8 +464,6 @@ character's policy instead.
 ### Contacts
 
 <Snippet source="../js/docs/character.ts" select="events" />
-
-<Snippet source="../js/docs/character.ts" select="contacts" />
 
 <Snippet source="../js/docs/character.ts" select="remove" />
 

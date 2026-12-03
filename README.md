@@ -15,7 +15,7 @@ tumble is a 3D physics engine in C++, built for games and simulations. It comes 
 - a character controller that walks up slopes and stairs, slides along walls and rides moving bodies
 - ray, point, overlap, sweep and bounds queries, with collision filtering
 - a step you can run phase by phase, reading, rejecting and changing its contacts in between
-- contact pairs that track only the contacts you care about
+- begin and end events for the contacts you care about
 - deterministic: the same steps give the same results natively and in WebAssembly, with or without SIMD
 - C++20 with no dependencies: no standard library, no exceptions and no RTTI
 - all memory through one allocator that you can replace
@@ -400,7 +400,6 @@ This README is the guide. Every code block comes from a program in `docs/cpp/`, 
   - [Decorators](#decorators)
   - [Empty](#empty)
   - [Freeing shapes](#freeing-shapes)
-- [Contact pairs](#contact-pairs)
 - [Queries](#queries)
   - [Rays](#rays)
   - [Points](#points)
@@ -607,8 +606,9 @@ The rest of this guide leaves out the includes, `using namespace tumble;` and th
 
 These headers are tumble's API. The rest are internals. They can change without notice, and you never need them:
 
-- **The world:** `world.h`, `world_settings.h`, `layers.h`, `filter.h`, `events.h`, `contact_pairs.h` and
-  `debug.h`. `events.h` has the contact listener a step tells of its pairs and contacts.
+- **The world:** `world.h`, `world_settings.h`, `layers.h`, `filter.h`, `events.h` and
+  `debug.h`. `events.h` has the contact listener a step tells of its pairs and contacts, and the begin and end events
+  `world.h` reads.
 - **Bodies:** `body/rigid_body.h`, `body/body_id.h`, `body/motion_type.h`, `body/dof.h`, `body/mass_properties.h` and
   `body/sub_shape.h`. You can read a body's fields. Change them only through `rigid_body` functions, which keep the
   broadphase, the pairs and the sleep state up to date.
@@ -813,7 +813,6 @@ ContactListener no_ghost_no_bounce = {
 - `on_contact_added` and `on_contact_persisted` hear the contacts that pass, new or kept from the last step, with the
   settings their constraint is built from: change them to solve the contact differently.
 - `on_contact_removed` hears each contact gone since the last step.
-- A rejected contact is not recorded in contact pairs.
 
 The callbacks run inside the step: read the world, but do not change it. The conveyor belt sample changes its contacts'
 surface velocities:
@@ -864,6 +863,67 @@ void print_counts(const World &world, const ContactCounts &counted) {
 ```
 
 A body removed between steps has its contacts reported removed by the next step.
+
+#### Begin and end events
+
+The listener decides and reacts during the step. To react to the contacts of a few bodies after it, set
+`observes_contacts` on them. Each manifold of a pair of sub shapes touching, where either body observes, gives one begin
+event when the listener keeps it and one end event when it is gone. A manifold that lasts gives no more events:
+
+```cpp
+// manifolds of a body observing contacts give events. observe the few a game reacts to
+BodyId ball = rigid_body::create(*world, {
+    .shape = ball_shape,
+    .object_layer = moving,
+    .motion_type = MotionType::DYNAMIC,
+    .position = vec3f::make(0.0f, 2.0f, 0.0f),
+    .restitution = 0.6f,
+    .observes_contacts = true,
+});
+```
+
+`world::contact_begin_events` and `world::contact_end_events` hold the last step's events until the next step. A body
+removed, or a contact dropped, between steps has its end events in the next step's list. A body asleep keeps its
+manifolds, so sleeping and waking give none.
+
+```cpp
+// the last step's contacts that began and ended, for bodies observing contacts
+void print_events(const World &world) {
+    const collections::Span<const ContactBeginEvent> begins = world::contact_begin_events(world);
+    for (uint32_t i = 0; i < begins.length; i++) {
+        const ContactBeginEvent &begin = begins[i];
+        const uint32_t a = body_id::index(begin.body_id_a);
+        const uint32_t b = body_id::index(begin.body_id_b);
+        printf("began: body %u touches body %u\n", a, b);
+    }
+    const collections::Span<const ContactEndEvent> ends = world::contact_end_events(world);
+    for (uint32_t i = 0; i < ends.length; i++) {
+        const ContactEndEvent &end = ends[i];
+        const uint32_t a = body_id::index(end.body_id_a);
+        const uint32_t b = body_id::index(end.body_id_b);
+        printf("ended: body %u and body %u\n", a, b);
+    }
+}
+```
+
+The events name the bodies and sub shapes, and the end events can name bodies that are gone. For what a body touches
+now, `rigid_body::get_contact_data` writes its touching manifolds into your array: the other body, both sub shapes, the
+normal, the deepest penetration and the world points.
+
+```cpp
+// what a body touches now, as the last step left it
+void print_touching(const World &world, BodyId body) {
+    BodyContactData touching[8];
+    const uint32_t count = rigid_body::get_contact_data(touching, 8, world, body);
+    for (uint32_t i = 0; i < count; i++) {
+        const BodyContactData &contact = touching[i];
+        const uint32_t other = body_id::index(contact.other_body_id);
+        printf("touching body %u, %u points\n", other, contact.num_points);
+    }
+}
+```
+
+A character's contacts are in its `contact_events`.
 
 ### Active bodies
 
@@ -1537,62 +1597,6 @@ rigid_body::create(*world, {
 world::destroy(world);
 ```
 
-## Contact pairs
-
-Events report every contact in every step. Contact pairs track only the contacts you care about, across frames.
-
-Each pair is two body parts in contact. It has a stable handle while the contact lasts, and is marked added, persisted
-or removed each frame. A frame can cover several world steps and the character moves between them.
-
-```cpp
-// only pairs that include a body observing contacts are kept. these are the few a game reacts to
-BodyId ball = rigid_body::create(*world, {
-    .shape = ball_shape,
-    .object_layer = moving,
-    .motion_type = MotionType::DYNAMIC,
-    .position = vec3f::make(0.0f, 2.0f, 0.0f),
-    .restitution = 0.6f,
-    .observes_contacts = true,
-});
-```
-
-```cpp
-// a contact pairs frame. begin it, record each world step's contact events and each character
-// move, then end it. a pair is added in the frame it starts, persisted while it lasts, and removed
-// in the frame after it was last recorded
-void frame(World &world, float frame_time, int steps) {
-    contact_pairs::begin(world);
-    for (int i = 0; i < steps; i++) {
-        world::step(world, frame_time / (float)steps);
-        contact_pairs::record_world_contacts(world);
-    }
-    contact_pairs::end(world);
-}
-```
-
-```cpp
-void print_pairs(const World &world) {
-    const ContactPairs &pairs = world.contact_pairs;
-    for (uint32_t i = 0; i < pairs.active.length; i++) {
-        const ContactPair &pair = pairs.pairs[pairs.active[i]];
-        const uint32_t a = body_id::index(pair.a.body_id);
-        const uint32_t b = body_id::index(pair.b.body_id);
-        printf("%s: body %u touches body %u\n", pair.added ? "added" : "persisted", a, b);
-        const Vec3f point = pair.point;
-        printf("  at %.2f %.2f %.2f\n", vec3f::x(point), vec3f::y(point), vec3f::z(point));
-        printf("  %.2f m/s apart\n", vec3f::y(pair.relative_velocity));
-    }
-    for (uint32_t i = 0; i < pairs.removed.length; i++) {
-        const ContactPair &pair = pairs.pairs[pairs.removed[i]];
-        const uint32_t a = body_id::index(pair.a.body_id);
-        const uint32_t b = body_id::index(pair.b.body_id);
-        printf("removed: body %u and body %u\n", a, b);
-    }
-}
-```
-
-A removed pair's handle can be reused once the next frame begins.
-
 ## Queries
 
 A query searches the broadphase under a filter and tests every body it reaches. It reports hits to a collector:
@@ -2178,7 +2182,7 @@ rigid_body::wake(*world, lid);
 floor going down, and stands on moving bodies.
 
 A character is not a rigid body. It can have an optional inner body. This is a kinematic body that follows the
-character, so other bodies, queries and contact pairs can see it.
+character, so other bodies and queries can see it.
 
 ```cpp
 // a capsule standing on its feet. the character's position is at its feet, so the capsule is
@@ -2189,14 +2193,12 @@ Ref<Shape> standing = transformed::create({
     .position = vec3f::make(0.0f, 0.8f, 0.0f),
 });
 
-// the inner body represents the character in the world. rigid bodies and queries see it, and
-// contact pairs use it
+// the inner body represents the character in the world. rigid bodies and queries see it
 KCCSettings character_settings;
 character_settings.shape = standing;
 character_settings.max_slope_angle = 45.0f * scalar::DEGREES_TO_RADIANS;
 character_settings.inner_rigid_body_shape = standing;
 character_settings.inner_rigid_body_object_layer = moving;
-character_settings.observes_contacts = true;
 
 Ref<KCC> character = kcc::create(character_settings, vec3f::zero(), quatf::identity());
 kcc::add(*world, *character);
@@ -2417,14 +2419,6 @@ for (uint32_t i = 0; i < character->contact_events.length; i++) {
     if (event.kind != KCC::ContactEventKind::REMOVED) touching++;
 }
 printf("touching %u bodies\n", touching);
-```
-
-```cpp
-// read the character's contacts as data, through its inner body, in a contact pairs frame
-contact_pairs::begin(*world);
-kcc::refresh_contacts(*world, *character, filter, &listener);
-contact_pairs::record_character_contacts(*world, *character);
-contact_pairs::end(*world);
 ```
 
 ```cpp
