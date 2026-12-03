@@ -7,6 +7,7 @@
 #include "tumble/physics/body/bodies.h"
 #include "tumble/physics/body/rigid_body.h"
 #include "tumble/physics/body/sub_shape.h"
+#include "tumble/physics/collision/convex_manifold.h"
 #include "tumble/physics/constraints/contact_settings.h"
 #include "tumble/physics/contacts.h"
 #include "tumble/physics/events.h"
@@ -22,16 +23,30 @@ struct WorldMaterial {
     float restitution;
 };
 
-// the solver's contact constraints, one per manifold, rebuilt every step from the narrowphase or the pair cache: the
-// points and the impulses they warm start from, the friction pair's and the twist's with the surface velocities they
-// drive towards
+/**
+ * what a step's solve takes of a manifold beyond the manifold: its combined materials, the bodies' masses after the
+ * contact's scales and the surface velocities it drives towards. made when the manifold is processed, gone after the solve
+ */
+struct ContactRow {
+    uint32_t contact_index;
+    uint32_t manifold_index;
+    float friction;
+    float restitution;
+    float inv_mass_a;
+    float inv_mass_b;
+    float inv_inertia_scale_a;
+    float inv_inertia_scale_b;
+    /** the relative surface velocity along each tangent and about the normal; 0 without friction, the twist's also with one point */
+    float surface_velocity_1;
+    float surface_velocity_2;
+    float surface_twist;
+};
+
+// the solver's rows, one per manifold that is solved this step, a contact's together in the order the narrowphase made
+// them: the manifolds' impulses are what the solve warm starts from and ends on
 
 struct ContactConstraints {
-    using WorldContactPoint = ContactConstraintPoint;
-    using Constraint = ContactConstraint;
-
-    /** the contacts with a manifold built into a constraint this step, in the order the narrowphase made them */
-    collections::Array<uint32_t> contact_indices;
+    collections::Array<ContactRow> rows;
     /** by material id; an id past the end, or -1, takes the body's own */
     collections::Array<WorldMaterial> materials;
 };
@@ -48,48 +63,43 @@ void combine_materials(ContactSettings &io_settings, const ContactConstraints &c
                        int32_t material_id_a, const RigidBody &body_b, int32_t material_id_b);
 
 /**
- * builds a constraint from a fresh manifold, matching its points against the contact's manifold record of the same sub
- * shapes for warm starting, or adding the record; tells the contact listener, which may reject it or change its
- * settings. false when it made no constraint (a sensor, or no points).
+ * a convex pair's manifold into the contact's manifold of its sub shapes, which warm starts from the one it replaces by
+ * feature id; tells the contact listener, which may reject it or change its settings, and makes a row of it unless it is
+ * a sensor's or has no points. `a_in_world` is body a's shape frame, in which the points are. the bodies are in the
+ * narrowphase's order; the contact's are by id, and the manifold is turned to them. true when it made a row.
  */
+bool add_convex_contact(ContactConstraints &contact_constraints, Contacts &contacts, const Bodies &bodies, int32_t contact_index,
+                        RigidBody &body_a, RigidBody &body_b, const LocalManifold &local, const Mat4f &a_in_world,
+                        const WorldSettings &settings, WorldEvents &events);
+/** as above for a manifold the collectors made, with at most MAX_CONTACT_POINTS points */
 bool add_contact_constraint(ContactConstraints &contact_constraints, Contacts &contacts, const Bodies &bodies, int32_t contact_index,
                             RigidBody &body_a, RigidBody &body_b, const ContactManifold &manifold,
                             const WorldSettings &settings, WorldEvents &events);
-/** builds a constraint from last step's record of the contact's manifold when the pair barely moved; tells the listener it persisted */
+/**
+ * the contact's manifold kept for a pair that barely moved: its separations from the bodies' motion since the pair's
+ * narrowphase, `rotation_a` and `rotation_b` being the bodies' rotations then, in the contact's order. tells the listener
+ * it persisted and makes a row of it unless it is a sensor's
+ */
 bool add_contact_constraint_from_cache(ContactConstraints &contact_constraints, Contacts &contacts, const Bodies &bodies, RigidBody &body_a,
-                                       RigidBody &body_b, int32_t contact_index, uint32_t manifold_index, WorldEvents &events);
+                                       RigidBody &body_b, int32_t contact_index, uint32_t manifold_index, const Float4 &rotation_a,
+                                       const Float4 &rotation_b, WorldEvents &events);
 
 /** the point on body a, or on b, in world space */
-Vec3f world_point_a(const Contacts::Contact &contact, const ContactConstraints::WorldContactPoint &point, const Bodies &bodies);
-Vec3f world_point_b(const Contacts::Contact &contact, const ContactConstraints::WorldContactPoint &point, const Bodies &bodies);
+Vec3f world_point_a(const Contacts::Contact &contact, const ContactPoint &point, const Bodies &bodies);
+Vec3f world_point_b(const Contacts::Contact &contact, const ContactPoint &point, const Bodies &bodies);
 
-inline const Contacts::Contact &contact_at(const ContactConstraints &contact_constraints, const Contacts &contacts, uint32_t index) {
-    return contacts.contacts[contact_constraints.contact_indices[index]];
+inline const Contacts::Contact &contact_of(const ContactConstraints &contact_constraints, const Contacts &contacts, uint32_t row) {
+    return contacts.contacts[contact_constraints.rows[row].contact_index];
 }
 
-/** the first of the index-th contact's manifolds that was built into a constraint this step */
-inline ManifoldRecord &manifold_at(const ContactConstraints &contact_constraints, Contacts &contacts, uint32_t index) {
-    const Contacts::Contact &contact = contacts.contacts[contact_constraints.contact_indices[index]];
-    ManifoldRecord *manifolds = contacts::manifolds_of(contacts, contact);
-    uint32_t first = 0;
-    while (!contacts::is_constrained(contacts, manifolds[first])) first++;
-    return manifolds[first];
+inline Manifold &manifold_of(const ContactConstraints &contact_constraints, Contacts &contacts, uint32_t row) {
+    const ContactRow &r = contact_constraints.rows[row];
+    return contacts::manifolds_of(contacts, contacts.contacts[r.contact_index])[r.manifold_index];
 }
 
-inline const ManifoldRecord &manifold_at(const ContactConstraints &contact_constraints, const Contacts &contacts, uint32_t index) {
-    const Contacts::Contact &contact = contacts.contacts[contact_constraints.contact_indices[index]];
-    const ManifoldRecord *manifolds = contacts::manifolds_of(contacts, contact);
-    uint32_t first = 0;
-    while (!contacts::is_constrained(contacts, manifolds[first])) first++;
-    return manifolds[first];
-}
-
-inline ContactConstraint &constraint_at(const ContactConstraints &contact_constraints, Contacts &contacts, uint32_t index) {
-    return manifold_at(contact_constraints, contacts, index).constraint;
-}
-
-inline const ContactConstraint &constraint_at(const ContactConstraints &contact_constraints, const Contacts &contacts, uint32_t index) {
-    return manifold_at(contact_constraints, contacts, index).constraint;
+inline const Manifold &manifold_of(const ContactConstraints &contact_constraints, const Contacts &contacts, uint32_t row) {
+    const ContactRow &r = contact_constraints.rows[row];
+    return contacts::manifolds_of(contacts, contacts.contacts[r.contact_index])[r.manifold_index];
 }
 
 }  // namespace contact_constraints

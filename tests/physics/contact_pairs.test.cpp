@@ -345,7 +345,7 @@ void test_listener_sensor_contact_expires_after_return_to_separated_pose(TestCtx
     rigid_body::set_position(*scene.world, b, vec3f::scale(separated, 0.5f), false);
     step_world(*scene.world);
     CHECK(ctx, step_events(*scene.world).contacts_added.length == 1);
-    CHECK(ctx, scene.world->contact_constraints.contact_indices.length == 0);
+    CHECK(ctx, scene.world->contact_constraints.rows.length == 0);
     rigid_body::set_position(*scene.world, b, separated, false);
     step_world(*scene.world);
     CHECK(ctx, pair_contact_count(*scene.world, a, b) == 0);
@@ -375,11 +375,11 @@ void test_mixed_compound_contacts_follow_listener_per_child(TestCtx &ctx) {
             const auto left = log.contacts_added[right_first ? 1 : 0].sub_shape_id_b;
             CHECK(ctx, right != left);
             auto check_solid = [&](SubShapeId expected) {
-                CHECK(ctx, world.contact_constraints.contact_indices.length == 1);
-                if (world.contact_constraints.contact_indices.length != 1) return;
-                const auto &contact = contact_constraints::manifold_at(world.contact_constraints, world.contacts, 0);
+                CHECK(ctx, world.contact_constraints.rows.length == 1);
+                if (world.contact_constraints.rows.length != 1) return;
+                const auto &contact = contact_constraints::manifold_of(world.contact_constraints, world.contacts, 0);
                 CHECK(ctx, contact.sub_shape_id_b == expected);
-                CHECK(ctx, contact.constraint.contact_points[0].normal_lambda > 0);
+                CHECK(ctx, contact.points[0].normal_impulse > 0);
                 CHECK(ctx, !rigid_body::is_sleeping(*scene.world, body));
             };
             check_solid(left);
@@ -445,9 +445,9 @@ void test_mesh_replacement_refreshes_triangle_and_material(TestCtx &ctx) {
         rigid_body::set_friction(world, ball, 1);
         auto check = [&](float friction) {
             step_world(world);
-            CHECK(ctx, world.contact_constraints.contact_indices.length == 1);
-            if (world.contact_constraints.contact_indices.length == 1)
-                CHECK_NEAR(ctx, contact_constraints::constraint_at(world.contact_constraints, world.contacts, 0).friction, friction, 1e-6f);
+            CHECK(ctx, world.contact_constraints.rows.length == 1);
+            if (world.contact_constraints.rows.length == 1)
+                CHECK_NEAR(ctx, contact_constraints::manifold_of(world.contact_constraints, world.contacts, 0).friction, friction, 1e-6f);
         };
         check(0.5f);
         check(0.5f);

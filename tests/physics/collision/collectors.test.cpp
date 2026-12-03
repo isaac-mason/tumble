@@ -301,7 +301,7 @@ void test_world_tier_types(TestCtx &ctx) {
     const MotorSettings motor = motor_settings::create();
     CHECK(ctx, motor.spring.frequency_or_stiffness == 2.0f && motor.spring.damping == 1.0f && motor.max_torque_limit == __FLT_MAX__);
     CHECK(ctx, spring_settings::create().frequency_or_stiffness == 0.0f);
-    CHECK(ctx, sizeof(ContactConstraints::Constraint) < 1024);
+    CHECK(ctx, sizeof(Manifold) < 1024);
     CCD sweeps = ccd::create();
     CHECK(ctx, sweeps.ccd_bodies.length == 0);
 }

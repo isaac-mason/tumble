@@ -104,7 +104,6 @@ export {
     addBroadphaseLayer,
     addObjectLayer,
     type CcdSettings,
-    type ContactsSettings,
     createActiveBody,
     createWorld,
     createWorldSettings,

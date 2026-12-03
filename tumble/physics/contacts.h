@@ -9,10 +9,10 @@
 #include "tumble/physics/body/rigid_body.h"
 #include "tumble/physics/body/sub_shape.h"
 #include "tumble/physics/collision/convex_manifold.h"
-#include "tumble/physics/constraints/contact_constraint.h"
 #include "tumble/physics/events.h"
 #include "tumble/physics/island_links.h"
 #include "tumble/physics/manifold/manifold.h"
+#include "tumble/physics/manifold/persistent_manifold.h"
 #include "tumble/physics/shapes/triangle_mesh.h"
 #include "tumble/util/collections.h"
 
@@ -21,7 +21,7 @@ TUMBLE_NAMESPACE_BEGIN
 struct Islands;
 
 // a world's contacts: one per body pair that is near enough to collide, found from the move set, with the caches of its
-// narrowphase and a manifold record for each pair of sub shapes touching. a contact chains into each of its bodies' pair
+// narrowphase and a manifold for each pair of sub shapes touching. a contact chains into each of its bodies' pair
 // lists by edge keys
 
 namespace contacts {
@@ -34,26 +34,6 @@ constexpr uint32_t NO_COLOUR = ~0u;
 constexpr uint32_t MANIFOLD_CLASS_COUNT = 16;
 
 }  // namespace contacts
-
-struct ManifoldRecord {
-    SubShapeId sub_shape_id_a;
-    SubShapeId sub_shape_id_b;
-    /** Contacts::frame_stamp of the last step that processed this manifold; 0 at first */
-    uint32_t last_processed_frame;
-    /** the combined materials of its last narrowphase, which a recycled step solves with */
-    float combined_friction;
-    float combined_restitution;
-    /** whether it was solved the last time it was processed: the constraint holds impulses to warm start from */
-    bool has_solved;
-    ContactConstraint constraint;
-    /** in body b's local space */
-    Float3 contact_normal;
-    /** in body a's local centre of mass space */
-    ContactPointSource sources[manifold::MAX_CONTACT_POINTS];
-    Float3 local_points_a[manifold::MAX_CONTACT_POINTS];
-    /** in body b's local centre of mass space */
-    Float3 local_points_b[manifold::MAX_CONTACT_POINTS];
-};
 
 struct Contacts {
     /** a contact's links through one body's pair list, as edge keys */
@@ -102,7 +82,7 @@ struct Contacts {
         bool multi_manifold;
         /** its entry in Contacts::mesh_caches, -1 for none */
         int32_t mesh_cache_index;
-        /** its manifolds, the first manifold_count of the block of 1 << manifold_class records at manifold_block */
+        /** its manifolds, the first manifold_count of the block of 1 << manifold_class at manifold_block */
         uint32_t manifold_count;
         uint32_t manifold_class;
         uint32_t manifold_block;
@@ -115,8 +95,8 @@ struct Contacts {
     collections::Array<int32_t> free_indices;
     /** live contacts (contacts.length counts live and free) */
     uint32_t contact_count;
-    /** manifold records in blocks of 1 << class, by class; a freed block waits on its class's list */
-    collections::Array<ManifoldRecord> manifold_blocks[contacts::MANIFOLD_CLASS_COUNT];
+    /** manifolds in blocks of 1 << class, by class; a freed block waits on its class's list */
+    collections::Array<Manifold> manifold_blocks[contacts::MANIFOLD_CLASS_COUNT];
     collections::Array<uint32_t> free_manifold_blocks[contacts::MANIFOLD_CLASS_COUNT];
     /** the triangles of the convex and mesh pairs; a freed one keeps its storage for the next */
     collections::Array<MeshContactCache> mesh_caches;
@@ -156,24 +136,22 @@ void remove_contact(Contacts &contacts, Bodies &bodies, Islands &islands, const 
 /** destroys every contact of the body; the removals are reported with the next step */
 void purge_body_contacts(Contacts &contacts, Bodies &bodies, Islands &islands, RigidBody &body, WorldEvents &events);
 
-inline ManifoldRecord *manifolds_of(Contacts &contacts, const Contacts::Contact &contact) {
+inline Manifold *manifolds_of(Contacts &contacts, const Contacts::Contact &contact) {
     return contacts.manifold_blocks[contact.manifold_class].data + ((size_t)contact.manifold_block << contact.manifold_class);
 }
-inline const ManifoldRecord *manifolds_of(const Contacts &contacts, const Contacts::Contact &contact) {
+inline const Manifold *manifolds_of(const Contacts &contacts, const Contacts::Contact &contact) {
     return contacts.manifold_blocks[contact.manifold_class].data + ((size_t)contact.manifold_block << contact.manifold_class);
 }
 
-/** whether the manifold was built into a contact constraint this step */
-inline bool is_constrained(const Contacts &contacts, const ManifoldRecord &manifold) {
-    return manifold.has_solved && manifold.last_processed_frame == contacts.frame_stamp;
-}
+/** the manifold's impulses zeroed: its next narrowphase warm starts nothing from it */
+void clear_impulses(Manifold &manifold);
 /** the contact's manifold between these sub shapes, or null */
-ManifoldRecord *find_manifold(Contacts &contacts, Contacts::Contact &contact, SubShapeId sub_shape_id_a, SubShapeId sub_shape_id_b);
+Manifold *find_manifold(Contacts &contacts, Contacts::Contact &contact, SubShapeId sub_shape_id_a, SubShapeId sub_shape_id_b);
 /**
  * a new manifold after the contact's others, reset, in a larger block when its is full. the pointer holds until the
  * contact's next add_manifold
  */
-ManifoldRecord *add_manifold(Contacts &contacts, Contacts::Contact &contact, SubShapeId sub_shape_id_a, SubShapeId sub_shape_id_b);
+Manifold *add_manifold(Contacts &contacts, Contacts::Contact &contact, SubShapeId sub_shape_id_a, SubShapeId sub_shape_id_b);
 /** removes every manifold of the contact, reported to `events` now, or queued for the next step's flush when `queue_events` is set */
 void clear_manifolds(Contacts &contacts, Contacts::Contact &contact, WorldEvents &events, bool queue_events);
 /** removes the manifolds the current step did not process, the others keeping their order, each reported removed */

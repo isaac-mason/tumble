@@ -8,6 +8,7 @@
 #include "tumble/physics/body/motion_type.h"
 #include "tumble/physics/constraints/combine_material.h"
 #include "tumble/physics/shapes/shapes.h"
+#include "tumble/physics/manifold/persistent_manifold.h"
 #include "tumble/util/assert.h"
 #include "tumble/util/sort.h"
 
@@ -63,103 +64,55 @@ static float calculate_friction_bias(const ContactSettings &settings, Vec3f r_a,
     return vec3f::dot(tangent, surface_velocity);
 }
 
-/** combined materials and the bodies' inverse masses and inertia scales after the contact's scales */
-static void set_constraint_settings(ContactConstraints::Constraint &constraint, const Bodies &bodies, const RigidBody &body_a, const RigidBody &body_b,
-                                    const ContactSettings &settings) {
-    constraint.friction = settings.combined_friction;
-    constraint.restitution = settings.combined_restitution;
-
-    constraint.inv_mass_a = body_a.motion_type == MotionType::DYNAMIC ? bodies::sim(bodies, body_a).motion.inv_mass * settings.inv_mass_scale_1 : 0.0f;
-    constraint.inv_mass_b = body_b.motion_type == MotionType::DYNAMIC ? bodies::sim(bodies, body_b).motion.inv_mass * settings.inv_mass_scale_2 : 0.0f;
-    constraint.inv_inertia_scale_a = settings.inv_inertia_scale_1;
-    constraint.inv_inertia_scale_b = settings.inv_inertia_scale_2;
+/** the row's combined materials and the bodies' inverse masses and inertia scales after the contact's scales */
+static void set_row_settings(ContactRow &row, const Bodies &bodies, const RigidBody &body_a, const RigidBody &body_b, const ContactSettings &settings) {
+    row.friction = settings.combined_friction;
+    row.restitution = settings.combined_restitution;
+    row.inv_mass_a = body_a.motion_type == MotionType::DYNAMIC ? bodies::sim(bodies, body_a).motion.inv_mass * settings.inv_mass_scale_1 : 0.0f;
+    row.inv_mass_b = body_b.motion_type == MotionType::DYNAMIC ? bodies::sim(bodies, body_b).motion.inv_mass * settings.inv_mass_scale_2 : 0.0f;
+    row.inv_inertia_scale_a = settings.inv_inertia_scale_1;
+    row.inv_inertia_scale_b = settings.inv_inertia_scale_2;
 }
 
+static Vec3f tangent_1_of(Vec3f normal) { return vec3f::normalized_perpendicular(normal); }
+
 /**
- * the manifold's friction from the given lambdas, zero without friction: the relative surface velocity at a's friction
- * point (the mean of a's points, `r_as` each relative to a's centre of mass) along each tangent, and about the normal with
- * more than one point
+ * the manifold's friction from the given impulses, zero without friction, and the row's surface velocities: the relative
+ * surface velocity at a's friction point (the mean of a's points, `r_as` each relative to a's centre of mass) along each
+ * tangent, and about the normal with more than one point
  */
-static void set_friction(ContactConstraints::Constraint &constraint, const ContactSettings &settings, const Vec3f *r_as, float friction_lambda_1,
-                         float friction_lambda_2, float twist_lambda) {
-    const uint32_t num_points = constraint.num_contact_points;
+static void set_friction(Manifold &manifold, ContactRow &row, const ContactSettings &settings, const Vec3f *r_as, float friction_impulse_1,
+                         float friction_impulse_2, float twist_impulse) {
+    const uint32_t num_points = manifold.point_count;
+    row.surface_velocity_1 = row.surface_velocity_2 = row.surface_twist = 0.0f;
     if (settings.combined_friction <= 0.0f || num_points == 0) {
-        constraint.friction_lambda_1 = constraint.friction_lambda_2 = constraint.twist_lambda = 0.0f;
-        constraint.surface_velocity_1 = constraint.surface_velocity_2 = constraint.surface_twist = 0.0f;
+        manifold.friction_impulse_1 = manifold.friction_impulse_2 = manifold.twist_impulse = 0.0f;
         return;
     }
-    constraint.friction_lambda_1 = friction_lambda_1;
-    constraint.friction_lambda_2 = friction_lambda_2;
-    constraint.twist_lambda = num_points > 1 ? twist_lambda : 0.0f;
+    manifold.friction_impulse_1 = friction_impulse_1;
+    manifold.friction_impulse_2 = friction_impulse_2;
+    manifold.twist_impulse = num_points > 1 ? twist_impulse : 0.0f;
     const bool still_surface = vec3f::exact_equals(settings.relative_linear_surface_velocity, vec3f::zero()) &&
                                vec3f::exact_equals(settings.relative_angular_surface_velocity, vec3f::zero());
-    if (still_surface) {
-        constraint.surface_velocity_1 = constraint.surface_velocity_2 = constraint.surface_twist = 0.0f;
-        return;
-    }
+    if (still_surface) return;
     Vec3f friction_point_a = r_as[0];
     for (uint32_t i = 1; i < num_points; i++) friction_point_a = vec3f::add(friction_point_a, r_as[i]);
     friction_point_a = vec3f::divide(friction_point_a, vec3f::splat((float)num_points));
-    constraint.surface_velocity_1 = calculate_friction_bias(settings, friction_point_a, vec3f::load(constraint.tangent_1));
-    constraint.surface_velocity_2 = calculate_friction_bias(settings, friction_point_a, vec3f::load(constraint.tangent_2));
-    constraint.surface_twist = num_points > 1 ? vec3f::dot(settings.relative_angular_surface_velocity, vec3f::load(constraint.normal)) : 0.0f;
+    const Vec3f normal = vec3f::load(manifold.normal);
+    const Vec3f tangent_1 = tangent_1_of(normal);
+    row.surface_velocity_1 = calculate_friction_bias(settings, friction_point_a, tangent_1);
+    row.surface_velocity_2 = calculate_friction_bias(settings, friction_point_a, vec3f::cross(normal, tangent_1));
+    row.surface_twist = num_points > 1 ? vec3f::dot(settings.relative_angular_surface_velocity, normal) : 0.0f;
 }
 
-/** the contact joins the constrained ones once, at its first constrained manifold: the narrowphase builds a contact's manifolds together */
-static void add_constrained_contact(ContactConstraints &contact_constraints, int32_t contact_index) {
-    collections::Array<uint32_t> &indices = contact_constraints.contact_indices;
-    if (indices.length == 0 || indices[indices.length - 1] != (uint32_t)contact_index) indices.push((uint32_t)contact_index);
+static ContactRow &push_row(ContactConstraints &contact_constraints, int32_t contact_index, uint32_t manifold_index) {
+    const ContactRow empty = {};
+    contact_constraints.rows.push(empty);
+    ContactRow &row = contact_constraints.rows[contact_constraints.rows.length - 1];
+    row.contact_index = (uint32_t)contact_index;
+    row.manifold_index = manifold_index;
+    return row;
 }
-
-/**
- * the manifold's constraint, its contact made one of the constrained ones, with the fields both the narrowphase and the
- * cache paths share: normal and tangent basis, combined materials and scaled masses.
- */
-static ContactConstraints::Constraint *begin_contact_constraint(ContactConstraints &contact_constraints, const Bodies &bodies, const RigidBody &body_a,
-                                                   const RigidBody &body_b, int32_t contact_index, ManifoldRecord &record,
-                                                   Vec3f world_space_normal, const ContactSettings &settings) {
-    add_constrained_contact(contact_constraints, contact_index);
-    ContactConstraints::Constraint &constraint = record.constraint;
-
-    // normal and the orthonormal tangent basis from it
-    vec3f::store(constraint.normal, world_space_normal);
-    const Vec3f tangent_1 = vec3f::normalized_perpendicular(world_space_normal);
-    vec3f::store(constraint.tangent_1, tangent_1);
-    vec3f::store(constraint.tangent_2, vec3f::cross(world_space_normal, tangent_1));
-
-    set_constraint_settings(constraint, bodies, body_a, body_b, settings);
-
-    constraint.num_contact_points = 0;
-    return &constraint;
-}
-
-/** a point relative to a manifold's base offset into body space: rot^T point - rot^T (centre of mass - base offset) */
-static Vec3f to_body_space(const Mat4f &rotation, Vec3f point, Vec3f com_minus_base) {
-    return vec3f::subtract(mat4f::multiply3x3_transposed_vec(rotation, point), mat4f::multiply3x3_transposed_vec(rotation, com_minus_base));
-}
-
-static Vec3f friction_impulse(const ContactConstraints::Constraint &constraint) {
-    return vec3f::scale_and_add(vec3f::scale(vec3f::load(constraint.tangent_1), constraint.friction_lambda_1), vec3f::load(constraint.tangent_2),
-                                constraint.friction_lambda_2);
-}
-
-static void zero_lambdas(ContactConstraints::Constraint &constraint, uint32_t num_points) {
-    for (uint32_t i = 0; i < num_points; i++) constraint.contact_points[i].normal_lambda = 0.0f;
-    constraint.tangent_1 = {0.0f, 0.0f, 0.0f};
-    constraint.tangent_2 = {0.0f, 0.0f, 0.0f};
-    constraint.friction_lambda_1 = 0.0f;
-    constraint.friction_lambda_2 = 0.0f;
-    constraint.twist_lambda = 0.0f;
-}
-
-struct PreviousManifold {
-    uint32_t num_contact_points;
-    Float3 local_points_a[manifold::MAX_CONTACT_POINTS];
-    Float3 local_points_b[manifold::MAX_CONTACT_POINTS];
-    float normal_lambdas[manifold::MAX_CONTACT_POINTS];
-    Vec3f friction_impulse;
-    float twist_lambda;
-};
 
 static ContactEvent make_contact_event(int32_t contact_index, uint32_t manifold_index, const RigidBody &body_a, const RigidBody &body_b,
                                        SubShapeId sub_shape_id_a, SubShapeId sub_shape_id_b, int32_t material_id_a,
@@ -199,12 +152,160 @@ static void observe_contact(WorldEvents &events, const RigidBody &body_a, const 
                                    num_points > 0 ? vec3f::load(points_a[0]) : vec3f::zero(), normal, penetration});
 }
 
+/** a manifold the narrowphase found, before it joins its contact: the world points the events report, and the deepest penetration */
+struct Draft {
+    Manifold manifold;
+    Float3 world_a[manifold::MAX_CONTACT_POINTS];
+    Float3 world_b[manifold::MAX_CONTACT_POINTS];
+    float penetration;
+};
+
+/** a point from the manifold's points relative to `base`, in the contact's order; anchors are from each body's centre of mass */
+static void set_point(Draft &draft, uint32_t index, Vec3f base, Vec3f point_a, Vec3f point_b, Vec3f com_minus_base_a, Vec3f com_minus_base_b,
+                      Vec3f normal, uint32_t feature_id, uint32_t primitive) {
+    ContactPoint &point = draft.manifold.points[index];
+    vec3f::store(point.anchor_a, vec3f::subtract(point_a, com_minus_base_a));
+    vec3f::store(point.anchor_b, vec3f::subtract(point_b, com_minus_base_b));
+    point.separation = vec3f::dot(vec3f::subtract(point_b, point_a), normal);
+    point.normal_impulse = 0.0f;
+    point.feature_id = feature_id;
+    point.primitive = primitive;
+    vec3f::store(draft.world_a[index], vec3f::add(base, point_a));
+    vec3f::store(draft.world_b[index], vec3f::add(base, point_b));
+}
+
+/** a point's feature as the matching sees it: the points of a manifold's other sub shapes carry theirs in it */
+static uint32_t source_feature(const ContactPointSource &source, SubShapeId sub_shape_id_a, SubShapeId sub_shape_id_b) {
+    if (source.leaf_a == sub_shape_id_a && source.leaf_b == sub_shape_id_b) return source.feature;
+    const uint32_t leaf_b = source.leaf_b * 0x85EBCA6Bu;
+    return source.feature ^ (source.leaf_a * 0x9E3779B1u) ^ ((leaf_b << 16) | (leaf_b >> 16));
+}
+
+/**
+ * the draft made the contact's manifold of its sub shapes, which takes the impulses of the one it replaces for the points
+ * that name the same feature; tells the listener; and makes a row of it unless it is a sensor's. the bodies are the contact's
+ */
+static bool commit_draft(ContactConstraints &contact_constraints, Contacts &contacts, const Bodies &bodies, int32_t contact_index,
+                         RigidBody &body_a, RigidBody &body_b, Draft &draft, const WorldSettings &settings, WorldEvents &events) {
+    Manifold &fresh = draft.manifold;
+    const uint32_t num_points = fresh.point_count;
+    Contacts::Contact &contact = contacts.contacts[(uint32_t)contact_index];
+    Manifold *existing = contacts::find_manifold(contacts, contact, fresh.sub_shape_id_a, fresh.sub_shape_id_b);
+    if (existing && existing->last_processed_frame == contacts.frame_stamp) {
+        TUMBLE_ASSERT(false && "duplicate contact manifold for the same body and subshape pair");
+        return false;
+    }
+    Manifold *record = existing;
+    if (record == nullptr) record = contacts::add_manifold(contacts, contact, fresh.sub_shape_id_a, fresh.sub_shape_id_b);
+    const bool persisted = existing != nullptr;
+    const uint32_t manifold_index = (uint32_t)(record - contacts::manifolds_of(contacts, contact));
+    record->last_processed_frame = contacts.frame_stamp;
+    fresh.last_processed_frame = contacts.frame_stamp;
+
+    const Manifold previous = *record;
+    const Vec3f normal = vec3f::load(fresh.normal);
+    const bool reuse_impulses = persisted && vec3f::dot(vec3f::load(previous.normal), normal) >= settings.narrowphase.normal_cos_max_delta_rotation;
+
+    const int32_t material_id_a = shapes::get_shape_material(body_a.shape, fresh.sub_shape_id_a);
+    const int32_t material_id_b = shapes::get_shape_material(body_b.shape, fresh.sub_shape_id_b);
+    ContactSettings contact_settings = make_contact_settings(contact_constraints, body_a, material_id_a, body_b, material_id_b);
+    fresh.friction = contact_settings.combined_friction;
+    fresh.restitution = contact_settings.combined_restitution;
+
+    bool kept = true;
+    if (events::reports_contacts(events)) {
+        const ContactEvent event = make_contact_event(contact_index, manifold_index, body_a, body_b, fresh.sub_shape_id_a, fresh.sub_shape_id_b,
+                                                      material_id_a, material_id_b, normal, draft.penetration, num_points, draft.world_a, draft.world_b);
+        kept = events::report_contact(events, persisted, event, contact_settings);
+    }
+    if (kept && (body_a.observes_contacts || body_b.observes_contacts)) {
+        observe_contact(events, body_a, body_b, fresh.sub_shape_id_a, fresh.sub_shape_id_b, draft.world_a, num_points, normal, draft.penetration);
+    }
+
+    const bool constrained = kept && !contact_settings.is_sensor && has_dynamic_mass(body_a, body_b, contact_settings);
+    if (!constrained) {
+        fresh.friction_impulse_1 = fresh.friction_impulse_2 = fresh.twist_impulse = 0.0f;
+        *record = fresh;
+        return false;
+    }
+
+    float friction_impulse_1 = 0.0f;
+    float friction_impulse_2 = 0.0f;
+    float twist_impulse = 0.0f;
+    if (reuse_impulses) {
+        uint32_t claimed = 0;
+        for (uint32_t i = 0; i < num_points; i++) {
+            ContactPoint &point = fresh.points[i];
+            for (uint32_t j = 0; j < previous.point_count; j++) {
+                if ((claimed & (1u << j)) || previous.points[j].feature_id != point.feature_id || previous.points[j].primitive != point.primitive) continue;
+                point.normal_impulse = previous.points[j].normal_impulse;
+                claimed |= 1u << j;
+                break;
+            }
+        }
+        const Vec3f previous_normal = vec3f::load(previous.normal);
+        const Vec3f previous_tangent_1 = tangent_1_of(previous_normal);
+        const Vec3f previous_friction = vec3f::scale_and_add(vec3f::scale(previous_tangent_1, previous.friction_impulse_1),
+                                                             vec3f::cross(previous_normal, previous_tangent_1), previous.friction_impulse_2);
+        const Vec3f tangent_1 = tangent_1_of(normal);
+        friction_impulse_1 = vec3f::dot(previous_friction, tangent_1);
+        friction_impulse_2 = vec3f::dot(previous_friction, vec3f::cross(normal, tangent_1));
+        twist_impulse = previous.twist_impulse;
+    }
+
+    ContactRow &row = push_row(contact_constraints, contact_index, manifold_index);
+    set_row_settings(row, bodies, body_a, body_b, contact_settings);
+    Vec3f r_as[manifold::MAX_CONTACT_POINTS];
+    for (uint32_t i = 0; i < num_points; i++) r_as[i] = vec3f::load(fresh.points[i].anchor_a);
+    set_friction(fresh, row, contact_settings, r_as, friction_impulse_1, friction_impulse_2, twist_impulse);
+    *record = fresh;
+    return true;
+}
+
+static Draft begin_draft(Vec3f normal, uint32_t num_points, SubShapeId sub_shape_id_a, SubShapeId sub_shape_id_b, float penetration) {
+    Draft draft;
+    draft.manifold = {};
+    vec3f::store(draft.manifold.normal, normal);
+    draft.manifold.point_count = num_points;
+    draft.manifold.sub_shape_id_a = sub_shape_id_a;
+    draft.manifold.sub_shape_id_b = sub_shape_id_b;
+    draft.penetration = penetration;
+    return draft;
+}
+
+bool add_convex_contact(ContactConstraints &contact_constraints, Contacts &contacts, const Bodies &bodies, int32_t contact_index,
+                        RigidBody &body_a_in, RigidBody &body_b_in, const LocalManifold &local, const Mat4f &a_in_world,
+                        const WorldSettings &settings, WorldEvents &events) {
+    TUMBLE_ASSERT(local.count <= manifold::MAX_CONTACT_POINTS);
+    const bool swapped = body_a_in.id > body_b_in.id;
+    RigidBody &body_a = swapped ? body_b_in : body_a_in;
+    RigidBody &body_b = swapped ? body_a_in : body_b_in;
+
+    const Vec3f base = bodies::sim(bodies, body_a_in).position;
+    const Vec3f narrowphase_normal = vec3f::normalize(mat4f::multiply3x3_vec(a_in_world, vec3f::load(local.normal)));
+    const Vec3f normal = swapped ? vec3f::negate(narrowphase_normal) : narrowphase_normal;
+    const Vec3f com_minus_base_a = vec3f::subtract(bodies::sim(bodies, body_a).center_of_mass_position, base);
+    const Vec3f com_minus_base_b = vec3f::subtract(bodies::sim(bodies, body_b).center_of_mass_position, base);
+
+    float deepest = local.points[0].separation;
+    for (uint32_t i = 1; i < local.count; i++) deepest = scalar::min(deepest, local.points[i].separation);
+    Draft draft = begin_draft(normal, local.count, sub_shape::EMPTY_SUB_SHAPE_ID, sub_shape::EMPTY_SUB_SHAPE_ID, -deepest);
+    for (uint32_t i = 0; i < local.count; i++) {
+        const Vec3f middle = mat4f::multiply3x3_vec(a_in_world, vec3f::load(local.points[i].point));
+        const float half = 0.5f * local.points[i].separation;
+        const Vec3f on_a = vec3f::scale_and_add(middle, narrowphase_normal, -half);
+        const Vec3f on_b = vec3f::scale_and_add(middle, narrowphase_normal, half);
+        set_point(draft, i, base, swapped ? on_b : on_a, swapped ? on_a : on_b, com_minus_base_a, com_minus_base_b, normal,
+                  local.points[i].feature_id, 0);
+    }
+    return commit_draft(contact_constraints, contacts, bodies, contact_index, body_a, body_b, draft, settings, events);
+}
+
 bool add_contact_constraint(ContactConstraints &contact_constraints, Contacts &contacts, const Bodies &bodies, int32_t contact_index,
                             RigidBody &body_a_in, RigidBody &body_b_in, const ContactManifold &manifold_in,
                             const WorldSettings &settings, WorldEvents &events) {
     TUMBLE_ASSERT(manifold_in.num_contact_points <= manifold::MAX_CONTACT_POINTS);
 
-    // swap bodies so that body a id < body b id
     RigidBody *body_a_ptr = &body_a_in;
     RigidBody *body_b_ptr = &body_b_in;
     const ContactManifold *manifold_ptr = &manifold_in;
@@ -221,258 +322,80 @@ bool add_contact_constraint(ContactConstraints &contact_constraints, Contacts &c
     const ContactManifold &contact_manifold = *manifold_ptr;
     const uint32_t num_points = contact_manifold.num_contact_points;
 
-    // find or add the pair's manifold for these sub shapes (the contact's bodies are id-sorted, as after the swap above)
-    Contacts::Contact &contact = contacts.contacts[(uint32_t)contact_index];
-    ManifoldRecord *existing = contacts::find_manifold(contacts, contact, contact_manifold.sub_shape_id_a, contact_manifold.sub_shape_id_b);
-    // Independent manifolds must have distinct public keys in this step.
-    if (existing && existing->last_processed_frame == contacts.frame_stamp) {
-        TUMBLE_ASSERT(false && "duplicate contact manifold for the same body and subshape pair");
-        return false;
-    }
-    ManifoldRecord *record = existing;
-    if (record == nullptr) record = contacts::add_manifold(contacts, contact, contact_manifold.sub_shape_id_a, contact_manifold.sub_shape_id_b);
-    const bool persisted = existing != nullptr;
-    const uint32_t manifold_index = (uint32_t)(record - contacts::manifolds_of(contacts, contact));
-
-    // stamp as processed this frame (for stale manifold cleanup)
-    record->last_processed_frame = contacts.frame_stamp;
-
-    const bool reuse_impulses = persisted && record->has_solved &&
-        vec3f::dot(vec3f::load(record->constraint.normal), contact_manifold.world_space_normal) >= settings.narrowphase.normal_cos_max_delta_rotation;
-    PreviousManifold read;
-    if (reuse_impulses) {
-        const ContactConstraints::Constraint &previous = record->constraint;
-        read.num_contact_points = previous.num_contact_points;
-        for (uint32_t j = 0; j < previous.num_contact_points; j++) {
-            read.local_points_a[j] = record->local_points_a[j];
-            read.local_points_b[j] = record->local_points_b[j];
-            read.normal_lambdas[j] = previous.contact_points[j].normal_lambda;
-        }
-        read.friction_impulse = friction_impulse(previous);
-        read.twist_lambda = previous.twist_lambda;
-    }
-
-    // rotation matrices for both bodies, transposed for the inverse rotation
-    const Mat4f rotation_a = mat4f::from_quat(bodies::sim(bodies, body_a).quaternion);
-    const Mat4f rotation_b = mat4f::from_quat(bodies::sim(bodies, body_b).quaternion);
-
-    // the world space normal into body b's local space
-    const Vec3f world_space_normal = contact_manifold.world_space_normal;
-    vec3f::store(record->contact_normal, vec3f::normalize(mat4f::multiply3x3_transposed_vec(rotation_b, world_space_normal)));
-
-    // each body's centre of mass relative to the base offset: the manifold's points go to body space and to moment arms
-    // without passing through world space
     const Vec3f base_offset = contact_manifold.base_offset;
     const Vec3f com_minus_base_a = vec3f::subtract(bodies::sim(bodies, body_a).center_of_mass_position, base_offset);
     const Vec3f com_minus_base_b = vec3f::subtract(bodies::sim(bodies, body_b).center_of_mass_position, base_offset);
-
-    // world points (for the event) and body-local points: local = rot^T point - rot^T (centre of mass - base offset)
-    Float3 positions_a[manifold::MAX_CONTACT_POINTS];
-    Float3 positions_b[manifold::MAX_CONTACT_POINTS];
-    Float3 local_positions_a[manifold::MAX_CONTACT_POINTS];
-    Float3 local_positions_b[manifold::MAX_CONTACT_POINTS];
+    Draft draft = begin_draft(contact_manifold.world_space_normal, num_points, contact_manifold.sub_shape_id_a, contact_manifold.sub_shape_id_b,
+                              contact_manifold.penetration_depth);
     for (uint32_t i = 0; i < num_points; i++) {
-        vec3f::store(positions_a[i], manifold::get_world_space_contact_point_on_a(contact_manifold, i));
-        vec3f::store(positions_b[i], manifold::get_world_space_contact_point_on_b(contact_manifold, i));
-        vec3f::store(local_positions_a[i], to_body_space(rotation_a, contact_manifold.relative_contact_points_on_a[i], com_minus_base_a));
-        vec3f::store(local_positions_b[i], to_body_space(rotation_b, contact_manifold.relative_contact_points_on_b[i], com_minus_base_b));
+        const ContactPointSource &source = contact_manifold.sources[i];
+        set_point(draft, i, base_offset, contact_manifold.relative_contact_points_on_a[i], contact_manifold.relative_contact_points_on_b[i],
+                  com_minus_base_a, com_minus_base_b, contact_manifold.world_space_normal,
+                  source_feature(source, contact_manifold.sub_shape_id_a, contact_manifold.sub_shape_id_b), source.primitive);
     }
-
-    // a contact's materials are its shapes', by sub shape id, as jolt's: what the hits found carries none
-    const int32_t material_id_a = shapes::get_shape_material(body_a.shape, contact_manifold.sub_shape_id_a);
-    const int32_t material_id_b = shapes::get_shape_material(body_b.shape, contact_manifold.sub_shape_id_b);
-    ContactSettings contact_settings = make_contact_settings(contact_constraints, body_a, material_id_a, body_b, material_id_b);
-    record->combined_friction = contact_settings.combined_friction;
-    record->combined_restitution = contact_settings.combined_restitution;
-
-    bool kept = true;
-    if (events::reports_contacts(events)) {
-        const ContactEvent event = make_contact_event(
-            contact_index, manifold_index, body_a, body_b, contact_manifold.sub_shape_id_a,
-            contact_manifold.sub_shape_id_b, material_id_a, material_id_b, contact_manifold.world_space_normal,
-            contact_manifold.penetration_depth, num_points, positions_a, positions_b);
-        kept = events::report_contact(events, persisted, event, contact_settings);
-    }
-    if (kept && (body_a.observes_contacts || body_b.observes_contacts)) {
-        observe_contact(events, body_a, body_b, contact_manifold.sub_shape_id_a, contact_manifold.sub_shape_id_b, positions_a, num_points,
-                        contact_manifold.world_space_normal, contact_manifold.penetration_depth);
-    }
-
-    // a sensor makes no constraint, and one of the bodies must be dynamic and have mass
-    const bool constrained = kept && !contact_settings.is_sensor && has_dynamic_mass(body_a, body_b, contact_settings);
-
-    ContactConstraints::Constraint *constraint = nullptr;
-    if (constrained) {
-        constraint = begin_contact_constraint(contact_constraints, bodies, body_a, body_b, contact_index, *record, world_space_normal, contact_settings);
-    }
-
-    if (constraint != nullptr) {
-        Vec3f r_as[manifold::MAX_CONTACT_POINTS];
-        int matches[manifold::MAX_CONTACT_POINTS] = {-1, -1, -1, -1};
-        if (reuse_impulses) {
-            int trial[manifold::MAX_CONTACT_POINTS];
-            int best_count = -1;
-            float best_cost = scalar::FLOAT_MAX;
-            const float threshold = settings.contacts.contact_point_preserve_lambda_max_dist_sq;
-            // At most four rows. Maximize eligible matches, then minimize total witness displacement.
-            const auto assign = [&](auto &self, uint32_t i, uint32_t used, int count, float cost) -> void {
-                if (count + (int)(num_points - i) < best_count || (count + (int)(num_points - i) == best_count && cost >= best_cost)) return;
-                if (i == num_points) {
-                    best_count = count;
-                    best_cost = cost;
-                    for (uint32_t k = 0; k < num_points; ++k) matches[k] = trial[k];
-                    return;
-                }
-                const ContactPointSource &source = contact_manifold.sources[i];
-                for (uint32_t j = 0; j < read.num_contact_points; ++j) {
-                    if ((used & (1u << j)) || !(source == record->sources[j])) continue;
-                    const float da = vec3f::squared_distance(vec3f::load(local_positions_a[i]), vec3f::load(read.local_points_a[j]));
-                    const float db = vec3f::squared_distance(vec3f::load(local_positions_b[i]), vec3f::load(read.local_points_b[j]));
-                    if (da > threshold || db > threshold) continue;
-                    const float distance = da + db;
-                    trial[i] = (int)j;
-                    self(self, i + 1, used | (1u << j), count + 1, cost + distance);
-                }
-                trial[i] = -1;
-                self(self, i + 1, used, count, cost);
-            };
-            assign(assign, 0, 0, 0, 0.0f);
-        }
-        for (uint32_t i = 0; i < num_points; i++) {
-            ContactConstraints::WorldContactPoint &point = constraint->contact_points[i];
-            constraint->num_contact_points++;
-            const Vec3f position_a = contact_manifold.relative_contact_points_on_a[i];
-            const Vec3f position_b = contact_manifold.relative_contact_points_on_b[i];
-            vec3f::store(point.anchor_a, vec3f::subtract(position_a, com_minus_base_a));
-            vec3f::store(point.anchor_b, vec3f::subtract(position_b, com_minus_base_b));
-            point.separation = vec3f::dot(vec3f::subtract(position_b, position_a), world_space_normal);
-
-            point.normal_lambda = matches[i] >= 0 ? read.normal_lambdas[matches[i]] : 0.0f;
-
-            r_as[i] = vec3f::subtract(contact_manifold.relative_contact_points_on_a[i], com_minus_base_a);
-        }
-
-        if (reuse_impulses) {
-            set_friction(*constraint, contact_settings, r_as, vec3f::dot(read.friction_impulse, vec3f::load(constraint->tangent_1)),
-                         vec3f::dot(read.friction_impulse, vec3f::load(constraint->tangent_2)), read.twist_lambda);
-        } else {
-            set_friction(*constraint, contact_settings, r_as, 0.0f, 0.0f, 0.0f);
-        }
-
-        for (uint32_t i = 0; i < num_points; i++) {
-            record->sources[i] = contact_manifold.sources[i];
-            record->local_points_a[i] = local_positions_a[i];
-            record->local_points_b[i] = local_positions_b[i];
-        }
-        record->has_solved = true;
-        return true;
-    }
-
-    // no constraint (a sensor, no dynamic mass): the points still go to the write-side cache, so the next step reports
-    // the contact persisted, with no impulses
-    record->has_solved = false;
-    ContactConstraints::Constraint &cached = record->constraint;
-    cached.num_contact_points = num_points;
-    for (uint32_t i = 0; i < num_points; i++) {
-        record->sources[i] = contact_manifold.sources[i];
-        record->local_points_a[i] = local_positions_a[i];
-        record->local_points_b[i] = local_positions_b[i];
-        vec3f::store(cached.contact_points[i].anchor_a, vec3f::subtract(contact_manifold.relative_contact_points_on_a[i], com_minus_base_a));
-        vec3f::store(cached.contact_points[i].anchor_b, vec3f::subtract(contact_manifold.relative_contact_points_on_b[i], com_minus_base_b));
-    }
-    zero_lambdas(cached, num_points);
-    return false;
+    return commit_draft(contact_constraints, contacts, bodies, contact_index, body_a, body_b, draft, settings, events);
 }
 
 bool add_contact_constraint_from_cache(ContactConstraints &contact_constraints, Contacts &contacts, const Bodies &bodies, RigidBody &body_a,
-                                       RigidBody &body_b, int32_t contact_index, uint32_t manifold_index, WorldEvents &events) {
-    ManifoldRecord &record = contacts::manifolds_of(contacts, contacts.contacts[(uint32_t)contact_index])[manifold_index];
-    // stamp as processed this frame (for stale manifold cleanup)
-    record.last_processed_frame = contacts.frame_stamp;
+                                       RigidBody &body_b, int32_t contact_index, uint32_t manifold_index, const Float4 &rotation_a,
+                                       const Float4 &rotation_b, WorldEvents &events) {
+    Manifold &manifold = contacts::manifolds_of(contacts, contacts.contacts[(uint32_t)contact_index])[manifold_index];
+    manifold.last_processed_frame = contacts.frame_stamp;
+    const uint32_t num_points = manifold.point_count;
 
-    ContactConstraints::Constraint &cached = record.constraint;
-    const uint32_t num_points = cached.num_contact_points;
-
-    const bool reports = events::reports_contacts(events);
-    const bool observed = body_a.observes_contacts || body_b.observes_contacts;
-    // Recycled solver anchors and their tangent basis keep their orientation until narrowphase replaces the manifold.
-    // A previously unconstrained manifold (e.g. a sensor) has only its body-local normal.
-    const Vec3f world_space_normal = record.has_solved ? vec3f::load(cached.normal)
-        : vec3f::normalize(mat4f::multiply3x3_vec(mat4f::from_quat(bodies::sim(bodies, body_b).quaternion), vec3f::load(record.contact_normal)));
-    const Vec3f normal_a = vec3f::transform_quat(world_space_normal, quatf::conjugate(bodies::sim(bodies, body_a).quaternion));
-    const Vec3f normal_b = vec3f::transform_quat(world_space_normal, quatf::conjugate(bodies::sim(bodies, body_b).quaternion));
-    const float centre_separation = vec3f::dot(vec3f::subtract(bodies::sim(bodies, body_b).center_of_mass_position, bodies::sim(bodies, body_a).center_of_mass_position), world_space_normal);
+    const BodySim &sim_a = bodies::sim(bodies, body_a);
+    const BodySim &sim_b = bodies::sim(bodies, body_b);
+    const Vec3f normal = vec3f::load(manifold.normal);
+    const Quatf turn_a = quatf::multiply(sim_a.quaternion, quatf::conjugate(quatf::load(rotation_a)));
+    const Quatf turn_b = quatf::multiply(sim_b.quaternion, quatf::conjugate(quatf::load(rotation_b)));
+    const float centre_separation = vec3f::dot(vec3f::subtract(sim_b.center_of_mass_position, sim_a.center_of_mass_position), normal);
+    Vec3f r_as[manifold::MAX_CONTACT_POINTS];
+    Float3 positions_a[manifold::MAX_CONTACT_POINTS];
+    Float3 positions_b[manifold::MAX_CONTACT_POINTS];
+    float max_penetration = -scalar::FLOAT_MAX;
     for (uint32_t i = 0; i < num_points; i++) {
-        cached.contact_points[i].separation = centre_separation + vec3f::dot(normal_b, vec3f::load(record.local_points_b[i])) -
-                                              vec3f::dot(normal_a, vec3f::load(record.local_points_a[i]));
+        ContactPoint &point = manifold.points[i];
+        r_as[i] = vec3f::transform_quat(vec3f::load(point.anchor_a), turn_a);
+        const Vec3f r_b = vec3f::transform_quat(vec3f::load(point.anchor_b), turn_b);
+        point.separation = centre_separation + vec3f::dot(normal, r_b) - vec3f::dot(normal, r_as[i]);
+        vec3f::store(positions_a[i], vec3f::add(sim_a.center_of_mass_position, r_as[i]));
+        vec3f::store(positions_b[i], vec3f::add(sim_b.center_of_mass_position, r_b));
+        max_penetration = scalar::max(max_penetration, -point.separation);
     }
+    const float penetration = num_points == 0 ? 0.0f : max_penetration;
 
     ContactSettings contact_settings = {};
-    contact_settings.combined_friction = record.combined_friction;
-    contact_settings.combined_restitution = record.combined_restitution;
+    contact_settings.combined_friction = manifold.friction;
+    contact_settings.combined_restitution = manifold.restitution;
     contact_settings.is_sensor = body_a.sensor || body_b.sensor;
     bool kept = true;
-    if (reports || observed) {
-        Float3 positions_a[manifold::MAX_CONTACT_POINTS];
-        Float3 positions_b[manifold::MAX_CONTACT_POINTS];
-        for (uint32_t i = 0; i < num_points; i++) {
-            vec3f::store(positions_a[i], vec3f::add(bodies::sim(bodies, body_a).center_of_mass_position,
-                                                     vec3f::transform_quat(vec3f::load(record.local_points_a[i]), bodies::sim(bodies, body_a).quaternion)));
-            vec3f::store(positions_b[i], vec3f::add(bodies::sim(bodies, body_b).center_of_mass_position,
-                                                     vec3f::transform_quat(vec3f::load(record.local_points_b[i]), bodies::sim(bodies, body_b).quaternion)));
-        }
-        // we don't have the penetration depth anymore: estimate it as the deepest of the points
-        float max_penetration = -scalar::FLOAT_MAX;
-        for (uint32_t i = 0; i < num_points; i++) max_penetration = scalar::max(max_penetration, -cached.contact_points[i].separation);
-        const float penetration = num_points == 0 ? 0.0f : max_penetration;
-        if (reports) {
-            const int32_t material_id_a = shapes::get_shape_material(body_a.shape, record.sub_shape_id_a);
-            const int32_t material_id_b = shapes::get_shape_material(body_b.shape, record.sub_shape_id_b);
-            const ContactEvent event = make_contact_event(
-                contact_index, manifold_index, body_a, body_b,
-                record.sub_shape_id_a, record.sub_shape_id_b, material_id_a, material_id_b, world_space_normal, penetration, num_points,
-                positions_a, positions_b);
-            kept = events::report_contact(events, true, event, contact_settings);
-        }
-        if (kept && observed) {
-            observe_contact(events, body_a, body_b, record.sub_shape_id_a, record.sub_shape_id_b, positions_a, num_points,
-                            world_space_normal, penetration);
-        }
+    if (events::reports_contacts(events)) {
+        const int32_t material_id_a = shapes::get_shape_material(body_a.shape, manifold.sub_shape_id_a);
+        const int32_t material_id_b = shapes::get_shape_material(body_b.shape, manifold.sub_shape_id_b);
+        const ContactEvent event = make_contact_event(contact_index, manifold_index, body_a, body_b, manifold.sub_shape_id_a, manifold.sub_shape_id_b,
+                                                      material_id_a, material_id_b, normal, penetration, num_points, positions_a, positions_b);
+        kept = events::report_contact(events, true, event, contact_settings);
     }
-    // a sensor makes no constraint, and one of the bodies must be dynamic and have mass
+    if (kept && (body_a.observes_contacts || body_b.observes_contacts)) {
+        observe_contact(events, body_a, body_b, manifold.sub_shape_id_a, manifold.sub_shape_id_b, positions_a, num_points, normal, penetration);
+    }
+
     const bool constrained = kept && !contact_settings.is_sensor && has_dynamic_mass(body_a, body_b, contact_settings);
-
-    if (constrained) {
-        if (record.has_solved) {
-            add_constrained_contact(contact_constraints, contact_index);
-            set_constraint_settings(cached, bodies, body_a, body_b, contact_settings);
-        } else {
-            begin_contact_constraint(contact_constraints, bodies, body_a, body_b, contact_index, record, world_space_normal, contact_settings);
-            cached.num_contact_points = num_points;
-        }
-        Vec3f r_as[manifold::MAX_CONTACT_POINTS];
-        if (!vec3f::exact_equals(contact_settings.relative_angular_surface_velocity, vec3f::zero()) ||
-            !vec3f::exact_equals(contact_settings.relative_linear_surface_velocity, vec3f::zero())) {
-            const Mat4f rotation_a = mat4f::from_quat(bodies::sim(bodies, body_a).quaternion);
-            for (uint32_t i = 0; i < num_points; i++) r_as[i] = mat4f::multiply3x3_vec(rotation_a, vec3f::load(record.local_points_a[i]));
-        }
-        set_friction(cached, contact_settings, r_as, cached.friction_lambda_1, cached.friction_lambda_2, cached.twist_lambda);
-        record.has_solved = true;
-        return true;
+    if (!constrained) {
+        contacts::clear_impulses(manifold);
+        return false;
     }
-
-    // no constraint: the points carried over are kept for persisted semantics, but nothing solves, so the
-    // lambdas read zero
-    record.has_solved = false;
-    zero_lambdas(cached, num_points);
-    return false;
+    ContactRow &row = push_row(contact_constraints, contact_index, manifold_index);
+    set_row_settings(row, bodies, body_a, body_b, contact_settings);
+    set_friction(manifold, row, contact_settings, r_as, manifold.friction_impulse_1, manifold.friction_impulse_2, manifold.twist_impulse);
+    return true;
 }
 
-Vec3f world_point_a(const Contacts::Contact &contact, const ContactConstraints::WorldContactPoint &point, const Bodies &bodies) {
+Vec3f world_point_a(const Contacts::Contact &contact, const ContactPoint &point, const Bodies &bodies) {
     return vec3f::add(bodies::sim(bodies, *bodies.pool[contact.body_index[0]]).center_of_mass_position, vec3f::load(point.anchor_a));
 }
 
-Vec3f world_point_b(const Contacts::Contact &contact, const ContactConstraints::WorldContactPoint &point, const Bodies &bodies) {
+Vec3f world_point_b(const Contacts::Contact &contact, const ContactPoint &point, const Bodies &bodies) {
     return vec3f::add(bodies::sim(bodies, *bodies.pool[contact.body_index[1]]).center_of_mass_position, vec3f::load(point.anchor_b));
 }
 

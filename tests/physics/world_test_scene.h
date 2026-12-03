@@ -75,12 +75,12 @@ inline BodyId add_body(WorldScene &scene, Shape *shape, MotionType motion_type, 
 inline void step_world(World &world, float delta_time = WORLD_TEST_DELTA_TIME) { world::step(world, delta_time); }
 
 /** the manifold record a contact event reports */
-inline ManifoldRecord &manifold_of(World &world, const ContactEvent &event) {
+inline Manifold &manifold_of(World &world, const ContactEvent &event) {
     return contacts::manifolds_of(world.contacts, world.contacts.contacts[(uint32_t)event.contact_index])[event.manifold_index];
 }
 
 /** the contact's first manifold record */
-inline ManifoldRecord &first_manifold(World &world, uint32_t contact_index) {
+inline Manifold &first_manifold(World &world, uint32_t contact_index) {
     return contacts::manifolds_of(world.contacts, world.contacts.contacts[contact_index])[0];
 }
 

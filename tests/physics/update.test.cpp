@@ -600,7 +600,7 @@ void check_rejected_pair_never_contacts(TestCtx &ctx, WorldScene &scene) {
     step_rejecting_pairs(*scene.world);
     CHECK(ctx, step_events(*scene.world).pairs.length == 1);
     CHECK(ctx, step_events(*scene.world).contacts_added.length == 0);
-    CHECK(ctx, scene.world->contact_constraints.contact_indices.length == 0);
+    CHECK(ctx, scene.world->contact_constraints.rows.length == 0);
 
     // rejected every step, the ball falls through the floor as if it were not there
     float previous_y = vec3f::y(rigid_body::get_position(*scene.world, ball));
@@ -823,15 +823,15 @@ void test_update_speculative_friction_acts_at_each_bodys_point(TestCtx &ctx) {
 
     step_world(*scene.world);
 
-    CHECK(ctx, scene.world->contact_constraints.contact_indices.length == 1);
-    const Contacts::Contact &contact = contact_constraints::contact_at(scene.world->contact_constraints, scene.world->contacts, 0);
-    const ContactConstraints::Constraint &constraint = contact_constraints::constraint_at(scene.world->contact_constraints, scene.world->contacts, 0);
+    CHECK(ctx, scene.world->contact_constraints.rows.length == 1);
+    const Contacts::Contact &contact = contact_constraints::contact_of(scene.world->contact_constraints, scene.world->contacts, 0);
+    const Manifold &constraint = contact_constraints::manifold_of(scene.world->contact_constraints, scene.world->contacts, 0);
     CHECK(ctx, (uint32_t)contact.body_index[0] == record_of(*scene.world, ball).index);
     // the ball's friction acts at its own point at the bottom of the ball, the floor's at the floor, not halfway across
     // the gap
-    CHECK(ctx, constraint.num_contact_points == 1);
-    CHECK_NEAR(ctx, vec3f::y(contact_constraints::world_point_a(contact, constraint.contact_points[0], scene.world->bodies)), gap, 1e-5f);
-    CHECK_NEAR(ctx, vec3f::y(contact_constraints::world_point_b(contact, constraint.contact_points[0], scene.world->bodies)), 0.0f, 1e-5f);
+    CHECK(ctx, constraint.point_count == 1);
+    CHECK_NEAR(ctx, vec3f::y(contact_constraints::world_point_a(contact, constraint.points[0], scene.world->bodies)), gap, 1e-5f);
+    CHECK_NEAR(ctx, vec3f::y(contact_constraints::world_point_b(contact, constraint.points[0], scene.world->bodies)), 0.0f, 1e-5f);
     release_world_scene(scene);
 }
 

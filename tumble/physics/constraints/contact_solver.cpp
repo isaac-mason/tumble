@@ -224,7 +224,7 @@ SolverBody solver_body(Bodies &bodies, uint32_t body_index) { return read_body(b
 
 /** a lane's contact and its bodies; an empty lane reads zeros */
 struct LaneInput {
-    const ContactConstraints::Constraint *constraint;
+    const ContactConstraint *constraint;
     const SolverBody *body_a;
     const SolverBody *body_b;
 };
@@ -249,7 +249,7 @@ void fill_batch(ContactBatch &batch, ContactPointBlock *points, const LaneInput 
                 Softness contact_softness, Softness static_softness, float inv_speculative_distance) {
     const V128 zero = v4f::zero();
     const float all = __builtin_bit_cast(float, ~0u);
-    const ContactConstraints::Constraint *c[4];
+    const ContactConstraint *c[4];
     const SolverBody *body_a[4];
     const SolverBody *body_b[4];
     float valid[4], moving_a[4], moving_b[4], against_static[4];
@@ -575,27 +575,56 @@ uint32_t colour_group(ContactSolver &solver, const JointBody &body_a, const Join
     return group_of(assign_colour(solver.body_colours.data, colour_body(body_a, count), colour_body(body_b, count)));
 }
 
+/** a row's manifold's solver row: the points and impulses it starts from, with the bodies' scaled masses and the surface velocities of the contact row */
+static void make_constraint(ContactConstraint &c, const Manifold &manifold, const ContactRow &row) {
+    const Vec3f normal = vec3f::load(manifold.normal);
+    const Vec3f tangent_1 = vec3f::normalized_perpendicular(normal);
+    c.normal = manifold.normal;
+    vec3f::store(c.tangent_1, tangent_1);
+    vec3f::store(c.tangent_2, vec3f::cross(normal, tangent_1));
+    c.num_contact_points = manifold.point_count;
+    for (uint32_t i = 0; i < manifold.point_count; i++) {
+        const ContactPoint &point = manifold.points[i];
+        c.contact_points[i] = {point.anchor_a, point.anchor_b, point.separation, point.normal_impulse};
+    }
+    c.friction = row.friction;
+    c.restitution = row.restitution;
+    c.inv_mass_a = row.inv_mass_a;
+    c.inv_mass_b = row.inv_mass_b;
+    c.inv_inertia_scale_a = row.inv_inertia_scale_a;
+    c.inv_inertia_scale_b = row.inv_inertia_scale_b;
+    c.surface_velocity_1 = row.surface_velocity_1;
+    c.surface_velocity_2 = row.surface_velocity_2;
+    c.surface_twist = row.surface_twist;
+    c.friction_lambda_1 = manifold.friction_impulse_1;
+    c.friction_lambda_2 = manifold.friction_impulse_2;
+    c.twist_lambda = manifold.twist_impulse;
+}
+
 [[gnu::noinline]] void prepare(ContactSolver &solver, TempAllocator &temp, ContactConstraints &contact_constraints, Contacts &contacts, Bodies &bodies,
-             collections::Span<const uint32_t> constraint_indices, float warm_start_ratio,
-             Softness contact_softness, Softness static_softness, float speculative_distance) {
-    const uint32_t count = constraint_indices.length;
+             float warm_start_ratio, Softness contact_softness, Softness static_softness, float speculative_distance) {
+    const uint32_t item_count = contact_constraints.rows.length;
+    ContactRow *rows = contact_constraints.rows.data;
     constexpr uint32_t BUCKETS = GRAPH_GROUP_COUNT * BUCKETS_PER_GROUP;
 
-    const auto contact_of = [&](uint32_t k) -> Contacts::Contact & { return contacts.contacts[contact_constraints.contact_indices[constraint_indices[k]]]; };
-    // each contact's solver items: a manifold for each that was built into a constraint if the contact is solved a manifold at a time, else its one
-    const auto for_each_item = [&](const Contacts::Contact &contact, auto visit) {
-        const ManifoldRecord *manifolds = contacts::manifolds_of(contacts, contact);
-        if (!is_scalar(contact)) {
-            visit(0u, manifolds[0]);
-            return;
+    // a contact's rows are together; a contact solved a manifold at a time has them in its manifolds' order
+    for (uint32_t k = 1; k < item_count; k++) {
+        const ContactRow row = rows[k];
+        uint32_t i = k;
+        while (i > 0 && rows[i - 1].contact_index == row.contact_index && rows[i - 1].manifold_index > row.manifold_index) {
+            rows[i] = rows[i - 1];
+            i--;
         }
-        for (uint32_t m = 0; m < contact.manifold_count; m++) {
-            if (contacts::is_constrained(contacts, manifolds[m])) visit(m, manifolds[m]);
-        }
+        rows[i] = row;
+    }
+    const auto manifold_of_row = [&](uint32_t item) -> const Manifold & {
+        return contacts::manifolds_of(contacts, contacts.contacts[rows[item].contact_index])[rows[item].manifold_index];
     };
-
-    uint32_t item_count = 0;
-    for (uint32_t k = 0; k < count; k++) for_each_item(contact_of(k), [&](uint32_t, const ManifoldRecord &) { item_count++; });
+    const auto group_end = [&](uint32_t first) {
+        uint32_t end = first + 1;
+        while (end < item_count && rows[end].contact_index == rows[first].contact_index) end++;
+        return end;
+    };
 
     solver.buckets = temp_allocator::allocate_span<uint32_t>(temp, item_count);
     solver.order = temp_allocator::allocate_span<uint32_t>(temp, item_count);
@@ -606,40 +635,38 @@ uint32_t colour_group(ContactSolver &solver, const JointBody &body_a, const Join
     // the contacts that keep their colour are bucketed as they go; the rest, in order, take a colour after
     uint32_t bucket_counts[BUCKETS] = {};
     uint32_t uncoloured = 0;
-    const auto bucket_items = [&](const Contacts::Contact &contact, uint32_t item, uint32_t colour, const SolverBody &body_a, const SolverBody &body_b) {
+    const auto bucket_items = [&](const Contacts::Contact &contact, uint32_t first, uint32_t end, uint32_t colour, const SolverBody &body_a, const SolverBody &body_b) {
         const bool scalar = is_scalar(contact);
         const StaticBody static_body = static_body_of(body_a, body_b);
-        for_each_item(contact, [&](uint32_t, const ManifoldRecord &manifold) {
-            const uint32_t bucket = bucket_of(colour, manifold.constraint.num_contact_points, static_body, scalar);
-            solver.buckets[item++] = bucket;
+        for (uint32_t item = first; item < end; item++) {
+            const uint32_t bucket = bucket_of(colour, manifold_of_row(item).point_count, static_body, scalar);
+            solver.buckets[item] = bucket;
             bucket_counts[bucket]++;
-        });
+        }
     };
-    // an uncoloured contact is remembered with where its items start
-    collections::Span<uint32_t> uncoloured_contacts = temp_allocator::allocate_span<uint32_t>(temp, 2 * count);
-    uint32_t item_cursor = 0;
-    for (uint32_t k = 0; k < count; k++) {
-        const Contacts::Contact &contact = contact_of(k);
+    // an uncoloured contact is remembered with where its rows start
+    collections::Span<uint32_t> uncoloured_contacts = temp_allocator::allocate_span<uint32_t>(temp, 2 * item_count);
+    for (uint32_t first = 0, end; first < item_count; first = end) {
+        end = group_end(first);
+        const Contacts::Contact &contact = contacts.contacts[rows[first].contact_index];
         const SolverBody body_a = solver_body(bodies, contact.body_index[0]);
         const SolverBody body_b = solver_body(bodies, contact.body_index[1]);
         const uint32_t kept = keep_colour(solver.body_colours.data, body_a, body_b, contact.colour);
         if (kept == contacts::NO_COLOUR) {
-            uncoloured_contacts[2 * uncoloured] = k;
-            uncoloured_contacts[2 * uncoloured + 1] = item_cursor;
+            uncoloured_contacts[2 * uncoloured] = first;
+            uncoloured_contacts[2 * uncoloured + 1] = end;
             uncoloured++;
         } else {
-            bucket_items(contact, item_cursor, kept, body_a, body_b);
+            bucket_items(contact, first, end, kept, body_a, body_b);
         }
-        for_each_item(contact, [&](uint32_t, const ManifoldRecord &) { item_cursor++; });
     }
     for (uint32_t i = 0; i < uncoloured; i++) {
-        const uint32_t k = uncoloured_contacts[2 * i];
-        Contacts::Contact &contact = contact_of(k);
+        Contacts::Contact &contact = contacts.contacts[rows[uncoloured_contacts[2 * i]].contact_index];
         const SolverBody body_a = solver_body(bodies, contact.body_index[0]);
         const SolverBody body_b = solver_body(bodies, contact.body_index[1]);
         const uint32_t colour = assign_colour(solver.body_colours.data, body_a, body_b);
         contact.colour = colour == OVERFLOW_COLOUR ? contacts::NO_COLOUR : colour;
-        bucket_items(contact, uncoloured_contacts[2 * i + 1], colour, body_a, body_b);
+        bucket_items(contact, uncoloured_contacts[2 * i], uncoloured_contacts[2 * i + 1], colour, body_a, body_b);
     }
     temp_allocator::free_span(temp, uncoloured_contacts);
 
@@ -688,30 +715,29 @@ uint32_t colour_group(ContactSolver &solver, const JointBody &body_a, const Join
     }
     solver.group_batch_start[GRAPH_GROUP_COUNT] = batch_index;
 
-    uint32_t item = 0;
-    for (uint32_t k = 0; k < count; k++) {
-        const uint32_t contact_index = contact_constraints.contact_indices[constraint_indices[k]];
+    for (uint32_t item = 0; item < item_count; item++) {
+        const uint32_t contact_index = rows[item].contact_index;
         const Contacts::Contact &contact = contacts.contacts[contact_index];
         const SolverBody body_a = solver_body(bodies, contact.body_index[0]);
         const SolverBody body_b = solver_body(bodies, contact.body_index[1]);
-        for_each_item(contact, [&](uint32_t manifold_index, const ManifoldRecord &) {
-            const uint32_t slot = solver.buckets[solver.order[item++]];
-            ContactBatch &batch = solver.batches[slot / 4];
-            const uint32_t lane = slot % 4;
-            batch.state_a[lane] = body_a.slot;
-            batch.state_b[lane] = body_b.slot;
-            batch.contact_index[lane] = contact_index;
-            batch.manifold_index[lane] = manifold_index;
-            if (body_a.translation_locked) batch.translation_locked_lanes |= 1u << lane;
-            if (body_b.translation_locked) batch.translation_locked_lanes |= 16u << lane;
-        });
+        const uint32_t slot = solver.buckets[solver.order[item]];
+        ContactBatch &batch = solver.batches[slot / 4];
+        const uint32_t lane = slot % 4;
+        batch.state_a[lane] = body_a.slot;
+        batch.state_b[lane] = body_b.slot;
+        batch.contact_index[lane] = contact_index;
+        batch.manifold_index[lane] = rows[item].manifold_index;
+        batch.row_index[lane] = item;
+        if (body_a.translation_locked) batch.translation_locked_lanes |= 1u << lane;
+        if (body_b.translation_locked) batch.translation_locked_lanes |= 16u << lane;
     }
 
-    static const ContactConstraints::Constraint empty_constraint = {};
+    static const ContactConstraint empty_constraint = {};
     static const SolverBody still_body = {};
     for (uint32_t b = 0; b < num_batches; b++) {
         ContactBatch &batch = solver.batches[b];
         LaneInput inputs[4];
+        ContactConstraint lane_constraints[4];
         SolverBody lane_bodies_a[4];
         SolverBody lane_bodies_b[4];
         uint32_t valid_lanes = 0;
@@ -724,7 +750,8 @@ uint32_t colour_group(ContactSolver &solver, const JointBody &body_a, const Join
             const Contacts::Contact &contact = contacts.contacts[batch.contact_index[lane]];
             lane_bodies_a[lane] = solver_body(bodies, contact.body_index[0]);
             lane_bodies_b[lane] = solver_body(bodies, contact.body_index[1]);
-            inputs[lane] = {&contacts::manifolds_of(contacts, contact)[batch.manifold_index[lane]].constraint, &lane_bodies_a[lane], &lane_bodies_b[lane]};
+            make_constraint(lane_constraints[lane], contacts::manifolds_of(contacts, contact)[batch.manifold_index[lane]], rows[batch.row_index[lane]]);
+            inputs[lane] = {&lane_constraints[lane], &lane_bodies_a[lane], &lane_bodies_b[lane]};
         }
         fill_batch(batch, &solver.points[batch.first_point], inputs, solver.states, valid_lanes, warm_start_ratio, contact_softness, static_softness,
                    inv_speculative_distance);
@@ -954,14 +981,13 @@ uint32_t colour_group(ContactSolver &solver, const JointBody &body_a, const Join
         const ContactBatch &batch = solver.batches[i];
         for (uint32_t lane = 0; lane < 4; lane++) {
             if (batch.contact_index[lane] == ~0u) continue;
-            ContactConstraints::Constraint &constraint =
-                contacts::manifolds_of(contacts, contacts.contacts[batch.contact_index[lane]])[batch.manifold_index[lane]].constraint;
-            for (uint32_t p = 0; p < constraint.num_contact_points; p++) {
-                constraint.contact_points[p].normal_lambda = take(solver.points[batch.first_point + p].normal_impulse, lane);
+            Manifold &manifold = contacts::manifolds_of(contacts, contacts.contacts[batch.contact_index[lane]])[batch.manifold_index[lane]];
+            for (uint32_t p = 0; p < manifold.point_count; p++) {
+                manifold.points[p].normal_impulse = take(solver.points[batch.first_point + p].normal_impulse, lane);
             }
-            constraint.friction_lambda_1 = take(batch.friction_impulse_1, lane);
-            constraint.friction_lambda_2 = take(batch.friction_impulse_2, lane);
-            constraint.twist_lambda = take(batch.twist_impulse, lane);
+            manifold.friction_impulse_1 = take(batch.friction_impulse_1, lane);
+            manifold.friction_impulse_2 = take(batch.friction_impulse_2, lane);
+            manifold.twist_impulse = take(batch.twist_impulse, lane);
         }
     }
 }

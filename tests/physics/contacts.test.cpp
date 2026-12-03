@@ -89,9 +89,9 @@ bool removed_event_is(const ContactRemovedEvent &event, BodyId a, BodyId b, uint
 }
 
 /** a manifold of the contact for the sub shapes, stamped as processed this frame */
-ManifoldRecord *add_stamped_manifold(World &world, int32_t contact_index, SubShapeId sub_shape_a, SubShapeId sub_shape_b) {
+Manifold *add_stamped_manifold(World &world, int32_t contact_index, SubShapeId sub_shape_a, SubShapeId sub_shape_b) {
     Contacts::Contact &contact = world.contacts.contacts[(uint32_t)contact_index];
-    ManifoldRecord *manifold = contacts::add_manifold(world.contacts, contact, sub_shape_a, sub_shape_b);
+    Manifold *manifold = contacts::add_manifold(world.contacts, contact, sub_shape_a, sub_shape_b);
     manifold->last_processed_frame = world.contacts.frame_stamp;
     return manifold;
 }
@@ -185,9 +185,9 @@ void test_contacts_reuse_freed_index(TestCtx &ctx) {
 
     const int32_t first = contacts::create_contact(world.contacts, *bodies::get(world.bodies, a), *bodies::get(world.bodies, b));
     Contacts::Contact &contact = world.contacts.contacts[(uint32_t)first];
-    ManifoldRecord *manifold = contacts::add_manifold(world.contacts, contact, 0, 0);
-    manifold->constraint.num_contact_points = 3;
-    manifold->constraint.contact_points[0].normal_lambda = 5;
+    Manifold *manifold = contacts::add_manifold(world.contacts, contact, 0, 0);
+    manifold->point_count = 3;
+    manifold->points[0].normal_impulse = 5;
     contact.pose_cache.valid = true;
     contact.colour = 4;
     contacts::destroy_contact(world.contacts, world.bodies, world.islands, first, world.events, false);
@@ -197,8 +197,8 @@ void test_contacts_reuse_freed_index(TestCtx &ctx) {
     CHECK(ctx, second == first && world.contacts.contacts.length == 1);
     const Contacts::Contact &reused = world.contacts.contacts[(uint32_t)second];
     CHECK(ctx, reused.manifold_count == 0 && !reused.pose_cache.valid && reused.colour == contacts::NO_COLOUR);
-    const ManifoldRecord *again = contacts::add_manifold(world.contacts, world.contacts.contacts[(uint32_t)second], 1, 1);
-    CHECK(ctx, again->constraint.num_contact_points == 0 && again->constraint.contact_points[0].normal_lambda == 0 && !again->has_solved);
+    const Manifold *again = contacts::add_manifold(world.contacts, world.contacts.contacts[(uint32_t)second], 1, 1);
+    CHECK(ctx, again->point_count == 0 && again->points[0].normal_impulse == 0);
 
     release_scene(scene);
 }
@@ -237,7 +237,7 @@ void test_contacts_find_manifold(TestCtx &ctx) {
     contacts::add_manifold(world.contacts, contact, 1, 1);
     contacts::add_manifold(world.contacts, contact, 5, 10);
 
-    ManifoldRecord *found = contacts::find_manifold(world.contacts, contact, 5, 10);
+    Manifold *found = contacts::find_manifold(world.contacts, contact, 5, 10);
     CHECK(ctx, found != nullptr && found->sub_shape_id_a == 5 && found->sub_shape_id_b == 10);
     found = contacts::find_manifold(world.contacts, contact, 0, 0);
     CHECK(ctx, found != nullptr && found == contacts::manifolds_of(world.contacts, contact));
@@ -262,17 +262,17 @@ void test_contacts_manifold_blocks_grow_and_keep_manifolds(TestCtx &ctx) {
 
     // a block of one, then two, four and eight; every manifold survives each move, in order, and the other contact's block is untouched
     CHECK(ctx, contact.manifold_class == 0);
-    add_stamped_manifold(world, second, 99, 99)->constraint.contact_points[0].normal_lambda = 42;
+    add_stamped_manifold(world, second, 99, 99)->points[0].normal_impulse = 42;
     for (uint32_t i = 0; i < 5; i++) {
-        ManifoldRecord *manifold = contacts::add_manifold(world.contacts, contact, i, i + 100);
-        manifold->constraint.num_contact_points = i + 1;
+        Manifold *manifold = contacts::add_manifold(world.contacts, contact, i, i + 100);
+        manifold->point_count = i + 1;
     }
     CHECK(ctx, contact.manifold_count == 5 && contact.manifold_class == 3);
     for (uint32_t i = 0; i < 5; i++) {
-        const ManifoldRecord &manifold = contacts::manifolds_of(world.contacts, contact)[i];
-        CHECK(ctx, manifold.sub_shape_id_a == i && manifold.sub_shape_id_b == i + 100 && manifold.constraint.num_contact_points == i + 1);
+        const Manifold &manifold = contacts::manifolds_of(world.contacts, contact)[i];
+        CHECK(ctx, manifold.sub_shape_id_a == i && manifold.sub_shape_id_b == i + 100 && manifold.point_count == i + 1);
     }
-    CHECK(ctx, contacts::manifolds_of(world.contacts, world.contacts.contacts[(uint32_t)second])[0].constraint.contact_points[0].normal_lambda == 42);
+    CHECK(ctx, contacts::manifolds_of(world.contacts, world.contacts.contacts[(uint32_t)second])[0].points[0].normal_impulse == 42);
 
     // destroyed, its blocks wait for the next contact of the size: a contact made after grows into the same ones without new storage
     contacts::destroy_contact(world.contacts, world.bodies, world.islands, first, world.events, false);
@@ -302,7 +302,7 @@ void test_contacts_remove_stale_manifolds(TestCtx &ctx) {
     contacts::remove_stale_manifolds(world.contacts, contact, world.events);
 
     // the fresh ones keep their order
-    const ManifoldRecord *manifolds = contacts::manifolds_of(world.contacts, contact);
+    const Manifold *manifolds = contacts::manifolds_of(world.contacts, contact);
     CHECK(ctx, contact.manifold_count == 3 && manifolds[0].sub_shape_id_a == 0 && manifolds[1].sub_shape_id_a == 2 && manifolds[2].sub_shape_id_a == 4);
     CHECK(ctx, step_events(world).contacts_removed.length == 2);
     CHECK(ctx, removed_event_is(step_events(world).contacts_removed[0], a, b, 1, 1) && removed_event_is(step_events(world).contacts_removed[1], a, b, 3, 3));
@@ -390,7 +390,7 @@ void test_contacts_lifecycle_under_found_pair(TestCtx &ctx) {
     find_pairs(world);
     CHECK(ctx, world.pairs.colliding_pairs.length == 1 && world.pairs.colliding_pairs[0].contact_index == index);
     world.contacts.frame_stamp++;
-    ManifoldRecord *kept = contacts::find_manifold(world.contacts, contact, 0, 0);
+    Manifold *kept = contacts::find_manifold(world.contacts, contact, 0, 0);
     CHECK(ctx, kept != nullptr);
     kept->last_processed_frame = world.contacts.frame_stamp;
     CHECK(ctx, contacts::find_manifold(world.contacts, contact, 1, 0) != nullptr);

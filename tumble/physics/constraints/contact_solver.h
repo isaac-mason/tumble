@@ -6,6 +6,7 @@
 #include "tumble/math/types.h"
 #include "tumble/physics/body/bodies.h"
 #include "tumble/physics/constraints/constraint_part/softness.h"
+#include "tumble/physics/constraints/contact_constraint.h"
 #include "tumble/physics/constraints/contact_constraints.h"
 #include "tumble/physics/constraints/body_state.h"
 #include "tumble/util/collections.h"
@@ -29,6 +30,8 @@ struct ContactBatch {
     uint32_t state_b[4];
     uint32_t contact_index[4];
     uint32_t manifold_index[4];
+    /** the lane's row in ContactConstraints::rows */
+    uint32_t row_index[4];
     uint32_t first_point;
     uint32_t num_points;
     uint32_t translation_locked_lanes;
@@ -102,18 +105,18 @@ uint32_t colour_group(ContactSolver &solver, const RigidBody &body_a, const Rigi
 /** as above, from the bodies a joint's prepare found, a slot at or past the active bodies being no active body */
 uint32_t colour_group(ContactSolver &solver, const JointBody &body_a, const JointBody &body_b);
 /**
- * the batches for the constrained contacts `constraint_indices` names. a contact keeps last step's colour while it is still
- * free for both bodies, the rest are coloured after in order, and the colours are stored back on the contacts. a contact
- * of one manifold goes in a batch of four with others of its colour; a contact flagged multi_manifold has each of its
- * manifolds in a batch of its own, in the contact's colour
+ * the batches for the step's rows, built from their manifolds: the manifolds' points and impulses are what the batches
+ * warm start from. a contact keeps last step's colour while it is still free for both bodies, the rest are coloured after in
+ * order, and the colours are stored back on the contacts. a contact of one manifold goes in a batch of four with others of
+ * its colour; a contact flagged multi_manifold has each of its manifolds in a batch of its own, in the contact's colour
  */
 void prepare(ContactSolver &solver, TempAllocator &temp, ContactConstraints &contact_constraints, Contacts &contacts, Bodies &bodies,
-             collections::Span<const uint32_t> constraint_indices, float warm_start_ratio, Softness contact_softness,
-             Softness static_softness, float speculative_distance);
+             float warm_start_ratio, Softness contact_softness, Softness static_softness, float speculative_distance);
 void warm_start(ContactSolver &solver, uint32_t group);
 void push(ContactSolver &solver, uint32_t group, float inv_substep_time, float contact_speed);
 void relax(ContactSolver &solver, uint32_t group, float inv_substep_time);
 void apply_restitution(ContactSolver &solver, float inv_substep_time, float threshold);
+/** the batches' impulses back into the manifolds they were built from */
 void store_impulses(const ContactSolver &solver, Contacts &contacts);
 void release(ContactSolver &solver, TempAllocator &temp);
 

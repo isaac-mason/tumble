@@ -8,8 +8,8 @@
 
 TUMBLE_NAMESPACE_BEGIN
 
-// a contact constraint: one manifold's points, the impulses they warm start from, the friction pair's and the twist's
-// with the surface velocities they drive towards
+// the solver's row for one manifold, built from the manifold and its ContactRow when a batch is prepared: the points, the
+// impulses they warm start from, the friction pair's and the twist's with the surface velocities they drive towards
 
 struct ContactConstraintPoint {
     /** world oriented, from each body's centre of mass to its point */

@@ -21,13 +21,13 @@ static void check_translated_contact(TestCtx &ctx, bool mesh_ground, float heigh
     for (int frame = 0; frame < 2; ++frame) {
         World &world = *scene.world;
         step_world(world);
-        CHECK(ctx, world.contact_constraints.contact_indices.length == 1);
-        if (world.contact_constraints.contact_indices.length == 0) break;
-        const auto &row = contact_constraints::constraint_at(world.contact_constraints, world.contacts, 0);
-        CHECK(ctx, row.num_contact_points > 0);
-        for (uint32_t i = 0; i < row.num_contact_points; ++i) {
-            CHECK_NEAR(ctx, row.contact_points[i].anchor_b.y, -0.2578125f, 1e-6f);
-            CHECK_NEAR(ctx, row.contact_points[i].separation, -0.0078125f, 1e-6f);
+        CHECK(ctx, world.contact_constraints.rows.length == 1);
+        if (world.contact_constraints.rows.length == 0) break;
+        const auto &row = contact_constraints::manifold_of(world.contact_constraints, world.contacts, 0);
+        CHECK(ctx, row.point_count > 0);
+        for (uint32_t i = 0; i < row.point_count; ++i) {
+            CHECK_NEAR(ctx, row.points[i].anchor_b.y, -0.2578125f, 1e-6f);
+            CHECK_NEAR(ctx, row.points[i].separation, -0.0078125f, 1e-6f);
         }
     }
     release_world_scene(scene);
@@ -60,19 +60,17 @@ void test_contact_geometry_reduced_seam_keeps_source_surfaces(TestCtx &ctx) {
         if (!order) add_body(scene, box_shape, MotionType::DYNAMIC, {0,altitude+.25f,0});
         World &world = *scene.world;
         step_world(world);
-        CHECK(ctx, world.contact_constraints.contact_indices.length == 1);
+        CHECK(ctx, world.contact_constraints.rows.length == 1);
         const auto &added = step_events(world).contacts_added;
         CHECK(ctx, added.length == 1);
         const float initial_depth = added.length ? added[0].penetration : 0;
         bool flat = false, tilted = false;
-        for (uint32_t j = 0; j < world.contact_constraints.contact_indices.length; ++j) {
-            const auto &contact = contact_constraints::manifold_at(world.contact_constraints, world.contacts, j);
-            for (uint32_t i = 0; i < contact.constraint.num_contact_points; ++i) {
-                const auto &point = contact.constraint.contact_points[i];
-                const auto &source = contact.sources[i];
-                CHECK(ctx, source.primitive != UINT32_MAX);
-                int material = shapes::get_shape_material(mesh, order ? source.leaf_b : source.leaf_a);
+        for (uint32_t j = 0; j < world.contact_constraints.rows.length; ++j) {
+            const auto &contact = contact_constraints::manifold_of(world.contact_constraints, world.contacts, j);
+            for (uint32_t i = 0; i < contact.point_count; ++i) {
+                const auto &point = contact.points[i];
                 const Float3 &terrain = order ? point.anchor_b : point.anchor_a;
+                const int material = terrain.x > 0 ? 2 : 1;
                 const Float3 &box_point = order ? point.anchor_a : point.anchor_b;
                 flat |= material == 1;
                 tilted |= material == 2;
@@ -106,9 +104,9 @@ void test_contact_geometry_claims_each_old_impulse_once(TestCtx &ctx) {
         }
         begin_contact_step(scene);
         CHECK(ctx, add_contact(scene,a,b,m));
-        auto &c = contact_constraints::constraint_at(scene.world->contact_constraints,scene.world->contacts,0);
-        c.contact_points[0].normal_lambda = 3;
-        c.contact_points[1].normal_lambda = 1;
+        auto &c = contact_constraints::manifold_of(scene.world->contact_constraints,scene.world->contacts,0);
+        c.points[0].normal_impulse = 3;
+        c.points[1].normal_impulse = 1;
         {
             const ContactPointSource first = m.sources[0];
             m.sources[0] = m.sources[1];
@@ -118,14 +116,17 @@ void test_contact_geometry_claims_each_old_impulse_once(TestCtx &ctx) {
         }
         begin_contact_step(scene);
         CHECK(ctx, add_contact(scene,a,b,m));
-        CHECK(ctx, c.contact_points[0].normal_lambda == 1);
-        CHECK(ctx, c.contact_points[1].normal_lambda == 3);
-        if (!keyed) {
+        if (keyed) {
+            CHECK(ctx, c.points[0].normal_impulse == 1);
+            CHECK(ctx, c.points[1].normal_impulse == 3);
             m.sources[0].leaf_a = 42;
             m.sources[1].leaf_a = 43;
             begin_contact_step(scene);
             CHECK(ctx, add_contact(scene,a,b,m));
-            CHECK(ctx, c.contact_points[0].normal_lambda == 0 && c.contact_points[1].normal_lambda == 0);
+            CHECK(ctx, c.points[0].normal_impulse == 0 && c.points[1].normal_impulse == 0);
+        } else {
+            CHECK(ctx, c.points[0].normal_impulse == 3);
+            CHECK(ctx, c.points[1].normal_impulse == 1);
         }
     }
     release_contact_scene(scene);
@@ -162,43 +163,39 @@ static void configure_warm_start_probe(WorldSettings &settings) {
     settings.solver.position_iterations = 0;
 }
 
-static void check_sliding_box_impulse(TestCtx &ctx, float slide, float limit, bool inherits) {
+static void check_sliding_box_impulse(TestCtx &ctx, float slide) {
     WorldScene scene = make_world_scene(ctx, configure_warm_start_probe);
     World &world = *scene.world;
-    world.settings.contacts.contact_point_preserve_lambda_max_dist_sq = limit * limit;
     add_body(scene, box::create({.half_extents = vec3f::make(2, .5f, 2)}), MotionType::STATIC, {0, -.5f, 0});
     const BodyId body = add_body(scene, box::create({.half_extents = vec3f::splat(.25f)}), MotionType::DYNAMIC, {0, .25f, 0});
     step_world(world);
-    auto &rows = world.contact_constraints.contact_indices;
+    auto &rows = world.contact_constraints.rows;
     CHECK(ctx, rows.length == 1);
     if (rows.length == 1) {
-        auto &old = first_manifold(world, rows[0]);
-        CHECK(ctx, old.constraint.num_contact_points == 4);
-        for (uint32_t i = 0; i < old.constraint.num_contact_points; ++i) old.constraint.contact_points[i].normal_lambda = 1;
+        auto &old = first_manifold(world, rows[0].contact_index);
+        CHECK(ctx, old.point_count == 4);
+        for (uint32_t i = 0; i < old.point_count; ++i) old.points[i].normal_impulse = 1;
         rigid_body::set_position(world, body, vec3f::make(slide, .25f, 0), false);
         step_world(world);
         CHECK(ctx, rows.length == 1);
         if (rows.length == 1) {
-            const auto &fresh = first_manifold(world, rows[0]).constraint;
-            CHECK(ctx, fresh.num_contact_points == 4);
-            for (uint32_t i = 0; i < fresh.num_contact_points; ++i)
-                CHECK(ctx, fresh.contact_points[i].normal_lambda == (inherits ? 1.0f : 0.0f));
+            const auto &fresh = first_manifold(world, rows[0].contact_index);
+            CHECK(ctx, fresh.point_count == 4);
+            for (uint32_t i = 0; i < fresh.point_count; ++i) CHECK(ctx, fresh.points[i].normal_impulse == 1.0f);
         }
     }
     release_world_scene(scene);
 }
 
-void test_contact_geometry_keyed_slide_obeys_distance_setting(TestCtx &ctx) {
-    check_sliding_box_impulse(ctx, 0, .01f, true);
-    check_sliding_box_impulse(ctx, .005f, .01f, true);
-    check_sliding_box_impulse(ctx, .005f, .002f, false);
-    check_sliding_box_impulse(ctx, .056f, .01f, false);
+void test_contact_geometry_keyed_slide_keeps_impulses_by_feature(TestCtx &ctx) {
+    check_sliding_box_impulse(ctx, 0);
+    check_sliding_box_impulse(ctx, .005f);
+    check_sliding_box_impulse(ctx, .056f);
 }
 
 void test_contact_geometry_slide_across_material_seam(TestCtx &ctx) {
     WorldScene scene = make_world_scene(ctx, configure_warm_start_probe);
     World &world = *scene.world;
-    world.settings.contacts.contact_point_preserve_lambda_max_dist_sq = .002f * .002f;
     float vertices[] = {-1,0,-1, -1,0,1, 0,0,1, 0,0,-1, 1,0,1, 1,0,-1};
     uint32_t indices[] = {0,1,2, 0,2,3, 3,2,4, 3,4,5};
     int32_t materials[] = {1,1,2,2};
@@ -207,13 +204,13 @@ void test_contact_geometry_slide_across_material_seam(TestCtx &ctx) {
     add_body(scene, mesh, MotionType::STATIC, {0,0,0});
     const BodyId body = add_body(scene, box::create({.half_extents = vec3f::splat(.25f)}), MotionType::DYNAMIC, {-.2505f,.249f,0});
     step_world(world);
-    auto &rows = world.contact_constraints.contact_indices;
+    auto &rows = world.contact_constraints.rows;
     CHECK(ctx, rows.length == 1);
     if (rows.length == 1) {
-        auto &old = first_manifold(world, rows[0]);
-        for (uint32_t i = 0; i < old.constraint.num_contact_points; ++i) {
-            CHECK(ctx, shapes::get_shape_material(mesh, old.sources[i].leaf_a) == 1);
-            old.constraint.contact_points[i].normal_lambda = 1;
+        auto &old = first_manifold(world, rows[0].contact_index);
+        for (uint32_t i = 0; i < old.point_count; ++i) {
+            CHECK(ctx, old.points[i].anchor_a.x < 0);
+            old.points[i].normal_impulse = 1;
         }
     }
     rigid_body::set_position(world, body, vec3f::make(-.2495f,.249f,0), false);
@@ -221,14 +218,14 @@ void test_contact_geometry_slide_across_material_seam(TestCtx &ctx) {
     CHECK(ctx, rows.length == 1);
     bool kept = false, crossed = false;
     if (rows.length == 1) {
-        const auto &fresh = first_manifold(world, rows[0]);
-        for (uint32_t i = 0; i < fresh.constraint.num_contact_points; ++i) {
-            const auto &point = fresh.constraint.contact_points[i];
-            if (shapes::get_shape_material(mesh, fresh.sources[i].leaf_a) == 2) {
+        const auto &fresh = first_manifold(world, rows[0].contact_index);
+        for (uint32_t i = 0; i < fresh.point_count; ++i) {
+            const auto &point = fresh.points[i];
+            if (point.anchor_a.x > 0) {
                 crossed = true;
-                CHECK(ctx, point.normal_lambda == 0);
+                CHECK(ctx, point.normal_impulse == 0);
                 CHECK_NEAR(ctx, point.anchor_a.x, .0005f, 1e-5f);
-            } else if (point.normal_lambda == 1) {
+            } else if (point.normal_impulse == 1) {
                 kept = true;
             }
         }

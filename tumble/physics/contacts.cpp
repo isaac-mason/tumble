@@ -26,7 +26,7 @@ static void push_removed_event(WorldEvents &events, BodyId body_id_a, BodyId bod
     listener->on_contact_removed(*listener, {body_id_a, body_id_b, sub_shape_id_a, sub_shape_id_b});
 }
 
-static void queue_removed_event(Contacts &contacts, const Contacts::Contact &contact, const ManifoldRecord &manifold) {
+static void queue_removed_event(Contacts &contacts, const Contacts::Contact &contact, const Manifold &manifold) {
     contacts.pending_contact_removed.reserve(contacts.pending_contact_removed.length + PENDING_REMOVED_STRIDE);
     collections::Array<uint32_t> &pending = contacts.pending_contact_removed;
     pending.push(contact.body_id_a);
@@ -99,7 +99,7 @@ static uint32_t acquire_block(Contacts &contacts, uint32_t manifold_class) {
         free_blocks.length--;
         return block;
     }
-    collections::Array<ManifoldRecord> &records = contacts.manifold_blocks[manifold_class];
+    collections::Array<Manifold> &records = contacts.manifold_blocks[manifold_class];
     const uint32_t size = (uint32_t)1 << manifold_class;
     const uint32_t block = records.length >> manifold_class;
     reserve_doubling(records, records.length + size);
@@ -196,26 +196,33 @@ void purge_body_contacts(Contacts &contacts, Bodies &bodies, Islands &islands, R
     }
 }
 
-ManifoldRecord *find_manifold(Contacts &contacts, Contacts::Contact &contact, SubShapeId sub_shape_id_a, SubShapeId sub_shape_id_b) {
-    ManifoldRecord *records = manifolds_of(contacts, contact);
+void clear_impulses(Manifold &manifold) {
+    for (uint32_t i = 0; i < manifold.point_count; i++) manifold.points[i].normal_impulse = 0.0f;
+    manifold.friction_impulse_1 = 0.0f;
+    manifold.friction_impulse_2 = 0.0f;
+    manifold.twist_impulse = 0.0f;
+}
+
+Manifold *find_manifold(Contacts &contacts, Contacts::Contact &contact, SubShapeId sub_shape_id_a, SubShapeId sub_shape_id_b) {
+    Manifold *records = manifolds_of(contacts, contact);
     for (uint32_t i = 0; i < contact.manifold_count; i++) {
         if (records[i].sub_shape_id_a == sub_shape_id_a && records[i].sub_shape_id_b == sub_shape_id_b) return &records[i];
     }
     return nullptr;
 }
 
-ManifoldRecord *add_manifold(Contacts &contacts, Contacts::Contact &contact, SubShapeId sub_shape_id_a, SubShapeId sub_shape_id_b) {
+Manifold *add_manifold(Contacts &contacts, Contacts::Contact &contact, SubShapeId sub_shape_id_a, SubShapeId sub_shape_id_b) {
     if (contact.manifold_count == ((uint32_t)1 << contact.manifold_class)) {
         const uint32_t manifold_class = contact.manifold_class + 1;
         TUMBLE_ASSERT(manifold_class < MANIFOLD_CLASS_COUNT);
         const uint32_t block = acquire_block(contacts, manifold_class);
         util::copy(contacts.manifold_blocks[manifold_class].data + ((size_t)block << manifold_class), manifolds_of(contacts, contact),
-                   contact.manifold_count * sizeof(ManifoldRecord));
+                   contact.manifold_count * sizeof(Manifold));
         release_block(contacts, contact.manifold_class, contact.manifold_block);
         contact.manifold_class = manifold_class;
         contact.manifold_block = block;
     }
-    ManifoldRecord &manifold = manifolds_of(contacts, contact)[contact.manifold_count++];
+    Manifold &manifold = manifolds_of(contacts, contact)[contact.manifold_count++];
     manifold = {};
     manifold.sub_shape_id_a = sub_shape_id_a;
     manifold.sub_shape_id_b = sub_shape_id_b;
@@ -223,7 +230,7 @@ ManifoldRecord *add_manifold(Contacts &contacts, Contacts::Contact &contact, Sub
 }
 
 void clear_manifolds(Contacts &contacts, Contacts::Contact &contact, WorldEvents &events, bool queue_events) {
-    const ManifoldRecord *records = manifolds_of(contacts, contact);
+    const Manifold *records = manifolds_of(contacts, contact);
     for (uint32_t i = 0; i < contact.manifold_count; i++) {
         if (queue_events) {
             queue_removed_event(contacts, contact, records[i]);
@@ -236,7 +243,7 @@ void clear_manifolds(Contacts &contacts, Contacts::Contact &contact, WorldEvents
 }
 
 void remove_stale_manifolds(Contacts &contacts, Contacts::Contact &contact, WorldEvents &events) {
-    ManifoldRecord *records = manifolds_of(contacts, contact);
+    Manifold *records = manifolds_of(contacts, contact);
     uint32_t kept = 0;
     for (uint32_t i = 0; i < contact.manifold_count; i++) {
         if (records[i].last_processed_frame != contacts.frame_stamp) {

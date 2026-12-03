@@ -3,6 +3,7 @@
 #include "test.h"
 #include "physics/event_log.h"
 #include "physics/world_test_scene.h"
+#include "tumble/math/quatf.h"
 #include "tumble/math/vec3f.h"
 #include "tumble/physics/body/rigid_body.h"
 #include "tumble/physics/body/rigid_body_step.h"
@@ -20,7 +21,6 @@
 struct ContactScene {
     World *world;
     uint32_t layer;
-    collections::Array<uint32_t> indices;
     ContactSolver solver;
 };
 
@@ -37,7 +37,6 @@ inline ContactScene make_contact_scene() {
 }
 
 inline void release_contact_scene(ContactScene &scene) {
-    scene.indices.release();
     world::destroy(scene.world);
 }
 
@@ -78,7 +77,7 @@ inline ContactManifold touching_manifold(const Float3 *points, uint32_t num_poin
 
 /** a new step: no constraints, no contact events, the stamps advanced */
 inline void begin_contact_step(ContactScene &scene) {
-    scene.world->contact_constraints.contact_indices.length = 0;
+    scene.world->contact_constraints.rows.length = 0;
     scene.world->step_index++;
     scene.world->contacts.frame_stamp++;
     scene.world->bodies.step_stamp++;
@@ -95,11 +94,16 @@ inline bool add_contact(ContactScene &scene, BodyId body_id_a, BodyId body_id_b,
                                                        *body_a, *body_b, manifold, scene.world->settings, scene.world->events);
 }
 
-/** every live constraint, in pool order */
-inline const collections::Array<uint32_t> &all_contact_indices(ContactScene &scene) {
-    scene.indices.length = 0;
-    for (uint32_t i = 0; i < scene.world->contact_constraints.contact_indices.length; i++) scene.indices.push(i);
-    return scene.indices;
+/** the manifold of a contact kept as the cache path keeps it, the bodies not having moved since its narrowphase */
+inline bool add_contact_from_cache(ContactScene &scene, BodyId body_id_a, BodyId body_id_b, int32_t contact_index, uint32_t manifold_index) {
+    RigidBody *body_a = bodies::get(scene.world->bodies, body_id_a);
+    RigidBody *body_b = bodies::get(scene.world->bodies, body_id_b);
+    Float4 rotation_a, rotation_b;
+    quatf::store(rotation_a, bodies::sim(scene.world->bodies, *body_a).quaternion);
+    quatf::store(rotation_b, bodies::sim(scene.world->bodies, *body_b).quaternion);
+    return contact_constraints::add_contact_constraint_from_cache(scene.world->contact_constraints, scene.world->contacts, scene.world->bodies,
+                                                                  *body_a, *body_b, contact_index, manifold_index, rotation_a, rotation_b,
+                                                                  scene.world->events);
 }
 
 /** every live constraint batched for the contact solver, with no body moved since the step began */
@@ -108,8 +112,7 @@ inline void begin_contact_solve(ContactScene &scene, Softness softness = softnes
     contact_solver::prepare_states(world.bodies);
     contact_solver::begin_colouring(scene.solver, world.temp_allocator, world.bodies);
     contact_solver::prepare(scene.solver, world.temp_allocator, world.contact_constraints, world.contacts, world.bodies,
-                            all_contact_indices(scene), 1.0f, softness,
-                            softness, world.settings.narrowphase.speculative_contact_distance);
+                            1.0f, softness, softness, world.settings.narrowphase.speculative_contact_distance);
 }
 
 inline void warm_start_contacts(ContactScene &scene) {

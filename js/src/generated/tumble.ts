@@ -7,7 +7,7 @@
 import type { Instance } from '../module.js';
 
 /** fnv-1a of the description the manifest produced; the wasm carries the same and the loader refuses a mismatch. */
-export const SCHEMA_HASH = 0xd7d1c581;
+export const SCHEMA_HASH = 0xa29ea9e5;
 /** bytes of scratch the loader allocates for value params: the most any one call needs. */
 export const SCRATCH_BYTES = 416;
 
@@ -1089,34 +1089,6 @@ export const MassProperties = {
         out.inertia[13] = view.getFloat32(offset + 68, true);
         out.inertia[14] = view.getFloat32(offset + 72, true);
         out.inertia[15] = view.getFloat32(offset + 76, true);
-        return out;
-    },
-};
-
-export type ContactsSettings = { contactPointPreserveLambdaMaxDistSq: number };
-export const ContactsSettings = {
-    size: 4,
-    create(): ContactsSettings {
-        return { contactPointPreserveLambdaMaxDistSq: 0 };
-    },
-    /** reads the value at a byte address of the wasm's memory into out, and returns out. */
-    read(out: ContactsSettings, address: number): ContactsSettings {
-        const mem = wasm.mem;
-        out.contactPointPreserveLambdaMaxDistSq = mem.f32[(address + 0) >> 2]!;
-        return out;
-    },
-    /** writes the value at a byte address of the wasm's memory. */
-    write(address: number, value: ContactsSettings): void {
-        const mem = wasm.mem;
-        mem.f32[(address + 0) >> 2] = value.contactPointPreserveLambdaMaxDistSq;
-    },
-    /** writes it at a byte offset of any buffer (little-endian), laid out as in the wasm's memory. */
-    writeTo(view: DataView, offset: number, value: ContactsSettings): void {
-        view.setFloat32(offset + 0, value.contactPointPreserveLambdaMaxDistSq, true);
-    },
-    /** reads it at a byte offset of any buffer (little-endian) into out, and returns out. */
-    readFrom(out: ContactsSettings, view: DataView, offset: number): ContactsSettings {
-        out.contactPointPreserveLambdaMaxDistSq = view.getFloat32(offset + 0, true);
         return out;
     },
 };
@@ -6566,7 +6538,6 @@ export type WorldSettings = Handle<'WorldSettings'>;
 export type WorldSettingsValue = {
     gravity: Vec3f;
     gravityEnabled: boolean;
-    contacts: ContactsSettings;
     narrowphase: NarrowphaseSettings;
     solver: SolverSettings;
     sleeping: SleepingSettings;
@@ -6579,17 +6550,15 @@ export const WorldSettings = {
     offset: {
         gravity: 64,
         gravityEnabled: 80,
-        contacts: 84,
-        narrowphase: 88,
-        solver: 124,
-        sleeping: 164,
-        ccd: 176,
+        narrowphase: 84,
+        solver: 120,
+        sleeping: 160,
+        ccd: 172,
     },
     createValue(): WorldSettingsValue {
         return {
             gravity: Vec3f.create(),
             gravityEnabled: false,
-            contacts: ContactsSettings.create(),
             narrowphase: NarrowphaseSettings.create(),
             solver: SolverSettings.create(),
             sleeping: SleepingSettings.create(),
@@ -6603,34 +6572,33 @@ export const WorldSettings = {
         view.setFloat32(offset + 72, value.gravity[2], true);
         view.setFloat32(offset + 76, value.gravity[2], true);
         view.setUint8(offset + 80, value.gravityEnabled ? 1 : 0);
-        view.setFloat32(offset + 84, value.contacts.contactPointPreserveLambdaMaxDistSq, true);
-        view.setFloat32(offset + 88, value.narrowphase.collisionTolerance, true);
-        view.setUint8(offset + 92, value.narrowphase.returnDeepestPoint ? 1 : 0);
-        view.setUint8(offset + 93, value.narrowphase.collideOnlyWithActiveEdges ? 1 : 0);
-        view.setFloat32(offset + 96, value.narrowphase.speculativeContactDistance, true);
-        view.setFloat32(offset + 100, value.narrowphase.manifoldTolerance, true);
-        view.setUint8(offset + 104, value.narrowphase.collideWithBackfaces ? 1 : 0);
-        view.setUint8(offset + 105, value.narrowphase.useManifoldReduction ? 1 : 0);
-        view.setFloat32(offset + 108, value.narrowphase.normalCosMaxDeltaRotation, true);
-        view.setUint8(offset + 112, value.narrowphase.useBodyPairContactCache ? 1 : 0);
-        view.setFloat32(offset + 116, value.narrowphase.contactRecycleDistance, true);
-        view.setFloat32(offset + 120, value.narrowphase.internalEdgeRemovalVertexToleranceSq, true);
-        view.setFloat32(offset + 124, value.solver.minVelocityForRestitution, true);
-        view.setUint32(offset + 128, value.solver.velocityIterations, true);
-        view.setUint32(offset + 132, value.solver.positionIterations, true);
-        view.setUint8(offset + 136, value.solver.warmStarting ? 1 : 0);
-        view.setFloat32(offset + 140, value.solver.penetrationSlop, true);
-        view.setUint32(offset + 144, value.solver.substeps, true);
-        view.setUint32(offset + 148, value.solver.restitutionIterations, true);
-        view.setFloat32(offset + 152, value.solver.contactHertz, true);
-        view.setFloat32(offset + 156, value.solver.contactDampingRatio, true);
-        view.setFloat32(offset + 160, value.solver.contactPushMaxVelocity, true);
-        view.setUint8(offset + 164, value.sleeping.allowSleeping ? 1 : 0);
-        view.setFloat32(offset + 168, value.sleeping.timeBeforeSleep, true);
-        view.setFloat32(offset + 172, value.sleeping.pointVelocitySleepThreshold, true);
-        view.setFloat32(offset + 176, value.ccd.linearCastThreshold, true);
-        view.setFloat32(offset + 180, value.ccd.linearCastMaxPenetration, true);
-        view.setFloat32(offset + 184, value.ccd.minVelocityForRestitution, true);
+        view.setFloat32(offset + 84, value.narrowphase.collisionTolerance, true);
+        view.setUint8(offset + 88, value.narrowphase.returnDeepestPoint ? 1 : 0);
+        view.setUint8(offset + 89, value.narrowphase.collideOnlyWithActiveEdges ? 1 : 0);
+        view.setFloat32(offset + 92, value.narrowphase.speculativeContactDistance, true);
+        view.setFloat32(offset + 96, value.narrowphase.manifoldTolerance, true);
+        view.setUint8(offset + 100, value.narrowphase.collideWithBackfaces ? 1 : 0);
+        view.setUint8(offset + 101, value.narrowphase.useManifoldReduction ? 1 : 0);
+        view.setFloat32(offset + 104, value.narrowphase.normalCosMaxDeltaRotation, true);
+        view.setUint8(offset + 108, value.narrowphase.useBodyPairContactCache ? 1 : 0);
+        view.setFloat32(offset + 112, value.narrowphase.contactRecycleDistance, true);
+        view.setFloat32(offset + 116, value.narrowphase.internalEdgeRemovalVertexToleranceSq, true);
+        view.setFloat32(offset + 120, value.solver.minVelocityForRestitution, true);
+        view.setUint32(offset + 124, value.solver.velocityIterations, true);
+        view.setUint32(offset + 128, value.solver.positionIterations, true);
+        view.setUint8(offset + 132, value.solver.warmStarting ? 1 : 0);
+        view.setFloat32(offset + 136, value.solver.penetrationSlop, true);
+        view.setUint32(offset + 140, value.solver.substeps, true);
+        view.setUint32(offset + 144, value.solver.restitutionIterations, true);
+        view.setFloat32(offset + 148, value.solver.contactHertz, true);
+        view.setFloat32(offset + 152, value.solver.contactDampingRatio, true);
+        view.setFloat32(offset + 156, value.solver.contactPushMaxVelocity, true);
+        view.setUint8(offset + 160, value.sleeping.allowSleeping ? 1 : 0);
+        view.setFloat32(offset + 164, value.sleeping.timeBeforeSleep, true);
+        view.setFloat32(offset + 168, value.sleeping.pointVelocitySleepThreshold, true);
+        view.setFloat32(offset + 172, value.ccd.linearCastThreshold, true);
+        view.setFloat32(offset + 176, value.ccd.linearCastMaxPenetration, true);
+        view.setFloat32(offset + 180, value.ccd.minVelocityForRestitution, true);
     },
     /** reads it at a byte offset of any buffer (little-endian) into out, and returns out. */
     readFrom(out: WorldSettingsValue, view: DataView, offset: number): WorldSettingsValue {
@@ -6638,34 +6606,33 @@ export const WorldSettings = {
         out.gravity[1] = view.getFloat32(offset + 68, true);
         out.gravity[2] = view.getFloat32(offset + 72, true);
         out.gravityEnabled = view.getUint8(offset + 80) !== 0;
-        out.contacts.contactPointPreserveLambdaMaxDistSq = view.getFloat32(offset + 84, true);
-        out.narrowphase.collisionTolerance = view.getFloat32(offset + 88, true);
-        out.narrowphase.returnDeepestPoint = view.getUint8(offset + 92) !== 0;
-        out.narrowphase.collideOnlyWithActiveEdges = view.getUint8(offset + 93) !== 0;
-        out.narrowphase.speculativeContactDistance = view.getFloat32(offset + 96, true);
-        out.narrowphase.manifoldTolerance = view.getFloat32(offset + 100, true);
-        out.narrowphase.collideWithBackfaces = view.getUint8(offset + 104) !== 0;
-        out.narrowphase.useManifoldReduction = view.getUint8(offset + 105) !== 0;
-        out.narrowphase.normalCosMaxDeltaRotation = view.getFloat32(offset + 108, true);
-        out.narrowphase.useBodyPairContactCache = view.getUint8(offset + 112) !== 0;
-        out.narrowphase.contactRecycleDistance = view.getFloat32(offset + 116, true);
-        out.narrowphase.internalEdgeRemovalVertexToleranceSq = view.getFloat32(offset + 120, true);
-        out.solver.minVelocityForRestitution = view.getFloat32(offset + 124, true);
-        out.solver.velocityIterations = view.getUint32(offset + 128, true);
-        out.solver.positionIterations = view.getUint32(offset + 132, true);
-        out.solver.warmStarting = view.getUint8(offset + 136) !== 0;
-        out.solver.penetrationSlop = view.getFloat32(offset + 140, true);
-        out.solver.substeps = view.getUint32(offset + 144, true);
-        out.solver.restitutionIterations = view.getUint32(offset + 148, true);
-        out.solver.contactHertz = view.getFloat32(offset + 152, true);
-        out.solver.contactDampingRatio = view.getFloat32(offset + 156, true);
-        out.solver.contactPushMaxVelocity = view.getFloat32(offset + 160, true);
-        out.sleeping.allowSleeping = view.getUint8(offset + 164) !== 0;
-        out.sleeping.timeBeforeSleep = view.getFloat32(offset + 168, true);
-        out.sleeping.pointVelocitySleepThreshold = view.getFloat32(offset + 172, true);
-        out.ccd.linearCastThreshold = view.getFloat32(offset + 176, true);
-        out.ccd.linearCastMaxPenetration = view.getFloat32(offset + 180, true);
-        out.ccd.minVelocityForRestitution = view.getFloat32(offset + 184, true);
+        out.narrowphase.collisionTolerance = view.getFloat32(offset + 84, true);
+        out.narrowphase.returnDeepestPoint = view.getUint8(offset + 88) !== 0;
+        out.narrowphase.collideOnlyWithActiveEdges = view.getUint8(offset + 89) !== 0;
+        out.narrowphase.speculativeContactDistance = view.getFloat32(offset + 92, true);
+        out.narrowphase.manifoldTolerance = view.getFloat32(offset + 96, true);
+        out.narrowphase.collideWithBackfaces = view.getUint8(offset + 100) !== 0;
+        out.narrowphase.useManifoldReduction = view.getUint8(offset + 101) !== 0;
+        out.narrowphase.normalCosMaxDeltaRotation = view.getFloat32(offset + 104, true);
+        out.narrowphase.useBodyPairContactCache = view.getUint8(offset + 108) !== 0;
+        out.narrowphase.contactRecycleDistance = view.getFloat32(offset + 112, true);
+        out.narrowphase.internalEdgeRemovalVertexToleranceSq = view.getFloat32(offset + 116, true);
+        out.solver.minVelocityForRestitution = view.getFloat32(offset + 120, true);
+        out.solver.velocityIterations = view.getUint32(offset + 124, true);
+        out.solver.positionIterations = view.getUint32(offset + 128, true);
+        out.solver.warmStarting = view.getUint8(offset + 132) !== 0;
+        out.solver.penetrationSlop = view.getFloat32(offset + 136, true);
+        out.solver.substeps = view.getUint32(offset + 140, true);
+        out.solver.restitutionIterations = view.getUint32(offset + 144, true);
+        out.solver.contactHertz = view.getFloat32(offset + 148, true);
+        out.solver.contactDampingRatio = view.getFloat32(offset + 152, true);
+        out.solver.contactPushMaxVelocity = view.getFloat32(offset + 156, true);
+        out.sleeping.allowSleeping = view.getUint8(offset + 160) !== 0;
+        out.sleeping.timeBeforeSleep = view.getFloat32(offset + 164, true);
+        out.sleeping.pointVelocitySleepThreshold = view.getFloat32(offset + 168, true);
+        out.ccd.linearCastThreshold = view.getFloat32(offset + 172, true);
+        out.ccd.linearCastMaxPenetration = view.getFloat32(offset + 176, true);
+        out.ccd.minVelocityForRestitution = view.getFloat32(offset + 180, true);
         return out;
     },
 
@@ -6685,39 +6652,32 @@ export const WorldSettings = {
         mem.u8[worldSettings + 80] = value ? 1 : 0;
     },
 
-    readContacts(out: ContactsSettings, worldSettings: WorldSettings): ContactsSettings {
-        return ContactsSettings.read(out, worldSettings + 84);
-    },
-    writeContacts(worldSettings: WorldSettings, value: ContactsSettings): void {
-        ContactsSettings.write(worldSettings + 84, value);
-    },
-
     readNarrowphase(out: NarrowphaseSettings, worldSettings: WorldSettings): NarrowphaseSettings {
-        return NarrowphaseSettings.read(out, worldSettings + 88);
+        return NarrowphaseSettings.read(out, worldSettings + 84);
     },
     writeNarrowphase(worldSettings: WorldSettings, value: NarrowphaseSettings): void {
-        NarrowphaseSettings.write(worldSettings + 88, value);
+        NarrowphaseSettings.write(worldSettings + 84, value);
     },
 
     readSolver(out: SolverSettings, worldSettings: WorldSettings): SolverSettings {
-        return SolverSettings.read(out, worldSettings + 124);
+        return SolverSettings.read(out, worldSettings + 120);
     },
     writeSolver(worldSettings: WorldSettings, value: SolverSettings): void {
-        SolverSettings.write(worldSettings + 124, value);
+        SolverSettings.write(worldSettings + 120, value);
     },
 
     readSleeping(out: SleepingSettings, worldSettings: WorldSettings): SleepingSettings {
-        return SleepingSettings.read(out, worldSettings + 164);
+        return SleepingSettings.read(out, worldSettings + 160);
     },
     writeSleeping(worldSettings: WorldSettings, value: SleepingSettings): void {
-        SleepingSettings.write(worldSettings + 164, value);
+        SleepingSettings.write(worldSettings + 160, value);
     },
 
     readCcd(out: CcdSettings, worldSettings: WorldSettings): CcdSettings {
-        return CcdSettings.read(out, worldSettings + 176);
+        return CcdSettings.read(out, worldSettings + 172);
     },
     writeCcd(worldSettings: WorldSettings, value: CcdSettings): void {
-        CcdSettings.write(worldSettings + 176, value);
+        CcdSettings.write(worldSettings + 172, value);
     },
 
     create(): WorldSettings {

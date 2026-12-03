@@ -115,8 +115,8 @@ static void acceleration_integration_update(uint32_t count, const BodyMotion *mo
     ccd::clear(world.ccd, world.bodies, world.temp_allocator);
     temp_allocator::grow(world.temp_allocator);
 
-    // the step before's contact constraints
-    world.contact_constraints.contact_indices.length = 0;
+    // the step before's solver rows
+    world.contact_constraints.rows.length = 0;
 
     // a contact is fresh this step iff its last_processed_frame matches
     world.contacts.frame_stamp++;
@@ -273,7 +273,7 @@ static bool reduction_finalize_and_create_constraints(NarrowphaseContext &contex
     return constraints_created;
 }
 
-/** a convex pair's manifold made straight into its contact constraint; whether one was created */
+/** a convex pair's manifold into its contact's manifold; whether a row was made */
 static bool narrowphase_convex_pair(World &world, RigidBody &body_a, RigidBody &body_b, const Transform &transform_a,
                                     const Transform &transform_b, float speculative_distance, int32_t contact_index) {
     LocalManifold local;
@@ -285,6 +285,11 @@ static bool narrowphase_convex_pair(World &world, RigidBody &body_a, RigidBody &
     }
 
     const Mat4f a_in_world = mat4f::from_rotation_translation(transform_a.quaternion, transform_a.position);
+    if (local.count <= manifold::MAX_CONTACT_POINTS) {
+        return contact_constraints::add_convex_contact(world.contact_constraints, world.contacts, world.bodies, contact_index, body_a, body_b, local,
+                                                       a_in_world, world.settings, world.events);
+    }
+
     ContactManifold &m = world.narrowphase_scratch.temp_manifold;
     const Vec3f normal = vec3f::normalize(mat4f::multiply3x3_vec(a_in_world, vec3f::load(local.normal)));
     m.base_offset = bodies::sim(world.bodies, body_a).position;
@@ -303,7 +308,7 @@ static bool narrowphase_convex_pair(World &world, RigidBody &body_a, RigidBody &
     }
     m.num_contact_points = count;
     m.penetration_depth = -deepest;
-    if (m.num_contact_points > manifold::MAX_CONTACT_POINTS) manifold::prune_contact_points(m, m.world_space_normal);
+    manifold::prune_contact_points(m, m.world_space_normal);
 
     return contact_constraints::add_contact_constraint(world.contact_constraints, world.contacts, world.bodies, contact_index, body_a, body_b, m,
                                                        world.settings, world.events);
@@ -375,13 +380,16 @@ static bool get_contacts_from_cache(World &world, const RigidBody &body_a, const
         return false;
     }
 
-    // every manifold rebuilt from its cached record; the contact stores body a's id at most b's, and passing the bodies that way round makes the build's swap a no-op
+    // every manifold kept; the contact stores body a's id at most b's, and the pose cache body a's of the narrowphase's order
     RigidBody &ordered_a = *world.bodies.pool[(uint32_t)contact.body_index[0]];
     RigidBody &ordered_b = *world.bodies.pool[(uint32_t)contact.body_index[1]];
+    const bool reversed = body_a.index != ordered_a.index;
+    const Contacts::PoseCache &cache = contact.pose_cache;
     for (uint32_t i = 0; i < contact.manifold_count; i++) {
-        if (contacts::manifolds_of(world.contacts, contact)[i].constraint.num_contact_points > 0) {
+        if (contacts::manifolds_of(world.contacts, contact)[i].point_count > 0) {
             any_constraints_created |= contact_constraints::add_contact_constraint_from_cache(
-                world.contact_constraints, world.contacts, world.bodies, ordered_a, ordered_b, contact_index, i, world.events);
+                world.contact_constraints, world.contacts, world.bodies, ordered_a, ordered_b, contact_index, i,
+                reversed ? cache.rotation_b : cache.rotation_a, reversed ? cache.rotation_a : cache.rotation_b, world.events);
         }
     }
 
@@ -409,6 +417,20 @@ static bool reject_pair(World &world, Contacts::Contact &contact, const RigidBod
     islands::unlink_contact(world.islands, world.contacts, contact_index);
     if (contact.manifold_count != 0) contacts::clear_manifolds(world.contacts, contact, world.events, false);
     return true;
+}
+
+/** the rows made for the contact since `first_row` take the places its manifolds will have once the ones not processed this step are removed */
+static void reindex_rows(World &world, const Contacts::Contact &contact, uint32_t first_row) {
+    const Manifold *manifolds = contacts::manifolds_of(world.contacts, contact);
+    uint32_t stale = 0;
+    for (uint32_t i = 0; i < contact.manifold_count; i++) stale += manifolds[i].last_processed_frame != world.contacts.frame_stamp;
+    if (stale == 0) return;
+    collections::Array<ContactRow> &rows = world.contact_constraints.rows;
+    for (uint32_t r = first_row; r < rows.length; r++) {
+        uint32_t index = 0;
+        for (uint32_t i = 0; i < rows[r].manifold_index; i++) index += manifolds[i].last_processed_frame == world.contacts.frame_stamp;
+        rows[r].manifold_index = index;
+    }
 }
 
 /**
@@ -446,6 +468,7 @@ static bool collide_contact(World &world, int32_t contact_index, RigidBody *body
     // manifolds, skipping the collision (and the per step jitter of the penetration axis that perturbs friction in stacks)
     bool pair_handled = false;
     bool any_constraints_created = false;
+    const uint32_t first_row = world.contact_constraints.rows.length;
     const bool pair_cacheable = use_body_pair_cache && body_a->caches_pairs && body_b->caches_pairs;
     const Contacts::PoseCache &pose_cache = contact.pose_cache;
     const bool has_contacts = contact.manifold_count != 0;
@@ -474,7 +497,10 @@ static bool collide_contact(World &world, int32_t contact_index, RigidBody *body
     if (pair_cacheable && !pair_handled && any_constraints_created) contacts::set_cache(world.contacts, world.bodies, contact_index, *body_a, *body_b, true);
 
     // manifolds not stamped this step (sub shapes no longer colliding); a cache hit stamped every one
-    if (!pair_handled) contacts::remove_stale_manifolds(world.contacts, contact, world.events);
+    if (!pair_handled) {
+        reindex_rows(world, contact, first_row);
+        contacts::remove_stale_manifolds(world.contacts, contact, world.events);
+    }
 
     if (pair_cacheable && !pair_handled && !any_constraints_created && !senses &&
         contact.manifold_count == 0) {
@@ -772,7 +798,7 @@ static bool on_ccd_contact_added(World &world, RigidBody &body_a, RigidBody &bod
     if (contact_index == contacts::INVALID_CONTACT_KEY) contact_index = contacts::create_contact(world.contacts, *ordered_a, *ordered_b);
     Contacts::Contact &contact = world.contacts.contacts[(uint32_t)contact_index];
 
-    ManifoldRecord *record = contacts::find_manifold(world.contacts, contact, ordered_manifold->sub_shape_id_a, ordered_manifold->sub_shape_id_b);
+    Manifold *record = contacts::find_manifold(world.contacts, contact, ordered_manifold->sub_shape_id_a, ordered_manifold->sub_shape_id_b);
     const bool persisted = record != nullptr;
     if (!persisted) record = contacts::add_manifold(world.contacts, contact, ordered_manifold->sub_shape_id_a, ordered_manifold->sub_shape_id_b);
     record->last_processed_frame = world.contacts.frame_stamp;
@@ -1084,13 +1110,10 @@ static void colour_joints(World &world, ContactSolver &contacts, collections::Sp
     BodyMotion *motions = temp_allocator::allocate<BodyMotion>(world.temp_allocator, active_body_count);
     read_motions(world, motions, substep_time);
 
-    const uint32_t total_contacts = world.contact_constraints.contact_indices.length;
     const collections::Array<ConstraintId> &awake_joints = world.bodies.sets.sets[solver_set::AWAKE].joints;
     const uint32_t total_joints = awake_joints.length;
 
-    collections::Span<uint32_t> contact_order = temp_allocator::allocate_span<uint32_t>(world.temp_allocator, total_contacts);
     collections::Span<ConstraintId> joint_ids = temp_allocator::allocate_span<ConstraintId>(world.temp_allocator, total_joints);
-    for (uint32_t i = 0; i < total_contacts; i++) contact_order[i] = i;
     uint32_t enabled_joints = 0;
     for (uint32_t i = 0; i < total_joints; i++) {
         ConstraintBase &joint = *constraints::get(world.constraints, awake_joints[i]);
@@ -1112,9 +1135,8 @@ static void colour_joints(World &world, ContactSolver &contacts, collections::Sp
     uint32_t group_joint_start[contact_solver::GRAPH_GROUP_COUNT + 1] = {};
     contact_solver::begin_colouring(contacts, world.temp_allocator, world.bodies);
     colour_joints(world, contacts, joint_ids, joint_groups, joints_by_group, group_joint_start);
-    contact_solver::prepare(contacts, world.temp_allocator, world.contact_constraints, world.contacts, world.bodies,
-                            collections::Span<const uint32_t>(contact_order.data, total_contacts), warm_start_ratio, contact_softness, static_softness,
-                            world.settings.narrowphase.speculative_contact_distance);
+    contact_solver::prepare(contacts, world.temp_allocator, world.contact_constraints, world.contacts, world.bodies, warm_start_ratio, contact_softness,
+                            static_softness, world.settings.narrowphase.speculative_contact_distance);
     const auto joints_in_group = [&](uint32_t group) {
         return collections::Span<const Constraints::JointRef>{joints_by_group.data + group_joint_start[group],
                                                               group_joint_start[group + 1] - group_joint_start[group]};
@@ -1158,7 +1180,6 @@ static void colour_joints(World &world, ContactSolver &contacts, collections::Sp
     temp_allocator::free_span(world.temp_allocator, joints_by_group);
     temp_allocator::free_span(world.temp_allocator, joint_groups);
     temp_allocator::free(world.temp_allocator, joint_ids.data, total_joints);
-    temp_allocator::free_span(world.temp_allocator, contact_order);
     islands::begin_finish(world.islands);
     finish_positions(world, states);
     temp_allocator::free(world.temp_allocator, motions, active_body_count);

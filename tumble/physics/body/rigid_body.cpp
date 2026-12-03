@@ -611,8 +611,8 @@ void set_shape(World &world, BodyId body_id, Shape *shape, bool wake) {
     // The same leaf and feature numbers can name different geometry after an edit.
     for (int32_t key = body->head_pair_key; key != contacts::INVALID_CONTACT_KEY;) {
         Contacts::Contact &contact = world.contacts.contacts[(uint32_t)contacts::edge_contact(key)];
-        ManifoldRecord *manifolds = contacts::manifolds_of(world.contacts, contact);
-        for (uint32_t i = 0; i < contact.manifold_count; i++) manifolds[i].has_solved = false;
+        Manifold *manifolds = contacts::manifolds_of(world.contacts, contact);
+        for (uint32_t i = 0; i < contact.manifold_count; i++) contacts::clear_impulses(manifolds[i]);
         key = contact.edges[contacts::edge_side(key)].next;
     }
     constraints::notify_shape_changed(world.constraints, *body, vec3f::subtract(body->shape->center_of_mass, previous_center_of_mass));

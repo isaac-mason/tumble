@@ -10,11 +10,6 @@
 TUMBLE_NAMESPACE_BEGIN
 
 struct WorldSettings {
-    struct Contacts {
-        /** squared distance between an old and a new contact point under which the warm start impulse carries over, m2 (1 cm) */
-        float contact_point_preserve_lambda_max_dist_sq = 0.01f * 0.01f;
-    };
-
     struct Narrowphase {
         /** closer than this is colliding (gjk), m */
         float collision_tolerance = 1e-4f;
@@ -85,7 +80,6 @@ struct WorldSettings {
     /** m/s2 */
     Vec3f gravity = vec3f::make(0.0f, -9.81f, 0.0f);
     bool gravity_enabled = true;
-    Contacts contacts;
     Narrowphase narrowphase;
     Solver solver;
     Sleeping sleeping;

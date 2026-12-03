@@ -59,8 +59,6 @@ TUMBLE_BINDINGS {
         .field(FIELD(MassProperties, mass), "kg.")
         .field(FIELD(MassProperties, inertia), "kg m^2, the upper 3x3 of a column-major matrix.");
 
-    VALUE_AS(WorldSettings::Contacts, "ContactsSettings")
-        .field(FIELD(WorldSettings::Contacts, contact_point_preserve_lambda_max_dist_sq));
     VALUE_AS(WorldSettings::Narrowphase, "NarrowphaseSettings")
         .field(FIELD(WorldSettings::Narrowphase, collision_tolerance))
         .field(FIELD(WorldSettings::Narrowphase, return_deepest_point))
@@ -95,7 +93,6 @@ TUMBLE_BINDINGS {
     RECORD(WorldSettings)
         .field(FIELD(WorldSettings, gravity), bind::WRITABLE)
         .field(FIELD(WorldSettings, gravity_enabled), bind::WRITABLE)
-        .field(FIELD(WorldSettings, contacts), bind::WRITABLE)
         .field(FIELD(WorldSettings, narrowphase), bind::WRITABLE)
         .field(FIELD(WorldSettings, solver), bind::WRITABLE)
         .field(FIELD(WorldSettings, sleeping), bind::WRITABLE)
