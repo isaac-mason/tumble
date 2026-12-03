@@ -76,7 +76,7 @@ struct RigidBodySettings {
 
     bool sensor = false;
 
-    /** no ghost collisions on internal edges */
+    /** kept for the api: the simulation leaves ghost contacts on a mesh's flat edges for every body, so it no longer reads this */
     bool enhanced_internal_edge_removal = false;
 
     /** a kinematic body that also collides with static and kinematic bodies */
@@ -159,7 +159,7 @@ struct RigidBody {
     /** detects collisions without responding to them */
     bool sensor;
 
-    /** no ghost collisions on internal edges */
+    /** kept for the api: the simulation no longer reads it */
     bool enhanced_internal_edge_removal;
 
     /** a kinematic body that also collides with static and kinematic bodies */

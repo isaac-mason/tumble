@@ -95,34 +95,35 @@ void test_contact_geometry_claims_each_old_impulse_once(TestCtx &ctx) {
     const BodyId b = add_contact_body(scene, box::create({.half_extents = vec3f::splat(.004f)}), MotionType::DYNAMIC, {0,.004f,0});
     Float3 points[] = {{-.004f,0,0}, {.004f,0,0}};
     ContactManifold m = touching_manifold(points, 2, {0,1,0});
+    uint32_t primitives[2] = {0, 0};
     for (int keyed = 0; keyed < 2; ++keyed) {
         m.relative_contact_points_on_a[0] = m.relative_contact_points_on_b[0] = vec3f::load(points[0]);
         m.relative_contact_points_on_a[1] = m.relative_contact_points_on_b[1] = vec3f::load(points[1]);
         if (keyed) {
-            m.sources[0] = {1,2,0,0};
-            m.sources[1] = {1,2,1,0};
+            primitives[0] = 0;
+            primitives[1] = 1;
         }
         begin_contact_step(scene);
-        CHECK(ctx, add_contact(scene,a,b,m));
+        CHECK(ctx, add_contact(scene,a,b,m,nullptr,primitives));
         auto &c = contact_constraints::manifold_of(scene.world->contact_constraints,scene.world->contacts,0);
         c.points[0].normal_impulse = 3;
         c.points[1].normal_impulse = 1;
         {
-            const ContactPointSource first = m.sources[0];
-            m.sources[0] = m.sources[1];
-            m.sources[1] = first;
+            const uint32_t first = primitives[0];
+            primitives[0] = primitives[1];
+            primitives[1] = first;
             m.relative_contact_points_on_a[0] = m.relative_contact_points_on_b[0] = vec3f::load(points[1]);
             m.relative_contact_points_on_a[1] = m.relative_contact_points_on_b[1] = vec3f::load(points[0]);
         }
         begin_contact_step(scene);
-        CHECK(ctx, add_contact(scene,a,b,m));
+        CHECK(ctx, add_contact(scene,a,b,m,nullptr,primitives));
         if (keyed) {
             CHECK(ctx, c.points[0].normal_impulse == 1);
             CHECK(ctx, c.points[1].normal_impulse == 3);
-            m.sources[0].leaf_a = 42;
-            m.sources[1].leaf_a = 43;
+            primitives[0] = 42;
+            primitives[1] = 43;
             begin_contact_step(scene);
-            CHECK(ctx, add_contact(scene,a,b,m));
+            CHECK(ctx, add_contact(scene,a,b,m,nullptr,primitives));
             CHECK(ctx, c.points[0].normal_impulse == 0 && c.points[1].normal_impulse == 0);
         } else {
             CHECK(ctx, c.points[0].normal_impulse == 3);
@@ -221,10 +222,10 @@ void test_contact_geometry_slide_across_material_seam(TestCtx &ctx) {
         const auto &fresh = first_manifold(world, rows[0].contact_index);
         for (uint32_t i = 0; i < fresh.point_count; ++i) {
             const auto &point = fresh.points[i];
-            if (point.anchor_a.x > 0) {
+            if (point.anchor_a.x > -1e-5f) {
                 crossed = true;
                 CHECK(ctx, point.normal_impulse == 0);
-                CHECK_NEAR(ctx, point.anchor_a.x, .0005f, 1e-5f);
+                CHECK_NEAR(ctx, point.anchor_a.x, 0.0f, 1e-5f);
             } else if (point.normal_impulse == 1) {
                 kept = true;
             }

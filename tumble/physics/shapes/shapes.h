@@ -10,6 +10,7 @@
 #include "tumble/physics/collision/cast_shape_vs_shape.h"
 #include "tumble/physics/collision/collide_point_vs_shape.h"
 #include "tumble/physics/collision/collide_shape_vs_shape.h"
+#include "tumble/physics/collision/pair_manifold.h"
 #include "tumble/physics/collision/support.h"
 #include "tumble/physics/utils/face.h"
 #include "tumble/util/assert.h"
@@ -257,6 +258,7 @@ ShapeDef define_shape(const ShapeDef &def);
 /** the tables, filled once by dispatch.cpp */
 extern ShapeDef shape_defs[SHAPE_TYPE_COUNT];
 extern CollideShapeVsShapeFn collide_table[SHAPE_TYPE_COUNT][SHAPE_TYPE_COUNT];
+extern CollidePairFn pair_table[SHAPE_TYPE_COUNT][SHAPE_TYPE_COUNT];
 extern CastShapeVsShapeFn cast_table[SHAPE_TYPE_COUNT][SHAPE_TYPE_COUNT];
 
 inline const ShapeDef &def_of(const Shape *shape) { return shape_defs[shape_type_index(shape->type)]; }
@@ -267,11 +269,45 @@ bool caches_pairs(const Shape *shape);
 bool yields_multiple_manifolds(const Shape *shape);
 
 void set_shape_def(const ShapeDef &def);
-/** a handler for the pair; a later set for the same pair replaces an earlier one */
+/** a handler for the pair; a later set for the same pair replaces an earlier one, and the pair's manifold function with it */
 void set_collide_shape_fn(ShapeType type_a, ShapeType type_b, CollideShapeVsShapeFn fn);
+/** the pair's manifold function, made by the narrowphase of bodies: a pair without one is collided by its collide function */
+void set_pair_fn(ShapeType type_a, ShapeType type_b, CollidePairFn fn);
 void set_cast_shape_fn(ShapeType type_a, ShapeType type_b, CastShapeVsShapeFn fn);
 inline CollideShapeVsShapeFn collide_fn(ShapeType a, ShapeType b) { return collide_table[shape_type_index(a)][shape_type_index(b)]; }
 inline CastShapeVsShapeFn cast_fn(ShapeType a, ShapeType b) { return cast_table[shape_type_index(a)][shape_type_index(b)]; }
+/** the pair's manifold function: its own, else the collide function's hits made into manifolds, else none */
+inline CollidePairFn pair_fn(ShapeType a, ShapeType b) {
+    const CollidePairFn fn = pair_table[shape_type_index(a)][shape_type_index(b)];
+    if (fn != nullptr) return fn;
+    return collide_fn(a, b) != nullptr ? pair::collide_by_collector : nullptr;
+}
+
+/** what a walk of a shape's children needs of its output: the table to look a pair up in, and when to stop. a query's output is a collector, the narrowphase's a pair context */
+template <typename Out>
+struct Walk;
+
+template <>
+struct Walk<CollideShapeCollector> {
+    using Fn = CollideShapeVsShapeFn;
+    static Fn fn(ShapeType a, ShapeType b) { return collide_fn(a, b); }
+    static bool done(const CollideShapeCollector &out) { return collide_shape::should_early_out(out); }
+};
+
+template <>
+struct Walk<PairContext> {
+    using Fn = CollidePairFn;
+    static Fn fn(ShapeType a, ShapeType b) { return pair_fn(a, b); }
+    static bool done(const PairContext &) { return false; }
+};
+
+/** the instances of a walk of a shape's children, written once for both outputs: put after its definition */
+#define TUMBLE_INSTANTIATE_WALK(walk)                                                                                                 \
+    template void walk<CollideShapeCollector>(CollideShapeCollector &, const CollideShapeSettings &, const Shape *,                   \
+                                              const SubShapeIdBuilder &, const Transform &, const Shape *, const SubShapeIdBuilder &, \
+                                              const Transform &);                                                                     \
+    template void walk<PairContext>(PairContext &, const CollideShapeSettings &, const Shape *, const SubShapeIdBuilder &,            \
+                                    const Transform &, const Shape *, const SubShapeIdBuilder &, const Transform &);
 
 // the calls every shape answers, through its def
 

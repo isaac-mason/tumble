@@ -246,15 +246,12 @@ static inline void walk_overlapping(const StaticCompoundShape::Data &data, const
     }
 }
 
-static bool collide_should_early_out(const CollideShapeCollector &collector) {
-    return collide_shape::should_early_out(collector);
-}
-
 static bool cast_should_early_out(const CastShapeCollector &collector) {
     return collector.early_out_fraction <= -collector::UNBOUNDED;
 }
 
-void collide_static_compound_vs_shape(CollideShapeCollector &collector, const CollideShapeSettings &settings,
+template <typename Out>
+void collide_static_compound_vs_shape(Out &collector, const CollideShapeSettings &settings,
                                       const Shape *shape_a, const SubShapeIdBuilder &sub_shape_id_a,
                                       const Transform &transform_a, const Shape *shape_b,
                                       const SubShapeIdBuilder &sub_shape_id_b, const Transform &transform_b) {
@@ -272,7 +269,7 @@ void collide_static_compound_vs_shape(CollideShapeCollector &collector, const Co
     query_bounds = aabox::expand_by_margin(query_bounds, settings.max_separation_distance);
     query_bounds = divide_box_by_scale(query_bounds, transform_a.scale);
 
-    walk_overlapping(data, query_bounds, collector, collide_should_early_out, [&](uint32_t child_index) {
+    walk_overlapping(data, query_bounds, collector, shapes::Walk<Out>::done, [&](uint32_t child_index) {
         const CompoundShape::Child &child = data.children[child_index];
 
         SubShapeIdBuilder child_sub_shape_id;
@@ -281,12 +278,14 @@ void collide_static_compound_vs_shape(CollideShapeCollector &collector, const Co
         Transform child_world;
         compound::child_transform(child_world, transform_a, child);
 
-        const CollideShapeVsShapeFn fn = shapes::collide_fn(child.shape->type, shape_b->type);
+        const auto fn = shapes::Walk<Out>::fn(child.shape->type, shape_b->type);
         if (fn != nullptr) fn(collector, settings, child.shape, child_sub_shape_id, child_world, shape_b, sub_shape_id_b, transform_b);
     });
 }
+TUMBLE_INSTANTIATE_WALK(collide_static_compound_vs_shape)
 
-void collide_shape_vs_static_compound(CollideShapeCollector &collector, const CollideShapeSettings &settings,
+template <typename Out>
+void collide_shape_vs_static_compound(Out &collector, const CollideShapeSettings &settings,
                                       const Shape *shape_a, const SubShapeIdBuilder &sub_shape_id_a,
                                       const Transform &transform_a, const Shape *shape_b,
                                       const SubShapeIdBuilder &sub_shape_id_b, const Transform &transform_b) {
@@ -304,7 +303,7 @@ void collide_shape_vs_static_compound(CollideShapeCollector &collector, const Co
     query_bounds = aabox::expand_by_margin(query_bounds, settings.max_separation_distance);
     query_bounds = divide_box_by_scale(query_bounds, transform_b.scale);
 
-    walk_overlapping(data, query_bounds, collector, collide_should_early_out, [&](uint32_t child_index) {
+    walk_overlapping(data, query_bounds, collector, shapes::Walk<Out>::done, [&](uint32_t child_index) {
         const CompoundShape::Child &child = data.children[child_index];
 
         SubShapeIdBuilder child_sub_shape_id;
@@ -313,10 +312,11 @@ void collide_shape_vs_static_compound(CollideShapeCollector &collector, const Co
         Transform child_world;
         compound::child_transform(child_world, transform_b, child);
 
-        const CollideShapeVsShapeFn fn = shapes::collide_fn(shape_a->type, child.shape->type);
+        const auto fn = shapes::Walk<Out>::fn(shape_a->type, child.shape->type);
         if (fn != nullptr) fn(collector, settings, shape_a, sub_shape_id_a, transform_a, child.shape, child_sub_shape_id, child_world);
     });
 }
+TUMBLE_INSTANTIATE_WALK(collide_shape_vs_static_compound)
 
 /* cast shape */
 

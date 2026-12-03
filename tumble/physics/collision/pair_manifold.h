@@ -1,0 +1,149 @@
+#pragma once
+
+#include <stdint.h>
+
+#include "tumble/config.h"
+#include "tumble/math/mat4f.h"
+#include "tumble/math/types.h"
+#include "tumble/math/vec3f.h"
+#include "tumble/physics/body/sub_shape.h"
+#include "tumble/physics/collision/collide_shape_vs_shape.h"
+#include "tumble/physics/manifold/manifold.h"
+#include "tumble/util/collections.h"
+
+TUMBLE_NAMESPACE_BEGIN
+
+struct ConvexPairCache;
+struct LocalManifold;
+struct MeshContactCache;
+struct PolytopeScratch;
+struct Shape;
+
+// what the narrowphase of one body pair finds: manifolds of points on each body's surface, from the pair's base and
+// oriented in the world, which the contact then commits, matches to its last step's manifolds and solves
+
+struct PairPoint {
+    Float3 on_a;
+    Float3 on_b;
+    /** the shape features that made the point, stable while they touch */
+    uint32_t feature;
+    /** the triangle or part the point lies on, UINT32_MAX for none */
+    uint32_t primitive;
+};
+
+struct PairManifold {
+    /** unit, world space, from a to b */
+    Float3 normal;
+    uint32_t first_point;
+    uint32_t point_count;
+    SubShapeId sub_shape_id_a;
+    SubShapeId sub_shape_id_b;
+    /** made of several parts of one normal: the contact matches it to its last step's by normal, not by sub shape ids */
+    bool merged;
+};
+
+/** a triangle's or a hit's points before parts of one normal join into a manifold */
+struct PairPart {
+    Float3 normal;
+    /** a second normal parts must share to join: a triangle's own */
+    Float3 reference_normal;
+    uint32_t first_point;
+    uint32_t point_count;
+    SubShapeId sub_shape_id_a;
+    SubShapeId sub_shape_id_b;
+};
+
+/** what a mesh's triangle contact needs beyond its part, to leave the contacts a flat edge would ghost */
+struct PairTriangle {
+    /** the vertex indices in the order the triangle was collided in */
+    uint32_t indices[3];
+    /** bit k for the edge from vertex k to vertex k + 1 that is flat or concave */
+    uint32_t flat_edges;
+    uint32_t feature;
+    /** the deepest separation of the triangle's points */
+    float separation;
+    /** the cosine of the triangle's normal and the manifold's */
+    float normal_cos;
+};
+
+/** one step's room for a pair's narrowphase, kept between pairs so a step allocates nothing once it has grown */
+struct PairScratch {
+    collections::Array<PairPoint> points;
+    collections::Array<PairManifold> manifolds;
+    collections::Array<PairPart> parts;
+    /** the parts that take part in the manifolds, by index */
+    collections::Array<uint32_t> accepted;
+    collections::Array<uint32_t> tentative;
+    collections::Array<PairTriangle> triangles;
+    collections::Array<uint32_t> membership;
+    collections::Array<PairPart> clusters;
+    collections::Array<uint32_t> cluster_sizes;
+};
+
+/** the state one pair's narrowphase runs in, passed down through the shapes' pair functions */
+struct PairContext {
+    PairScratch *scratch;
+    /** body a's origin: every point is relative to it */
+    Vec3f base;
+    /** the pair's caches, for the pair of the bodies' own shapes: null for the pairs of a compound's children */
+    ConvexPairCache *convex_cache;
+    MeshContactCache *mesh_cache;
+    /** the walk of a mesh the pair has no cache for */
+    MeshContactCache *mesh_walk;
+    PolytopeScratch *polytopes;
+    /** parts of a normal join into one manifold */
+    bool merge;
+    /** a contact on an edge or vertex of a mesh's triangle that a flat edge hides is left to the triangle beside it */
+    bool ghost_edges;
+    /** normals closer than this cosine are one manifold's */
+    float merge_cos;
+};
+
+namespace pair {
+
+PairContext create(PairScratch &scratch, Vec3f base);
+void clear(PairScratch &scratch);
+
+/** a manifold of the points from `first_point`, made of the pair's convex shapes: matched by its sub shape ids */
+void add_manifold(PairScratch &scratch, Vec3f normal, uint32_t first_point, uint32_t point_count, SubShapeId sub_shape_id_a,
+                  SubShapeId sub_shape_id_b);
+
+/**
+ * a convex pair's manifold, in a's frame, as a manifold of the pair: its points the midpoints between the surfaces,
+ * `a_in_world` taking them out of a's frame
+ */
+void add_midpoint_manifold(PairContext &context, const LocalManifold &local, const Mat4f &a_in_world, SubShapeId sub_shape_id_a,
+                           SubShapeId sub_shape_id_b);
+
+/**
+ * the points of a manifold of a convex shape against a triangle or a plane, whose normal runs from that surface to the
+ * convex shape, appended to the pair's points and returned as a part. `convex_is_a` says which side the convex shape is; the part's
+ * normal then runs from a to b
+ */
+PairPart add_surface_part(PairContext &context, const LocalManifold &local, const Mat4f &convex_in_world, bool convex_is_a,
+                          uint32_t primitive);
+
+/** the part as a manifold of its own, matched by its sub shape ids */
+void add_single_part(PairContext &context, const PairPart &part);
+
+/** the parts, by index, made into manifolds: one each, or those of one normal together when the context merges */
+void add_parts(PairContext &context, const uint32_t *order, uint32_t count);
+
+/**
+ * cuts the points to at most four, as box3d's cluster reduction does: the two farthest apart in the plane of `plane_normal`, then
+ * the two that add the most area, a tie going to the deeper; `normal` is the manifold's, which the separations are along
+ */
+void reduce_points(PairPoint *points, uint32_t &count, Vec3f normal, Vec3f plane_normal);
+
+/** the pair collided by a shape's collector function, its hits made into manifolds: the pair function of a shape that has none */
+void collide_by_collector(PairContext &context, const CollideShapeSettings &settings, const Shape *shape_a,
+                          const SubShapeIdBuilder &sub_shape_id_a, const Transform &transform_a, const Shape *shape_b,
+                          const SubShapeIdBuilder &sub_shape_id_b, const Transform &transform_b);
+
+}  // namespace pair
+
+typedef void (*CollidePairFn)(PairContext &context, const CollideShapeSettings &settings, const Shape *shape_a,
+                              const SubShapeIdBuilder &sub_shape_id_a, const Transform &transform_a, const Shape *shape_b,
+                              const SubShapeIdBuilder &sub_shape_id_b, const Transform &transform_b);
+
+TUMBLE_NAMESPACE_END

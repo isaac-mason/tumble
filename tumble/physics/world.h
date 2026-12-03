@@ -22,15 +22,14 @@
 TUMBLE_NAMESPACE_BEGIN
 
 struct NarrowphaseScratch {
-    static constexpr uint32_t MAX_REDUCTION_MANIFOLDS = 32;
-    static constexpr uint32_t INLINE_MANIFOLDS = 4;
-    ContactManifold manifolds[INLINE_MANIFOLDS];
-    /** Additional groups, kept for the next body pair and released with the world. */
-    collections::Array<ContactManifold> overflow_manifolds;
-    Vec3f first_world_space_normals[MAX_REDUCTION_MANIFOLDS];
-    ContactManifold temp_manifold;
+    PairScratch pair;
+    /** the triangles of a mesh walked for a pair that keeps none */
+    MeshContactCache mesh_walk;
     /** room for a convex pair's scaled polytopes */
     PolytopeScratch polytopes[2];
+    /** a ccd hit's manifold, and the same turned to the order of its contact's bodies */
+    ContactManifold ccd_manifold;
+    ContactManifold ccd_swapped;
 };
 
 struct World {

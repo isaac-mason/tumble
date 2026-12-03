@@ -124,27 +124,31 @@ void collide_point_vs_scaled(CollidePointCollector &collector, const CollidePoin
 
 /* collide shape */
 
-void collide_scaled_vs_shape(CollideShapeCollector &collector, const CollideShapeSettings &settings,
+template <typename Out>
+void collide_scaled_vs_shape(Out &collector, const CollideShapeSettings &settings,
                              const Shape *shape_a, const SubShapeIdBuilder &sub_shape_id_a, const Transform &transform_a,
                              const Shape *shape_b, const SubShapeIdBuilder &sub_shape_id_b, const Transform &transform_b) {
     const Shape *inner = shapes::as<ScaledShape>(shape_a).shape;
-    const CollideShapeVsShapeFn fn = shapes::collide_fn(inner->type, shape_b->type);
+    const auto fn = shapes::Walk<Out>::fn(inner->type, shape_b->type);
     if (fn == nullptr) return;
 
     const Transform inner_transform = scaled_transform(transform_a, shape_a);
     fn(collector, settings, inner, sub_shape_id_a, inner_transform, shape_b, sub_shape_id_b, transform_b);
 }
+TUMBLE_INSTANTIATE_WALK(collide_scaled_vs_shape)
 
-void collide_shape_vs_scaled(CollideShapeCollector &collector, const CollideShapeSettings &settings,
+template <typename Out>
+void collide_shape_vs_scaled(Out &collector, const CollideShapeSettings &settings,
                              const Shape *shape_a, const SubShapeIdBuilder &sub_shape_id_a, const Transform &transform_a,
                              const Shape *shape_b, const SubShapeIdBuilder &sub_shape_id_b, const Transform &transform_b) {
     const Shape *inner = shapes::as<ScaledShape>(shape_b).shape;
-    const CollideShapeVsShapeFn fn = shapes::collide_fn(shape_a->type, inner->type);
+    const auto fn = shapes::Walk<Out>::fn(shape_a->type, inner->type);
     if (fn == nullptr) return;
 
     const Transform inner_transform = scaled_transform(transform_b, shape_b);
     fn(collector, settings, shape_a, sub_shape_id_a, transform_a, inner, sub_shape_id_b, inner_transform);
 }
+TUMBLE_INSTANTIATE_WALK(collide_shape_vs_scaled)
 
 /* cast shape */
 

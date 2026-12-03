@@ -148,6 +148,11 @@ void collide_convex_vs_convex(CollideShapeCollector &collector, const CollideSha
 bool collide_convex_pair(LocalManifold &out, const Shape *shape_a, const Transform &transform_a, const Shape *shape_b,
                          const Transform &transform_b, float speculative_distance, ConvexPairCache &cache, PolytopeScratch scratch[2]);
 
+/** convex a against convex b as a manifold of the pair, from the context's cache when it has one */
+void collide_pair_convex_vs_convex(PairContext &context, const CollideShapeSettings &settings, const Shape *shape_a,
+                                   const SubShapeIdBuilder &sub_shape_id_a, const Transform &transform_a, const Shape *shape_b,
+                                   const SubShapeIdBuilder &sub_shape_id_b, const Transform &transform_b);
+
 /**
  * convex vs convex in a's local space: `transform_b_in_a` places b relative to a, both rotation + translation only. the
  * query starts from `cache` and leaves itself there when it is given.

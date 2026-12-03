@@ -22,9 +22,9 @@ struct WorldSettings {
         float manifold_tolerance = 1e-3f;
         /** the simulation's own collides see back facing triangles */
         bool collide_with_backfaces = false;
-        /** manifolds of different sub shapes with similar normals merge; a body can turn it off for itself */
+        /** the triangles of a mesh and the hits of a user shape with similar normals merge into one manifold; a body can turn it off for itself */
         bool use_manifold_reduction = true;
-        /** cos of the largest angle between normals that still merge (5 degrees) */
+        /** cos of the largest angle between normals that still merge, and between a manifold and the last step's that it continues (5 degrees) */
         float normal_cos_max_delta_rotation = 0.996194698f;
         /** a pair that barely moved reuses last step's manifolds without a narrowphase */
         bool use_body_pair_contact_cache = true;

@@ -84,14 +84,26 @@ inline void begin_contact_step(ContactScene &scene) {
 }
 
 /** the narrowphase's call for one manifold, through the pair's contact (made on first use) */
-inline bool add_contact(ContactScene &scene, BodyId body_id_a, BodyId body_id_b,
-                        const ContactManifold &manifold) {
+inline bool add_contact(ContactScene &scene, BodyId body_id_a, BodyId body_id_b, const ContactManifold &manifold,
+                        const uint32_t *features = nullptr, const uint32_t *primitives = nullptr) {
     RigidBody *body_a = bodies::get(scene.world->bodies, body_id_a);
     RigidBody *body_b = bodies::get(scene.world->bodies, body_id_b);
     int32_t index = contacts::find_contact(scene.world->contacts, *body_a, *body_b);
     if (index == contacts::INVALID_CONTACT_KEY) index = contacts::create_contact(scene.world->contacts, *body_a, *body_b);
-    return contact_constraints::add_contact_constraint(scene.world->contact_constraints, scene.world->contacts, scene.world->bodies, index,
-                                                       *body_a, *body_b, manifold, scene.world->settings, scene.world->events);
+    PairManifold pair = {};
+    vec3f::store(pair.normal, manifold.world_space_normal);
+    pair.point_count = manifold.num_contact_points;
+    pair.sub_shape_id_a = manifold.sub_shape_id_a;
+    pair.sub_shape_id_b = manifold.sub_shape_id_b;
+    PairPoint points[manifold::MAX_CONTACT_POINTS];
+    for (uint32_t i = 0; i < manifold.num_contact_points; i++) {
+        vec3f::store(points[i].on_a, manifold.relative_contact_points_on_a[i]);
+        vec3f::store(points[i].on_b, manifold.relative_contact_points_on_b[i]);
+        points[i].feature = features != nullptr ? features[i] : 0;
+        points[i].primitive = primitives != nullptr ? primitives[i] : 0;
+    }
+    return contact_constraints::add_pair_manifold(scene.world->contact_constraints, scene.world->contacts, scene.world->bodies, index, *body_a,
+                                                  *body_b, pair, points, manifold.base_offset, scene.world->settings, scene.world->events);
 }
 
 /** the manifold of a contact kept as the cache path keeps it, the bodies not having moved since its narrowphase */

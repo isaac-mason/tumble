@@ -508,16 +508,16 @@ void test_transformed_scaled_compound_rotated_child(TestCtx &ctx) {
 void test_transformed_dispatch_rows(TestCtx &ctx) {
     dispatch::init();
     // the wrapper peels against every shape but the empty one, both ways
-    CHECK(ctx, shapes::collide_fn(ShapeType::TRANSFORMED, ShapeType::SPHERE) == transformed::collide_transformed_vs_shape);
-    CHECK(ctx, shapes::collide_fn(ShapeType::SPHERE, ShapeType::TRANSFORMED) == transformed::collide_shape_vs_transformed);
+    CHECK(ctx, shapes::collide_fn(ShapeType::TRANSFORMED, ShapeType::SPHERE) == transformed::collide_transformed_vs_shape<CollideShapeCollector>);
+    CHECK(ctx, shapes::collide_fn(ShapeType::SPHERE, ShapeType::TRANSFORMED) == transformed::collide_shape_vs_transformed<CollideShapeCollector>);
     CHECK(ctx, shapes::cast_fn(ShapeType::TRANSFORMED, ShapeType::TRIANGLE_MESH) == transformed::cast_transformed_vs_shape);
     CHECK(ctx, shapes::cast_fn(ShapeType::PLANE, ShapeType::TRANSFORMED) == transformed::cast_shape_vs_transformed);
     // against itself the second write of the pair wins, b peeled first
-    CHECK(ctx, shapes::collide_fn(ShapeType::TRANSFORMED, ShapeType::TRANSFORMED) == transformed::collide_shape_vs_transformed);
+    CHECK(ctx, shapes::collide_fn(ShapeType::TRANSFORMED, ShapeType::TRANSFORMED) == transformed::collide_shape_vs_transformed<CollideShapeCollector>);
     // over the compound's rows, under the static compound's, under a later wrapper's
-    CHECK(ctx, shapes::collide_fn(ShapeType::COMPOUND, ShapeType::TRANSFORMED) == transformed::collide_shape_vs_transformed);
-    CHECK(ctx, shapes::collide_fn(ShapeType::TRANSFORMED, ShapeType::STATIC_COMPOUND) != transformed::collide_transformed_vs_shape);
-    CHECK(ctx, shapes::collide_fn(ShapeType::TRANSFORMED, ShapeType::SCALED) != transformed::collide_transformed_vs_shape);
+    CHECK(ctx, shapes::collide_fn(ShapeType::COMPOUND, ShapeType::TRANSFORMED) == transformed::collide_shape_vs_transformed<CollideShapeCollector>);
+    CHECK(ctx, shapes::collide_fn(ShapeType::TRANSFORMED, ShapeType::STATIC_COMPOUND) != transformed::collide_transformed_vs_shape<CollideShapeCollector>);
+    CHECK(ctx, shapes::collide_fn(ShapeType::TRANSFORMED, ShapeType::SCALED) != transformed::collide_transformed_vs_shape<CollideShapeCollector>);
     CHECK(ctx, shapes::collide_fn(ShapeType::TRANSFORMED, ShapeType::EMPTY) == nullptr);
 }
 

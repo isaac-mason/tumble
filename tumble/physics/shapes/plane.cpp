@@ -309,6 +309,40 @@ void collide_convex_vs_plane(CollideShapeCollector &collector, const CollideShap
                              transform_a.scale, &face);
 }
 
+template <bool plane_is_a>
+void collide_pair_convex_vs_plane(PairContext &context, const CollideShapeSettings &settings, const Shape *shape_a,
+                                  const SubShapeIdBuilder &sub_shape_id_a, const Transform &transform_a, const Shape *shape_b,
+                                  const SubShapeIdBuilder &sub_shape_id_b, const Transform &transform_b) {
+    const Shape *plane_shape = plane_is_a ? shape_a : shape_b;
+    const Shape *convex = plane_is_a ? shape_b : shape_a;
+    const Transform &plane_transform = plane_is_a ? transform_a : transform_b;
+    const Transform &convex_transform = plane_is_a ? transform_b : transform_a;
+
+    const Plane scaled_plane = scale_plane(shapes::as<PlaneShape>(plane_shape).plane, plane_transform.scale);
+    const Mat4f plane_to_world = mat4f::from_rotation_translation(plane_transform.quaternion, plane_transform.position);
+    const Mat4f convex_to_world = mat4f::from_rotation_translation(convex_transform.quaternion, convex_transform.position);
+    Mat4f inv_convex_to_world = mat4f::identity();
+    mat4f::invert(inv_convex_to_world, convex_to_world);
+    const Plane local_plane = transform_plane(scaled_plane, mat4f::multiply(inv_convex_to_world, plane_to_world));
+    const Vec3f normal = plane3f::normal(local_plane);
+
+    ConvexGeometry geometry;
+    if (!convex::get_convex_geometry(geometry, convex, convex_transform.scale, context.polytopes[0])) return;
+    const Float4 plane = {vec3f::x(normal), vec3f::y(normal), vec3f::z(normal), -plane3f::constant(local_plane)};
+    LocalManifold manifold;
+    convex::collide_geometry_and_plane(manifold, geometry, plane, settings.max_separation_distance);
+    if (manifold.count == 0) return;
+    PairPart part = pair::add_surface_part(context, manifold, convex_to_world, !plane_is_a, UINT32_MAX);
+    part.sub_shape_id_a = sub_shape_id_a.value;
+    part.sub_shape_id_b = sub_shape_id_b.value;
+    pair::add_single_part(context, part);
+}
+
+template void collide_pair_convex_vs_plane<false>(PairContext &, const CollideShapeSettings &, const Shape *, const SubShapeIdBuilder &,
+                                                  const Transform &, const Shape *, const SubShapeIdBuilder &, const Transform &);
+template void collide_pair_convex_vs_plane<true>(PairContext &, const CollideShapeSettings &, const Shape *, const SubShapeIdBuilder &,
+                                                 const Transform &, const Shape *, const SubShapeIdBuilder &, const Transform &);
+
 /* cast convex vs plane */
 
 void cast_convex_vs_plane(CastShapeCollector &collector, const CastShapeSettings &settings, const Shape *shape_a,

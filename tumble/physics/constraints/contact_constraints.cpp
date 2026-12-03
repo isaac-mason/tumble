@@ -174,11 +174,31 @@ static void set_point(Draft &draft, uint32_t index, Vec3f base, Vec3f point_a, V
     vec3f::store(draft.world_b[index], vec3f::add(base, point_b));
 }
 
-/** a point's feature as the matching sees it: the points of a manifold's other sub shapes carry theirs in it */
-static uint32_t source_feature(const ContactPointSource &source, SubShapeId sub_shape_id_a, SubShapeId sub_shape_id_b) {
-    if (source.leaf_a == sub_shape_id_a && source.leaf_b == sub_shape_id_b) return source.feature;
-    const uint32_t leaf_b = source.leaf_b * 0x85EBCA6Bu;
-    return source.feature ^ (source.leaf_a * 0x9E3779B1u) ^ ((leaf_b << 16) | (leaf_b >> 16));
+/**
+ * the contact's manifold this one continues, not yet processed this step: of the same sub shapes, or for a merged one the
+ * merged manifold of the closest normal within `min_cos`
+ */
+static Manifold *match_manifold(Contacts &contacts, Contacts::Contact &contact, const Manifold &fresh, float min_cos) {
+    Manifold *manifolds = contacts::manifolds_of(contacts, contact);
+    Manifold *best = nullptr;
+    float best_cos = min_cos;
+    for (uint32_t i = 0; i < contact.manifold_count; i++) {
+        Manifold &candidate = manifolds[i];
+        if (candidate.last_processed_frame == contacts.frame_stamp || candidate.merged != fresh.merged ||
+            candidate.sub_shape_id_a != fresh.sub_shape_id_a) {
+            continue;
+        }
+        if (!fresh.merged) {
+            if (candidate.sub_shape_id_b == fresh.sub_shape_id_b) return &candidate;
+            continue;
+        }
+        const float cos = vec3f::dot(vec3f::load(candidate.normal), vec3f::load(fresh.normal));
+        if (cos > best_cos) {
+            best_cos = cos;
+            best = &candidate;
+        }
+    }
+    return best;
 }
 
 /**
@@ -190,11 +210,7 @@ static bool commit_draft(ContactConstraints &contact_constraints, Contacts &cont
     Manifold &fresh = draft.manifold;
     const uint32_t num_points = fresh.point_count;
     Contacts::Contact &contact = contacts.contacts[(uint32_t)contact_index];
-    Manifold *existing = contacts::find_manifold(contacts, contact, fresh.sub_shape_id_a, fresh.sub_shape_id_b);
-    if (existing && existing->last_processed_frame == contacts.frame_stamp) {
-        TUMBLE_ASSERT(false && "duplicate contact manifold for the same body and subshape pair");
-        return false;
-    }
+    Manifold *existing = match_manifold(contacts, contact, fresh, settings.narrowphase.normal_cos_max_delta_rotation);
     Manifold *record = existing;
     if (record == nullptr) record = contacts::add_manifold(contacts, contact, fresh.sub_shape_id_a, fresh.sub_shape_id_b);
     const bool persisted = existing != nullptr;
@@ -273,65 +289,29 @@ static Draft begin_draft(Vec3f normal, uint32_t num_points, SubShapeId sub_shape
     return draft;
 }
 
-bool add_convex_contact(ContactConstraints &contact_constraints, Contacts &contacts, const Bodies &bodies, int32_t contact_index,
-                        RigidBody &body_a_in, RigidBody &body_b_in, const LocalManifold &local, const Mat4f &a_in_world,
-                        const WorldSettings &settings, WorldEvents &events) {
-    TUMBLE_ASSERT(local.count <= manifold::MAX_CONTACT_POINTS);
+bool add_pair_manifold(ContactConstraints &contact_constraints, Contacts &contacts, const Bodies &bodies, int32_t contact_index,
+                       RigidBody &body_a_in, RigidBody &body_b_in, const PairManifold &pair, const PairPoint *points, Vec3f base,
+                       const WorldSettings &settings, WorldEvents &events) {
+    TUMBLE_ASSERT(pair.point_count > 0 && pair.point_count <= manifold::MAX_CONTACT_POINTS);
     const bool swapped = body_a_in.id > body_b_in.id;
     RigidBody &body_a = swapped ? body_b_in : body_a_in;
     RigidBody &body_b = swapped ? body_a_in : body_b_in;
 
-    const Vec3f base = bodies::sim(bodies, body_a_in).position;
-    const Vec3f narrowphase_normal = vec3f::normalize(mat4f::multiply3x3_vec(a_in_world, vec3f::load(local.normal)));
+    const Vec3f narrowphase_normal = vec3f::load(pair.normal);
     const Vec3f normal = swapped ? vec3f::negate(narrowphase_normal) : narrowphase_normal;
     const Vec3f com_minus_base_a = vec3f::subtract(bodies::sim(bodies, body_a).center_of_mass_position, base);
     const Vec3f com_minus_base_b = vec3f::subtract(bodies::sim(bodies, body_b).center_of_mass_position, base);
 
-    float deepest = local.points[0].separation;
-    for (uint32_t i = 1; i < local.count; i++) deepest = scalar::min(deepest, local.points[i].separation);
-    Draft draft = begin_draft(normal, local.count, sub_shape::EMPTY_SUB_SHAPE_ID, sub_shape::EMPTY_SUB_SHAPE_ID, -deepest);
-    for (uint32_t i = 0; i < local.count; i++) {
-        const Vec3f middle = mat4f::multiply3x3_vec(a_in_world, vec3f::load(local.points[i].point));
-        const float half = 0.5f * local.points[i].separation;
-        const Vec3f on_a = vec3f::scale_and_add(middle, narrowphase_normal, -half);
-        const Vec3f on_b = vec3f::scale_and_add(middle, narrowphase_normal, half);
-        set_point(draft, i, base, swapped ? on_b : on_a, swapped ? on_a : on_b, com_minus_base_a, com_minus_base_b, normal,
-                  local.points[i].feature_id, 0);
-    }
-    return commit_draft(contact_constraints, contacts, bodies, contact_index, body_a, body_b, draft, settings, events);
-}
-
-bool add_contact_constraint(ContactConstraints &contact_constraints, Contacts &contacts, const Bodies &bodies, int32_t contact_index,
-                            RigidBody &body_a_in, RigidBody &body_b_in, const ContactManifold &manifold_in,
-                            const WorldSettings &settings, WorldEvents &events) {
-    TUMBLE_ASSERT(manifold_in.num_contact_points <= manifold::MAX_CONTACT_POINTS);
-
-    RigidBody *body_a_ptr = &body_a_in;
-    RigidBody *body_b_ptr = &body_b_in;
-    const ContactManifold *manifold_ptr = &manifold_in;
-    ContactManifold swapped;
-    if (body_a_in.id > body_b_in.id) {
-        body_a_ptr = &body_b_in;
-        body_b_ptr = &body_a_in;
-        swapped = manifold_in;
-        manifold::swap_shapes(swapped);
-        manifold_ptr = &swapped;
-    }
-    RigidBody &body_a = *body_a_ptr;
-    RigidBody &body_b = *body_b_ptr;
-    const ContactManifold &contact_manifold = *manifold_ptr;
-    const uint32_t num_points = contact_manifold.num_contact_points;
-
-    const Vec3f base_offset = contact_manifold.base_offset;
-    const Vec3f com_minus_base_a = vec3f::subtract(bodies::sim(bodies, body_a).center_of_mass_position, base_offset);
-    const Vec3f com_minus_base_b = vec3f::subtract(bodies::sim(bodies, body_b).center_of_mass_position, base_offset);
-    Draft draft = begin_draft(contact_manifold.world_space_normal, num_points, contact_manifold.sub_shape_id_a, contact_manifold.sub_shape_id_b,
-                              contact_manifold.penetration_depth);
-    for (uint32_t i = 0; i < num_points; i++) {
-        const ContactPointSource &source = contact_manifold.sources[i];
-        set_point(draft, i, base_offset, contact_manifold.relative_contact_points_on_a[i], contact_manifold.relative_contact_points_on_b[i],
-                  com_minus_base_a, com_minus_base_b, contact_manifold.world_space_normal,
-                  source_feature(source, contact_manifold.sub_shape_id_a, contact_manifold.sub_shape_id_b), source.primitive);
+    Draft draft = begin_draft(normal, pair.point_count, swapped ? pair.sub_shape_id_b : pair.sub_shape_id_a,
+                              swapped ? pair.sub_shape_id_a : pair.sub_shape_id_b, -scalar::FLOAT_MAX);
+    draft.manifold.merged = pair.merged;
+    for (uint32_t i = 0; i < pair.point_count; i++) {
+        const PairPoint &point = points[i];
+        const Vec3f on_a = vec3f::load(point.on_a);
+        const Vec3f on_b = vec3f::load(point.on_b);
+        set_point(draft, i, base, swapped ? on_b : on_a, swapped ? on_a : on_b, com_minus_base_a, com_minus_base_b, normal, point.feature,
+                  point.primitive);
+        draft.penetration = scalar::max(draft.penetration, -draft.manifold.points[i].separation);
     }
     return commit_draft(contact_constraints, contacts, bodies, contact_index, body_a, body_b, draft, settings, events);
 }

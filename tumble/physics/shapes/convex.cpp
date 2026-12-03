@@ -1,4 +1,3 @@
-#include "tumble/physics/manifold/manifold.h"
 #include "tumble/physics/shapes/convex.h"
 
 #include "tumble/math/aabox.h"
@@ -411,50 +410,9 @@ void add_triangle_hit(CollideShapeCollector &collector, const CollideShapeSettin
 void add_cell_face_hit(CollideShapeCollector &collector, const CollideShapeSettings &settings, const LocalManifold (&manifolds)[2],
                        const Shape *shape_a, SubShapeId leaf_a, const Float3 (&triangles)[6], SubShapeId face_id,
                        const Mat4f &a_in_world, Vec3f scale_a) {
-    // Queries consume individual triangle hits. The rigid-body path needs one manifold for this public face.
-    if (!settings.relative_witnesses) {
-        for (uint32_t t = 0; t < 2; ++t)
-            add_triangle_hit(collector, settings, manifolds[t], shape_a, leaf_a, triangles + 3 * t, face_id, a_in_world, scale_a, t);
-        return;
-    }
-    ContactManifold patch = manifold::create();
-    CollideShapeHit representative = collide_shape::create_hit();
     for (uint32_t t = 0; t < 2; ++t) {
-        CollideShapeHit hit;
-        CollideShapeCollector one = collide_shape::create_collector(CollectorKind::CUSTOM);
-        one.context = &hit;
-        one.custom_add_hit = [](CollideShapeCollector &out, const CollideShapeHit &value) {
-            *static_cast<CollideShapeHit *>(out.context) = value;
-            out.has_hit = true;
-        };
-        one.body_id_b = collector.body_id_b;
-        one.early_out_fraction = collector.early_out_fraction;
-        add_triangle_hit(one, settings, manifolds[t], shape_a, leaf_a, triangles + 3 * t, face_id, a_in_world, scale_a, t);
-        if (!one.has_hit) continue;
-        if (patch.num_contact_points == 0 || hit.penetration > representative.penetration) representative = hit;
-        for (uint32_t j = 0; j < hit.num_points; ++j) {
-            const uint32_t i = patch.num_contact_points++;
-            patch.relative_contact_points_on_a[i] = hit.points_a[j];
-            patch.relative_contact_points_on_b[i] = hit.points_b[j];
-            patch.sources[i] = {leaf_a, face_id, t, hit.features[j]};
-        }
+        add_triangle_hit(collector, settings, manifolds[t], shape_a, leaf_a, triangles + 3 * t, face_id, a_in_world, scale_a, t);
     }
-    if (patch.num_contact_points == 0) return;
-    if (patch.num_contact_points > manifold::MAX_CONTACT_POINTS)
-        manifold::prune_contact_points(patch, vec3f::normalize(representative.penetration_axis));
-    representative.num_points = patch.num_contact_points;
-    for (uint32_t i = 0; i < patch.num_contact_points; ++i) {
-        representative.points_a[i] = patch.relative_contact_points_on_a[i];
-        representative.points_b[i] = patch.relative_contact_points_on_b[i];
-        representative.primitives[i] = patch.sources[i].primitive;
-        representative.features[i] = patch.sources[i].feature;
-    }
-    if (settings.collect_faces) {
-        representative.face_b.num_vertices = 4;
-        for (uint32_t i = 0; i < 4; ++i)
-            representative.face_b.vertices[i] = vec3f::transform_mat4(vec3f::load(triangles[i == 3 ? 5 : i]), a_in_world);
-    }
-    collide_shape::add_hit(collector, representative);
 }
 
 uint32_t exposed_cell_faces(CellFace *out, int x, int y, int z, CellSolidFn solid, const void *context) {
@@ -534,6 +492,20 @@ void collide_convex_vs_convex(CollideShapeCollector &collector, const CollideSha
     const Mat4f transform_b_in_a = mat4f::from_rotation_translation(relative_rot, relative_pos);
     collide_convex_vs_convex_local(collector, settings, shape_a, sub_shape_id_a.value, shape_b, sub_shape_id_b.value, transform_b_in_a,
                                    transform_a_in_world, transform_a.scale, transform_b.scale);
+}
+
+void collide_pair_convex_vs_convex(PairContext &context, const CollideShapeSettings &settings, const Shape *shape_a,
+                                   const SubShapeIdBuilder &sub_shape_id_a, const Transform &transform_a, const Shape *shape_b,
+                                   const SubShapeIdBuilder &sub_shape_id_b, const Transform &transform_b) {
+    ConvexPairCache fresh = convex_manifold::create_pair_cache();
+    LocalManifold local;
+    if (!collide_convex_pair(local, shape_a, transform_a, shape_b, transform_b, settings.max_separation_distance,
+                             context.convex_cache != nullptr ? *context.convex_cache : fresh, context.polytopes) ||
+        local.count == 0) {
+        return;
+    }
+    pair::add_midpoint_manifold(context, local, mat4f::from_rotation_translation(transform_a.quaternion, transform_a.position),
+                                sub_shape_id_a.value, sub_shape_id_b.value);
 }
 
 void collide_convex_vs_convex_local(CollideShapeCollector &collector, const CollideShapeSettings &settings,

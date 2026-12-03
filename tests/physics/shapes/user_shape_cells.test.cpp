@@ -577,7 +577,7 @@ void test_user_shape_live_reduction_toggle_regroups_stationary_cells(TestCtx &ct
     release_world_scene(scene);
 }
 
-void test_user_shape_exact_contacts_reuse_overflow_manifolds(TestCtx &ctx) {
+void test_user_shape_exact_contacts_reuse_pair_scratch(TestCtx &ctx) {
     Ref<Shape> cube = box::create({.half_extents = vec3f::splat(.5f)});
     Floor floor;
     make_floor(floor, cube);
@@ -588,7 +588,7 @@ void test_user_shape_exact_contacts_reuse_overflow_manifolds(TestCtx &ctx) {
     world.settings.narrowphase.use_body_pair_contact_cache = false;
     const auto terrain = add_floor_body(scene, floor.shape);
     add_awake_body(scene, box::create({.half_extents = vec3f::make(2.95f, .25f, 2.95f)}), {0, .25f, 0});
-    const ContactManifold *storage = nullptr;
+    const PairPoint *storage = nullptr;
     for (int frame = 0; frame < 3; ++frame) {
         bodies::get(world.bodies, terrain)->use_manifold_reduction = frame == 1;
         step_world(world);
@@ -604,8 +604,8 @@ void test_user_shape_exact_contacts_reuse_overflow_manifolds(TestCtx &ctx) {
         if (frame != 1) {
             for (bool found : seen) CHECK(ctx, found);
         }
-        if (frame == 0) storage = world.narrowphase_scratch.overflow_manifolds.data;
-        CHECK(ctx, storage != nullptr && world.narrowphase_scratch.overflow_manifolds.data == storage);
+        if (frame == 1) storage = world.narrowphase_scratch.pair.points.data;
+        CHECK(ctx, frame < 1 || (storage != nullptr && world.narrowphase_scratch.pair.points.data == storage));
     }
     release_world_scene(scene);
 }

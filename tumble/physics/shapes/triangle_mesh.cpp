@@ -677,14 +677,20 @@ static void refresh_mesh_cache(MeshContactCache &cache, const TriangleMeshShape:
     cache.valid = true;
 }
 
-void collide_convex_vs_triangle_mesh(CollideShapeCollector &collector, const CollideShapeSettings &settings,
-                                     const Shape *shape_a, const SubShapeIdBuilder &sub_shape_id_a, const Transform &transform_a,
-                                     const Shape *shape_b, const SubShapeIdBuilder &sub_shape_id_b, const Transform &transform_b) {
-    const TriangleMeshShape::Data &data = *shapes::as<TriangleMeshShape>(shape_b).data;
-    const BvhNode *nodes = data.nodes;
+/** a convex shape a and a mesh b: where each is in the other's space, and the bounds that pick the mesh's triangles */
+struct ConvexMeshFrame {
+    /** the mesh's unscaled space to a's, the mesh's scale folded in */
+    Mat4f b_to_a;
+    Mat4f a_to_world;
+    AABox bounds_of_1;
+    /** a's bounds in the mesh's unscaled space, for the bvh */
+    AABox bounds_in_mesh;
+    Vec3f scale_a;
+    float scale_sign;
+};
 
-    if (data.node_count == 0) return;
-
+static void make_convex_mesh_frame(ConvexMeshFrame &frame, const CollideShapeSettings &settings, const Shape *shape_a,
+                                   const Transform &transform_a, const Transform &transform_b) {
     const Vec3f scale_a = transform_a.scale;
     const Vec3f scale_b = transform_b.scale;
 
@@ -703,43 +709,41 @@ void collide_convex_vs_triangle_mesh(CollideShapeCollector &collector, const Col
     const Vec3f max_separation_extents = vec3f::splat(settings.max_separation_distance);
 
     // shape a's bounds in its own local space
-    const AABox bounds_of_1 = aabox::expand_by_extents(aabox::scale(shape_a->aabb, scale_a), max_separation_extents);
+    frame.bounds_of_1 = aabox::expand_by_extents(aabox::scale(shape_a->aabb, scale_a), max_separation_extents);
 
     // shape a's bounds in shape b's space for bvh culling
     const Mat4f aabb_matrix = mat4f::from_rotation_translation_scale(quat_a_in_b, pos_a_in_b, scale_a);
     AABox bounds_of_1_in_space_of_2 = aabox::expand_by_extents(aabox::transform_mat4(shape_a->aabb, aabb_matrix), max_separation_extents);
     // the bvh is built in the mesh's unscaled local space
-    bounds_of_1_in_space_of_2 = divide_box_by_scale(bounds_of_1_in_space_of_2, scale_b);
+    frame.bounds_in_mesh = divide_box_by_scale(bounds_of_1_in_space_of_2, scale_b);
 
     // a to world (rotation + translation only, no scale)
-    const Mat4f a_to_world = mat4f::from_rotation_translation(transform_a.quaternion, transform_a.position);
+    frame.a_to_world = mat4f::from_rotation_translation(transform_a.quaternion, transform_a.position);
 
-    // b to a with the mesh scale folded in (scale first, then rotation and translation), so each
-    // vertex is one affine transform
-    const Mat4f b_to_a = mat4f::from_rotation_translation_scale(transform_2_to_1_quat, transform_2_to_1_pos, scale_b);
+    // b to a with the mesh scale folded in (scale first, then rotation and translation), so each vertex is one affine transform
+    frame.b_to_a = mat4f::from_rotation_translation_scale(transform_2_to_1_quat, transform_2_to_1_pos, scale_b);
 
     // determine if mesh is inside-out
-    const float scale_sign = vec3f::is_scale_inside_out(scale_b) ? -1.0f : 1.0f;
+    frame.scale_sign = vec3f::is_scale_inside_out(scale_b) ? -1.0f : 1.0f;
+    frame.scale_a = scale_a;
+}
+
+void collide_convex_vs_triangle_mesh(CollideShapeCollector &collector, const CollideShapeSettings &settings,
+                                     const Shape *shape_a, const SubShapeIdBuilder &sub_shape_id_a, const Transform &transform_a,
+                                     const Shape *shape_b, const SubShapeIdBuilder &sub_shape_id_b, const Transform &transform_b) {
+    const TriangleMeshShape::Data &data = *shapes::as<TriangleMeshShape>(shape_b).data;
+    const BvhNode *nodes = data.nodes;
+
+    if (data.node_count == 0) return;
+
+    ConvexMeshFrame frame;
+    make_convex_mesh_frame(frame, settings, shape_a, transform_a, transform_b);
+    const AABox &bounds_of_1_in_space_of_2 = frame.bounds_in_mesh;
 
     static thread_local PolytopeScratch scratch;
-    ConvexTriangleQuery query = {&collector, &settings, &data, shape_a, sub_shape_id_a.value, &sub_shape_id_b, {}, bounds_of_1, b_to_a, a_to_world,
-                                 scale_a, vec3f::multiply(shape_a->center_of_mass, scale_a), scale_sign};
-    if (!convex::get_convex_geometry(query.geometry, shape_a, scale_a, scratch)) return;
-
-    MeshContactCache *cache = settings.mesh_cache;
-    if (cache != nullptr) {
-        if (!cache->valid || cache->convex != shape_a || cache->mesh != shape_b || !aabox::contains(cache->query_bounds, bounds_of_1_in_space_of_2)) {
-            cache->convex = shape_a;
-            cache->mesh = shape_b;
-            const AABox reach = aabox::expand_by_margin(bounds_of_1_in_space_of_2, MESH_CACHE_MARGIN);
-            refresh_mesh_cache(*cache, data, reach);
-        }
-        for (uint32_t i = 0; i < cache->triangles.length; i++) {
-            TriangleCache &triangle = cache->triangles[i];
-            if (collide_convex_and_triangle(query, triangle.triangle_index, &triangle.sat)) return;
-        }
-        return;
-    }
+    ConvexTriangleQuery query = {&collector, &settings, &data, shape_a, sub_shape_id_a.value, &sub_shape_id_b, {}, frame.bounds_of_1, frame.b_to_a,
+                                 frame.a_to_world, frame.scale_a, vec3f::multiply(shape_a->center_of_mass, frame.scale_a), frame.scale_sign};
+    if (!convex::get_convex_geometry(query.geometry, shape_a, frame.scale_a, scratch)) return;
 
     // query shape centre in b's space for the centre-to-centre distance ordering
     const Vec3f query_center = aabox::center(bounds_of_1_in_space_of_2);
@@ -783,6 +787,280 @@ void collide_convex_vs_triangle_mesh(CollideShapeCollector &collector, const Col
         }
     }
 }
+
+/* collide pair */
+
+namespace {
+
+constexpr uint32_t MAX_FOUND_EDGES = 64;
+constexpr uint32_t MAX_FOUND_VERTICES = 64;
+
+/** the edges and vertices of the triangles that touch by their faces: a contact on one of them from the triangle beside is a ghost */
+struct FoundFeatures {
+    uint64_t edges[MAX_FOUND_EDGES];
+    uint32_t edge_count;
+    uint32_t vertices[MAX_FOUND_VERTICES];
+    uint32_t vertex_count;
+};
+
+uint64_t edge_key(uint32_t vertex_1, uint32_t vertex_2) {
+    const uint32_t low = vertex_1 < vertex_2 ? vertex_1 : vertex_2;
+    const uint32_t high = vertex_1 < vertex_2 ? vertex_2 : vertex_1;
+    return ((uint64_t)low << 32) | high;
+}
+
+/** whether the edge is new; a full set calls every edge new, which may leave a ghost */
+bool add_edge(FoundFeatures &found, uint32_t vertex_1, uint32_t vertex_2) {
+    const uint64_t key = edge_key(vertex_1, vertex_2);
+    for (uint32_t i = 0; i < found.edge_count; i++) {
+        if (found.edges[i] == key) return false;
+    }
+    if (found.edge_count == MAX_FOUND_EDGES) return true;
+    found.edges[found.edge_count++] = key;
+    return true;
+}
+
+bool has_edge(const FoundFeatures &found, uint32_t vertex_1, uint32_t vertex_2) {
+    const uint64_t key = edge_key(vertex_1, vertex_2);
+    for (uint32_t i = 0; i < found.edge_count; i++) {
+        if (found.edges[i] == key) return true;
+    }
+    return false;
+}
+
+bool add_vertex(FoundFeatures &found, uint32_t vertex) {
+    for (uint32_t i = 0; i < found.vertex_count; i++) {
+        if (found.vertices[i] == vertex) return false;
+    }
+    if (found.vertex_count == MAX_FOUND_VERTICES) return true;
+    found.vertices[found.vertex_count++] = vertex;
+    return true;
+}
+
+struct AddedFeatures {
+    bool edge[3];
+    bool vertex[3];
+};
+
+AddedFeatures add_triangle(FoundFeatures &found, const PairTriangle &triangle) {
+    AddedFeatures added;
+    for (uint32_t k = 0; k < 3; k++) {
+        added.edge[k] = add_edge(found, triangle.indices[k], triangle.indices[(k + 1) % 3]);
+        added.vertex[k] = add_vertex(found, triangle.indices[k]);
+    }
+    return added;
+}
+
+/** a triangle contact that touches the triangle's face, or a hull face that leans on it or is sunk in it, stands as it is */
+bool is_face_contact(const PairTriangle &triangle) {
+    using Feature = convex_manifold::TriangleFeature;
+    const Feature feature = (Feature)triangle.feature;
+    if (feature == Feature::EDGE_1 || feature == Feature::EDGE_2 || feature == Feature::EDGE_3 || feature == Feature::VERTEX_1 ||
+        feature == Feature::VERTEX_2 || feature == Feature::VERTEX_3) {
+        return false;
+    }
+    if (feature != Feature::POLYTOPE_FACE) return true;
+    return triangle.normal_cos > 0.5f || triangle.separation < -2.0f * convex_manifold::LINEAR_SLOP;
+}
+
+bool sphere_contact_is_new(const AddedFeatures &added, uint32_t feature) {
+    using Feature = convex_manifold::TriangleFeature;
+    switch ((Feature)feature) {
+        case Feature::EDGE_1: return added.edge[0];
+        case Feature::EDGE_2: return added.edge[1];
+        case Feature::EDGE_3: return added.edge[2];
+        case Feature::VERTEX_1: return added.vertex[0];
+        case Feature::VERTEX_2: return added.vertex[1];
+        case Feature::VERTEX_3: return added.vertex[2];
+        default: return true;
+    }
+}
+
+bool hidden_by_flat_edge(const FoundFeatures &found, const PairTriangle &triangle) {
+    if (triangle.flat_edges == 0b111) return true;
+    for (uint32_t k = 0; k < 3; k++) {
+        if ((triangle.flat_edges & (1u << k)) != 0 && has_edge(found, triangle.indices[k], triangle.indices[(k + 1) % 3])) return true;
+    }
+    return false;
+}
+
+/**
+ * the parts that make manifolds: those that touch a triangle's face, then the contacts on edges and vertices that no
+ * triangle beside them already has by its face: a sphere's, nearest first, by the edge or vertex it touches, any other
+ * shape's unless a flat edge of the triangle was found. the order is the triangles', the contacts left to the end
+ */
+void accept_parts(PairContext &context, bool sphere) {
+    PairScratch &scratch = *context.scratch;
+    scratch.accepted.length = 0;
+    scratch.tentative.length = 0;
+    if (!context.ghost_edges) {
+        for (uint32_t i = 0; i < scratch.parts.length; i++) scratch.accepted.push(i);
+        return;
+    }
+
+    FoundFeatures found;
+    found.edge_count = 0;
+    found.vertex_count = 0;
+    for (uint32_t i = 0; i < scratch.parts.length; i++) {
+        if (is_face_contact(scratch.triangles[i])) {
+            add_triangle(found, scratch.triangles[i]);
+            scratch.accepted.push(i);
+        } else {
+            scratch.tentative.push(i);
+        }
+    }
+
+    if (sphere) {
+        const PairTriangle *triangles = scratch.triangles.data;
+        sort::insertion_sort(scratch.tentative.data, scratch.tentative.data + scratch.tentative.length,
+                             [triangles](uint32_t a, uint32_t b) { return triangles[a].separation < triangles[b].separation; });
+        for (uint32_t i = 0; i < scratch.tentative.length; i++) {
+            const PairTriangle &triangle = scratch.triangles[scratch.tentative[i]];
+            if (sphere_contact_is_new(add_triangle(found, triangle), triangle.feature)) scratch.accepted.push(scratch.tentative[i]);
+        }
+        return;
+    }
+    for (uint32_t i = 0; i < scratch.tentative.length; i++) {
+        if (!hidden_by_flat_edge(found, scratch.triangles[scratch.tentative[i]])) scratch.accepted.push(scratch.tentative[i]);
+    }
+}
+
+struct PairTriangleQuery {
+    PairContext *context;
+    const TriangleMeshShape::Data *data;
+    const CollideShapeSettings *settings;
+    const ConvexMeshFrame *frame;
+    ConvexGeometry geometry;
+    Vec3f center_a;
+    SubShapeId convex_id;
+    const SubShapeIdBuilder *mesh_id;
+    bool mesh_is_a;
+};
+
+void collide_triangle(const PairTriangleQuery &query, uint32_t triangle_index, SatCache *sat) {
+    const TriangleMeshShape::Data &data = *query.data;
+    const ConvexMeshFrame &frame = *query.frame;
+    PairScratch &scratch = *query.context->scratch;
+
+    Vec3f a, b, c;
+    triangle_mesh_data::get_triangle_vertices(a, b, c, data, triangle_index);
+    a = vec3f::transform_mat4(a, frame.b_to_a);
+    b = vec3f::transform_mat4(b, frame.b_to_a);
+    c = vec3f::transform_mat4(c, frame.b_to_a);
+    if (!aabox::intersects(aabox::from_triangle(a, b, c), frame.bounds_of_1)) return;
+
+    const Vec3f normal = vec3f::scale(vec3f::cross(vec3f::subtract(b, a), vec3f::subtract(c, a)), frame.scale_sign);
+    bool back_facing = vec3f::dot(normal, vec3f::subtract(a, query.center_a)) > 0.0f;
+    if (back_facing && !query.settings->collide_with_backfaces) {
+        Float3 corners[3], front_normal;
+        vec3f::store(corners[0], a);
+        vec3f::store(corners[1], b);
+        vec3f::store(corners[2], c);
+        vec3f::store(front_normal, vec3f::normalize(normal));
+        if (query.geometry.kind != ConvexGeometry::Kind::POLYTOPE ||
+            !convex_manifold::polytope_reaches_front_from_beside(*query.geometry.polytope, corners, front_normal)) {
+            return;
+        }
+        back_facing = false;
+    }
+    const bool reversed = (frame.scale_sign < 0.0f) != back_facing;
+
+    uint32_t indices[3];
+    triangle_mesh_data::get_triangle_indices(indices, data, triangle_index);
+    uint32_t flat_edges = ~triangle_mesh_data::get_active_edges(data, triangle_index) & 0b111;
+    Float3 triangle[3];
+    PairTriangle info;
+    vec3f::store(triangle[0], a);
+    info.indices[0] = indices[0];
+    if (reversed) {
+        vec3f::store(triangle[1], c);
+        vec3f::store(triangle[2], b);
+        info.indices[1] = indices[2];
+        info.indices[2] = indices[1];
+        flat_edges = (flat_edges & 0b010) | ((flat_edges & 0b001) << 2) | ((flat_edges & 0b100) >> 2);
+    } else {
+        vec3f::store(triangle[1], b);
+        vec3f::store(triangle[2], c);
+        info.indices[1] = indices[1];
+        info.indices[2] = indices[2];
+    }
+    info.flat_edges = flat_edges;
+
+    LocalManifold manifold;
+    convex::collide_geometry_and_triangle(manifold, query.geometry, triangle, 0b111, query.settings->max_separation_distance, sat);
+    if (manifold.count == 0) return;
+
+    info.feature = (uint32_t)manifold.triangle_feature;
+    info.separation = manifold.points[0].separation;
+    for (uint32_t i = 1; i < manifold.count; i++) info.separation = scalar::min(info.separation, manifold.points[i].separation);
+    const Vec3f local_triangle_normal = vec3f::normalize(
+        vec3f::cross(vec3f::subtract(vec3f::load(triangle[1]), vec3f::load(triangle[0])), vec3f::subtract(vec3f::load(triangle[2]), vec3f::load(triangle[0]))));
+    info.normal_cos = vec3f::dot(vec3f::load(manifold.normal), local_triangle_normal);
+
+    SubShapeIdBuilder triangle_id;
+    sub_shape::push_index(triangle_id, *query.mesh_id, triangle_index, data.triangle_count);
+    PairPart part = pair::add_surface_part(*query.context, manifold, frame.a_to_world, !query.mesh_is_a, triangle_index);
+    part.sub_shape_id_a = query.mesh_is_a ? triangle_id.value : query.convex_id;
+    part.sub_shape_id_b = query.mesh_is_a ? query.convex_id : triangle_id.value;
+    const Vec3f from_mesh = mat4f::multiply3x3_vec(frame.a_to_world, local_triangle_normal);
+    vec3f::store(part.reference_normal, query.mesh_is_a ? from_mesh : vec3f::negate(from_mesh));
+    scratch.parts.push(part);
+    scratch.triangles.push(info);
+}
+
+}  // namespace
+
+template <bool mesh_is_a>
+void collide_pair_convex_vs_triangle_mesh(PairContext &context, const CollideShapeSettings &settings, const Shape *shape_a,
+                                          const SubShapeIdBuilder &sub_shape_id_a, const Transform &transform_a, const Shape *shape_b,
+                                          const SubShapeIdBuilder &sub_shape_id_b, const Transform &transform_b) {
+    const Shape *convex = mesh_is_a ? shape_b : shape_a;
+    const Shape *mesh = mesh_is_a ? shape_a : shape_b;
+    const SubShapeIdBuilder &convex_id = mesh_is_a ? sub_shape_id_b : sub_shape_id_a;
+    const SubShapeIdBuilder &mesh_id = mesh_is_a ? sub_shape_id_a : sub_shape_id_b;
+    const Transform &convex_transform = mesh_is_a ? transform_b : transform_a;
+    const Transform &mesh_transform = mesh_is_a ? transform_a : transform_b;
+    const TriangleMeshShape::Data &data = *shapes::as<TriangleMeshShape>(mesh).data;
+    if (data.node_count == 0) return;
+
+    ConvexMeshFrame frame;
+    make_convex_mesh_frame(frame, settings, convex, convex_transform, mesh_transform);
+    PairTriangleQuery query = {&context, &data, &settings, &frame, {}, vec3f::multiply(convex->center_of_mass, frame.scale_a),
+                               convex_id.value, &mesh_id, mesh_is_a};
+    if (!convex::get_convex_geometry(query.geometry, convex, frame.scale_a, context.polytopes[0])) return;
+
+    MeshContactCache *cache = context.mesh_cache;
+    if (cache == nullptr) {
+        cache = context.mesh_walk;
+        cache->triangles.length = 0;
+        cache->valid = false;
+        refresh_mesh_cache(*cache, data, frame.bounds_in_mesh);
+    } else if (!cache->valid || cache->convex != convex || cache->mesh != mesh || !aabox::contains(cache->query_bounds, frame.bounds_in_mesh)) {
+        cache->convex = convex;
+        cache->mesh = mesh;
+        refresh_mesh_cache(*cache, data, aabox::expand_by_margin(frame.bounds_in_mesh, MESH_CACHE_MARGIN));
+    }
+
+    PairScratch &scratch = *context.scratch;
+    scratch.parts.length = 0;
+    scratch.triangles.length = 0;
+    for (uint32_t i = 0; i < cache->triangles.length; i++) {
+        TriangleCache &triangle = cache->triangles[i];
+        collide_triangle(query, triangle.triangle_index, &triangle.sat);
+    }
+
+    accept_parts(context, query.geometry.kind == ConvexGeometry::Kind::SPHERE);
+    pair::add_parts(context, scratch.accepted.data, scratch.accepted.length);
+    scratch.parts.length = 0;
+    scratch.triangles.length = 0;
+}
+
+template void collide_pair_convex_vs_triangle_mesh<false>(PairContext &, const CollideShapeSettings &, const Shape *,
+                                                          const SubShapeIdBuilder &, const Transform &, const Shape *,
+                                                          const SubShapeIdBuilder &, const Transform &);
+template void collide_pair_convex_vs_triangle_mesh<true>(PairContext &, const CollideShapeSettings &, const Shape *,
+                                                         const SubShapeIdBuilder &, const Transform &, const Shape *,
+                                                         const SubShapeIdBuilder &, const Transform &);
 
 /* cast sphere vs triangle mesh */
 

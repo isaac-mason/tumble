@@ -123,6 +123,15 @@ void collide_convex_vs_triangle_mesh(CollideShapeCollector &collector, const Col
                                      const Shape *shape_a, const SubShapeIdBuilder &sub_shape_id_a, const Transform &transform_a,
                                      const Shape *shape_b, const SubShapeIdBuilder &sub_shape_id_b, const Transform &transform_b);
 
+/**
+ * the convex shape and the mesh as manifolds of the pair, the mesh shape a when `mesh_is_a`: each triangle near the
+ * convex shape collided, the contacts a flat edge would ghost left out, and the rest joined by normal
+ */
+template <bool mesh_is_a>
+void collide_pair_convex_vs_triangle_mesh(PairContext &context, const CollideShapeSettings &settings, const Shape *shape_a,
+                                          const SubShapeIdBuilder &sub_shape_id_a, const Transform &transform_a, const Shape *shape_b,
+                                          const SubShapeIdBuilder &sub_shape_id_b, const Transform &transform_b);
+
 
 /** sweeps sphere a against the triangles by direct tests: the start overlap, the face, then the edges and vertices */
 void cast_sphere_vs_triangle_mesh(CastShapeCollector &collector, const CastShapeSettings &settings,

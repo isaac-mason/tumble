@@ -57,6 +57,12 @@ void collide_point_vs_plane(CollidePointCollector &collector, const CollidePoint
 void collide_convex_vs_plane(CollideShapeCollector &collector, const CollideShapeSettings &settings,
                              const Shape *shape_a, const SubShapeIdBuilder &sub_shape_id_a, const Transform &transform_a,
                              const Shape *shape_b, const SubShapeIdBuilder &sub_shape_id_b, const Transform &transform_b);
+
+/** the convex shape and the plane as a manifold of the pair, the plane shape a when `plane_is_a` */
+template <bool plane_is_a>
+void collide_pair_convex_vs_plane(PairContext &context, const CollideShapeSettings &settings, const Shape *shape_a,
+                                  const SubShapeIdBuilder &sub_shape_id_a, const Transform &transform_a, const Shape *shape_b,
+                                  const SubShapeIdBuilder &sub_shape_id_b, const Transform &transform_b);
 /** convex a swept by `displacement_a` against plane b, in the plane's space */
 void cast_convex_vs_plane(CastShapeCollector &collector, const CastShapeSettings &settings, const Shape *shape_a,
                           const SubShapeIdBuilder &sub_shape_id_a, const Transform &transform_a, Vec3f displacement_a,

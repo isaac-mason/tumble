@@ -89,11 +89,13 @@ void collide_point_vs_compound(CollidePointCollector &collector, const CollidePo
                                const Transform &transform_b);
 
 /** each of a's children against b, through the collide table */
-void collide_compound_vs_shape(CollideShapeCollector &collector, const CollideShapeSettings &settings,
+template <typename Out>
+void collide_compound_vs_shape(Out &collector, const CollideShapeSettings &settings,
                                const Shape *shape_a, const SubShapeIdBuilder &sub_shape_id_a, const Transform &transform_a,
                                const Shape *shape_b, const SubShapeIdBuilder &sub_shape_id_b, const Transform &transform_b);
 /** a against each of b's children, through the collide table */
-void collide_shape_vs_compound(CollideShapeCollector &collector, const CollideShapeSettings &settings,
+template <typename Out>
+void collide_shape_vs_compound(Out &collector, const CollideShapeSettings &settings,
                                const Shape *shape_a, const SubShapeIdBuilder &sub_shape_id_a, const Transform &transform_a,
                                const Shape *shape_b, const SubShapeIdBuilder &sub_shape_id_b, const Transform &transform_b);
 void cast_compound_vs_shape(CastShapeCollector &collector, const CastShapeSettings &settings, const Shape *shape_a,

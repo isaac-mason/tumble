@@ -19,15 +19,6 @@ constexpr uint32_t MAX_CLIPPING_CONTACT_POINTS = 64;
 
 }  // namespace manifold
 
-/** Scope of a clipped feature in its generating pair. An unknown primitive uses geometric matching. */
-struct ContactPointSource {
-    SubShapeId leaf_a = sub_shape::EMPTY_SUB_SHAPE_ID;
-    SubShapeId leaf_b = sub_shape::EMPTY_SUB_SHAPE_ID;
-    uint32_t primitive = UINT32_MAX;
-    uint32_t feature = 0;
-    bool operator==(const ContactPointSource &) const = default;
-};
-
 struct ContactManifold {
     /** 0 to manifold::MAX_CLIPPING_CONTACT_POINTS while clipping, 0 to manifold::MAX_CONTACT_POINTS after pruning */
     uint32_t num_contact_points;
@@ -35,7 +26,6 @@ struct ContactManifold {
     Vec3f base_offset;
     Vec3f relative_contact_points_on_a[manifold::MAX_CLIPPING_CONTACT_POINTS];
     Vec3f relative_contact_points_on_b[manifold::MAX_CLIPPING_CONTACT_POINTS];
-    ContactPointSource sources[manifold::MAX_CLIPPING_CONTACT_POINTS];
     /** unit, world space, from a to b */
     Vec3f world_space_normal;
     /** one depth for the whole manifold */
@@ -71,9 +61,6 @@ inline Vec3f get_world_space_contact_point_on_b(const ContactManifold &m, uint32
 
 /** a and b change places: points swapped, normal negated, ids swapped */
 void swap_shapes(ContactManifold &m);
-
-/** cuts the manifold to MAX_CONTACT_POINTS, keeping the deepest point and the three that span the most area. the axis is unit */
-void prune_contact_points(ContactManifold &m, Vec3f penetration_axis);
 
 /**
  * the manifold between two supporting faces: the face with 3+ vertices clipped against the other along the

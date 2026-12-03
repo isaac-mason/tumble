@@ -315,15 +315,15 @@ void test_static_compound_dispatch_wiring(TestCtx &ctx) {
     const ShapeType others[] = {ShapeType::SPHERE, ShapeType::BOX, ShapeType::CAPSULE, ShapeType::CONVEX_HULL, ShapeType::STATIC_COMPOUND};
     for (ShapeType t : others) {
         if (t != ShapeType::STATIC_COMPOUND) {
-            CHECK(ctx, shapes::collide_fn(ShapeType::STATIC_COMPOUND, t) == static_compound::collide_static_compound_vs_shape);
+            CHECK(ctx, shapes::collide_fn(ShapeType::STATIC_COMPOUND, t) == static_compound::collide_static_compound_vs_shape<CollideShapeCollector>);
             CHECK(ctx, shapes::cast_fn(ShapeType::STATIC_COMPOUND, t) == static_compound::cast_static_compound_vs_shape);
         }
-        CHECK(ctx, shapes::collide_fn(t, ShapeType::STATIC_COMPOUND) == static_compound::collide_shape_vs_static_compound);
+        CHECK(ctx, shapes::collide_fn(t, ShapeType::STATIC_COMPOUND) == static_compound::collide_shape_vs_static_compound<CollideShapeCollector>);
         CHECK(ctx, shapes::cast_fn(t, ShapeType::STATIC_COMPOUND) == static_compound::cast_shape_vs_static_compound);
     }
     // where the two compounds meet the static compound's rows lie over the compound's
-    CHECK(ctx, shapes::collide_fn(ShapeType::STATIC_COMPOUND, ShapeType::COMPOUND) == static_compound::collide_static_compound_vs_shape);
-    CHECK(ctx, shapes::collide_fn(ShapeType::COMPOUND, ShapeType::STATIC_COMPOUND) == static_compound::collide_shape_vs_static_compound);
+    CHECK(ctx, shapes::collide_fn(ShapeType::STATIC_COMPOUND, ShapeType::COMPOUND) == static_compound::collide_static_compound_vs_shape<CollideShapeCollector>);
+    CHECK(ctx, shapes::collide_fn(ShapeType::COMPOUND, ShapeType::STATIC_COMPOUND) == static_compound::collide_shape_vs_static_compound<CollideShapeCollector>);
     CHECK(ctx, shapes::collide_fn(ShapeType::STATIC_COMPOUND, ShapeType::EMPTY) == nullptr);
 
     const ShapeDef &def = shapes::shape_defs[shapes::shape_type_index(ShapeType::STATIC_COMPOUND)];

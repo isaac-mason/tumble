@@ -152,6 +152,9 @@ void test_contact_constraints_event_carries_the_manifold(TestCtx &ctx) {
     ContactScene scene = make_contact_scene();
     BoxOnGround scenario = make_box_on_ground(scene);
     scenario.manifold.penetration_depth = 0.01f;
+    for (uint32_t i = 0; i < scenario.manifold.num_contact_points; i++) {
+        scenario.manifold.relative_contact_points_on_b[i] = vec3f::subtract(scenario.manifold.relative_contact_points_on_b[i], vec3f::make(0.0f, 0.01f, 0.0f));
+    }
     // the event's materials are the shapes', looked up by the manifold's sub shape ids
     rigid_body::get_shape(*scene.world, scenario.ground)->material_id = 3;
     rigid_body::get_shape(*scene.world, scenario.box)->material_id = 7;
@@ -343,9 +346,9 @@ void test_contact_constraints_soft_solve_pushes_out_no_faster_than_the_cap(TestC
     begin_contact_step(scene);
     bodies::state(scene.world->bodies, *bodies::get(scene.world->bodies, ball)).linear_velocity = vec3f::zero();
     sunk.penetration_depth = -0.01f;
-    sunk.sources[0].feature = 1;
     sunk.relative_contact_points_on_b[0] = vec3f::make(0.0f, 0.01f, 0.0f);
-    CHECK(ctx, add_contact(scene, ground, ball, sunk));
+    const uint32_t other_feature = 1;
+    CHECK(ctx, add_contact(scene, ground, ball, sunk, &other_feature));
     begin_contact_solve(scene, soft);
     push_contacts(scene, 1.0f / substep_time);
     end_contact_solve(scene);

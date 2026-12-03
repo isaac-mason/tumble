@@ -48,11 +48,13 @@ void collide_point_vs_transformed(CollidePointCollector &collector, const Collid
                                   const Transform &transform_b);
 
 /** a's inner shape at a's accumulated transform against b, through the collide table */
-void collide_transformed_vs_shape(CollideShapeCollector &collector, const CollideShapeSettings &settings,
+template <typename Out>
+void collide_transformed_vs_shape(Out &collector, const CollideShapeSettings &settings,
                                   const Shape *shape_a, const SubShapeIdBuilder &sub_shape_id_a, const Transform &transform_a,
                                   const Shape *shape_b, const SubShapeIdBuilder &sub_shape_id_b, const Transform &transform_b);
 /** a against b's inner shape at b's accumulated transform, through the collide table */
-void collide_shape_vs_transformed(CollideShapeCollector &collector, const CollideShapeSettings &settings,
+template <typename Out>
+void collide_shape_vs_transformed(Out &collector, const CollideShapeSettings &settings,
                                   const Shape *shape_a, const SubShapeIdBuilder &sub_shape_id_a, const Transform &transform_a,
                                   const Shape *shape_b, const SubShapeIdBuilder &sub_shape_id_b, const Transform &transform_b);
 void cast_transformed_vs_shape(CastShapeCollector &collector, const CastShapeSettings &settings, const Shape *shape_a,

@@ -7,7 +7,7 @@
 #include "tumble/physics/body/bodies.h"
 #include "tumble/physics/body/rigid_body.h"
 #include "tumble/physics/body/sub_shape.h"
-#include "tumble/physics/collision/convex_manifold.h"
+#include "tumble/physics/collision/pair_manifold.h"
 #include "tumble/physics/constraints/contact_settings.h"
 #include "tumble/physics/contacts.h"
 #include "tumble/physics/events.h"
@@ -63,18 +63,14 @@ void combine_materials(ContactSettings &io_settings, const ContactConstraints &c
                        int32_t material_id_a, const RigidBody &body_b, int32_t material_id_b);
 
 /**
- * a convex pair's manifold into the contact's manifold of its sub shapes, which warm starts from the one it replaces by
- * feature id; tells the contact listener, which may reject it or change its settings, and makes a row of it unless it is
- * a sensor's or has no points. `a_in_world` is body a's shape frame, in which the points are. the bodies are in the
- * narrowphase's order; the contact's are by id, and the manifold is turned to them. true when it made a row.
+ * a manifold of a pair's narrowphase, its points from `base`, into the contact's manifold it continues or a new one,
+ * which warm starts from the one it replaces by feature and primitive; tells the contact listener, which may reject it or
+ * change its settings, and makes a row of it unless it is a sensor's. the bodies are in the narrowphase's order; the
+ * contact's are by id, and the manifold is turned to them. true when it made a row.
  */
-bool add_convex_contact(ContactConstraints &contact_constraints, Contacts &contacts, const Bodies &bodies, int32_t contact_index,
-                        RigidBody &body_a, RigidBody &body_b, const LocalManifold &local, const Mat4f &a_in_world,
-                        const WorldSettings &settings, WorldEvents &events);
-/** as above for a manifold the collectors made, with at most MAX_CONTACT_POINTS points */
-bool add_contact_constraint(ContactConstraints &contact_constraints, Contacts &contacts, const Bodies &bodies, int32_t contact_index,
-                            RigidBody &body_a, RigidBody &body_b, const ContactManifold &manifold,
-                            const WorldSettings &settings, WorldEvents &events);
+bool add_pair_manifold(ContactConstraints &contact_constraints, Contacts &contacts, const Bodies &bodies, int32_t contact_index,
+                       RigidBody &body_a, RigidBody &body_b, const PairManifold &pair, const PairPoint *points, Vec3f base,
+                       const WorldSettings &settings, WorldEvents &events);
 /**
  * the contact's manifold kept for a pair that barely moved: its separations from the bodies' motion since the pair's
  * narrowphase, `rotation_a` and `rotation_b` being the bodies' rotations then, in the contact's order. tells the listener

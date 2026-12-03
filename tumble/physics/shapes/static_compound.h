@@ -50,12 +50,14 @@ void collide_point(CollidePointCollector &collector, const CollidePointSettings 
                    const Shape *shape_b, const SubShapeIdBuilder &sub_shape_id_b, const Transform &transform_b);
 
 /** a's children whose bounds overlap b's, against b through the collide table */
-void collide_static_compound_vs_shape(CollideShapeCollector &collector, const CollideShapeSettings &settings,
+template <typename Out>
+void collide_static_compound_vs_shape(Out &collector, const CollideShapeSettings &settings,
                                       const Shape *shape_a, const SubShapeIdBuilder &sub_shape_id_a,
                                       const Transform &transform_a, const Shape *shape_b,
                                       const SubShapeIdBuilder &sub_shape_id_b, const Transform &transform_b);
 /** a against b's children whose bounds overlap a's, through the collide table */
-void collide_shape_vs_static_compound(CollideShapeCollector &collector, const CollideShapeSettings &settings,
+template <typename Out>
+void collide_shape_vs_static_compound(Out &collector, const CollideShapeSettings &settings,
                                       const Shape *shape_a, const SubShapeIdBuilder &sub_shape_id_a,
                                       const Transform &transform_a, const Shape *shape_b,
                                       const SubShapeIdBuilder &sub_shape_id_b, const Transform &transform_b);
