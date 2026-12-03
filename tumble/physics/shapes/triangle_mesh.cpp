@@ -598,8 +598,19 @@ static bool collide_convex_and_triangle(const ConvexTriangleQuery &query, uint32
 
     // the front is the side shape a is on, a back face's taken as the front when back faces collide
     const Vec3f normal = vec3f::scale(vec3f::cross(vec3f::subtract(b, a), vec3f::subtract(c, a)), query.scale_sign);
-    const bool back_facing = vec3f::dot(normal, vec3f::subtract(a, query.center_a)) > 0.0f;
-    if (!settings.collide_with_backfaces && back_facing) return false;
+    bool back_facing = vec3f::dot(normal, vec3f::subtract(a, query.center_a)) > 0.0f;
+    if (back_facing && !settings.collide_with_backfaces) {
+        Float3 corners[3], front_normal;
+        vec3f::store(corners[0], a);
+        vec3f::store(corners[1], b);
+        vec3f::store(corners[2], c);
+        vec3f::store(front_normal, vec3f::normalize(normal));
+        if (query.geometry.kind != ConvexGeometry::Kind::POLYTOPE ||
+            !convex_manifold::polytope_reaches_front_from_beside(*query.geometry.polytope, corners, front_normal)) {
+            return false;
+        }
+        back_facing = false;
+    }
     const bool reversed = (query.scale_sign < 0.0f) != back_facing;
 
     uint32_t active_edges = settings.collide_only_with_active_edges ? triangle_mesh_data::get_active_edges(data, triangle_index) : 0b111;

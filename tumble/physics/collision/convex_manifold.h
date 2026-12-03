@@ -116,6 +116,12 @@ void collide_polytopes(LocalManifold &out, const Polytope &a, const Polytope &b,
 void collide_triangle_and_sphere(LocalManifold &out, const Float3 *triangle, const SphereGeometry &sphere, float speculative_distance);
 void collide_triangle_and_capsule(LocalManifold &out, const Float3 *triangle, const CapsuleGeometry &capsule,
                                   float speculative_distance);
+/**
+ * whether a polytope whose centre is behind a triangle's plane still reaches in front of it where the triangle is: its centre is
+ * off to the side of the triangle's face, so the side it is on says nothing of the shape, and its highest point over the plane
+ * is in front. `front_normal` is the unit normal of the front side.
+ */
+bool polytope_reaches_front_from_beside(const Polytope &polytope, const Float3 *triangle, Float3 front_normal);
 void collide_triangle_and_polytope(LocalManifold &out, const Float3 *triangle, const Polytope &polytope, float speculative_distance,
                                    SatCache &cache);
 

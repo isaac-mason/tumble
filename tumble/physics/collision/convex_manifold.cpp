@@ -2172,12 +2172,34 @@ void collide_triangle_and_capsule(LocalManifold &out, const Float3 *triangle, co
     }
 }
 
+bool polytope_reaches_front_from_beside(const Polytope &polytope, const Float3 *triangle, Float3 front_normal) {
+    const V3 normal = v3(front_normal);
+    const V3 corner = v3(triangle[0]);
+    const V3 from_corner = sub(v3(polytope.center), corner);
+    const V3 foot = mul_sub(from_corner, dot(normal, from_corner), normal);
+    const V3 middle = mul(1.0f / 3.0f, add(add(corner, v3(triangle[1])), v3(triangle[2])));
+    const V3 foot_from_middle = sub(add(foot, corner), middle);
+    float reach_squared = 0.0f;
+    for (int i = 0; i < 3; i++) reach_squared = scalar::max(reach_squared, length_squared(sub(v3(triangle[i]), middle)));
+    if (length_squared(foot_from_middle) <= reach_squared) return false;
+    return dot(normal, sub(point_at(polytope, find_support_vertex(polytope, normal)), corner)) > 0.0f;
+}
+
+/** the height of the polytope's centre over the triangle's plane, or its highest point's when the centre is behind and well to the side of the face */
+static float height_in_front_of_triangle(const TriangleData &t, const Polytope &polytope) {
+    const float centre_height = plane_separation(t.plane, v3(polytope.center));
+    if (centre_height >= -LINEAR_SLOP) return centre_height;
+    const Float3 corners[3] = {f3(t.v[0]), f3(t.v[1]), f3(t.v[2])};
+    if (!polytope_reaches_front_from_beside(polytope, corners, f3(t.plane.normal))) return centre_height;
+    return plane_separation(t.plane, point_at(polytope, find_support_vertex(polytope, t.plane.normal)));
+}
+
 void collide_triangle_and_polytope(LocalManifold &out, const Float3 *triangle, const Polytope &polytope, float speculative_distance,
                                    SatCache &cache) {
     clear(out);
     const TriangleData t = triangle_data(triangle);
 
-    const float offset = plane_separation(t.plane, v3(polytope.center));
+    const float offset = height_in_front_of_triangle(t, polytope);
     if (cache.type == Axis::BACK_SIDE) {
         if (scalar::abs(cache.separation - offset) < LINEAR_SLOP) return;
         cache.type = Axis::INVALID;
@@ -2326,7 +2348,7 @@ void collide_triangle_face_and_capsule(LocalManifold &out, const Float3 *triangl
 void collide_triangle_face_and_polytope(LocalManifold &out, const Float3 *triangle, const Polytope &polytope, float speculative_distance) {
     clear(out);
     const TriangleData t = triangle_data(triangle);
-    if (plane_separation(t.plane, v3(polytope.center)) < -LINEAR_SLOP) return;
+    if (height_in_front_of_triangle(t, polytope) < -LINEAR_SLOP) return;
     SatCache cache = create_sat_cache();
     collide_triangle_face(out, t, polytope, query_triangle_face(t, polytope), cache, speculative_distance);
 }
