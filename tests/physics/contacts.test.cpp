@@ -399,21 +399,20 @@ void test_contacts_lifecycle_under_found_pair(TestCtx &ctx) {
     CHECK(ctx, contacts::find_manifold(world.contacts, contact, 1, 0) == nullptr);
     CHECK(ctx, step_events(world).contacts_removed.length == 1 && removed_event_is(step_events(world).contacts_removed[0], a, b, 1, 0));
 
-    // the ball falls asleep: the contact is kept but not emitted, so the sweep clears its manifolds, reported now
+    // the ball falls asleep: the contact is not emitted, and keeps its manifold for the wake
     step_events(world).contacts_removed.length = 0;
     rigid_body::sleep(world, ball);
     find_pairs(world);
     CHECK(ctx, world.contacts.contact_count == 1 && world.pairs.colliding_pairs.length == 0);
-    CHECK(ctx, contact.manifold_count == 0 && active_contact_count(world.contacts) == 1);
-    CHECK(ctx, step_events(world).contacts_removed.length == 1 && removed_event_is(step_events(world).contacts_removed[0], a, b, 0, 0));
+    CHECK(ctx, contact.manifold_count == 1 && active_contact_count(world.contacts) == 1);
+    CHECK(ctx, step_events(world).contacts_removed.length == 0);
     CHECK(ctx, world.contacts.pending_contact_removed.length == 0);
 
-    // woken, with a manifold again; then the ball is removed: the purge queues the removal for the next step
-    step_events(world).contacts_removed.length = 0;
+    // woken, the contact is emitted again with its manifold; then the ball is removed: the purge queues the removal for the next step
     rigid_body::wake(world, ball);
     find_pairs(world);
     CHECK(ctx, world.pairs.colliding_pairs.length == 1 && world.pairs.colliding_pairs[0].contact_index == index);
-    contacts::add_manifold(world.contacts, contact, 0, 0);
+    CHECK(ctx, contact.manifold_count == 1);
     contacts::purge_body_contacts(world.contacts, world.bodies, *bodies::get(world.bodies, ball), world.events);
     broadphase::remove_body(world.broadphase, bodies::get(world.bodies, ball));
     // a removed body's contact holds no id

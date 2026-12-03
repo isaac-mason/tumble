@@ -40,7 +40,7 @@ static bool bodies_can_collide(const RigidBody &a, const RigidBody &b) {
 static bool should_report_pair(const Layers &layers, const RigidBody &active_body, const RigidBody &other_body) {
     // self-collision + deduplication: report only when the active body's place in the awake set is before the other's.
     // sleeping and static bodies have INACTIVE_BODY_INDEX (the max value), so an active body always reports pairs with
-    // them; two active bodies report exactly once. bodies are woken only after the pair loop, so the awake set is frozen
+    // them; two active bodies report exactly once. bodies are woken only after the narrowphase, so the awake set is frozen
     // while querying.
     if (bodies::active_index(active_body) >= bodies::active_index(other_body)) return false;
 
@@ -138,28 +138,6 @@ static void emit_colliding_pair(Pairs &pairs, const RigidBody &more_active, cons
     pairs.colliding_pairs.push({more_active.index, less_active.index, contact_index});
 }
 
-/** the pairs of one body woken after the sweep */
-static void emit_woken_body_pairs(Pairs &pairs, const Contacts &contacts, const Layers &layers, const Bodies &bodies,
-                                  const RigidBody &body, float speculative_contact_distance) {
-    if (body.broadphase_layer == -1) return;
-
-    int32_t key = body.head_pair_key;
-    while (key != contacts::INVALID_CONTACT_KEY) {
-        const int32_t contact_index = contacts::edge_contact(key);
-        const int32_t side = contacts::edge_side(key);
-        const Contacts::Contact &contact = contacts.contacts[(uint32_t)contact_index];
-        key = contact.edges[side].next;
-        const RigidBody &other = *bodies.pool[(uint32_t)contact.body_index[1 - side]];
-
-        // the sweep's tests, the field compares first: most of a woken body's partners were awake at the sweep and
-        // reported the pair then
-        if (other.broadphase_layer == -1 || !should_report_pair(layers, body, other)) continue;
-        if (overlaps_for_narrowphase(bodies, body, other, speculative_contact_distance)) {
-            emit_colliding_pair(pairs, body, other, contact_index);
-        }
-    }
-}
-
 [[gnu::always_inline]] static inline void sweep_contact(Pairs &pairs, Contacts &contacts, const Broadphase &broadphase, const Layers &layers,
                                                         Bodies &bodies, float speculative_contact_distance, WorldEvents &events, int32_t contact_index) {
     const Contacts::Contact &contact = contacts.contacts[(uint32_t)contact_index];
@@ -167,10 +145,9 @@ static void emit_woken_body_pairs(Pairs &pairs, const Contacts &contacts, const 
     RigidBody &body_a = *bodies.pool[(uint32_t)contact.body_index[0]];
     RigidBody &body_b = *bodies.pool[(uint32_t)contact.body_index[1]];
 
-    if (!bodies::is_active(body_a) && !bodies::is_active(body_b) && !body_a.in_move_set &&
-        !body_b.in_move_set && contact.manifold_count == 0) {
-        return;
-    }
+    // a contact between bodies that neither run nor moved keeps its manifolds: a sleeping body's contacts are solved from
+    // them the step it wakes
+    if (!bodies::is_active(body_a) && !bodies::is_active(body_b) && !body_a.in_move_set && !body_b.in_move_set) return;
 
     if (body_a.broadphase_layer == -1 || body_b.broadphase_layer == -1) {
         contacts::destroy_contact(contacts, bodies, contact_index, events, false);
@@ -194,7 +171,9 @@ static void emit_woken_body_pairs(Pairs &pairs, const Contacts &contacts, const 
         emitted = true;
     }
 
-    if (!emitted && contact.manifold_count != 0) {
+    // bodies that overlap and neither run keep their manifolds even when one moved
+    const bool kept_asleep = overlapping && !bodies::is_active(body_a) && !bodies::is_active(body_b);
+    if (!emitted && !kept_asleep && contact.manifold_count != 0) {
         contacts::clear_manifolds(contacts, contacts.contacts[(uint32_t)contact_index], events, false);
     }
 }
@@ -215,9 +194,6 @@ static void sweep_body_contacts(Pairs &pairs, Contacts &contacts, const Broadpha
 
 void find_colliding_pairs(Pairs &pairs, Contacts &contacts, Broadphase &broadphase, const Layers &layers,
                           Bodies &bodies, const Constraints &constraints, float speculative_contact_distance, WorldEvents &events) {
-    pairs.swept = true;
-    pairs.narrowphase_index = 0;
-
     pairs.colliding_pairs.length = 0;
 
     collections::Array<uint32_t> &moved = pairs.moved;
@@ -270,15 +246,6 @@ void find_colliding_pairs(Pairs &pairs, Contacts &contacts, Broadphase &broadpha
     // consume the move set: clear the discovery batch's flags and dequeue it
     for (uint32_t i = 0; i < discovered_count; i++) bodies.pool[moved[i]]->in_move_set = false;
     moved.length = 0;
-
-    pairs.active_read_index = bodies::awake_count(bodies);
-}
-
-void find_woken_body_pairs(Pairs &pairs, const Contacts &contacts, const Layers &layers, Bodies &bodies, float speculative_contact_distance) {
-    while (pairs.active_read_index < bodies::awake_count(bodies)) {
-        const RigidBody &woken = bodies::awake_body(bodies, pairs.active_read_index++);
-        emit_woken_body_pairs(pairs, contacts, layers, bodies, woken, speculative_contact_distance);
-    }
 }
 
 }  // namespace pairs

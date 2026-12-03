@@ -105,8 +105,6 @@ struct WorldEvents {
     collections::Array<JointEvent> joints;
     /** this step's, for contact_pairs::record_world_contacts */
     collections::Array<ObservedContact> observed_contacts;
-    /** the bodies the last narrowphase woke, whose pairs are not found yet */
-    uint32_t woken;
 };
 
 namespace events {

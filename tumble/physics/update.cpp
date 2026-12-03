@@ -101,7 +101,6 @@ static void acceleration_integration_update(uint32_t count, const BodyMotion *mo
 
     world.events.joints.length = 0;
     world.events.observed_contacts.length = 0;
-    world.events.woken = 0;
 
     // a step of no time only brings the broadphase up to date, as jolt's: no collision, no events, the contacts and the
     // queued removals kept for the next step and the forces added for it left to it
@@ -120,9 +119,6 @@ static void acceleration_integration_update(uint32_t count, const BodyMotion *mo
     // the step before's contact constraints
     world.contact_constraints.contact_indices.length = 0;
 
-    // this step's first find_pairs sweeps
-    world.pairs.swept = false;
-
     // a contact is fresh this step iff its last_processed_frame matches
     world.contacts.frame_stamp++;
 
@@ -134,16 +130,10 @@ static void acceleration_integration_update(uint32_t count, const BodyMotion *mo
     broadphase::optimize(world.broadphase, world.bodies);
 }
 
-[[gnu::noinline]] static void find_pairs(World &world) {
+[[gnu::noinline]] static void update_pairs(World &world) {
     if (world.delta_time <= 0.0f) return;
-    const float speculative_contact_distance = world.settings.narrowphase.speculative_contact_distance;
-    if (!world.pairs.swept) {
-        pairs::find_colliding_pairs(world.pairs, world.contacts, world.broadphase, world.settings.layers, world.bodies,
-                                    world.constraints, speculative_contact_distance, world.events);
-    } else {
-        // a later call this step: the bodies the narrowphase's contacts woke bring their own pairs
-        pairs::find_woken_body_pairs(world.pairs, world.contacts, world.settings.layers, world.bodies, speculative_contact_distance);
-    }
+    pairs::find_colliding_pairs(world.pairs, world.contacts, world.broadphase, world.settings.layers, world.bodies, world.constraints,
+                                world.settings.narrowphase.speculative_contact_distance, world.events);
 }
 
 /** the narrowphase collectors' shared state: the body pair and where its constraints go */
@@ -407,106 +397,158 @@ static PairEvent make_pair_event(const RigidBody &more_active, const RigidBody &
     return {a.index, b.index, a.id, b.id, a.user_data, b.user_data, contact_index};
 }
 
-[[gnu::noinline]] static void narrowphase(World &world) {
-    if (world.delta_time <= 0.0f) return;
-    const bool use_body_pair_cache = world.settings.narrowphase.use_body_pair_contact_cache;
-    const collections::Array<Pairs::CollidingPair> &colliding_pairs = world.pairs.colliding_pairs;
-    const uint32_t colliding_pair_count = colliding_pairs.length;
+static bool wakes_a_body(const RigidBody &body_a, const RigidBody &body_b) {
+    return (body_a.motion_type == MotionType::DYNAMIC && bodies::is_sleeping(body_a)) ||
+           (body_b.motion_type == MotionType::DYNAMIC && bodies::is_sleeping(body_b));
+}
+
+/** whether the listener rejects the pair; its manifolds are then removed */
+static bool reject_pair(World &world, Contacts::Contact &contact, const RigidBody &body_a, const RigidBody &body_b, int32_t contact_index) {
     ContactListener *listener = world.events.listener;
-    const OnBodyPairValidate validate_pair = listener != nullptr ? listener->on_body_pair_validate : nullptr;
-
-    // a later call this step picks up where the last stopped, at the pairs find_pairs added since
-    for (uint32_t i = world.pairs.narrowphase_index; i < colliding_pair_count; i++) {
-        const int32_t contact_index = colliding_pairs[i].contact_index;
-        Contacts::Contact &contact = world.contacts.contacts[(uint32_t)contact_index];
-        RigidBody *body_a = world.bodies.pool[colliding_pairs[i].body_index_a];
-        RigidBody *body_b = world.bodies.pool[colliding_pairs[i].body_index_b];
-
-        if (validate_pair != nullptr && !validate_pair(*listener, make_pair_event(*body_a, *body_b, contact_index))) {
-            if (contact.manifold_count != 0) contacts::clear_manifolds(world.contacts, contact, world.events, false);
-            continue;
-        }
-
-        // body a has the higher motion type (dynamic trumps kinematic), so the collision runs in the space of a moving body,
-        // which avoids accuracy problems testing a very large static object against a small dynamic one; the lower id
-        // first when the motion types are the same
-        if (body_a->motion_type < body_b->motion_type || (body_a->motion_type == body_b->motion_type && body_b->id < body_a->id)) {
-            RigidBody *temp = body_a;
-            body_a = body_b;
-            body_b = temp;
-        }
-
-        // a convex pair with no contacts whose shapes cannot reach each other has nothing to collide
-        {
-            const BodySim &sim_a = bodies::sim(world.bodies, *body_a);
-            const BodySim &sim_b = bodies::sim(world.bodies, *body_b);
-            if (contact.manifold_count == 0 && sim_a.convex_reach >= 0.0f &&
-                sim_b.convex_reach >= 0.0f && !body_a->enhanced_internal_edge_removal && !body_b->enhanced_internal_edge_removal &&
-                shapes::collide_fn(body_a->shape->type, body_b->shape->type) == convex::collide_convex_vs_convex) {
-                const float speculative_distance = body_a->sensor || body_b->sensor ? 0.0f : world.settings.narrowphase.speculative_contact_distance;
-                const float reach = sim_a.convex_reach + sim_b.convex_reach + speculative_distance;
-                if (vec3f::squared_length(vec3f::subtract(sim_b.position, sim_a.position)) > reach * reach) continue;
-            }
-        }
-
-        // the body pair contact cache: a pair that barely moved relative to itself since the last narrowphase reuses its
-        // manifolds, skipping the collision (and the per step jitter of the penetration axis that perturbs friction in stacks)
-        bool pair_handled = false;
-        bool any_constraints_created = false;
-        const bool pair_cacheable = use_body_pair_cache && body_a->caches_pairs && body_b->caches_pairs;
-        const Contacts::PoseCache &pose_cache = contact.pose_cache;
-        const bool has_contacts = contact.manifold_count != 0;
-        const bool senses = body_a->sensor || body_b->sensor;
-        const bool reduce = world.settings.narrowphase.use_manifold_reduction && body_a->use_manifold_reduction && body_b->use_manifold_reduction;
-        if (pair_cacheable && pose_cache.valid && pose_cache.reduced == reduce) {
-            if (has_contacts) {
-                pair_handled = get_contacts_from_cache(world, *body_a, *body_b, contact_index, any_constraints_created);
-            } else if (!pose_cache.touching && !senses) {
-                // a pair the last narrowphase found apart stays apart while it moves less than the speculative distance
-                const float recycle_distance = scalar::min(world.settings.narrowphase.contact_recycle_distance,
-                                                           world.settings.narrowphase.speculative_contact_distance);
-                pair_handled = contacts::can_recycle(pose_cache, world.bodies, *body_a, *body_b, recycle_distance);
-            }
-        }
-
-        if (!pair_handled) {
-            // Fresh manifolds replace the geometry associated with the old pose, even if a listener makes them sensors.
-            contact.pose_cache.valid = false;
-            contact.pose_cache.reduced = reduce;
-            any_constraints_created = narrowphase_pair(world, *body_a, *body_b, contact_index);
-        }
-
-        // the cache keeps the relative pose of the last fresh narrowphase, refreshed only when the narrowphase ran: a hit
-        // carries the old pose forward so the threshold measures the total drift since then, not since the last step
-        if (pair_cacheable && !pair_handled && any_constraints_created) contacts::set_cache(world.contacts, world.bodies, contact_index, *body_a, *body_b, true);
-
-        // a contact constraint wakes the sleeping dynamic bodies
-        if (any_constraints_created) {
-            if (body_a->motion_type == MotionType::DYNAMIC && bodies::is_sleeping(*body_a)) sleep::wake(world.bodies, body_a);
-            if (body_b->motion_type == MotionType::DYNAMIC && bodies::is_sleeping(*body_b)) sleep::wake(world.bodies, body_b);
-        }
-
-        // manifolds not stamped this step (sub shapes no longer colliding); a cache hit stamped every one
-        if (!pair_handled) contacts::remove_stale_manifolds(world.contacts, contact, world.events);
-
-        if (pair_cacheable && !pair_handled && !any_constraints_created && !senses &&
-            contact.manifold_count == 0) {
-            contacts::set_cache(world.contacts, world.bodies, contact_index, *body_a, *body_b, false);
-        }
-    }
-
-    world.pairs.narrowphase_index = colliding_pair_count;
-
-    // the bodies its contacts woke: the next find_pairs brings their pairs
-    const uint32_t active_body_count = bodies::awake_count(world.bodies);
-    world.events.woken = world.pairs.swept && active_body_count > world.pairs.active_read_index ? active_body_count - world.pairs.active_read_index : 0;
+    if (listener == nullptr || listener->on_body_pair_validate == nullptr) return false;
+    if (listener->on_body_pair_validate(*listener, make_pair_event(body_a, body_b, contact_index))) return false;
+    if (contact.manifold_count != 0) contacts::clear_manifolds(world.contacts, contact, world.events, false);
+    return true;
 }
 
 /**
- * wakes the sleeping bodies of active user constraints: enabled, with a body awake and a body dynamic. bodies joined by
- * constraints sleep together, and a wake spreads through a chain one step at a time
+ * the contact's manifolds for this step, from its pose cache when the pair barely moved since its last narrowphase, else
+ * from a narrowphase, built into constraints; whether any constraint was created
  */
-static void wake_bodies_in_user_constraints(World &world) {
+static bool collide_contact(World &world, int32_t contact_index, RigidBody *body_a, RigidBody *body_b) {
+    const bool use_body_pair_cache = world.settings.narrowphase.use_body_pair_contact_cache;
+    Contacts::Contact &contact = world.contacts.contacts[(uint32_t)contact_index];
+    contact.collided_frame = world.contacts.frame_stamp;
+
+    // body a has the higher motion type (dynamic trumps kinematic), so the collision runs in the space of a moving body,
+    // which avoids accuracy problems testing a very large static object against a small dynamic one; the lower id
+    // first when the motion types are the same
+    if (body_a->motion_type < body_b->motion_type || (body_a->motion_type == body_b->motion_type && body_b->id < body_a->id)) {
+        RigidBody *temp = body_a;
+        body_a = body_b;
+        body_b = temp;
+    }
+
+    // a convex pair with no contacts whose shapes cannot reach each other has nothing to collide
+    {
+        const BodySim &sim_a = bodies::sim(world.bodies, *body_a);
+        const BodySim &sim_b = bodies::sim(world.bodies, *body_b);
+        if (contact.manifold_count == 0 && sim_a.convex_reach >= 0.0f &&
+            sim_b.convex_reach >= 0.0f && !body_a->enhanced_internal_edge_removal && !body_b->enhanced_internal_edge_removal &&
+            shapes::collide_fn(body_a->shape->type, body_b->shape->type) == convex::collide_convex_vs_convex) {
+            const float speculative_distance = body_a->sensor || body_b->sensor ? 0.0f : world.settings.narrowphase.speculative_contact_distance;
+            const float reach = sim_a.convex_reach + sim_b.convex_reach + speculative_distance;
+            if (vec3f::squared_length(vec3f::subtract(sim_b.position, sim_a.position)) > reach * reach) return false;
+        }
+    }
+
+    // the body pair contact cache: a pair that barely moved relative to itself since the last narrowphase reuses its
+    // manifolds, skipping the collision (and the per step jitter of the penetration axis that perturbs friction in stacks)
+    bool pair_handled = false;
+    bool any_constraints_created = false;
+    const bool pair_cacheable = use_body_pair_cache && body_a->caches_pairs && body_b->caches_pairs;
+    const Contacts::PoseCache &pose_cache = contact.pose_cache;
+    const bool has_contacts = contact.manifold_count != 0;
+    const bool senses = body_a->sensor || body_b->sensor;
+    const bool reduce = world.settings.narrowphase.use_manifold_reduction && body_a->use_manifold_reduction && body_b->use_manifold_reduction;
+    if (pair_cacheable && pose_cache.valid && pose_cache.reduced == reduce) {
+        if (has_contacts) {
+            pair_handled = get_contacts_from_cache(world, *body_a, *body_b, contact_index, any_constraints_created);
+        } else if (!pose_cache.touching && !senses) {
+            // a pair the last narrowphase found apart stays apart while it moves less than the speculative distance
+            const float recycle_distance = scalar::min(world.settings.narrowphase.contact_recycle_distance,
+                                                       world.settings.narrowphase.speculative_contact_distance);
+            pair_handled = contacts::can_recycle(pose_cache, world.bodies, *body_a, *body_b, recycle_distance);
+        }
+    }
+
+    if (!pair_handled) {
+        // Fresh manifolds replace the geometry associated with the old pose, even if a listener makes them sensors.
+        contact.pose_cache.valid = false;
+        contact.pose_cache.reduced = reduce;
+        any_constraints_created = narrowphase_pair(world, *body_a, *body_b, contact_index);
+    }
+
+    // the cache keeps the relative pose of the last fresh narrowphase, refreshed only when the narrowphase ran: a hit
+    // carries the old pose forward so the threshold measures the total drift since then, not since the last step
+    if (pair_cacheable && !pair_handled && any_constraints_created) contacts::set_cache(world.contacts, world.bodies, contact_index, *body_a, *body_b, true);
+
+    // manifolds not stamped this step (sub shapes no longer colliding); a cache hit stamped every one
+    if (!pair_handled) contacts::remove_stale_manifolds(world.contacts, contact, world.events);
+
+    if (pair_cacheable && !pair_handled && !any_constraints_created && !senses &&
+        contact.manifold_count == 0) {
+        contacts::set_cache(world.contacts, world.bodies, contact_index, *body_a, *body_b, false);
+    }
+    return any_constraints_created;
+}
+
+/** every pair the sweep emitted collided; a contact that made constraints against a sleeping dynamic body is recorded to wake it */
+[[gnu::noinline]] static void collide(World &world) {
+    if (world.delta_time <= 0.0f) return;
+    const collections::Array<Pairs::CollidingPair> &colliding_pairs = world.pairs.colliding_pairs;
+    world.pairs.wake_contacts.length = 0;
+
+    for (uint32_t i = 0; i < colliding_pairs.length; i++) {
+        const int32_t contact_index = colliding_pairs[i].contact_index;
+        RigidBody *body_a = world.bodies.pool[colliding_pairs[i].body_index_a];
+        RigidBody *body_b = world.bodies.pool[colliding_pairs[i].body_index_b];
+        if (reject_pair(world, world.contacts.contacts[(uint32_t)contact_index], *body_a, *body_b, contact_index)) continue;
+        if (collide_contact(world, contact_index, body_a, body_b) && wakes_a_body(*body_a, *body_b)) {
+            world.pairs.wake_contacts.push(contact_index);
+        }
+    }
+}
+
+static void wake_dynamic_bodies(Bodies &bodies, RigidBody &body_a, RigidBody &body_b) {
+    if (body_a.motion_type == MotionType::DYNAMIC && bodies::is_sleeping(body_a)) sleep::wake(bodies, &body_a);
+    if (body_b.motion_type == MotionType::DYNAMIC && bodies::is_sleeping(body_b)) sleep::wake(bodies, &body_b);
+}
+
+/**
+ * the bodies woken since `read` bring the contacts they slept with into the step: each that holds manifolds and did not
+ * collide this step is built into constraints from them, which wakes the sleeping dynamic body on its other side in turn.
+ * `read` ends past the last body woken
+ */
+static void add_woken_contacts(World &world, uint32_t &read) {
+    while (read < bodies::awake_count(world.bodies)) {
+        const RigidBody &woken = bodies::awake_body(world.bodies, read++);
+        int32_t key = woken.head_pair_key;
+        while (key != contacts::INVALID_CONTACT_KEY) {
+            const int32_t contact_index = contacts::edge_contact(key);
+            Contacts::Contact &contact = world.contacts.contacts[(uint32_t)contact_index];
+            key = contact.edges[contacts::edge_side(key)].next;
+            if (contact.manifold_count == 0 || contact.collided_frame == world.contacts.frame_stamp) continue;
+
+            RigidBody &body_a = *world.bodies.pool[(uint32_t)contact.body_index[0]];
+            RigidBody &body_b = *world.bodies.pool[(uint32_t)contact.body_index[1]];
+            if (reject_pair(world, contact, body_a, body_b, contact_index)) continue;
+            if (collide_contact(world, contact_index, &body_a, &body_b)) wake_dynamic_bodies(world.bodies, body_a, body_b);
+        }
+    }
+}
+
+/**
+ * wakes the sleeping body of each contact that made constraints against one, in the order the collide made them, then
+ * brings in the contacts the woken bodies slept with. `first_woken` is the awake count before any body woke
+ */
+[[gnu::noinline]] static void update_contact_states(World &world, uint32_t &first_woken) {
+    if (world.delta_time <= 0.0f) return;
+    const collections::Array<int32_t> &wake_contacts = world.pairs.wake_contacts;
+    for (uint32_t i = 0; i < wake_contacts.length; i++) {
+        const Contacts::Contact &contact = world.contacts.contacts[(uint32_t)wake_contacts[i]];
+        wake_dynamic_bodies(world.bodies, *world.bodies.pool[(uint32_t)contact.body_index[0]], *world.bodies.pool[(uint32_t)contact.body_index[1]]);
+    }
+    add_woken_contacts(world, first_woken);
+}
+
+/**
+ * wakes the sleeping bodies of active user constraints: enabled, with a body awake and a body dynamic, in creation order,
+ * then brings in the contacts those bodies slept with. bodies joined by constraints sleep together, and a wake spreads
+ * through a chain one step at a time
+ */
+[[gnu::noinline]] static void update_joint_states(World &world, uint32_t &first_woken) {
+    if (world.delta_time <= 0.0f) return;
     for (uint32_t type = 0; type < constraint_id::CONSTRAINT_TYPE_COUNT; type++) {
         Constraints::Pool &pool = world.constraints.pools[type];
         if (pool.stride == 0) continue;
@@ -514,34 +556,23 @@ static void wake_bodies_in_user_constraints(World &world) {
             const ConstraintBase &constraint = *constraints::base_at(pool, i);
             if (constraint.pooled || !constraint.enabled) continue;
 
-            RigidBody *body_a = world.bodies.pool[constraint.body_index_a];
-            RigidBody *body_b = world.bodies.pool[constraint.body_index_b];
+            RigidBody &body_a = *world.bodies.pool[constraint.body_index_a];
+            RigidBody &body_b = *world.bodies.pool[constraint.body_index_b];
 
             // a static body is never active: a sleeping body jointed to one stays asleep
-            const bool has_active_body = bodies::is_active(*body_a) || bodies::is_active(*body_b);
-            const bool has_dynamic_body = body_a->motion_type == MotionType::DYNAMIC || body_b->motion_type == MotionType::DYNAMIC;
-            if (has_active_body && has_dynamic_body) {
-                if (body_a->motion_type == MotionType::DYNAMIC && bodies::is_sleeping(*body_a)) sleep::wake(world.bodies, body_a);
-                if (body_b->motion_type == MotionType::DYNAMIC && bodies::is_sleeping(*body_b)) sleep::wake(world.bodies, body_b);
-            }
+            const bool has_active_body = bodies::is_active(body_a) || bodies::is_active(body_b);
+            const bool has_dynamic_body = body_a.motion_type == MotionType::DYNAMIC || body_b.motion_type == MotionType::DYNAMIC;
+            if (has_active_body && has_dynamic_body) wake_dynamic_bodies(world.bodies, body_a, body_b);
         }
     }
+    add_woken_contacts(world, first_woken);
 }
 
-static bool wakes_a_body(const RigidBody &body_a, const RigidBody &body_b) {
-    return (body_a.motion_type == MotionType::DYNAMIC && bodies::is_sleeping(body_a)) ||
-           (body_b.motion_type == MotionType::DYNAMIC && bodies::is_sleeping(body_b));
-}
-
-/**
- * the joints to solve, in creation order, each prepared and its sleeping flag updated. with may_wake, a joint that would wake a body stops the collection: the bodies of every user
- * constraint are woken, `woke` is set, and the caller collects again without waking
- */
-static void collect_joints(World &world, const JointContext &context, bool may_wake, bool &woke) {
+/** the joints to solve, in creation order, each prepared and its sleeping flag updated */
+static void collect_joints(World &world, const JointContext &context) {
     collections::Array<ConstraintId> &joints = world.islands.joints;
     joints.length = 0;
     joints.reserve(world.constraints.list.length);
-    woke = false;
     for (uint32_t i = 0; i < world.constraints.list.length; i++) {
         ConstraintBase &constraint = *constraints::get(world.constraints, world.constraints.list[i]);
         const RigidBody &body_a = *world.bodies.pool[constraint.body_index_a];
@@ -550,11 +581,6 @@ static void collect_joints(World &world, const JointContext &context, bool may_w
         constraint.sleeping = !has_active_body;
         if (!constraint.enabled || !has_active_body) continue;
         if (body_a.motion_type != MotionType::DYNAMIC && body_b.motion_type != MotionType::DYNAMIC) continue;
-        if (may_wake && wakes_a_body(body_a, body_b)) {
-            wake_bodies_in_user_constraints(world);
-            woke = true;
-            return;
-        }
         joints.data[joints.length++] = constraint.id;
         constraints::prepare_joint(world.bodies, constraint, context);
     }
@@ -1078,12 +1104,7 @@ static void colour_joints(World &world, ContactSolver &contacts, collections::Sp
 
     JointContext joint_context = {nullptr, bodies::awake_count(world.bodies), world.bodies.step_stamp, substep_time, inv_substep_time,
                                   solver_settings.warm_starting};
-    bool woke;
-    collect_joints(world, joint_context, true, woke);
-    if (woke) {
-        joint_context.static_slot = bodies::awake_count(world.bodies);
-        collect_joints(world, joint_context, false, woke);
-    }
+    collect_joints(world, joint_context);
 
     world.ccd.ccd_body_capacity = bodies::awake_count(world.bodies);
     world.ccd.ccd_bodies = {temp_allocator::allocate<CCD::Body>(world.temp_allocator, world.ccd.ccd_body_capacity), 0};
@@ -1183,10 +1204,11 @@ static void colour_joints(World &world, ContactSolver &contacts, collections::Sp
 
 void step(World &world, float delta_time) {
     step_begin(world, delta_time);
-    do {
-        find_pairs(world);
-        narrowphase(world);
-    } while (world.events.woken > 0);
+    update_pairs(world);
+    uint32_t first_woken = bodies::awake_count(world.bodies);
+    collide(world);
+    update_contact_states(world, first_woken);
+    update_joint_states(world, first_woken);
     solve(world);
 }
 

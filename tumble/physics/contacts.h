@@ -89,6 +89,8 @@ struct Contacts {
         BodyId body_id_b;
         /** Pairs::sweep_stamp of the last sweep that visited it */
         uint32_t sweep_stamp;
+        /** Contacts::frame_stamp of the last step whose collide handled it */
+        uint32_t collided_frame;
         /** the graph colour it was solved in, kept while still free for both bodies and while it has manifolds; contacts::NO_COLOUR for none */
         uint32_t colour;
         /** a shape of the pair can give more than one manifold: it is solved a manifold at a time, not in the wide batches */

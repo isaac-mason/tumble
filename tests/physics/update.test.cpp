@@ -406,7 +406,7 @@ void test_update_body_at_rest_sleeps_and_impulse_wakes(TestCtx &ctx) {
 }
 
 
-void test_update_contacts_removed_once_on_sleep_and_added_on_wake(TestCtx &ctx) {
+void test_update_sleeping_contacts_kept_and_persisted_on_wake(TestCtx &ctx) {
     WorldScene scene = make_world_scene(ctx);
     BodyId floor = add_floor(scene);
     BodyId box_body = add_unit_box(scene, {0.0f, 0.5f, 0.0f});
@@ -414,33 +414,30 @@ void test_update_contacts_removed_once_on_sleep_and_added_on_wake(TestCtx &ctx) 
     uint32_t steps = 0;
     for (; steps < 600 && !rigid_body::is_sleeping(*scene.world, box_body); steps++) step_world(*scene.world);
     CHECK(ctx, rigid_body::is_sleeping(*scene.world, box_body));
-    // asleep, but the sweep that destroys the chain runs on the next step
     const uint32_t contacts_at_sleep = pair_contact_count(*scene.world, box_body, floor);
     CHECK(ctx, contacts_at_sleep > 0);
 
-    // the first sleeping step: both bodies inactive, so the chain goes, each contact reported once
-    step_world(*scene.world);
-    CHECK(ctx, step_events(*scene.world).contacts_removed.length == contacts_at_sleep);
-    CHECK(ctx, rigid_body::is_sleeping(*scene.world, box_body));
-    CHECK(ctx, pair_contact_count(*scene.world, box_body, floor) == 0);
-
-    // steady state: nothing more
+    // asleep, the contacts keep their manifolds and nothing is reported
     uint32_t added = 0;
     uint32_t removed = 0;
-    for (uint32_t i = 0; i < 15; i++) {
+    for (uint32_t i = 0; i < 16; i++) {
         step_world(*scene.world);
         added += step_events(*scene.world).contacts_added.length;
         removed += step_events(*scene.world).contacts_removed.length;
     }
     CHECK(ctx, added == 0 && removed == 0);
+    CHECK(ctx, rigid_body::is_sleeping(*scene.world, box_body));
+    CHECK(ctx, pair_contact_count(*scene.world, box_body, floor) == contacts_at_sleep);
 
-    // wake: a clean narrowphase re-adds, not a cache hit into zero contacts
+    // wake: the kept manifolds are solved at once and reported persisted, not added again
     const float y_before = vec3f::y(rigid_body::get_position(*scene.world, box_body));
     rigid_body::wake(*scene.world, box_body);
     step_world(*scene.world);
     CHECK(ctx, !rigid_body::is_sleeping(*scene.world, box_body));
-    CHECK(ctx, step_events(*scene.world).contacts_added.length > 0);
-    CHECK(ctx, pair_contact_count(*scene.world, box_body, floor) > 0);
+    CHECK(ctx, step_events(*scene.world).contacts_added.length == 0);
+    CHECK(ctx, step_events(*scene.world).contacts_removed.length == 0);
+    CHECK(ctx, step_events(*scene.world).contacts_persisted.length == contacts_at_sleep);
+    CHECK(ctx, pair_contact_count(*scene.world, box_body, floor) == contacts_at_sleep);
     CHECK_NEAR(ctx, vec3f::y(rigid_body::get_position(*scene.world, box_body)), y_before, 0.05f);
     release_world_scene(scene);
 }
@@ -829,7 +826,7 @@ void test_update_speculative_friction_acts_at_each_bodys_point(TestCtx &ctx) {
     CHECK(ctx, scene.world->contact_constraints.contact_indices.length == 1);
     const Contacts::Contact &contact = contact_constraints::contact_at(scene.world->contact_constraints, scene.world->contacts, 0);
     const ContactConstraints::Constraint &constraint = contact_constraints::constraint_at(scene.world->contact_constraints, scene.world->contacts, 0);
-    CHECK(ctx, contact.body_index[0] == record_of(*scene.world, ball).index);
+    CHECK(ctx, (uint32_t)contact.body_index[0] == record_of(*scene.world, ball).index);
     // the ball's friction acts at its own point at the bottom of the ball, the floor's at the floor, not halfway across
     // the gap
     CHECK(ctx, constraint.num_contact_points == 1);
@@ -873,14 +870,13 @@ void test_update_body_hitting_sleeping_stack_wakes_it_whole(TestCtx &ctx) {
     CHECK(ctx, rigid_body::is_sleeping(*scene.world, stack[0]) && rigid_body::is_sleeping(*scene.world, stack[1]) && rigid_body::is_sleeping(*scene.world, stack[2]) && rigid_body::is_sleeping(*scene.world, stack[3]));
 
     step_world_checking_events(ctx, *scene.world);
-    CHECK(ctx, scene.world->events.woken == 0);
 
-    // the sphere's contact wakes the top box; the step then finds the pairs of the box woken last, whose contact wakes
-    // the box below, until the bottom box's floor contact wakes nothing
+    // the sphere's contact wakes the top box; the contacts it slept with wake the box below, until the bottom box's floor
+    // contact wakes nothing
     add_body(scene, sphere::create({.radius = 0.4f}), MotionType::DYNAMIC, {0.0f, 5.0f, 0.0f});
     for (uint32_t i = 0; i < 120 && rigid_body::is_sleeping(*scene.world, stack[3]); i++) step_world_checking_events(ctx, *scene.world);
 
-    // the contact that woke the top box found the pairs below it in the same step, down to the floor
+    // the contact that woke the top box brought the contacts below it in the same step, down to the floor
     CHECK(ctx, !rigid_body::is_sleeping(*scene.world, stack[3]));
     CHECK(ctx, !rigid_body::is_sleeping(*scene.world, stack[0]) && !rigid_body::is_sleeping(*scene.world, stack[1]) && !rigid_body::is_sleeping(*scene.world, stack[2]));
     release_world_scene(scene);
