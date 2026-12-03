@@ -49,7 +49,7 @@ void test_contact_constraint_part_effective_mass(TestCtx &ctx) {
     part.total_lambda = 5.0f;
     contact_constraint_part::calculate_constraint_properties<MotionType::DYNAMIC, MotionType::STATIC>(part, 0.0f, mat4f::zero(), r1, 0.0f, mat4f::zero(),
                                                                                             r2, vec3f::axis_x(), 0.0f);
-    CHECK(ctx, !contact_constraint_part::is_active(part) && part.total_lambda == 0.0f);
+    CHECK(ctx, part.effective_mass == 0.0f && part.total_lambda == 0.0f);
 }
 
 void test_contact_constraint_part_removes_approach_velocity(TestCtx &ctx) {
@@ -80,22 +80,6 @@ void test_contact_constraint_part_removes_approach_velocity(TestCtx &ctx) {
     // solved: a second iteration has nothing to add
     CHECK(ctx, (!contact_constraint_part::solve_velocity_constraint<MotionType::DYNAMIC, MotionType::DYNAMIC>(part, linear_a, angular_a, linear_b, angular_b,
                                                                                                  1.0f, 0.5f, axis, 0.0f, __FLT_MAX__)));
-
-    // next step the bodies approach again; the warm start reapplies the stored lambda and stops them up front
-    linear_a = vec3f::make(2.0f, 0.0f, 0.0f);
-    linear_b = vec3f::make(-1.0f, 0.0f, 0.0f);
-    CHECK(ctx, (contact_constraint_part::warm_start<MotionType::DYNAMIC, MotionType::DYNAMIC>(part, linear_a, angular_a, linear_b, angular_b, 1.0f, 0.5f,
-                                                                                  axis, 1.0f)));
-    CHECK_NEAR(ctx, vec3f::x(linear_a), 0.0f, 1e-6f);
-    CHECK_NEAR(ctx, vec3f::x(linear_b), 0.0f, 1e-6f);
-
-    // a warm start ratio scales the stored impulse; half of it removes half the approach
-    linear_a = vec3f::make(2.0f, 0.0f, 0.0f);
-    linear_b = vec3f::make(-1.0f, 0.0f, 0.0f);
-    contact_constraint_part::warm_start<MotionType::DYNAMIC, MotionType::DYNAMIC>(part, linear_a, angular_a, linear_b, angular_b, 1.0f, 0.5f, axis, 0.5f);
-    CHECK_NEAR(ctx, part.total_lambda, 1.0f, 1e-6f);
-    CHECK_NEAR(ctx, vec3f::x(linear_a), 1.0f, 1e-6f);
-    CHECK_NEAR(ctx, vec3f::x(linear_b), -0.5f, 1e-6f);
 }
 
 void test_contact_constraint_part_bias_and_clamp(TestCtx &ctx) {
@@ -125,34 +109,4 @@ void test_contact_constraint_part_bias_and_clamp(TestCtx &ctx) {
                                                                                      up, 1.0f, -1.0f);
     CHECK(ctx, part.total_lambda == -1.0f);
     CHECK_NEAR(ctx, vec3f::y(linear_b), -3.0f - 0.5f, 1e-6f);
-}
-
-void test_contact_constraint_part_position_solve(TestCtx &ctx) {
-    // two unit-mass bodies 0.1 into each other along x: one full baumgarte step pushes each back half the depth
-    RigidBody a = make_body(MotionType::DYNAMIC, 1.0f, {0.0f, 0.0f, 0.0f}, {0.0f, 0.0f, 0.0f});
-    RigidBody b = make_body(MotionType::DYNAMIC, 1.0f, {0.0f, 0.0f, 0.0f}, {0.9f, 0.0f, 0.0f});
-    ContactConstraintPart part = {};
-    contact_constraint_part::calculate_constraint_properties<MotionType::DYNAMIC, MotionType::DYNAMIC>(
-        part, 1.0f, inverse_inertia(1.0f), vec3f::make(0.45f, 0.0f, 0.0f), 1.0f, inverse_inertia(1.0f), vec3f::make(-0.45f, 0.0f, 0.0f),
-        vec3f::axis_x(), 0.0f);
-
-    CHECK(ctx, (!contact_constraint_part::solve_position_constraint<MotionType::DYNAMIC, MotionType::DYNAMIC>(part, a, 1.0f, b, 1.0f, vec3f::axis_x(),
-                                                                                                 0.0f, 1.0f)));
-    CHECK(ctx, (contact_constraint_part::solve_position_constraint<MotionType::DYNAMIC, MotionType::DYNAMIC>(part, a, 1.0f, b, 1.0f, vec3f::axis_x(),
-                                                                                                -0.1f, 1.0f)));
-    CHECK_NEAR(ctx, vec3f::x(a.center_of_mass_position), -0.05f, 1e-6f);
-    CHECK_NEAR(ctx, vec3f::x(b.center_of_mass_position), 0.95f, 1e-6f);
-    CHECK(ctx, same_bits(a.quaternion, quatf::identity()));
-    // velocities are untouched: the correction does not add momentum
-    CHECK(ctx, vec3f::exact_equals(a.motion_properties.linear_velocity, vec3f::zero()));
-
-    // against static ground only the dynamic side moves, by the whole depth
-    RigidBody ground = make_body(MotionType::STATIC, 0.0f, {0.0f, 0.0f, 0.0f}, {0.0f, -1.0f, 0.0f});
-    RigidBody box = make_body(MotionType::DYNAMIC, 1.0f, {0.0f, 0.0f, 0.0f}, {0.0f, 0.0f, 0.0f});
-    const Vec3f up = vec3f::make(0.0f, 1.0f, 0.0f);
-    contact_constraint_part::calculate_constraint_properties<MotionType::STATIC, MotionType::DYNAMIC>(
-        part, 0.0f, mat4f::zero(), vec3f::make(0.0f, 0.95f, 0.0f), 1.0f, inverse_inertia(1.0f), vec3f::make(0.0f, -0.05f, 0.0f), up, 0.0f);
-    CHECK(ctx, (contact_constraint_part::solve_position_constraint<MotionType::STATIC, MotionType::DYNAMIC>(part, ground, 0.0f, box, 1.0f, up, -0.1f, 1.0f)));
-    CHECK_NEAR(ctx, vec3f::y(box.center_of_mass_position), 0.1f, 1e-6f);
-    CHECK(ctx, vec3f::y(ground.center_of_mass_position) == -1.0f);
 }

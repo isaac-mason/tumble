@@ -25,28 +25,20 @@ void add_position_step(RigidBody *body, Vec3f linear_velocity_times_delta_time) 
     move_center_of_mass(body, vec3f::add(body->center_of_mass_position, linear_velocity_times_delta_time));
 }
 
-void sub_position_step(RigidBody *body, Vec3f linear_velocity_times_delta_time) {
-    move_center_of_mass(body, vec3f::subtract(body->center_of_mass_position, linear_velocity_times_delta_time));
-}
-
-/** the body's rotation turned by the rotation vector, angle sign times its length about its direction */
-static void rotate_by(RigidBody *body, Vec3f angular_velocity_times_delta_time, float sign) {
+/** the body's rotation turned by the rotation vector, its length about its direction */
+static void rotate_by(RigidBody *body, Vec3f angular_velocity_times_delta_time) {
     // the exact rotation, not the first-order R + 1/2 w R dt, which falls apart for a large step (a kinematic ragdoll
     // driven to a new pose); normalized, or drift would make it stop being a rotation
     const float len = vec3f::length(angular_velocity_times_delta_time);
     if (len > 1.0e-6f) {
         const Vec3f axis = vec3f::scale(angular_velocity_times_delta_time, 1.0f / len);
-        const Quatf rotation = quatf::set_axis_angle(axis, sign > 0.0f ? len : -len);
+        const Quatf rotation = quatf::set_axis_angle(axis, len);
         body->quaternion = quatf::normalize(quatf::multiply(rotation, body->quaternion));
     }
 }
 
 void add_rotation_step(RigidBody *body, Vec3f angular_velocity_times_delta_time) {
-    rotate_by(body, angular_velocity_times_delta_time, 1.0f);
-}
-
-void sub_rotation_step(RigidBody *body, Vec3f angular_velocity_times_delta_time) {
-    rotate_by(body, angular_velocity_times_delta_time, -1.0f);
+    rotate_by(body, angular_velocity_times_delta_time);
 }
 
 void derive_transform(RigidBody *body) {

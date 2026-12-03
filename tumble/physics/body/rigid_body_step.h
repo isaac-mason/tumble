@@ -11,7 +11,6 @@ namespace rigid_body_step {
 
 /**
  * apply a position step (linear velocity * dt) to the body.
- * used in position solver for baumgarte stabilization.
  *
  * the translation dof mask applies to the step, not to the resulting position: a locked axis stops
  * the body moving along it, it does not snap the body to zero there.
@@ -21,17 +20,11 @@ namespace rigid_body_step {
  */
 void add_position_step(RigidBody *body, Vec3f linear_velocity_times_delta_time);
 
-/** subtract a position step (linear velocity * dt) from the body. see add_position_step on the dof mask. */
-void sub_position_step(RigidBody *body, Vec3f linear_velocity_times_delta_time);
-
 /**
  * turns the body by the rotation vector: a rotation of its length about its direction, before the current one,
- * normalized. jolt's Body::AddRotationStep; the position solve's step.
+ * normalized.
  */
 void add_rotation_step(RigidBody *body, Vec3f angular_velocity_times_delta_time);
-
-/** add_rotation_step the other way. */
-void sub_rotation_step(RigidBody *body, Vec3f angular_velocity_times_delta_time);
 
 /**
  * re-derive the cached world transform from the authoritative state the step helpers mutate:

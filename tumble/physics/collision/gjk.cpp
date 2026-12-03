@@ -525,9 +525,8 @@ void cast_shape(GjkCastShapeResult &out, const Mat4f &transform_a_to_b, Support 
     const float sum_radius = radius_a + radius_b;
 
     // apply the a->b transform to shape a's support.
-    // clear any add_radius left on a from a prior epa fold (a is reused across a cast loop, e.g. mesh
-    // triangles), so the gjk pass sees a's bare core: its radius enters via `sum_radius` below.
-    // b keeps its add_radius: callers may pass a genuinely inflated b (e.g. the kcc padded polygon).
+    // a's add_radius is cleared (a is reused across a cast loop, e.g. mesh triangles): its radius enters via `sum_radius`
+    // below. b keeps its add_radius: callers may pass a genuinely inflated b (e.g. the kcc padded polygon).
     shape_a_support.has_transform = true;
     shape_a_support.transform = transform_a_to_b;
     shape_a_support.add_radius = 0.0f;
@@ -708,7 +707,7 @@ void cast_shape(GjkCastShapeResult &out, const Mat4f &transform_a_to_b, Support 
         }
     }
 
-    // store results; epa continues from the simplex when the cast starts intersecting
+    // store results
     simplex::copy(out.simplex, simplex);
     out.lambda = lambda;
     out.hit = true;

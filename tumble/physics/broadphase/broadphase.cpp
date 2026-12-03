@@ -82,10 +82,6 @@ AABox read_fat_bounds(const Broadphase &broadphase, const RigidBody &body) {
     return quad_tree::read_body_bounds(broadphase.trees[(uint32_t)body.broadphase_layer], body);
 }
 
-void intersect_fat_leaves(Broadphase &broadphase, const Bodies &bodies, uint32_t broadphase_layer, const AABox &aabb, BodyVisitor &visitor) {
-    quad_tree::intersect_aabb_fat_leaves(bodies, broadphase.trees[broadphase_layer], aabb, visitor);
-}
-
 void cast_ray(Broadphase &broadphase, const Bodies &bodies, const Rayf &ray, const Filter &query_filter,
               BodyVisitor &visitor) {
     for (uint32_t broadphase_layer = 0; broadphase_layer < broadphase.trees.length; broadphase_layer++) {

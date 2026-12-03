@@ -129,23 +129,6 @@ void link_constraint(Islands &islands, const Bodies &bodies, ConstraintId id, co
     }
 }
 
-void link_user_constraints(Islands &islands, const Constraints &constraints, const Bodies &bodies) {
-    for (uint32_t type = 0; type < constraint_id::CONSTRAINT_TYPE_COUNT; type++) {
-        const Constraints::Pool &pool = constraints.pools[type];
-        for (uint32_t i = 0; i < pool.count; i++) {
-            const ConstraintBase *constraint = constraints::base_at(pool, i);
-            if (constraint->pooled || !constraint->enabled) continue;
-            const RigidBody &body_a = *bodies.pool[constraint->body_index_a];
-            const RigidBody &body_b = *bodies.pool[constraint->body_index_b];
-
-            // only a constraint with a body active and a body dynamic, as jolt's IsActive; its dynamic bodies were woken
-            const bool has_active_body = body_a.active_index != INACTIVE_BODY_INDEX || body_b.active_index != INACTIVE_BODY_INDEX;
-            const bool has_dynamic_body = body_a.motion_type == MotionType::DYNAMIC || body_b.motion_type == MotionType::DYNAMIC;
-            if (has_active_body && has_dynamic_body) link_constraint(islands, bodies, constraint->id, body_a, body_b);
-        }
-    }
-}
-
 void link_joints(Islands &islands, const Constraints &constraints, const Bodies &bodies) {
     for (uint32_t i = 0; i < islands.joints.length; i++) {
         const ConstraintBase &constraint = *constraints::get(constraints, islands.joints[i]);

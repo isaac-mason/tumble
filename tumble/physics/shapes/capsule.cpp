@@ -139,7 +139,7 @@ void get_supporting_face(SupportingFaceResult &io, Vec3f direction, const Shape 
         return;
     }
 
-    // support point for the top and bottom sphere opposite `direction` (including convex radius)
+    // support point for the top and bottom sphere opposite `direction` (on the sphere surface)
     const float support_x = (radius / len) * horizontal_dir_x;
     const float support_z = (radius / len) * horizontal_dir_z;
 

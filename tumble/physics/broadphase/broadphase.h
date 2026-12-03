@@ -49,9 +49,6 @@ void reinsert_body(Broadphase &broadphase, const Bodies &bodies, RigidBody *body
 /** the body's fat box: the box its leaf holds, which the persistent pairs key on */
 AABox read_fat_bounds(const Broadphase &broadphase, const RigidBody &body);
 
-/** every body of one layer's tree whose fat box overlaps the box: no tight re-test, no filtering (pair discovery) */
-void intersect_fat_leaves(Broadphase &broadphase, const Bodies &bodies, uint32_t broadphase_layer, const AABox &aabb, BodyVisitor &visitor);
-
 /** finds bodies with aabbs that intersect the given ray */
 void cast_ray(Broadphase &broadphase, const Bodies &bodies, const Rayf &ray, const Filter &query_filter,
               BodyVisitor &visitor);

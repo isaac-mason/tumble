@@ -116,7 +116,7 @@ void test_convex_collide_spheres_within_max_separation(TestCtx &ctx) {
 
 void test_convex_collide_box_resting_on_box_face(TestCtx &ctx) {
     dispatch::init();
-    // sharp boxes: the cores are the boxes, so the overlap goes to epa
+    // sharp boxes with a deep overlap
     Ref<Shape> a = box::create({.half_extents = vec3f::splat(1.0f)});
     Ref<Shape> b = box::create({.half_extents = vec3f::splat(0.5f)});
     // b's bottom at 0.9, 0.1 into a's top face, its footprint inside a's

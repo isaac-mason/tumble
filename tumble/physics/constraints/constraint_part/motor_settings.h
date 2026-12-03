@@ -19,16 +19,6 @@ enum class MotorState : uint32_t {
     POSITION_AND_VELOCITY = 3,
 };
 
-namespace motor_settings {
-
-/** whether the motor state drives to a target velocity */
-inline bool is_velocity_motor(MotorState state) { return ((uint32_t)state & (uint32_t)MotorState::VELOCITY) != 0; }
-
-/** whether the motor state drives to a target position */
-inline bool is_position_motor(MotorState state) { return ((uint32_t)state & (uint32_t)MotorState::POSITION) != 0; }
-
-}  // namespace motor_settings
-
 struct MotorSettings {
     /** drives the position motor; unused by a velocity motor. 2 hz, critically damped by default */
     SpringSettings spring = {SpringMode::FREQUENCY_AND_DAMPING, 2.0f, 1.0f};

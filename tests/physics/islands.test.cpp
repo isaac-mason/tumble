@@ -36,7 +36,19 @@ void build(IslandScene &scene, bool link_user) {
                      scene.contact.world->contact_constraints.contact_indices.length);
     islands::link_contact_constraints(scene.contact.world->islands, scene.contact.world->contact_constraints, scene.contact.world->contacts,
                                       scene.contact.world->bodies);
-    if (link_user) islands::link_user_constraints(scene.contact.world->islands, scene.contact.world->constraints, scene.contact.world->bodies);
+    if (link_user) {
+        World &world = *scene.contact.world;
+        world.islands.joints.length = 0;
+        for (uint32_t i = 0; i < world.constraints.list.length; i++) {
+            const ConstraintBase &constraint = *constraints::get(world.constraints, world.constraints.list[i]);
+            const RigidBody &body_a = *world.bodies.pool[constraint.body_index_a];
+            const RigidBody &body_b = *world.bodies.pool[constraint.body_index_b];
+            const bool has_active_body = rigid_body::is_active(body_a) || rigid_body::is_active(body_b);
+            const bool has_dynamic_body = body_a.motion_type == MotionType::DYNAMIC || body_b.motion_type == MotionType::DYNAMIC;
+            if (constraint.enabled && has_active_body && has_dynamic_body) world.islands.joints.push(constraint.id);
+        }
+        islands::link_joints(world.islands, world.constraints, world.bodies);
+    }
     islands::finalize(scene.contact.world->islands, scene.contact.world->temp_allocator, scene.contact.world->bodies, scene.contact.world->constraints,
                       scene.contact.world->settings);
 }

@@ -195,10 +195,6 @@ static void ui(App &) {
     ImGui::TextColored(ImVec4(1, 1, 0, 1), "Yellow points/lines: Final simplex");
     ImGui::TextColored(ImVec4(0, 1, 1, 1), "Cyan points: Minkowski difference (A - B)");
     ImGui::TextColored(ImVec4(1, 0, 0, 1), "Red sphere: Origin");
-    ImGui::Text("Convex Radius Modes:");
-    ImGui::Text("Exclude: GJK mode - radius stored separately");
-    ImGui::Text("Include: Ray cast mode - radius in surface points");
-    ImGui::Text("Default: Same as Exclude");
 }
 
 static const Example EXAMPLE_GJK = {"GJK Collision Detection", init, nullptr, update, ui, nullptr};

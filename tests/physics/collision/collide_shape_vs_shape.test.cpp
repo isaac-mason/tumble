@@ -91,8 +91,8 @@ void test_collide_shape_vs_shape_box_vs_box(TestCtx &ctx) {
         // the axis points from a to b
         CHECK(ctx, vec3f::x(vec3f::normalize(collector.hits[0].penetration_axis)) > 0.9999f);
     }
-    // b turned 45 degrees about z at x = 0.8: deep enough for epa, which runs on the full boxes, so b's corner reaches
-    // sqrt 2 back along x, the shallowest way out
+    // b turned 45 degrees about z at x = 0.8: deep enough that b's corner reaches sqrt 2 back along x, the shallowest way
+    // out
     Float4 rotation = stored_axis_angle(vec3f::make(0, 0, 1), scalar::PI / 4.0f);
     CHECK_NEAR(ctx, penetration_at(unit, unit, {0.8f, 0, 0}, pose({0, 0, 0}), rotation), 1.0f + scalar::sqrt(2.0f) - 0.8f, 1e-3f);
     // a stretched to x in [-2, 2]

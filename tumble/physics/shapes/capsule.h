@@ -13,7 +13,7 @@ struct CapsuleShape : Shape {
     static constexpr ShapeType TYPE = ShapeType::CAPSULE;
     /** half height of the central cylinder, the hemispheres excluded */
     float half_height_of_cylinder;
-    /** the radius, which is the convex radius */
+    /** the radius of the hemispheres and the cylinder */
     float radius;
     float density;
 };

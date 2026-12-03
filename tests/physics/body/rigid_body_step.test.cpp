@@ -25,10 +25,6 @@ void test_rigid_body_step_position_on_locked_axes(TestCtx &ctx) {
     rigid_body_step::add_position_step(&body, vec3f::make(1.0f, 2.0f, 4.0f));
     CHECK(ctx, near3(com, 5.0f, 12.0f, 1.0f, 0.0f));
 
-    com = vec3f::make(5.0f, 10.0f, -3.0f);
-    rigid_body_step::sub_position_step(&body, vec3f::make(1.0f, 2.0f, 4.0f));
-    CHECK(ctx, near3(com, 5.0f, 8.0f, -7.0f, 0.0f));
-
     // rotation bits play no part; everything free moves every axis
     com = vec3f::zero();
     body.motion_properties.allowed_degrees_of_freedom = dof::DOF_ROTATION_ONLY;
@@ -52,11 +48,6 @@ void test_rigid_body_step_rotation(TestCtx &ctx) {
     rigid_body_step::add_rotation_step(&body, vec3f::make(scalar::PI * 0.5f, 0.0f, 0.0f));
     x_axis = vec3f::transform_quat(vec3f::make(1.0f, 0.0f, 0.0f), q);
     CHECK(ctx, vec3f::distance(x_axis, vec3f::make(0.0f, 0.0f, 1.0f)) < 1e-5f);
-
-    // sub undoes add, in reverse order
-    rigid_body_step::sub_rotation_step(&body, vec3f::make(scalar::PI * 0.5f, 0.0f, 0.0f));
-    rigid_body_step::sub_rotation_step(&body, vec3f::make(0.0f, 0.0f, scalar::PI * 0.5f));
-    CHECK(ctx, scalar::abs(quatf::w(q)) > 1.0f - 1e-6f);
 
     // a step at or under 1e-6 rad is no step at all
     const Quatf tilted = axis_angle(vec3f::axis_y(), 0.3f);
