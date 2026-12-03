@@ -17,8 +17,6 @@ void reset_ccd_body(CCD::Body &ccd_body) {
     ccd_body.fraction_plus_slop = 1.0f;
     ccd_body.linear_cast_threshold_sq = 0.0f;
     ccd_body.max_penetration = 0.0f;
-    ccd_body.sub_shape_id_1 = 0;
-    ccd_body.sub_shape_id_2 = 0;
     ccd_body.contact_settings = ContactSettings();
 }
 

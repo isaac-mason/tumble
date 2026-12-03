@@ -63,6 +63,15 @@ void combine_materials(ContactSettings &io_settings, const ContactConstraints &c
                        int32_t material_id_a, const RigidBody &body_b, int32_t material_id_b);
 
 /**
+ * tells the contact listener of a manifold, which may reject it or change `contact_settings`, and records it for the bodies'
+ * observers; false when the listener rejects it. the points are world space
+ */
+bool report_manifold(WorldEvents &events, int32_t contact_index, uint32_t manifold_index, bool persisted, const RigidBody &body_a,
+                     const RigidBody &body_b, SubShapeId sub_shape_id_a, SubShapeId sub_shape_id_b, int32_t material_id_a,
+                     int32_t material_id_b, Vec3f normal, float penetration, uint32_t num_points, const Float3 *points_a,
+                     const Float3 *points_b, ContactSettings &contact_settings);
+
+/**
  * a manifold of a pair's narrowphase, its points from `base`, into the contact's manifold it continues or a new one,
  * which warm starts from the one it replaces by feature and primitive; tells the contact listener, which may reject it or
  * change its settings, and makes a row of it unless it is a sensor's. the bodies are in the narrowphase's order; the

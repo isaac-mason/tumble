@@ -505,8 +505,6 @@ static void ccd_add_hit(CastShapeCollector &collector, const CastShapeHit &hit) 
     ccd_body.fraction = fraction;
     ccd_body.fraction_plus_slop = fraction_plus_slop;
     ccd_body.contact_normal = normal;
-    ccd_body.sub_shape_id_1 = hit.sub_shape_id_a;
-    ccd_body.sub_shape_id_2 = hit.sub_shape_id_b;
 
     // the cast assumed body b still; a linear cast body b has not moved yet, so the hit moves with it to the impact
     Vec3f body_b_motion;
@@ -617,38 +615,29 @@ static bool on_ccd_contact_added(World &world, RigidBody &body_a, RigidBody &bod
     if (!persisted) record = contacts::add_manifold(world.contacts, contact, ordered_manifold->sub_shape_id_a, ordered_manifold->sub_shape_id_b);
     record->last_processed_frame = world.contacts.frame_stamp;
 
-    const Vec3f first_point_a =
-        ordered_manifold->num_contact_points > 0 ? manifold::get_world_space_contact_point_on_a(*ordered_manifold, 0) : vec3f::zero();
-    if (events::reports_contacts(world.events)) {
-        ContactEvent event;
-        event.contact_index = contact_index;
-        event.manifold_index = (uint32_t)(record - contacts::manifolds_of(world.contacts, contact));
-        event.body_index_a = ordered_a->index;
-        event.body_index_b = ordered_b->index;
-        event.body_id_a = ordered_a->id;
-        event.body_id_b = ordered_b->id;
-        event.user_data_a = ordered_a->user_data;
-        event.user_data_b = ordered_b->user_data;
-        event.sub_shape_id_a = ordered_manifold->sub_shape_id_a;
-        event.sub_shape_id_b = ordered_manifold->sub_shape_id_b;
-        event.material_id_a = shapes::get_shape_material(ordered_a->shape, ordered_manifold->sub_shape_id_a);
-        event.material_id_b = shapes::get_shape_material(ordered_b->shape, ordered_manifold->sub_shape_id_b);
-        event.normal = ordered_manifold->world_space_normal;
-        event.penetration = ordered_manifold->penetration_depth;
-        event.num_points = ordered_manifold->num_contact_points < manifold::MAX_CONTACT_POINTS ? ordered_manifold->num_contact_points : manifold::MAX_CONTACT_POINTS;
-        for (uint32_t i = 0; i < manifold::MAX_CONTACT_POINTS; i++) {
-            event.points_a[i] = i < event.num_points ? manifold::get_world_space_contact_point_on_a(*ordered_manifold, i) : vec3f::zero();
-            event.points_b[i] = i < event.num_points ? manifold::get_world_space_contact_point_on_b(*ordered_manifold, i) : vec3f::zero();
-        }
-        if (!events::report_contact(world.events, persisted, event, contact_settings)) return false;
+    const uint32_t num_points = ordered_manifold->num_contact_points < manifold::MAX_CONTACT_POINTS ? ordered_manifold->num_contact_points : manifold::MAX_CONTACT_POINTS;
+    Float3 points_a[manifold::MAX_CONTACT_POINTS];
+    Float3 points_b[manifold::MAX_CONTACT_POINTS];
+    for (uint32_t i = 0; i < num_points; i++) {
+        vec3f::store(points_a[i], manifold::get_world_space_contact_point_on_a(*ordered_manifold, i));
+        vec3f::store(points_b[i], manifold::get_world_space_contact_point_on_b(*ordered_manifold, i));
     }
+    const uint32_t manifold_index = (uint32_t)(record - contacts::manifolds_of(world.contacts, contact));
+    const bool kept = contact_constraints::report_manifold(
+        world.events, contact_index, manifold_index, persisted, *ordered_a, *ordered_b, ordered_manifold->sub_shape_id_a,
+        ordered_manifold->sub_shape_id_b, shapes::get_shape_material(ordered_a->shape, ordered_manifold->sub_shape_id_a),
+        shapes::get_shape_material(ordered_b->shape, ordered_manifold->sub_shape_id_b), ordered_manifold->world_space_normal,
+        ordered_manifold->penetration_depth, num_points, points_a, points_b, contact_settings);
 
-    if (ordered_a->observes_contacts || ordered_b->observes_contacts) {
-        world.events.observed_contacts.push({ordered_a->index, ordered_b->index, ordered_manifold->sub_shape_id_a,
-                                             ordered_manifold->sub_shape_id_b, first_point_a, ordered_manifold->world_space_normal,
-                                             ordered_manifold->penetration_depth});
+    if (&body_a != ordered_a) {
+        const float inv_mass_scale = contact_settings.inv_mass_scale_1;
+        contact_settings.inv_mass_scale_1 = contact_settings.inv_mass_scale_2;
+        contact_settings.inv_mass_scale_2 = inv_mass_scale;
+        const float inv_inertia_scale = contact_settings.inv_inertia_scale_1;
+        contact_settings.inv_inertia_scale_1 = contact_settings.inv_inertia_scale_2;
+        contact_settings.inv_inertia_scale_2 = inv_inertia_scale;
     }
-    return true;
+    return kept;
 }
 
 /** each ccd body's earliest hit along its displacement, after velocity integration */

@@ -679,9 +679,24 @@ struct CastWalk {
     const Transform *container_transform;
 };
 
+bool sweep_reaches(const CastFrame &frame, float early_out_fraction, const AABox &leaf_bounds) {
+    Rayf ray = frame.walk_ray;
+    ray.length *= scalar::min(1.0f, scalar::max(scalar::FLOAT_MIN_NORMAL, early_out_fraction));
+    return cast_utils::ray_hits_box3(ray, aabox::expand_by_extents(leaf_bounds, frame.half_extents));
+}
+
 bool visit_cast_leaf(void *context, const ShapeLeaf &leaf) {
     CastWalk &walk = *static_cast<CastWalk *>(context);
     if (walk.collector->early_out_fraction <= -collector::UNBOUNDED) return false;
+    if (leaf.kind == ShapeLeaf::Kind::TRIANGLE) {
+        const AABox bounds = aabox::from_triangle(vec3f::load(leaf.corners[0]), vec3f::load(leaf.corners[1]), vec3f::load(leaf.corners[2]));
+        if (!sweep_reaches(*walk.frame, walk.collector->early_out_fraction, bounds)) return true;
+    } else if (leaf.kind == ShapeLeaf::Kind::QUAD) {
+        const AABox bounds =
+            aabox::union_(aabox::from_triangle(vec3f::load(leaf.corners[0]), vec3f::load(leaf.corners[1]), vec3f::load(leaf.corners[2])),
+                          aabox::from_triangle(vec3f::load(leaf.corners[0]), vec3f::load(leaf.corners[2]), vec3f::load(leaf.corners[3])));
+        if (!sweep_reaches(*walk.frame, walk.collector->early_out_fraction, bounds)) return true;
+    }
     SubShapeIdBuilder leaf_id;
     sub_shape::push_index(leaf_id, *walk.container_id, leaf.index, leaf.count);
     switch (leaf.kind) {

@@ -31,8 +31,6 @@ struct CCD {
         float fraction_plus_slop;
         float linear_cast_threshold_sq;
         float max_penetration;
-        SubShapeId sub_shape_id_1;
-        SubShapeId sub_shape_id_2;
         ContactSettings contact_settings;
     };
 
