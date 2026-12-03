@@ -151,7 +151,7 @@ void test_constraints_destroy_body_constraints(TestCtx &ctx) {
     }
     const ConstraintId between = fixed_constraint::create(*scene.world, spokes[0], spokes[1], {});
 
-    constraints::destroy_body_constraints(scene.world->constraints, scene.world->bodies, *bodies::get(scene.world->bodies, hub));
+    constraints::destroy_body_constraints(*scene.world, *bodies::get(scene.world->bodies, hub));
     CHECK(ctx, bodies::get(scene.world->bodies, hub)->constraint_ids.length == 0);
     for (uint32_t i = 0; i < 3; i++) {
         CHECK(ctx, constraints::get(scene.world->constraints, ids[i]) == nullptr);
@@ -195,7 +195,7 @@ void test_constraints_sort(TestCtx &ctx) {
     release_constraint_scene(scene);
 }
 
-// an island solves its constraints in creation order at equal priority, whatever their types, as jolt's
+// an island lists its constraints in creation order whatever their types, which is the order the step solves them in
 void test_constraints_island_solves_in_creation_order_across_types(TestCtx &ctx) {
     ConstraintScene scene = make_constraint_scene();
     BodyId a = add_body(scene, MotionType::DYNAMIC, {0.0f, 0.0f, 0.0f});
@@ -205,30 +205,45 @@ void test_constraints_island_solves_in_creation_order_across_types(TestCtx &ctx)
     const ConstraintId point = point_constraint::create(*scene.world, b, c, {.point_a = vec3f::make(1.5f, 0.0f, 0.0f), .point_b = vec3f::make(1.5f, 0.0f, 0.0f)});
     const ConstraintId distance = distance_constraint::create(*scene.world, a, c, {});
     world::step(*scene.world, 1.0f / 60.0f);
-    update::build_islands(*scene.world);
 
-    CHECK(ctx, scene.world->islands.islands.length == 1);
-    const collections::Span<ConstraintId> ids = islands::constraints_of(scene.world->islands, scene.world->islands.islands[0]);
-    CHECK(ctx, ids.length == 3 && ids[0] == hinge && ids[1] == point && ids[2] == distance);
+    const SolverSet &awake = scene.world->bodies.sets.sets[solver_set::AWAKE];
+    CHECK(ctx, awake.islands.length == 1);
+    CHECK(ctx, awake.joints.length == 3 && awake.joints[0] == hinge && awake.joints[1] == point && awake.joints[2] == distance);
+    const Island &island = scene.world->islands.list[awake.islands[0]];
+    CHECK(ctx, island.bodies.count == 3 && island.joints.count == 3 && island.joints.head == hinge && island.joints.tail == distance);
     release_constraint_scene(scene);
 }
 
-void test_constraints_sleeping_and_disabled(TestCtx &ctx) {
+// a joint sleeps and wakes with its island, between the awake set's joints and the sleeping set's
+void test_constraints_sleep_and_wake_with_their_island(TestCtx &ctx) {
     ConstraintScene scene = make_constraint_scene();
     BodyId a = add_body(scene, MotionType::DYNAMIC, {0.0f, 0.0f, 0.0f});
     BodyId b = add_body(scene, MotionType::DYNAMIC, {1.0f, 0.0f, 0.0f});
-    BodyId c = add_body(scene, MotionType::DYNAMIC, {2.0f, 0.0f, 0.0f});
+    BodyId c = add_body(scene, MotionType::DYNAMIC, {5.0f, 0.0f, 0.0f});
+    BodyId anchor = add_body(scene, MotionType::STATIC, {5.0f, 5.0f, 0.0f});
     const ConstraintId ab = point_constraint::create(*scene.world, a, b, {});
-    const ConstraintId bc = point_constraint::create(*scene.world, b, c, {});
-    const ConstraintId ac = point_constraint::create(*scene.world, a, c, {});
+    const ConstraintId lone = point_constraint::create(*scene.world, anchor, c, {});
+    SolverSets &sets = scene.world->bodies.sets;
+    CHECK(ctx, sets.sets[solver_set::AWAKE].joints.length == 2 && sets.sets[solver_set::AWAKE].islands.length == 2);
 
-    // sleeping only when both bodies sleep
+    // the jointed bodies are one island: sleeping one sleeps both and the joint, leaving c's joint awake
     rigid_body::sleep(*scene.world, a);
-    rigid_body::sleep(*scene.world, b);
-    constraints::update_sleeping(scene.world->constraints, scene.world->bodies);
-    CHECK(ctx, constraints::get(scene.world->constraints, ab)->sleeping);
-    CHECK(ctx, !constraints::get(scene.world->constraints, bc)->sleeping);
-    CHECK(ctx, !constraints::get(scene.world->constraints, ac)->sleeping);
+    const ConstraintBase &joint = *constraints::get(scene.world->constraints, ab);
+    CHECK(ctx, rigid_body::is_sleeping(*scene.world, a) && rigid_body::is_sleeping(*scene.world, b) && !rigid_body::is_sleeping(*scene.world, c));
+    CHECK(ctx, joint.set_index >= solver_set::FIRST_SLEEPING && joint.set_index == bodies::get(scene.world->bodies, a)->set_index);
+    CHECK(ctx, sets.sets[solver_set::AWAKE].joints.length == 1 && sets.sets[solver_set::AWAKE].joints[0] == lone);
+    CHECK(ctx, sets.sets[joint.set_index].joints.length == 1 && sets.sets[joint.set_index].joints[0] == ab);
+
+    rigid_body::wake(*scene.world, b);
+    CHECK(ctx, !rigid_body::is_sleeping(*scene.world, a) && !rigid_body::is_sleeping(*scene.world, b));
+    CHECK(ctx, joint.set_index == solver_set::AWAKE && sets.sets[solver_set::AWAKE].joints.length == 2);
+
+    // a joint made to a sleeping body wakes it
+    rigid_body::sleep(*scene.world, c);
+    CHECK(ctx, rigid_body::is_sleeping(*scene.world, c));
+    point_constraint::create(*scene.world, a, c, {});
+    CHECK(ctx, !rigid_body::is_sleeping(*scene.world, c));
+    CHECK(ctx, sets.sets[solver_set::AWAKE].islands.length == 1);
     release_constraint_scene(scene);
 }
 

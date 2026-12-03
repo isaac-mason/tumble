@@ -8,13 +8,10 @@ TUMBLE_NAMESPACE_BEGIN
 namespace update {
 
 /**
- * integrates, finds pairs and contacts, finding pairs again while the contacts wake bodies, solves and updates sleep,
- * telling the world's contact listener as it goes
+ * finds pairs and contacts, links the islands of the contacts that start touching and wakes the sleeping islands they
+ * reach, solves the awake set and puts to sleep the islands at rest, telling the world's contact listener as it goes
  */
 void step(World &world, float delta_time);
-
-/** the islands of the last step's active bodies, contact constraints and joints */
-void build_islands(World &world);
 
 }  // namespace update
 

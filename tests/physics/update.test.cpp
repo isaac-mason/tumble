@@ -29,17 +29,10 @@ BodySim &sim_of(World &world, BodyId body_id) { return bodies::sim(world.bodies,
 
 BodyState &state_of(World &world, BodyId body_id) { return bodies::state(world.bodies, record_of(world, body_id)); }
 
-/** the island holding the body's active index, or null */
-const Islands::Island *island_of(const World &world, BodyId body_id) {
+/** the island of a dynamic body, or null */
+const Island *island_of(const World &world, BodyId body_id) {
     const RigidBody &body = record_of(world, body_id);
-    if (bodies::active_index(body) == sleep::INACTIVE_BODY_INDEX) return nullptr;
-    for (uint32_t i = 0; i < world.islands.islands.length; i++) {
-        const Islands::Island &island = world.islands.islands[i];
-        for (uint32_t j = 0; j < island.num_bodies; j++) {
-            if (islands::bodies_of(world.islands, island)[j] == bodies::active_index(body)) return &island;
-        }
-    }
-    return nullptr;
+    return body.island.island == islands::NONE ? nullptr : &world.islands.list[body.island.island];
 }
 
 BodyId add_floor(WorldScene &scene, float half_extent = 10.0f) {
@@ -156,24 +149,18 @@ void test_update_islands_group_contacts_and_exclude_static(TestCtx &ctx) {
     BodyId body_3 = add_body(scene, shape, MotionType::DYNAMIC, {10.0f, 0.0f, 0.0f});
 
     step_world(*scene.world);
-    update::build_islands(*scene.world);
 
-    CHECK(ctx, bodies::active_index(record_of(*scene.world, static_body)) == sleep::INACTIVE_BODY_INDEX);
-    CHECK(ctx, record_of(*scene.world, static_body).island_index == -1);
-    CHECK(ctx, record_of(*scene.world, body_1).island_index >= 0 && record_of(*scene.world, body_1).island_index == record_of(*scene.world, body_2).island_index);
-    CHECK(ctx, record_of(*scene.world, body_3).island_index >= 0 && record_of(*scene.world, body_3).island_index != record_of(*scene.world, body_1).island_index);
-    CHECK(ctx, scene.world->islands.islands.length == 2);
-    CHECK(ctx, island_of(*scene.world, body_1) == island_of(*scene.world, body_2));
-    CHECK(ctx, island_of(*scene.world, body_1)->num_contacts == 1);
-    CHECK(ctx, island_of(*scene.world, body_3)->num_contacts == 0);
-    for (uint32_t i = 0; i < bodies::awake_count(scene.world->bodies); i++) {
-        CHECK(ctx, bodies::awake_body(scene.world->bodies, i).index != record_of(*scene.world, static_body).index);
-    }
+    CHECK(ctx, record_of(*scene.world, static_body).island.island == islands::NONE);
+    CHECK(ctx, island_of(*scene.world, body_1) != nullptr && island_of(*scene.world, body_1) == island_of(*scene.world, body_2));
+    CHECK(ctx, island_of(*scene.world, body_3) != nullptr && island_of(*scene.world, body_3) != island_of(*scene.world, body_1));
+    CHECK(ctx, scene.world->bodies.sets.sets[solver_set::AWAKE].islands.length == 2);
+    CHECK(ctx, island_of(*scene.world, body_1)->bodies.count == 2 && island_of(*scene.world, body_1)->contacts.count == 1);
+    CHECK(ctx, island_of(*scene.world, body_3)->bodies.count == 1 && island_of(*scene.world, body_3)->contacts.count == 0);
     release_world_scene(scene);
 }
 
-// three touching boxes of every motion type: two dynamic ones share an island, a kinematic one, or a dynamic one touching
-// only kinematic or static ones, has an island of its own, a static one none, as jolt's TestContactsVsSimulationIslands
+// three touching boxes of every motion type: two dynamic ones share an island, a dynamic one touching only kinematic or
+// static ones has an island of its own, a kinematic or static one none
 void test_update_islands_join_dynamic_bodies_only(TestCtx &ctx) {
     const MotionType types[3] = {MotionType::STATIC, MotionType::KINEMATIC, MotionType::DYNAMIC};
     for (MotionType m1 : types) {
@@ -184,55 +171,68 @@ void test_update_islands_join_dynamic_bodies_only(TestCtx &ctx) {
                 BodyId b2 = add_body(scene, box::create({.half_extents = vec3f::splat(1.0f)}), m2, {1.99f, 0.0f, 0.0f});
                 BodyId b3 = add_body(scene, box::create({.half_extents = vec3f::splat(1.0f)}), m3, {3.98f, 0.0f, 0.0f});
                 step_world(*scene.world);
-                update::build_islands(*scene.world);
 
+                const BodyId ids[3] = {b1, b2, b3};
+                const MotionType motion[3] = {m1, m2, m3};
+                for (uint32_t i = 0; i < 3; i++) {
+                    CHECK(ctx, (island_of(*scene.world, ids[i]) != nullptr) == (motion[i] == MotionType::DYNAMIC));
+                }
                 const bool dynamic1 = m1 == MotionType::DYNAMIC, dynamic2 = m2 == MotionType::DYNAMIC, dynamic3 = m3 == MotionType::DYNAMIC;
-                if (dynamic1 && dynamic2) {
-                    CHECK(ctx, record_of(*scene.world, b1).island_index >= 0 && record_of(*scene.world, b1).island_index == record_of(*scene.world, b2).island_index);
-                } else if (m1 != MotionType::STATIC) {
-                    CHECK(ctx, record_of(*scene.world, b1).island_index >= 0 && record_of(*scene.world, b1).island_index != record_of(*scene.world, b2).island_index && record_of(*scene.world, b1).island_index != record_of(*scene.world, b3).island_index);
-                } else {
-                    CHECK(ctx, record_of(*scene.world, b1).island_index == -1);
-                }
-                if (dynamic3 && dynamic2) {
-                    CHECK(ctx, record_of(*scene.world, b3).island_index >= 0 && record_of(*scene.world, b3).island_index == record_of(*scene.world, b2).island_index);
-                } else if (m3 != MotionType::STATIC) {
-                    CHECK(ctx, record_of(*scene.world, b3).island_index >= 0 && record_of(*scene.world, b3).island_index != record_of(*scene.world, b2).island_index && record_of(*scene.world, b3).island_index != record_of(*scene.world, b1).island_index);
-                } else {
-                    CHECK(ctx, record_of(*scene.world, b3).island_index == -1);
-                }
+                if (dynamic1 && dynamic2) CHECK(ctx, island_of(*scene.world, b1) == island_of(*scene.world, b2));
+                if (dynamic3 && dynamic2) CHECK(ctx, island_of(*scene.world, b3) == island_of(*scene.world, b2));
+                if (dynamic1 && dynamic3) CHECK(ctx, (island_of(*scene.world, b1) == island_of(*scene.world, b3)) == dynamic2);
                 release_world_scene(scene);
             }
         }
     }
 }
 
-void test_update_island_index_cleared_on_sleep_and_reassigned_on_wake(TestCtx &ctx) {
+void test_update_island_goes_to_a_sleeping_set_and_returns_on_wake(TestCtx &ctx) {
     WorldScene scene = make_world_scene(ctx);
     BodyId ground = add_floor(scene);
     BodyId resting = add_unit_box(scene, {0.0f, 0.5f, 0.0f});
 
     step_world(*scene.world);
-    update::build_islands(*scene.world);
-    CHECK(ctx, record_of(*scene.world, resting).island_index >= 0);
-    CHECK(ctx, record_of(*scene.world, ground).island_index == -1);
+    CHECK(ctx, island_of(*scene.world, resting) != nullptr && island_of(*scene.world, resting)->set_index == solver_set::AWAKE);
+    CHECK(ctx, record_of(*scene.world, ground).island.island == islands::NONE);
 
     for (uint32_t i = 0; i < 240 && !rigid_body::is_sleeping(*scene.world, resting); i++) step_world(*scene.world);
     CHECK(ctx, rigid_body::is_sleeping(*scene.world, resting));
-    CHECK(ctx, record_of(*scene.world, resting).island_index == -1);
+    CHECK(ctx, island_of(*scene.world, resting)->set_index == record_of(*scene.world, resting).set_index);
+    CHECK(ctx, scene.world->bodies.sets.sets[solver_set::AWAKE].islands.length == 0);
 
-    // a ball dropped on it wakes it
+    // a ball dropped on it wakes it, and the two share an island
     BodyId ball = add_body(scene, sphere::create({.radius = 0.25f}), MotionType::DYNAMIC, {0.0f, 1.3f, 0.0f});
     rigid_body::set_linear_velocity(*scene.world, ball, vec3f::make(0.0f, -5.0f, 0.0f));
     for (uint32_t i = 0; i < 30 && rigid_body::is_sleeping(*scene.world, resting); i++) step_world(*scene.world);
     CHECK(ctx, !rigid_body::is_sleeping(*scene.world, resting));
-    update::build_islands(*scene.world);
-    CHECK(ctx, record_of(*scene.world, resting).island_index >= 0);
-    CHECK(ctx, record_of(*scene.world, resting).island_index == record_of(*scene.world, ball).island_index);
-    CHECK(ctx, record_of(*scene.world, ground).island_index == -1);
+    CHECK(ctx, island_of(*scene.world, resting)->set_index == solver_set::AWAKE);
+    CHECK(ctx, island_of(*scene.world, resting) == island_of(*scene.world, ball));
+    CHECK(ctx, record_of(*scene.world, ground).island.island == islands::NONE);
     release_world_scene(scene);
 }
 
+void test_update_every_island_that_came_apart_splits_and_sleeps_in_one_step(TestCtx &ctx) {
+    WorldScene scene = make_world_scene(ctx, [](WorldSettings &settings) { settings.gravity = vec3f::make(0.0f, 0.0f, 0.0f); });
+    BodyId pairs[3][2];
+    for (uint32_t i = 0; i < 3; i++) {
+        const float x = 10.0f * (float)i;
+        pairs[i][0] = add_unit_box(scene, {x, 0.0f, 0.0f});
+        pairs[i][1] = add_unit_box(scene, {x, 5.0f, 0.0f});
+        const int32_t contact = contacts::create_contact(scene.world->contacts, record_of(*scene.world, pairs[i][0]), record_of(*scene.world, pairs[i][1]));
+        islands::link_contact(*scene.world, contact);
+        islands::unlink_contact(scene.world->islands, scene.world->contacts, contact);
+    }
+    CHECK(ctx, scene.world->bodies.sets.sets[solver_set::AWAKE].islands.length == 3);
+
+    for (uint32_t i = 0; i < 240 && world::get_num_active_bodies(*scene.world) > 0; i++) step_world(*scene.world);
+    for (uint32_t i = 0; i < 3; i++) {
+        CHECK(ctx, rigid_body::is_sleeping(*scene.world, pairs[i][0]) && rigid_body::is_sleeping(*scene.world, pairs[i][1]));
+        CHECK(ctx, record_of(*scene.world, pairs[i][0]).island.island != record_of(*scene.world, pairs[i][1]).island.island);
+    }
+    CHECK(ctx, islands::validate(*scene.world));
+    release_world_scene(scene);
+}
 
 void test_update_sleeping_body_woken_by_collision(TestCtx &ctx) {
     WorldScene scene = make_world_scene(ctx);

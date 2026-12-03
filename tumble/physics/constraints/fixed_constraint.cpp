@@ -51,7 +51,6 @@ static Quatf rotation_of_axes_xy(Vec3f axis_x, Vec3f axis_y) {
 /** reset constraint state for pooling reuse */
 static void reset_constraint(FixedConstraint &constraint) {
     constraint.base.enabled = true;
-    constraint.base.sleeping = false;
     constraint.base.pooled = false;
     zero_impulses(constraint);
 }

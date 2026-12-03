@@ -20,6 +20,7 @@
 #include "tumble/physics/constraints/combine_material.h"
 #include "tumble/physics/constraints/constraint_id.h"
 #include "tumble/physics/filter.h"
+#include "tumble/physics/island_links.h"
 #include "tumble/physics/layers.h"
 #include "tumble/physics/shapes/shapes.h"
 #include "tumble/util/assert.h"
@@ -189,8 +190,10 @@ struct RigidBody {
     uint32_t pair_count;
     uint32_t pair_discovery_stamp;
 
-    /** set by island building, -1 when in none */
-    int32_t island_index;
+    /** the island of a dynamic body, in the list of bodies of its island; none for any other */
+    IslandLinks island;
+    /** its place in the island being split, while that runs */
+    uint32_t island_scratch;
 
     /** the solver set holding its sim: solver_set::STATIC or AWAKE, or a sleeping set */
     uint32_t set_index;
@@ -469,9 +472,13 @@ Vec3f get_velocity_at_point(const World &world, BodyId body_id, Vec3f world_poin
 
 bool bodies_share_constraint(const World &world, BodyId body_id_a, BodyId body_id_b);
 
-/** a dynamic body out of the simulation until something wakes it */
+/**
+ * a dynamic body and the bodies of its island out of the simulation until something wakes them. nothing happens to a
+ * body whose island has a joint to a kinematic body
+ */
 void sleep(World &world, BodyId body_id);
 
+/** the body and the bodies of its island back in the simulation */
 void wake(World &world, BodyId body_id);
 
 }  // namespace rigid_body

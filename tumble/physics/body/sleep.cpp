@@ -4,6 +4,7 @@
 #include "tumble/math/scalar.h"
 #include "tumble/math/vec3f.h"
 #include "tumble/physics/body/rigid_body.h"
+#include "tumble/physics/world.h"
 
 TUMBLE_NAMESPACE_BEGIN
 
@@ -107,33 +108,40 @@ void notify_activated(const Bodies &bodies, const RigidBody &body) {
     if (listener != nullptr && listener->on_body_activated != nullptr) listener->on_body_activated(*listener, body.id, body.user_data);
 }
 
-void wake(Bodies &bodies, RigidBody *body) {
+void notify_deactivated(const Bodies &bodies, const RigidBody &body) {
+    BodyActivationListener *listener = bodies.activation_listener;
+    if (listener != nullptr && listener->on_body_deactivated != nullptr) listener->on_body_deactivated(*listener, body.id, body.user_data);
+}
+
+void wake(World &world, RigidBody *body) {
     if (body->motion_type == MotionType::STATIC) return;
 
     // so it does not go straight back to sleep
-    reset_sleep_timer(bodies, *body);
+    reset_sleep_timer(world.bodies, *body);
 
     if (body->set_index == solver_set::AWAKE) return;
-    solver_sets::move_body(bodies, *body, solver_set::AWAKE);
-    notify_activated(bodies, *body);
+    if (body->set_index >= solver_set::FIRST_SLEEPING) {
+        islands::wake_set(world, body->set_index);
+        return;
+    }
+    solver_sets::move_body(world.bodies, *body, solver_set::AWAKE);
+    notify_activated(world.bodies, *body);
 }
 
 void sleep_into(Bodies &bodies, RigidBody *body, uint32_t set_index) {
     if (body->set_index != solver_set::AWAKE) return;
     solver_sets::move_body(bodies, *body, set_index);
-
-    // islands are only built over awake bodies, so the island index goes stale here; clearing it on exit keeps
-    // islands::prepare from resetting the whole body pool every step
-    body->island_index = -1;
     bodies.deactivated_body_indices.push(body->index);
-
-    BodyActivationListener *listener = bodies.activation_listener;
-    if (listener != nullptr && listener->on_body_deactivated != nullptr) listener->on_body_deactivated(*listener, body->id, body->user_data);
+    notify_deactivated(bodies, *body);
 }
 
-void sleep(Bodies &bodies, RigidBody *body) {
+void sleep(World &world, RigidBody *body) {
     if (body->set_index != solver_set::AWAKE) return;
-    sleep_into(bodies, body, solver_sets::acquire_sleeping_set(bodies.sets));
+    if (body->island.island == islands::NONE) {
+        islands::sleep_lone_body(world, *body);
+    } else {
+        islands::sleep_body(world, *body);
+    }
 }
 
 }  // namespace sleep

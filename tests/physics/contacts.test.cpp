@@ -99,7 +99,7 @@ ManifoldRecord *add_stamped_manifold(World &world, int32_t contact_index, SubSha
 /** the pair phase alone */
 void find_pairs(World &world) {
     world.pairs.colliding_pairs.length = 0;
-    pairs::find_colliding_pairs(world.pairs, world.contacts, world.broadphase, world.settings.layers, world.bodies, world.constraints, 0.02f, world.events);
+    pairs::find_colliding_pairs(world.pairs, world.contacts, world.broadphase, world.settings.layers, world.bodies, world.islands, world.constraints, 0.02f, world.events);
 }
 
 }  // namespace
@@ -167,7 +167,7 @@ void test_contacts_destroy_reports_manifolds(TestCtx &ctx) {
     const BodyId b = make_body(scene);
     const int32_t index = contacts::create_contact(world.contacts, *bodies::get(world.bodies, a), *bodies::get(world.bodies, b));
     contacts::add_manifold(world.contacts, world.contacts.contacts[(uint32_t)index], 3, 7);
-    contacts::destroy_contact(world.contacts, world.bodies, index, world.events, false);
+    contacts::destroy_contact(world.contacts, world.bodies, world.islands, index, world.events, false);
 
     CHECK(ctx, world.contacts.contacts[(uint32_t)index].body_index[0] == INVALID_CONTACT_KEY);
     CHECK(ctx, active_contact_count(world.contacts) == 0 && world.contacts.contact_count == 0);
@@ -190,7 +190,7 @@ void test_contacts_reuse_freed_index(TestCtx &ctx) {
     manifold->constraint.contact_points[0].normal_lambda = 5;
     contact.pose_cache.valid = true;
     contact.colour = 4;
-    contacts::destroy_contact(world.contacts, world.bodies, first, world.events, false);
+    contacts::destroy_contact(world.contacts, world.bodies, world.islands, first, world.events, false);
 
     // the freed slot comes back with nothing of the last: no manifolds, an invalid cache, no colour; and its manifold block too, reset
     const int32_t second = contacts::create_contact(world.contacts, *bodies::get(world.bodies, a), *bodies::get(world.bodies, b));
@@ -215,7 +215,7 @@ void test_contacts_edge_list_middle_destroy(TestCtx &ctx) {
     int32_t links[4];
     CHECK(ctx, edge_list(world, hub, links, 4) == 3 && links[0] == created[2] && links[1] == created[1] && links[2] == created[0]);
 
-    contacts::destroy_contact(world.contacts, world.bodies, created[1], world.events, false);
+    contacts::destroy_contact(world.contacts, world.bodies, world.islands, created[1], world.events, false);
     CHECK(ctx, edge_list(world, hub, links, 4) == 2 && links[0] == created[2] && links[1] == created[0]);
     CHECK(ctx, bodies::get(world.bodies, hub)->pair_count == 2 && edge_list(world, spokes[1], links, 4) == 0);
     const BodyId all[4] = {hub, spokes[0], spokes[1], spokes[2]};
@@ -275,7 +275,7 @@ void test_contacts_manifold_blocks_grow_and_keep_manifolds(TestCtx &ctx) {
     CHECK(ctx, contacts::manifolds_of(world.contacts, world.contacts.contacts[(uint32_t)second])[0].constraint.contact_points[0].normal_lambda == 42);
 
     // destroyed, its blocks wait for the next contact of the size: a contact made after grows into the same ones without new storage
-    contacts::destroy_contact(world.contacts, world.bodies, first, world.events, false);
+    contacts::destroy_contact(world.contacts, world.bodies, world.islands, first, world.events, false);
     const uint32_t eight_block_slots = world.contacts.manifold_blocks[3].length;
     const int32_t third = contacts::create_contact(world.contacts, *bodies::get(world.bodies, a), *bodies::get(world.bodies, b));
     for (uint32_t i = 0; i < 5; i++) contacts::add_manifold(world.contacts, world.contacts.contacts[(uint32_t)third], i, i);
@@ -353,7 +353,7 @@ void test_contacts_edge_list_integrity_many_pairs(TestCtx &ctx) {
 
     // destroy the head, middles and tail of the hub's list
     const int32_t to_destroy[] = {created[0], created[2], created[3], created[5]};
-    for (int32_t index : to_destroy) contacts::destroy_contact(world.contacts, world.bodies, index, world.events, false);
+    for (int32_t index : to_destroy) contacts::destroy_contact(world.contacts, world.bodies, world.islands, index, world.events, false);
     CHECK(ctx, edge_lists_consistent(world, ids, 7) && active_contact_count(world.contacts) == 2 && bodies::get(world.bodies, hub)->pair_count == 2);
 
     // recreate: the four freed slots come back first, then two new ones
@@ -413,7 +413,7 @@ void test_contacts_lifecycle_under_found_pair(TestCtx &ctx) {
     find_pairs(world);
     CHECK(ctx, world.pairs.colliding_pairs.length == 1 && world.pairs.colliding_pairs[0].contact_index == index);
     CHECK(ctx, contact.manifold_count == 1);
-    contacts::purge_body_contacts(world.contacts, world.bodies, *bodies::get(world.bodies, ball), world.events);
+    contacts::purge_body_contacts(world.contacts, world.bodies, world.islands, *bodies::get(world.bodies, ball), world.events);
     broadphase::remove_body(world.broadphase, bodies::get(world.bodies, ball));
     // a removed body's contact holds no id
     const BodyId id_a = a;

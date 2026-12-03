@@ -55,7 +55,6 @@ static Quatf rotation_of_axes_xz(Vec3f normal_axis, Vec3f hinge_axis) {
 
 static void reset_constraint(HingeConstraint &constraint) {
     constraint.base.enabled = true;
-    constraint.base.sleeping = false;
     constraint.base.pooled = false;
     zero_impulses(constraint);
 }

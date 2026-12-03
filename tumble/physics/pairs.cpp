@@ -6,6 +6,7 @@
 #include "tumble/physics/constraints/constraints.h"
 #include "tumble/physics/contacts.h"
 #include "tumble/physics/filter.h"
+#include "tumble/physics/islands.h"
 #include "tumble/util/sort.h"
 
 TUMBLE_NAMESPACE_BEGIN
@@ -139,7 +140,7 @@ static void emit_colliding_pair(Pairs &pairs, const RigidBody &more_active, cons
 }
 
 [[gnu::always_inline]] static inline void sweep_contact(Pairs &pairs, Contacts &contacts, const Broadphase &broadphase, const Layers &layers,
-                                                        Bodies &bodies, float speculative_contact_distance, WorldEvents &events, int32_t contact_index) {
+                                                        Bodies &bodies, Islands &islands, float speculative_contact_distance, WorldEvents &events, int32_t contact_index) {
     const Contacts::Contact &contact = contacts.contacts[(uint32_t)contact_index];
 
     RigidBody &body_a = *bodies.pool[(uint32_t)contact.body_index[0]];
@@ -150,7 +151,7 @@ static void emit_colliding_pair(Pairs &pairs, const RigidBody &more_active, cons
     if (!bodies::is_active(body_a) && !bodies::is_active(body_b) && !body_a.in_move_set && !body_b.in_move_set) return;
 
     if (body_a.broadphase_layer == -1 || body_b.broadphase_layer == -1) {
-        contacts::destroy_contact(contacts, bodies, contact_index, events, false);
+        contacts::destroy_contact(contacts, bodies, islands, contact_index, events, false);
         return;
     }
 
@@ -161,7 +162,7 @@ static void emit_colliding_pair(Pairs &pairs, const RigidBody &more_active, cons
     // the contact was last kept still do while neither body's fat box has changed, which moves the body
     const bool overlapping = overlaps_for_narrowphase(bodies, more_active, less_active, speculative_contact_distance);
     if (!overlapping && (body_a.in_move_set || body_b.in_move_set) && !fat_leaves_overlap(broadphase, body_a, body_b, speculative_contact_distance)) {
-        contacts::destroy_contact(contacts, bodies, contact_index, events, false);
+        contacts::destroy_contact(contacts, bodies, islands, contact_index, events, false);
         return;
     }
 
@@ -173,13 +174,14 @@ static void emit_colliding_pair(Pairs &pairs, const RigidBody &more_active, cons
 
     // bodies that overlap and neither run keep their manifolds even when one moved
     const bool kept_asleep = overlapping && !bodies::is_active(body_a) && !bodies::is_active(body_b);
-    if (!emitted && !kept_asleep && contact.manifold_count != 0) {
-        contacts::clear_manifolds(contacts, contacts.contacts[(uint32_t)contact_index], events, false);
+    if (!emitted && !kept_asleep) {
+        islands::unlink_contact(islands, contacts, contact_index);
+        if (contact.manifold_count != 0) contacts::clear_manifolds(contacts, contacts.contacts[(uint32_t)contact_index], events, false);
     }
 }
 
 static void sweep_body_contacts(Pairs &pairs, Contacts &contacts, const Broadphase &broadphase, const Layers &layers, Bodies &bodies,
-                                float speculative_contact_distance, WorldEvents &events, uint32_t body_index) {
+                                Islands &islands, float speculative_contact_distance, WorldEvents &events, uint32_t body_index) {
     if (bodies.sequences[body_index] == bodies::SLOT_FREE) return;
     int32_t key = bodies.pool[body_index]->head_pair_key;
     while (key != contacts::INVALID_CONTACT_KEY) {
@@ -188,12 +190,13 @@ static void sweep_body_contacts(Pairs &pairs, Contacts &contacts, const Broadpha
         key = contact.edges[contacts::edge_side(key)].next;
         if (contact.sweep_stamp == pairs.sweep_stamp) continue;
         contact.sweep_stamp = pairs.sweep_stamp;
-        sweep_contact(pairs, contacts, broadphase, layers, bodies, speculative_contact_distance, events, contact_index);
+        sweep_contact(pairs, contacts, broadphase, layers, bodies, islands, speculative_contact_distance, events, contact_index);
     }
 }
 
 void find_colliding_pairs(Pairs &pairs, Contacts &contacts, Broadphase &broadphase, const Layers &layers,
-                          Bodies &bodies, const Constraints &constraints, float speculative_contact_distance, WorldEvents &events) {
+                          Bodies &bodies, Islands &islands, const Constraints &constraints, float speculative_contact_distance,
+                          WorldEvents &events) {
     pairs.colliding_pairs.length = 0;
 
     collections::Array<uint32_t> &moved = pairs.moved;
@@ -225,20 +228,20 @@ void find_colliding_pairs(Pairs &pairs, Contacts &contacts, Broadphase &broadpha
     if (swept_edge_count < contacts.contact_count) {
         pairs.sweep_stamp++;
         for (uint32_t i = 0; i < bodies::awake_count(bodies); i++) {
-            sweep_body_contacts(pairs, contacts, broadphase, layers, bodies, speculative_contact_distance, events,
+            sweep_body_contacts(pairs, contacts, broadphase, layers, bodies, islands, speculative_contact_distance, events,
                                bodies::awake_sims(bodies)[i].body_index);
         }
         for (uint32_t i = 0; i < discovered_count; i++) {
-            sweep_body_contacts(pairs, contacts, broadphase, layers, bodies, speculative_contact_distance, events, moved[i]);
+            sweep_body_contacts(pairs, contacts, broadphase, layers, bodies, islands, speculative_contact_distance, events, moved[i]);
         }
         for (uint32_t i = 0; i < deactivated.length; i++) {
-            sweep_body_contacts(pairs, contacts, broadphase, layers, bodies, speculative_contact_distance, events, deactivated[i]);
+            sweep_body_contacts(pairs, contacts, broadphase, layers, bodies, islands, speculative_contact_distance, events, deactivated[i]);
         }
     } else {
         const uint32_t num_slots = contacts.contacts.length;
         for (uint32_t slot = 0; slot < num_slots; slot++) {
             if (contacts.contacts[slot].body_index[0] == contacts::INVALID_CONTACT_KEY) continue;
-            sweep_contact(pairs, contacts, broadphase, layers, bodies, speculative_contact_distance, events, (int32_t)slot);
+            sweep_contact(pairs, contacts, broadphase, layers, bodies, islands, speculative_contact_distance, events, (int32_t)slot);
         }
     }
     deactivated.length = 0;

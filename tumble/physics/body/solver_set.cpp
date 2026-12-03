@@ -22,7 +22,8 @@ uint32_t acquire_sleeping_set(SolverSets &sets) {
 static void release_set(SolverSets &sets, uint32_t set_index) {
     SolverSet &set = sets.sets[set_index];
     set.sims.length = 0;
-    set.island = -1;
+    set.joints.length = 0;
+    set.island = islands::NONE;
     sets.free_sets.push(set_index);
 }
 

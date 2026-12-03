@@ -5,6 +5,8 @@
 #include "tumble/config.h"
 #include "tumble/physics/body/body_sim.h"
 #include "tumble/physics/constraints/body_state.h"
+#include "tumble/physics/constraints/constraint_id.h"
+#include "tumble/physics/island_links.h"
 #include "tumble/util/collections.h"
 
 TUMBLE_NAMESPACE_BEGIN
@@ -28,12 +30,16 @@ constexpr uint32_t NONE = 0xffffffffu;
 
 }  // namespace solver_set
 
-/** the bodies of one set. `states` is parallel to `sims` in the awake set and empty in every other */
+/** the bodies and joints of one set. `states` is parallel to `sims` in the awake set and empty in every other */
 struct SolverSet {
     collections::Array<BodySim> sims;
     collections::Array<BodyState> states;
-    /** the island a sleeping set holds, -1 when it holds no whole island */
-    int32_t island = -1;
+    /** the joints of the set's islands, which the step solves in this order in the awake set */
+    collections::Array<ConstraintId> joints;
+    /** the awake set's islands, by island id */
+    collections::Array<uint32_t> islands;
+    /** the island a sleeping set holds, islands::NONE when it holds one body of no island (a kinematic one) */
+    uint32_t island = islands::NONE;
 };
 
 struct SolverSets {

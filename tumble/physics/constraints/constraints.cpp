@@ -12,6 +12,7 @@
 #include "tumble/physics/constraints/six_dof_constraint.h"
 #include "tumble/physics/constraints/slider_constraint.h"
 #include "tumble/physics/constraints/swing_twist_constraint.h"
+#include "tumble/physics/islands.h"
 #include "tumble/physics/pairs.h"
 #include "tumble/physics/world.h"
 #include "tumble/util/assert.h"
@@ -129,7 +130,10 @@ ConstraintBase *get(Constraints &constraints, ConstraintId id) {
 const ConstraintBase *get(const Constraints &constraints, ConstraintId id) { return get(const_cast<Constraints &>(constraints), id); }
 
 /** unlinks a live constraint from both bodies and the list, and frees its record */
-static void free_constraint(Constraints &constraints, Bodies &bodies, ConstraintBase &constraint) {
+static void free_constraint(World &world, ConstraintBase &constraint) {
+    Constraints &constraints = world.constraints;
+    Bodies &bodies = world.bodies;
+    islands::unlink_joint(world, constraint);
     const uint32_t a = constraint.body_index_a;
     const uint32_t b = constraint.body_index_b;
     if (is_body_live(bodies, a)) remove_constraint_id_from_body(*bodies.pool[a], constraint.id);
@@ -140,7 +144,7 @@ static void free_constraint(Constraints &constraints, Bodies &bodies, Constraint
 }
 
 static void drop_pair(World &world, RigidBody &body_a, RigidBody &body_b) {
-    contacts::remove_contact(world.contacts, world.bodies, body_a, body_b, world.events);
+    contacts::remove_contact(world.contacts, world.bodies, world.islands, body_a, body_b, world.events);
 }
 
 static void find_pair_again(World &world, uint32_t body_index_a, uint32_t body_index_b) {
@@ -157,6 +161,7 @@ void link(World &world, ConstraintBase &constraint, RigidBody &body_a, RigidBody
     body_a.constraint_ids.push(constraint.id);
     if (&body_a != &body_b) body_b.constraint_ids.push(constraint.id);
     add_to_list(world.constraints, constraint);
+    islands::link_joint(world, constraint);
 }
 
 bool remove(World &world, ConstraintId id) {
@@ -165,8 +170,21 @@ bool remove(World &world, ConstraintId id) {
     const bool kept_apart = !constraint->collide_connected;
     const uint32_t body_index_a = constraint->body_index_a;
     const uint32_t body_index_b = constraint->body_index_b;
-    free_constraint(world.constraints, world.bodies, *constraint);
+    free_constraint(world, *constraint);
     if (kept_apart) find_pair_again(world, body_index_a, body_index_b);
+    return true;
+}
+
+bool set_enabled(World &world, ConstraintId id, bool enabled) {
+    ConstraintBase *constraint = get(world.constraints, id);
+    if (constraint == nullptr) return false;
+    if (constraint->enabled == enabled) return true;
+    constraint->enabled = enabled;
+    if (!enabled) {
+        islands::unlink_joint(world, *constraint);
+    } else if (constraint->island.island == islands::NONE) {
+        islands::link_joint(world, *constraint);
+    }
     return true;
 }
 
@@ -200,12 +218,12 @@ bool get_collide_connected(const Constraints &constraints, ConstraintId id) {
     return base != nullptr && base->collide_connected;
 }
 
-void destroy_body_constraints(Constraints &constraints, Bodies &bodies, RigidBody &body) {
+void destroy_body_constraints(World &world, RigidBody &body) {
     // backwards, since removing swap-removes from this body's list
     for (uint32_t i = body.constraint_ids.length; i-- > 0;) {
         if (i >= body.constraint_ids.length) continue;
-        ConstraintBase *constraint = get(constraints, body.constraint_ids[i]);
-        if (constraint != nullptr) free_constraint(constraints, bodies, *constraint);
+        ConstraintBase *constraint = get(world.constraints, body.constraint_ids[i]);
+        if (constraint != nullptr) free_constraint(world, *constraint);
     }
     body.constraint_ids.length = 0;
 }
@@ -256,20 +274,6 @@ static uint32_t list_index_of(const Constraints &constraints, ConstraintId id) {
 void sort_constraint_ids(const Constraints &constraints, collections::Span<ConstraintId> ids) {
     // an island's constraint list is short
     sort::insertion_sort(ids.data, ids.data + ids.length, [&](ConstraintId a, ConstraintId b) { return list_index_of(constraints, a) < list_index_of(constraints, b); });
-}
-
-void update_sleeping(Constraints &constraints, const Bodies &bodies) {
-    for (uint32_t type = 0; type < constraint_id::CONSTRAINT_TYPE_COUNT; type++) {
-        Constraints::Pool &pool = constraints.pools[(uint32_t)type];
-        for (uint32_t i = 0; i < pool.count; i++) {
-            ConstraintBase *constraint = base_at(pool, i);
-            if (constraint->pooled) continue;
-            const RigidBody *body_a = bodies.pool[constraint->body_index_a];
-            const RigidBody *body_b = bodies.pool[constraint->body_index_b];
-            // asleep unless a body is active; a static body never is
-            constraint->sleeping = !bodies::is_active(*body_a) && !bodies::is_active(*body_b);
-        }
-    }
 }
 
 static void prepare_base(ConstraintBase &base, Bodies &bodies, const JointContext &context) {

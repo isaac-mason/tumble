@@ -51,7 +51,6 @@ static SwingTwistConstraint make_swing_twist_constraint() {
 
 static void reset_constraint(SwingTwistConstraint &constraint) {
     constraint.base.enabled = true;
-    constraint.base.sleeping = false;
     constraint.base.pooled = false;
     zero_impulses(constraint);
 }

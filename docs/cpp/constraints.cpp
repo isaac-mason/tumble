@@ -320,7 +320,7 @@ int main() {
             world::step(*world, 1.0f / 60.0f);
             for (uint32_t j = 0; j < world->events.joints.length; j++) {
                 const ConstraintId overloaded = world->events.joints[j].constraint_id;
-                constraints::get(world->constraints, overloaded)->enabled = false;
+                constraints::set_enabled(*world, overloaded, false);
             }
             // or read the force it holds with, N, and its torque, N m
             const Vec3f force = constraints::get_constraint_force(world->constraints, rope);

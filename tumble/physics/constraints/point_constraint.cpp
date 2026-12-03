@@ -35,7 +35,6 @@ static PointConstraint make_point_constraint() {
 /** reset constraint state for pooling reuse */
 static void reset_constraint(PointConstraint &constraint) {
     constraint.base.enabled = true;
-    constraint.base.sleeping = false;
     constraint.base.pooled = false;
     constraint.linear_impulse = vec3f::zero();
 }

@@ -40,7 +40,6 @@ static ConeConstraint make_cone_constraint() {
 
 static void reset_constraint(ConeConstraint &constraint) {
     constraint.base.enabled = true;
-    constraint.base.sleeping = false;
     constraint.base.pooled = false;
     zero_impulses(constraint);
 }

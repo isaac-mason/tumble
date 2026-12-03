@@ -205,7 +205,11 @@ void test_wake_after_joint_chain_splits(TestCtx &ctx) {
     CHECK(ctx, constraints::remove(world, bridge));
     rigid_body::wake(world, a);
     step_world(world);
-    CHECK(ctx, !rigid_body::is_sleeping(world, a) && !rigid_body::is_sleeping(world, b));
-    CHECK(ctx, rigid_body::is_sleeping(world, c));
+    // the island wakes whole, the removed joint not yet seen to have split it
+    CHECK(ctx, !rigid_body::is_sleeping(world, a) && !rigid_body::is_sleeping(world, b) && !rigid_body::is_sleeping(world, c));
+    for (int i = 0; i < 180 && !(rigid_body::is_sleeping(world, a) && rigid_body::is_sleeping(world, c)); ++i) step_world(world);
+    CHECK(ctx, rigid_body::is_sleeping(world, a) && rigid_body::is_sleeping(world, b) && rigid_body::is_sleeping(world, c));
+    CHECK(ctx, bodies::get(world.bodies, a)->set_index != bodies::get(world.bodies, c)->set_index);
+    CHECK(ctx, bodies::get(world.bodies, a)->set_index == bodies::get(world.bodies, b)->set_index);
     release_world_scene(scene);
 }

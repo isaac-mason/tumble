@@ -680,10 +680,7 @@ uint32_t get_type(ConstraintId id) { return (uint32_t)tumble::constraint_id::typ
 bool exists(tumble::World *world, ConstraintId id) { return constraints::get(world->constraints, id) != nullptr; }
 
 bool set_enabled(tumble::World *world, ConstraintId id, bool enabled) {
-    ConstraintBase *base = found(constraints::get(world->constraints, id));
-    if (base == nullptr) return false;
-    base->enabled = enabled;
-    return true;
+    return found(constraints::get(world->constraints, id)) != nullptr && constraints::set_enabled(*world, id, enabled);
 }
 
 bool is_enabled(tumble::World *world, ConstraintId id) {

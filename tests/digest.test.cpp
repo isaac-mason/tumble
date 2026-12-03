@@ -4,6 +4,7 @@
 #include "test_math.h"
 #include "tumble/math/scalar.h"
 #include "tumble/math/simd.h"
+#include "tumble/physics/islands.h"
 #include "tumble/physics/shapes/convex_hull.h"
 #include "tumble/physics/shapes/triangle_mesh.h"
 #include "tumble/physics/shapes/utils/triangle_mesh_builder.h"
@@ -183,6 +184,7 @@ void hash_pile(Hash &hash) {
 
     for (uint32_t step = 0; step < 300; step++) {
         step_world(*scene.world);
+        TUMBLE_ASSERT(islands::validate(*scene.world));
         const Bodies &bodies = scene.world->bodies;
         for (uint32_t i = 0; i < bodies.pool.length; i++) {
             const RigidBody *body = bodies.pool[i];

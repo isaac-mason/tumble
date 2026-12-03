@@ -113,7 +113,6 @@ static void acceleration_integration_update(uint32_t count, const BodyMotion *mo
     contacts::flush_pending_contact_removed(world.contacts, world.events);
 
     ccd::clear(world.ccd, world.bodies, world.temp_allocator);
-    islands::release(world.islands);
     temp_allocator::grow(world.temp_allocator);
 
     // the step before's contact constraints
@@ -132,7 +131,7 @@ static void acceleration_integration_update(uint32_t count, const BodyMotion *mo
 
 [[gnu::noinline]] static void update_pairs(World &world) {
     if (world.delta_time <= 0.0f) return;
-    pairs::find_colliding_pairs(world.pairs, world.contacts, world.broadphase, world.settings.layers, world.bodies, world.constraints,
+    pairs::find_colliding_pairs(world.pairs, world.contacts, world.broadphase, world.settings.layers, world.bodies, world.islands, world.constraints,
                                 world.settings.narrowphase.speculative_contact_distance, world.events);
 }
 
@@ -407,6 +406,7 @@ static bool reject_pair(World &world, Contacts::Contact &contact, const RigidBod
     ContactListener *listener = world.events.listener;
     if (listener == nullptr || listener->on_body_pair_validate == nullptr) return false;
     if (listener->on_body_pair_validate(*listener, make_pair_event(body_a, body_b, contact_index))) return false;
+    islands::unlink_contact(world.islands, world.contacts, contact_index);
     if (contact.manifold_count != 0) contacts::clear_manifolds(world.contacts, contact, world.events, false);
     return true;
 }
@@ -483,26 +483,43 @@ static bool collide_contact(World &world, int32_t contact_index, RigidBody *body
     return any_constraints_created;
 }
 
+/** whether the contact between two dynamic bodies made constraints this step when it made none last step, or none when it did */
+static bool changes_touching(const Contacts::Contact &contact, const RigidBody &body_a, const RigidBody &body_b, bool constrained) {
+    return body_a.island.island != islands::NONE && body_b.island.island != islands::NONE && (contact.island.island != islands::NONE) != constrained;
+}
+
 /** every pair the sweep emitted collided; a contact that made constraints against a sleeping dynamic body is recorded to wake it */
 [[gnu::noinline]] static void collide(World &world) {
     if (world.delta_time <= 0.0f) return;
     const collections::Array<Pairs::CollidingPair> &colliding_pairs = world.pairs.colliding_pairs;
     world.pairs.wake_contacts.length = 0;
+    world.pairs.touch_changes.length = 0;
 
     for (uint32_t i = 0; i < colliding_pairs.length; i++) {
         const int32_t contact_index = colliding_pairs[i].contact_index;
         RigidBody *body_a = world.bodies.pool[colliding_pairs[i].body_index_a];
         RigidBody *body_b = world.bodies.pool[colliding_pairs[i].body_index_b];
         if (reject_pair(world, world.contacts.contacts[(uint32_t)contact_index], *body_a, *body_b, contact_index)) continue;
-        if (collide_contact(world, contact_index, body_a, body_b) && wakes_a_body(*body_a, *body_b)) {
-            world.pairs.wake_contacts.push(contact_index);
+        const bool constrained = collide_contact(world, contact_index, body_a, body_b);
+        if (constrained && wakes_a_body(*body_a, *body_b)) world.pairs.wake_contacts.push(contact_index);
+        if (changes_touching(world.contacts.contacts[(uint32_t)contact_index], *body_a, *body_b, constrained)) {
+            world.pairs.touch_changes.push((contact_index << 1) | (constrained ? 1 : 0));
         }
     }
 }
 
-static void wake_dynamic_bodies(Bodies &bodies, RigidBody &body_a, RigidBody &body_b) {
-    if (body_a.motion_type == MotionType::DYNAMIC && bodies::is_sleeping(body_a)) sleep::wake(bodies, &body_a);
-    if (body_b.motion_type == MotionType::DYNAMIC && bodies::is_sleeping(body_b)) sleep::wake(bodies, &body_b);
+static void wake_dynamic_bodies(World &world, RigidBody &body_a, RigidBody &body_b) {
+    if (body_a.motion_type == MotionType::DYNAMIC && bodies::is_sleeping(body_a)) sleep::wake(world, &body_a);
+    if (body_b.motion_type == MotionType::DYNAMIC && bodies::is_sleeping(body_b)) sleep::wake(world, &body_b);
+}
+
+/** the contact linked into or unlinked from its island to match whether it made constraints, bodies awake */
+static void set_touching(World &world, int32_t contact_index, bool touching) {
+    if (touching) {
+        islands::link_contact(world, contact_index);
+    } else {
+        islands::unlink_contact(world.islands, world.contacts, contact_index);
+    }
 }
 
 /**
@@ -523,77 +540,29 @@ static void add_woken_contacts(World &world, uint32_t &read) {
             RigidBody &body_a = *world.bodies.pool[(uint32_t)contact.body_index[0]];
             RigidBody &body_b = *world.bodies.pool[(uint32_t)contact.body_index[1]];
             if (reject_pair(world, contact, body_a, body_b, contact_index)) continue;
-            if (collide_contact(world, contact_index, &body_a, &body_b)) wake_dynamic_bodies(world.bodies, body_a, body_b);
+            const bool constrained = collide_contact(world, contact_index, &body_a, &body_b);
+            if (constrained) wake_dynamic_bodies(world, body_a, body_b);
+            if (changes_touching(contact, body_a, body_b, constrained)) set_touching(world, contact_index, constrained);
         }
     }
 }
 
 /**
- * wakes the sleeping body of each contact that made constraints against one, in the order the collide made them, then
- * brings in the contacts the woken bodies slept with. `first_woken` is the awake count before any body woke
+ * wakes the sleeping body of each contact that made constraints against one, in the order the collide made them, links
+ * and unlinks the islands of the contacts that began or stopped making constraints, then brings in the contacts the woken
+ * bodies slept with. `first_woken` is the awake count before any body woke
  */
 [[gnu::noinline]] static void update_contact_states(World &world, uint32_t &first_woken) {
     if (world.delta_time <= 0.0f) return;
     const collections::Array<int32_t> &wake_contacts = world.pairs.wake_contacts;
     for (uint32_t i = 0; i < wake_contacts.length; i++) {
         const Contacts::Contact &contact = world.contacts.contacts[(uint32_t)wake_contacts[i]];
-        wake_dynamic_bodies(world.bodies, *world.bodies.pool[(uint32_t)contact.body_index[0]], *world.bodies.pool[(uint32_t)contact.body_index[1]]);
+        wake_dynamic_bodies(world, *world.bodies.pool[(uint32_t)contact.body_index[0]], *world.bodies.pool[(uint32_t)contact.body_index[1]]);
     }
+    const collections::Array<int32_t> &touch_changes = world.pairs.touch_changes;
+    for (uint32_t i = 0; i < touch_changes.length; i++) set_touching(world, touch_changes[i] >> 1, (touch_changes[i] & 1) != 0);
     add_woken_contacts(world, first_woken);
 }
-
-/**
- * wakes the sleeping bodies of active user constraints: enabled, with a body awake and a body dynamic, in creation order,
- * then brings in the contacts those bodies slept with. bodies joined by constraints sleep together, and a wake spreads
- * through a chain one step at a time
- */
-[[gnu::noinline]] static void update_joint_states(World &world, uint32_t &first_woken) {
-    if (world.delta_time <= 0.0f) return;
-    for (uint32_t type = 0; type < constraint_id::CONSTRAINT_TYPE_COUNT; type++) {
-        Constraints::Pool &pool = world.constraints.pools[type];
-        if (pool.stride == 0) continue;
-        for (uint32_t i = 0; i < pool.count; i++) {
-            const ConstraintBase &constraint = *constraints::base_at(pool, i);
-            if (constraint.pooled || !constraint.enabled) continue;
-
-            RigidBody &body_a = *world.bodies.pool[constraint.body_index_a];
-            RigidBody &body_b = *world.bodies.pool[constraint.body_index_b];
-
-            // a static body is never active: a sleeping body jointed to one stays asleep
-            const bool has_active_body = bodies::is_active(body_a) || bodies::is_active(body_b);
-            const bool has_dynamic_body = body_a.motion_type == MotionType::DYNAMIC || body_b.motion_type == MotionType::DYNAMIC;
-            if (has_active_body && has_dynamic_body) wake_dynamic_bodies(world.bodies, body_a, body_b);
-        }
-    }
-    add_woken_contacts(world, first_woken);
-}
-
-/** the joints to solve, in creation order, each prepared and its sleeping flag updated */
-static void collect_joints(World &world, const JointContext &context) {
-    collections::Array<ConstraintId> &joints = world.islands.joints;
-    joints.length = 0;
-    joints.reserve(world.constraints.list.length);
-    for (uint32_t i = 0; i < world.constraints.list.length; i++) {
-        ConstraintBase &constraint = *constraints::get(world.constraints, world.constraints.list[i]);
-        const RigidBody &body_a = *world.bodies.pool[constraint.body_index_a];
-        const RigidBody &body_b = *world.bodies.pool[constraint.body_index_b];
-        const bool has_active_body = bodies::is_active(body_a) || bodies::is_active(body_b);
-        constraint.sleeping = !has_active_body;
-        if (!constraint.enabled || !has_active_body) continue;
-        if (body_a.motion_type != MotionType::DYNAMIC && body_b.motion_type != MotionType::DYNAMIC) continue;
-        joints.data[joints.length++] = constraint.id;
-        constraints::prepare_joint(world.bodies, constraint, context);
-    }
-}
-
-static void build_step_islands(World &world) {
-    islands::prepare(world.islands, world.bodies, world.constraints, world.contact_constraints.contact_indices.length);
-    islands::link_contact_constraints(world.islands, world.contact_constraints, world.contacts, world.bodies);
-    islands::link_joints(world.islands, world.constraints, world.bodies);
-    islands::finalize(world.islands, world.temp_allocator, world.bodies, world.settings);
-}
-
-void build_islands(World &world) { build_step_islands(world); }
 
 /** integrates velocities into each body's motion this step, which finish_positions moves it by */
 static void integrate_positions(uint32_t count, const BodyMotion *motions, BodyState *states, float substep_time) {
@@ -1060,7 +1029,7 @@ static void sort_ccd_bodies(CCD &ccd, TempAllocator &temp) {
             // response. we still only move to the impact, the last position known to be free
             if (ccd_body_b == nullptr || ccd_body_b->fraction >= ccd_body.fraction) {
                 // woken first: its velocity lives in its state, which only an awake body has
-                if (bodies::is_sleeping(body_b)) sleep::wake(world.bodies, &body_b);
+                if (bodies::is_sleeping(body_b)) sleep::wake(world, &body_b);
                 apply_ccd(world, ccd_body, body_a, body_b);
             }
         }
@@ -1102,9 +1071,10 @@ static void colour_joints(World &world, ContactSolver &contacts, collections::Sp
     const float inv_substep_time = 1.0f / substep_time;
     world.constraints.inv_substep_time = inv_substep_time;
 
+    if (bodies::awake_count(world.bodies) == 0) return;
+
     JointContext joint_context = {nullptr, bodies::awake_count(world.bodies), world.bodies.step_stamp, substep_time, inv_substep_time,
                                   solver_settings.warm_starting};
-    collect_joints(world, joint_context);
 
     world.ccd.ccd_body_capacity = bodies::awake_count(world.bodies);
     world.ccd.ccd_bodies = {temp_allocator::allocate<CCD::Body>(world.temp_allocator, world.ccd.ccd_body_capacity), 0};
@@ -1115,12 +1085,20 @@ static void colour_joints(World &world, ContactSolver &contacts, collections::Sp
     read_motions(world, motions, substep_time);
 
     const uint32_t total_contacts = world.contact_constraints.contact_indices.length;
-    const uint32_t total_joints = world.islands.joints.length;
+    const collections::Array<ConstraintId> &awake_joints = world.bodies.sets.sets[solver_set::AWAKE].joints;
+    const uint32_t total_joints = awake_joints.length;
 
     collections::Span<uint32_t> contact_order = temp_allocator::allocate_span<uint32_t>(world.temp_allocator, total_contacts);
     collections::Span<ConstraintId> joint_ids = temp_allocator::allocate_span<ConstraintId>(world.temp_allocator, total_joints);
     for (uint32_t i = 0; i < total_contacts; i++) contact_order[i] = i;
-    for (uint32_t i = 0; i < total_joints; i++) joint_ids[i] = world.islands.joints[i];
+    uint32_t enabled_joints = 0;
+    for (uint32_t i = 0; i < total_joints; i++) {
+        ConstraintBase &joint = *constraints::get(world.constraints, awake_joints[i]);
+        if (!joint.enabled) continue;
+        joint_ids[enabled_joints++] = joint.id;
+        constraints::prepare_joint(world.bodies, joint, joint_context);
+    }
+    joint_ids.length = enabled_joints;
 
     const float contact_hertz = scalar::min(solver_settings.contact_hertz, 0.125f * inv_substep_time);
     const Softness contact_softness = softness::make(contact_hertz, solver_settings.contact_damping_ratio, substep_time);
@@ -1128,8 +1106,8 @@ static void colour_joints(World &world, ContactSolver &contacts, collections::Sp
 
     joint_context.states = states;
 
-    collections::Span<uint32_t> joint_groups = temp_allocator::allocate_span<uint32_t>(world.temp_allocator, total_joints);
-    collections::Span<Constraints::JointRef> joints_by_group = temp_allocator::allocate_span<Constraints::JointRef>(world.temp_allocator, total_joints);
+    collections::Span<uint32_t> joint_groups = temp_allocator::allocate_span<uint32_t>(world.temp_allocator, enabled_joints);
+    collections::Span<Constraints::JointRef> joints_by_group = temp_allocator::allocate_span<Constraints::JointRef>(world.temp_allocator, enabled_joints);
     ContactSolver contacts = {};
     uint32_t group_joint_start[contact_solver::GRAPH_GROUP_COUNT + 1] = {};
     contact_solver::begin_colouring(contacts, world.temp_allocator, world.bodies);
@@ -1179,9 +1157,9 @@ static void colour_joints(World &world, ContactSolver &contacts, collections::Sp
     contact_solver::release(contacts, world.temp_allocator);
     temp_allocator::free_span(world.temp_allocator, joints_by_group);
     temp_allocator::free_span(world.temp_allocator, joint_groups);
-    temp_allocator::free_span(world.temp_allocator, joint_ids);
+    temp_allocator::free(world.temp_allocator, joint_ids.data, total_joints);
     temp_allocator::free_span(world.temp_allocator, contact_order);
-    islands::begin_finish(world.islands, world.bodies);
+    islands::begin_finish(world.islands);
     finish_positions(world, states);
     temp_allocator::free(world.temp_allocator, motions, active_body_count);
 
@@ -1195,11 +1173,7 @@ static void colour_joints(World &world, ContactSolver &contacts, collections::Sp
         rigid_body_step::derive_transform(*body, sim);
         islands::finish_body(world.islands, body, sim, world.broadphase, world.pairs, world.settings, delta_time, false);
     }
-    if (world.settings.sleeping.allow_sleeping && world.islands.num_sleepy > 0) {
-        build_step_islands(world);
-        islands::mark_awake(world.islands);
-        islands::sleep_islands(world.islands, world.bodies, world.settings);
-    }
+    islands::sleep_islands(world);
 }
 
 void step(World &world, float delta_time) {
@@ -1208,7 +1182,6 @@ void step(World &world, float delta_time) {
     uint32_t first_woken = bodies::awake_count(world.bodies);
     collide(world);
     update_contact_states(world, first_woken);
-    update_joint_states(world, first_woken);
     solve(world);
 }
 

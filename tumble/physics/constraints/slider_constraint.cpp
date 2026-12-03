@@ -54,7 +54,6 @@ static Quatf rotation_of_axes_xy(Vec3f slider_axis, Vec3f normal_axis) {
 
 static void reset_constraint(SliderConstraint &constraint) {
     constraint.base.enabled = true;
-    constraint.base.sleeping = false;
     constraint.base.pooled = false;
     zero_impulses(constraint);
 }

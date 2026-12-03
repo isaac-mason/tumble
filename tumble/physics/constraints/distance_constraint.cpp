@@ -47,7 +47,6 @@ static DistanceConstraint make_distance_constraint() {
 /** reset constraint state for pooling reuse */
 static void reset_constraint(DistanceConstraint &constraint) {
     constraint.base.enabled = true;
-    constraint.base.sleeping = false;
     constraint.base.pooled = false;
     zero_impulses(constraint);
 }

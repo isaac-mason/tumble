@@ -6,6 +6,7 @@
 #include "tumble/math/vec3f.h"
 #include "tumble/physics/broadphase/broadphase.h"
 #include "tumble/physics/constraints/constraints.h"
+#include "tumble/physics/islands.h"
 #include "tumble/physics/pairs.h"
 #include "tumble/physics/shapes/capsule.h"
 #include "tumble/physics/shapes/convex.h"
@@ -49,7 +50,7 @@ static void make_rigid_body(RigidBody *body) {
     body->head_pair_key = -1;
     body->pair_count = 0;
     body->pair_discovery_stamp = 0;
-    body->island_index = -1;
+    body->island = {};
     body->set_index = solver_set::NONE;
     body->local_index = 0;
 }
@@ -121,7 +122,7 @@ static void set_rigid_body(RigidBody *body, BodySim &sim, Bodies &bodies, const 
     body->head_pair_key = -1;
     body->pair_count = 0;
     body->pair_discovery_stamp = 0;
-    body->island_index = -1;
+    body->island = {};
 
     body->constraint_ids.length = 0;
 }
@@ -272,7 +273,7 @@ void set_transform(World &world, RigidBody &body, Vec3f position, Quatf quaterni
         update_aabb(body, sim);
     }
     notify_bounds_changed(world, &body);
-    if (wake) sleep::wake(world.bodies, &body);
+    if (wake) sleep::wake(world, &body);
 }
 
 }  // namespace bodies
@@ -337,6 +338,7 @@ BodyId create(World &world, const RigidBodySettings &settings) {
     TUMBLE_ASSERT(settings.object_layer < world.settings.layers.object_layers);
     RigidBody *body = create_in_pool(world.bodies, settings);
     if (body == nullptr) return body_id::INVALID_BODY_ID;
+    if (body->motion_type == MotionType::DYNAMIC) islands::add_body(world, *body);
     // a new body is a move: it finds its overlaps, and a static one added beside dynamic ones is paired with them
     pairs::mark_moved(world.pairs, *body);
     broadphase::add_body(world.broadphase, world.bodies, body, world.settings.layers);
@@ -348,9 +350,10 @@ bool remove(World &world, BodyId body_id) {
     RigidBody *body = bodies::get(bodies, body_id);
     if (body == nullptr) return false;
 
-    sleep::sleep(bodies, body);
-    constraints::destroy_body_constraints(world.constraints, bodies, *body);
-    contacts::purge_body_contacts(world.contacts, bodies, *body, world.events);
+    if (bodies::is_active(*body)) sleep::notify_deactivated(bodies, *body);
+    islands::remove_body(world, *body);
+    constraints::destroy_body_constraints(world, *body);
+    contacts::purge_body_contacts(world.contacts, bodies, world.islands, *body, world.events);
     broadphase::remove_body(world.broadphase, body);
     solver_sets::remove_body(bodies, *body);
 
@@ -582,12 +585,12 @@ Vec3f get_velocity_at_point(const World &world, BodyId body_id, Vec3f world_poin
 
 void sleep(World &world, BodyId body_id) {
     RigidBody *body = resolve(world, body_id);
-    if (body != nullptr) sleep::sleep(world.bodies, body);
+    if (body != nullptr) sleep::sleep(world, body);
 }
 
 void wake(World &world, BodyId body_id) {
     RigidBody *body = resolve(world, body_id);
-    if (body != nullptr) sleep::wake(world.bodies, body);
+    if (body != nullptr) sleep::wake(world, body);
 }
 
 bool bodies_share_constraint(const World &world, BodyId body_id_a, BodyId body_id_b) {
@@ -614,7 +617,7 @@ void set_shape(World &world, BodyId body_id, Shape *shape, bool wake) {
     }
     constraints::notify_shape_changed(world.constraints, *body, vec3f::subtract(body->shape->center_of_mass, previous_center_of_mass));
     notify_bounds_changed(world, body);
-    if (wake) sleep::wake(world.bodies, body);
+    if (wake) sleep::wake(world, body);
 }
 
 void set_position(World &world, BodyId body_id, Vec3f position, bool wake) {
@@ -625,7 +628,7 @@ void set_position(World &world, BodyId body_id, Vec3f position, bool wake) {
     bodies::update_center_of_mass_position(*body, sim);
     bodies::update_aabb(*body, sim);
     notify_bounds_changed(world, body);
-    if (wake) sleep::wake(world.bodies, body);
+    if (wake) sleep::wake(world, body);
 }
 
 void set_quaternion(World &world, BodyId body_id, Quatf quaternion, bool wake) {
@@ -637,7 +640,7 @@ void set_quaternion(World &world, BodyId body_id, Quatf quaternion, bool wake) {
     bodies::update_center_of_mass_position(*body, sim);
     bodies::update_aabb(*body, sim);
     notify_bounds_changed(world, body);
-    if (wake) sleep::wake(world.bodies, body);
+    if (wake) sleep::wake(world, body);
 }
 
 void set_transform(World &world, BodyId body_id, Vec3f position, Quatf quaternion, bool wake) {
@@ -691,6 +694,11 @@ void set_motion_type(World &world, BodyId body_id, MotionType motion_type, bool 
     const MotionType old_motion_type = body->motion_type;
     if (old_motion_type == motion_type) return;
 
+    // a body leaving the dynamic bodies wakes its island first, then leaves it
+    if (old_motion_type == MotionType::DYNAMIC) {
+        sleep::wake(world, body);
+        islands::remove_body(world, *body);
+    }
     body->motion_type = motion_type;
 
     // a static body is in the static set; one that stops being static starts awake
@@ -700,8 +708,14 @@ void set_motion_type(World &world, BodyId body_id, MotionType motion_type, bool 
         } else {
             solver_sets::move_body(bodies, *body, solver_set::STATIC);
         }
-    } else if (old_motion_type == MotionType::STATIC || wake) {
-        sleep::wake(bodies, body);
+    } else if (old_motion_type == MotionType::STATIC || wake || motion_type == MotionType::DYNAMIC) {
+        sleep::wake(world, body);
+    }
+
+    if (motion_type == MotionType::DYNAMIC) {
+        islands::add_body(world, *body);
+    } else if (old_motion_type == MotionType::DYNAMIC) {
+        islands::link_joints_of(world, *body);
     }
 
     MotionProperties &motion = bodies::sim(bodies, *body).motion;
@@ -720,7 +734,7 @@ void add_force(World &world, BodyId body_id, Vec3f force, bool wake) {
     if (body == nullptr) return;
     if (body->motion_type != MotionType::DYNAMIC) return;
     motion_properties::add_force(bodies::sim(world.bodies, *body).motion, force);
-    if (wake) sleep::wake(world.bodies, body);
+    if (wake) sleep::wake(world, body);
 }
 
 void add_torque(World &world, BodyId body_id, Vec3f torque, bool wake) {
@@ -728,7 +742,7 @@ void add_torque(World &world, BodyId body_id, Vec3f torque, bool wake) {
     if (body == nullptr) return;
     if (body->motion_type != MotionType::DYNAMIC) return;
     motion_properties::add_torque(bodies::sim(world.bodies, *body).motion, torque);
-    if (wake) sleep::wake(world.bodies, body);
+    if (wake) sleep::wake(world, body);
 }
 
 void add_force_at_position(World &world, BodyId body_id, Vec3f force, Vec3f world_position, bool wake) {
@@ -737,7 +751,7 @@ void add_force_at_position(World &world, BodyId body_id, Vec3f force, Vec3f worl
     if (body->motion_type != MotionType::DYNAMIC) return;
     BodySim &sim = bodies::sim(world.bodies, *body);
     motion_properties::add_force_at_position(sim.motion, force, world_position, sim.center_of_mass_position);
-    if (wake) sleep::wake(world.bodies, body);
+    if (wake) sleep::wake(world, body);
 }
 
 void add_impulse(World &world, BodyId body_id, Vec3f impulse) {
@@ -745,7 +759,7 @@ void add_impulse(World &world, BodyId body_id, Vec3f impulse) {
     if (body == nullptr) return;
     if (body->motion_type != MotionType::DYNAMIC) return;
     if (bodies::sim(world.bodies, *body).motion.inv_mass <= 0.0f) return;
-    sleep::wake(world.bodies, body);
+    sleep::wake(world, body);
     motion_properties::add_impulse(bodies::sim(world.bodies, *body).motion, bodies::state(world.bodies, *body), impulse);
 }
 
@@ -753,7 +767,7 @@ void add_impulse_at_position(World &world, BodyId body_id, Vec3f impulse, Vec3f 
     RigidBody *body = resolve(world, body_id);
     if (body == nullptr) return;
     if (body->motion_type != MotionType::DYNAMIC) return;
-    sleep::wake(world.bodies, body);
+    sleep::wake(world, body);
     const BodySim &sim = bodies::sim(world.bodies, *body);
     motion_properties::add_impulse_at_position(sim.motion, bodies::state(world.bodies, *body), impulse, world_position,
                                                sim.center_of_mass_position, sim.quaternion);
@@ -763,7 +777,7 @@ void add_angular_impulse(World &world, BodyId body_id, Vec3f impulse) {
     RigidBody *body = resolve(world, body_id);
     if (body == nullptr) return;
     if (body->motion_type != MotionType::DYNAMIC) return;
-    sleep::wake(world.bodies, body);
+    sleep::wake(world, body);
     const BodySim &sim = bodies::sim(world.bodies, *body);
     motion_properties::add_angular_impulse(sim.motion, bodies::state(world.bodies, *body), impulse, sim.quaternion);
 }
@@ -772,7 +786,7 @@ void set_linear_velocity(World &world, BodyId body_id, Vec3f velocity) {
     RigidBody *body = resolve(world, body_id);
     if (body == nullptr) return;
     if (body->motion_type == MotionType::STATIC) return;
-    sleep::wake(world.bodies, body);
+    sleep::wake(world, body);
     motion_properties::set_linear_velocity(bodies::sim(world.bodies, *body).motion, bodies::state(world.bodies, *body), velocity);
 }
 
@@ -780,7 +794,7 @@ void add_linear_velocity(World &world, BodyId body_id, Vec3f velocity_delta) {
     RigidBody *body = resolve(world, body_id);
     if (body == nullptr) return;
     if (body->motion_type == MotionType::STATIC) return;
-    sleep::wake(world.bodies, body);
+    sleep::wake(world, body);
     motion_properties::add_linear_velocity(bodies::sim(world.bodies, *body).motion, bodies::state(world.bodies, *body), velocity_delta);
 }
 
@@ -788,7 +802,7 @@ void set_angular_velocity(World &world, BodyId body_id, Vec3f velocity) {
     RigidBody *body = resolve(world, body_id);
     if (body == nullptr) return;
     if (body->motion_type == MotionType::STATIC) return;
-    sleep::wake(world.bodies, body);
+    sleep::wake(world, body);
     motion_properties::set_angular_velocity(bodies::sim(world.bodies, *body).motion, bodies::state(world.bodies, *body), velocity);
 }
 
@@ -796,14 +810,14 @@ void add_angular_velocity(World &world, BodyId body_id, Vec3f velocity_delta) {
     RigidBody *body = resolve(world, body_id);
     if (body == nullptr) return;
     if (body->motion_type == MotionType::STATIC) return;
-    sleep::wake(world.bodies, body);
+    sleep::wake(world, body);
     motion_properties::add_angular_velocity(bodies::sim(world.bodies, *body).motion, bodies::state(world.bodies, *body), velocity_delta);
 }
 
 void move_kinematic(World &world, BodyId body_id, Vec3f target_position, Quatf target_quaternion, float delta_time) {
     RigidBody *body = resolve(world, body_id);
     if (body == nullptr) return;
-    sleep::wake(world.bodies, body);
+    sleep::wake(world, body);
     if (!bodies::is_active(*body)) return;
     const BodySim &sim = bodies::sim(world.bodies, *body);
 

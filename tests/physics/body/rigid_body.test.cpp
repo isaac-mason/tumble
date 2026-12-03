@@ -85,7 +85,7 @@ void test_rigid_body_create_box_mass(TestCtx &ctx) {
     CHECK(ctx, rigid_body::uses_manifold_reduction(*f.world, body) && !rigid_body::is_sensor(*f.world, body) && !rigid_body::is_sleeping(*f.world, body));
     // in the world: in its layer's broadphase tree and the move set, for the next find_pairs to pair
     CHECK(ctx, record_of(f, body).broadphase_node != -1 && record_of(f, body).broadphase_layer == 0 && record_of(f, body).in_move_set);
-    CHECK(ctx, record_of(f, body).island_index == -1 && sim_of(f, body).ccd_body_index == -1 && record_of(f, body).head_pair_key == -1 && record_of(f, body).constraint_ids.length == 0);
+    CHECK(ctx, record_of(f, body).island.island != islands::NONE && sim_of(f, body).ccd_body_index == -1 && record_of(f, body).head_pair_key == -1 && record_of(f, body).constraint_ids.length == 0);
     // zero velocities and accumulators; the box is centred, so the centre of mass is the position
     CHECK(ctx, vec3f::length(rigid_body::get_linear_velocity(*f.world, body)) == 0.0f && vec3f::length(vec3f::load(sim_of(f, body).motion.force)) == 0.0f);
     CHECK(ctx, near_point(rigid_body::get_center_of_mass_position(*f.world, body), 0.0f, 0.0f, 0.0f));
@@ -349,9 +349,8 @@ void test_rigid_body_sleep_and_active_list(TestCtx &ctx) {
 
     // sleeping a body in the middle swaps the last one into its place
     rigid_body::set_linear_velocity(*f.world, body_ids[1], vec3f::make(1.0f, 0.0f, 0.0f));
-    record_of(f, body_ids[1]).island_index = 3;
     rigid_body::sleep(*f.world, body_ids[1]);
-    CHECK(ctx, rigid_body::is_sleeping(*f.world, body_ids[1]) && bodies::active_index(record_of(f, body_ids[1])) == sleep::INACTIVE_BODY_INDEX && record_of(f, body_ids[1]).island_index == -1);
+    CHECK(ctx, rigid_body::is_sleeping(*f.world, body_ids[1]) && bodies::active_index(record_of(f, body_ids[1])) == sleep::INACTIVE_BODY_INDEX && f.world->islands.list[record_of(f, body_ids[1]).island.island].set_index == record_of(f, body_ids[1]).set_index);
     CHECK(ctx, vec3f::length(rigid_body::get_linear_velocity(*f.world, body_ids[1])) == 0.0f);
     CHECK(ctx, bodies::awake_count(f.world->bodies) == 3);
     CHECK(ctx, bodies::active_index(record_of(f, body_ids[3])) == 1 && bodies::awake_body(f.world->bodies, 1).index == record_of(f, body_ids[3]).index);

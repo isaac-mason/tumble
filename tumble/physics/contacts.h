@@ -11,11 +11,14 @@
 #include "tumble/physics/collision/convex_manifold.h"
 #include "tumble/physics/constraints/contact_constraint.h"
 #include "tumble/physics/events.h"
+#include "tumble/physics/island_links.h"
 #include "tumble/physics/manifold/manifold.h"
 #include "tumble/physics/shapes/triangle_mesh.h"
 #include "tumble/util/collections.h"
 
 TUMBLE_NAMESPACE_BEGIN
+
+struct Islands;
 
 // a world's contacts: one per body pair that is near enough to collide, found from the move set, with the caches of its
 // narrowphase and a manifold record for each pair of sub shapes touching. a contact chains into each of its bodies' pair
@@ -93,6 +96,8 @@ struct Contacts {
         uint32_t collided_frame;
         /** the graph colour it was solved in, kept while still free for both bodies and while it has manifolds; contacts::NO_COLOUR for none */
         uint32_t colour;
+        /** the island of the two dynamic bodies it makes constraints between, in its list of contacts; none when it makes none, or a body is not dynamic */
+        IslandLinks island;
         /** a shape of the pair can give more than one manifold: it is solved a manifold at a time, not in the wide batches */
         bool multi_manifold;
         /** its entry in Contacts::mesh_caches, -1 for none */
@@ -142,14 +147,14 @@ int32_t create_contact(Contacts &contacts, RigidBody &body_a, RigidBody &body_b)
 /** the contact of the pair, or INVALID_CONTACT_KEY */
 int32_t find_contact(const Contacts &contacts, const RigidBody &body_a, const RigidBody &body_b);
 /**
- * unlinks and frees the contact, its manifolds reported removed to `events` now, or queued for the next step's flush
- * when `queue_events` is set (body removal)
+ * unlinks and frees the contact, out of its island too, its manifolds reported removed to `events` now, or queued for the
+ * next step's flush when `queue_events` is set (body removal)
  */
-void destroy_contact(Contacts &contacts, Bodies &bodies, int32_t contact_index, WorldEvents &events, bool queue_events);
+void destroy_contact(Contacts &contacts, Bodies &bodies, Islands &islands, int32_t contact_index, WorldEvents &events, bool queue_events);
 /** destroys the contact of the pair, if any; the removals are reported with the next step */
-void remove_contact(Contacts &contacts, Bodies &bodies, const RigidBody &body_a, const RigidBody &body_b, WorldEvents &events);
+void remove_contact(Contacts &contacts, Bodies &bodies, Islands &islands, const RigidBody &body_a, const RigidBody &body_b, WorldEvents &events);
 /** destroys every contact of the body; the removals are reported with the next step */
-void purge_body_contacts(Contacts &contacts, Bodies &bodies, RigidBody &body, WorldEvents &events);
+void purge_body_contacts(Contacts &contacts, Bodies &bodies, Islands &islands, RigidBody &body, WorldEvents &events);
 
 inline ManifoldRecord *manifolds_of(Contacts &contacts, const Contacts::Contact &contact) {
     return contacts.manifold_blocks[contact.manifold_class].data + ((size_t)contact.manifold_block << contact.manifold_class);

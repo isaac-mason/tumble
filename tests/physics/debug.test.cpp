@@ -302,7 +302,7 @@ void test_debug_body_colour_modes(TestCtx &ctx) {
     // island: a body in no island is white
     debug::clear(buffers);
     debug::body(buffers, *scene.world, ground, {.color_mode = DebugDraw::BodyColorMode::ISLAND});
-    CHECK(ctx, bodies::get(scene.world->bodies, ground)->island_index == -1);
+    CHECK(ctx, bodies::get(scene.world->bodies, ground)->island.island == islands::NONE);
     CHECK(ctx, same_color(vertex_color(buffers, 0), color::WHITE));
 
     release_world_scene(scene);

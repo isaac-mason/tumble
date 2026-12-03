@@ -10,6 +10,7 @@
 TUMBLE_NAMESPACE_BEGIN
 
 struct RigidBody;
+struct World;
 
 namespace sleep {
 
@@ -31,19 +32,23 @@ void reset_sleep_timer(Bodies &bodies, const RigidBody &body);
 /** the activation listener told that the body joined the awake set */
 void notify_activated(const Bodies &bodies, const RigidBody &body);
 
-/**
- * the only way into the awake set: a dynamic or kinematic body's sleep timer reset, and, if it was in another set,
- * appended to the awake set and the activation listener told. a static body is left as it is
- */
-void wake(Bodies &bodies, RigidBody *body);
+/** the activation listener told that the body left the awake set */
+void notify_deactivated(const Bodies &bodies, const RigidBody &body);
 
 /**
- * a body of the awake set into a new sleeping set of its own: its velocities zeroed and the activation listener told. a
- * body out of the awake set is left as it is
+ * the only way into the awake set: a dynamic or kinematic body's sleep timer reset, and, if it was in a sleeping set, the
+ * whole set woken (every body of its island appended to the awake set, each sleep timer reset, the activation listener
+ * told); one that stopped being static joins it alone. a static body is left as it is
  */
-void sleep(Bodies &bodies, RigidBody *body);
+void wake(World &world, RigidBody *body);
 
-/** as sleep, into the sleeping set `set_index`, which the bodies of one island share */
+/**
+ * the body's island into a sleeping set, its velocities zeroed and the activation listener told of each body. a body out of
+ * the awake set is left as it is, as is one whose island has a joint to a kinematic body
+ */
+void sleep(World &world, RigidBody *body);
+
+/** the body of the awake set into the sleeping set `set_index`, which the bodies of one island share; the listener told */
 void sleep_into(Bodies &bodies, RigidBody *body, uint32_t set_index);
 
 }  // namespace sleep

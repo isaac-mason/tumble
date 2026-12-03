@@ -15,6 +15,7 @@
 TUMBLE_NAMESPACE_BEGIN
 
 struct Constraints;
+struct Islands;
 
 // the persistent overlapping pairs: the move set's discovery of them and the sweep that keeps them, over the world's contacts
 
@@ -37,6 +38,8 @@ struct Pairs {
     collections::Array<uint32_t> moved;
     /** the contacts this step's narrowphase made constraints in against a sleeping dynamic body, in narrowphase order */
     collections::Array<int32_t> wake_contacts;
+    /** the contacts between dynamic bodies that began or stopped making constraints this step, in narrowphase order */
+    collections::Array<int32_t> touch_changes;
 };
 
 namespace pairs {
@@ -53,7 +56,8 @@ void mark_moved(Pairs &pairs, RigidBody &body);
  * except those between overlapping bodies that neither run, which keep them for the wake
  */
 void find_colliding_pairs(Pairs &pairs, Contacts &contacts, Broadphase &broadphase, const Layers &layers,
-                          Bodies &bodies, const Constraints &constraints, float speculative_contact_distance, WorldEvents &events);
+                          Bodies &bodies, Islands &islands, const Constraints &constraints, float speculative_contact_distance,
+                          WorldEvents &events);
 
 }  // namespace pairs
 

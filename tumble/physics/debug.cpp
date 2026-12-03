@@ -139,8 +139,8 @@ static Color body_color(const RigidBody &body, DebugDraw::BodyColorMode mode) {
             return bodies::is_sleeping(body) ? SOFT_BLUE : SOFT_RED;
 
         case DebugDraw::BodyColorMode::ISLAND: {
-            if (body.island_index < 0) return color::WHITE;
-            return hsl_to_color(golden_hash_mod((uint64_t)body.island_index, 360) / 360.0f, 0.8f, 0.6f);
+            if (body.island.island == islands::NONE) return color::WHITE;
+            return hsl_to_color(golden_hash_mod((uint64_t)body.island.island, 360) / 360.0f, 0.8f, 0.6f);
         }
     }
     return color::WHITE;

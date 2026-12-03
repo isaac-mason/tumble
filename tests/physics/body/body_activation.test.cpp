@@ -133,14 +133,14 @@ void test_body_activation_steps(TestCtx &ctx) {
     CHECK(ctx, rigid_body::is_active(*s.world, resting) && count_heard(s, resting, true) == 1 && count_heard(s, resting, false) == 0);
     s.recorder.events.length = 0;
 
-    // a sleeping body jointed to an active one is woken by the step
+    // a body jointed to a kinematic one cannot be put to sleep, as the kinematic body keeps it awake
     const BodyId anchor = add(s, MotionType::KINEMATIC, {10.0f, 5.0f, 0.0f});
     const BodyId hanging = add(s, MotionType::DYNAMIC, {10.0f, 4.0f, 0.0f});
     point_constraint::create(*s.world, anchor, hanging, {.point_a = vec3f::make(10.0f, 4.5f, 0.0f), .point_b = vec3f::make(10.0f, 4.5f, 0.0f)});
-    rigid_body::sleep(*s.world, hanging);
     s.recorder.events.length = 0;
+    rigid_body::sleep(*s.world, hanging);
     steps(s, 1);
-    CHECK(ctx, rigid_body::is_active(*s.world, hanging) && count_heard(s, hanging, true) == 1);
+    CHECK(ctx, rigid_body::is_active(*s.world, hanging) && heard_nothing(s));
 
     Ref<Shape> ground_shape = rigid_body::get_shape(*s.world, ground);
     release_scene(s);

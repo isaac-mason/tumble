@@ -9,6 +9,7 @@
 #include "tumble/physics/constraints/constraint_part/softness.h"
 #include "tumble/physics/constraints/joint_solver.h"
 #include "tumble/physics/events.h"
+#include "tumble/physics/island_links.h"
 #include "tumble/util/assert.h"
 #include "tumble/util/collections.h"
 
@@ -29,14 +30,17 @@ enum class ConstraintSpace : uint32_t {
 struct ConstraintBase {
     /** in the pool's free list, so skipped */
     bool pooled;
-    /** both bodies asleep, set each step before the solve */
-    bool sleeping;
     bool enabled;
     /** its bodies may collide with each other; while off, no pair is made between them */
     bool collide_connected;
     ConstraintId id;
     uint32_t index;
     uint32_t sequence;
+    /** the solver set holding it (solver_set::NONE for a joint between bodies none of which is dynamic) and its place in that set's joints */
+    uint32_t set_index;
+    uint32_t local_index;
+    /** its island, in the list of joints of the island of its dynamic body; none when no body is dynamic */
+    IslandLinks island;
     /** the place in Constraints::list, which orders the solve at equal priority, as jolt's constraint index; ~0u when not in it */
     uint32_t list_index;
     uint64_t user_data;
@@ -67,6 +71,7 @@ inline ConstraintBase make_constraint_base() {
     base.id = constraint_id::INVALID_CONSTRAINT_ID;
     base.index = ~0u;
     base.sequence = ~0u;
+    base.set_index = ~0u;
     base.list_index = ~0u;
     base.body_index_a = ~0u;
     base.body_index_b = ~0u;
@@ -158,16 +163,19 @@ const ConstraintBase *get(const Constraints &constraints, ConstraintId id);
  * bodies and its contacts are dropped
  */
 void link(World &world, ConstraintBase &constraint, RigidBody &body_a, RigidBody &body_b);
+/**
+ * a disabled constraint holds nothing and is in no island, so its bodies may sleep apart; enabled again it joins their
+ * islands and wakes a sleeping body, as on create. false when the id names no constraint
+ */
+bool set_enabled(World &world, ConstraintId id, bool enabled);
 /** frees a constraint of any type and unlinks it from both bodies; false when the id names no constraint */
 bool remove(World &world, ConstraintId id);
-/** frees every constraint of the body */
-void destroy_body_constraints(Constraints &constraints, Bodies &bodies, RigidBody &body);
+/** frees every constraint of the body, out of its islands */
+void destroy_body_constraints(World &world, RigidBody &body);
 
 /** by the order they were created */
 void sort_constraint_ids(const Constraints &constraints, collections::Span<ConstraintId> ids);
 
-/** marks each constraint sleeping when both its bodies are */
-void update_sleeping(Constraints &constraints, const Bodies &bodies);
 void prepare_joints(Constraints &constraints, Bodies &bodies, collections::Span<const ConstraintId> ids, const JointContext &context);
 void prepare_joint(Bodies &bodies, ConstraintBase &base, const JointContext &context);
 void warm_start_joints(Constraints &constraints, collections::Span<const ConstraintId> ids, const JointContext &context);

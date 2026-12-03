@@ -67,7 +67,6 @@ inline void step_constraint_scene(ConstraintScene &scene, float delta_time, Vec3
     const uint32_t substeps = solver.substeps > 0 ? solver.substeps : 1;
     const float substep_time = delta_time / (float)substeps;
 
-    constraints::update_sleeping(constraints, bodies);
     bodies.step_stamp++;
     BodyState *states = contact_solver::prepare_states(bodies);
     const JointContext context = {states, bodies::awake_count(bodies), bodies.step_stamp, substep_time, 1.0f / substep_time, solver.warm_starting};

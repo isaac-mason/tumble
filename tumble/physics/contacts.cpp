@@ -3,6 +3,7 @@
 #include "tumble/math/quatf.h"
 #include "tumble/math/scalar.h"
 #include "tumble/math/vec3f.h"
+#include "tumble/physics/islands.h"
 #include "tumble/util/mem.h"
 
 TUMBLE_NAMESPACE_BEGIN
@@ -158,8 +159,9 @@ int32_t find_contact(const Contacts &contacts, const RigidBody &body_a, const Ri
     return INVALID_CONTACT_KEY;
 }
 
-void destroy_contact(Contacts &contacts, Bodies &bodies, int32_t contact_index, WorldEvents &events, bool queue_events) {
+void destroy_contact(Contacts &contacts, Bodies &bodies, Islands &islands, int32_t contact_index, WorldEvents &events, bool queue_events) {
     Contacts::Contact &contact = contacts.contacts[(uint32_t)contact_index];
+    islands::unlink_contact(islands, contacts, contact_index);
     clear_manifolds(contacts, contact, events, queue_events);
 
     unlink_edge(contacts, bodies, contact_index, 0);
@@ -176,12 +178,12 @@ void destroy_contact(Contacts &contacts, Bodies &bodies, int32_t contact_index, 
     contacts.contact_count--;
 }
 
-void remove_contact(Contacts &contacts, Bodies &bodies, const RigidBody &body_a, const RigidBody &body_b, WorldEvents &events) {
+void remove_contact(Contacts &contacts, Bodies &bodies, Islands &islands, const RigidBody &body_a, const RigidBody &body_b, WorldEvents &events) {
     const int32_t index = find_contact(contacts, body_a, body_b);
-    if (index != INVALID_CONTACT_KEY) destroy_contact(contacts, bodies, index, events, true);
+    if (index != INVALID_CONTACT_KEY) destroy_contact(contacts, bodies, islands, index, events, true);
 }
 
-void purge_body_contacts(Contacts &contacts, Bodies &bodies, RigidBody &body, WorldEvents &events) {
+void purge_body_contacts(Contacts &contacts, Bodies &bodies, Islands &islands, RigidBody &body, WorldEvents &events) {
     int32_t key = body.head_pair_key;
     while (key != INVALID_CONTACT_KEY) {
         const int32_t index = edge_contact(key);
@@ -190,7 +192,7 @@ void purge_body_contacts(Contacts &contacts, Bodies &bodies, RigidBody &body, Wo
         // the next key before destroying: the unlink clears this contact's edges
         key = contacts.contacts[(uint32_t)index].edges[side].next;
 
-        destroy_contact(contacts, bodies, index, events, true);
+        destroy_contact(contacts, bodies, islands, index, events, true);
     }
 }
 
