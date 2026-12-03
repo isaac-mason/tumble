@@ -273,10 +273,14 @@ void collide_reached_triangle(PairWalk &walk, uint32_t leaf_index, Vec3f a, Vec3
     convex::collide_geometry_and_triangle(manifold, walk.geometry, oriented.corners, oriented.active_edges, walk.settings->max_separation_distance, sat);
     if (manifold.count == 0) return;
 
-    PairTriangle info;
+    PairFace info;
     const Vec3f shift = vec3f::subtract(mat4f::get_translation(frame.shape_to_world), context.base);
+    info.first_vertex = scratch.face_vertices.length;
+    info.vertex_count = 3;
     for (uint32_t k = 0; k < 3; k++) {
-        vec3f::store(info.vertices[k], vec3f::add(mat4f::multiply3x3_vec(frame.shape_to_world, vec3f::load(oriented.corners[k])), shift));
+        Float3 vertex;
+        vec3f::store(vertex, vec3f::add(mat4f::multiply3x3_vec(frame.shape_to_world, vec3f::load(oriented.corners[k])), shift));
+        scratch.face_vertices.push(vertex);
     }
     info.convex_sub_shape_id = walk.other_id->value;
     info.separation = manifold.points[0].separation;
@@ -299,7 +303,7 @@ void collide_reached_triangle(PairWalk &walk, uint32_t leaf_index, Vec3f a, Vec3
     vec3f::store(part.reference_normal, walk.container_is_a ? from_container : vec3f::negate(from_container));
     info.contact = walk.container_is_a ? scratch.points[part.first_point + deepest].on_a : scratch.points[part.first_point + deepest].on_b;
     scratch.parts.push(part);
-    scratch.triangles.push(info);
+    scratch.faces.push(info);
 }
 
 void collide_child(PairWalk &walk, CachedWideLeaf &leaf) {
@@ -315,13 +319,16 @@ void collide_child(PairWalk &walk, CachedWideLeaf &leaf) {
     ConvexPairCache pair_cache = convex_manifold::create_pair_cache();
     pair_cache.sat = leaf.sat[0];
     ConvexPairCache *outer = context.convex_cache;
+    const PairSurface outer_surface = context.surface;
     context.convex_cache = &pair_cache;
+    context.surface = walk.container_is_a ? PairSurface::A : PairSurface::B;
     if (walk.container_is_a) {
         fn(context, *walk.settings, leaf.shape, child_id, child_world, walk.other, *walk.other_id, *walk.other_transform);
     } else {
         fn(context, *walk.settings, walk.other, *walk.other_id, *walk.other_transform, leaf.shape, child_id, child_world);
     }
     context.convex_cache = outer;
+    context.surface = outer_surface;
     leaf.sat[0] = pair_cache.sat;
     walk.geometry_ready = false;
 }

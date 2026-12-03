@@ -7,6 +7,9 @@
 #include "tumble/physics/collision/narrowphase.h"
 #include "tumble/physics/shapes/convex.h"
 #include "tumble/physics/shapes/shapes.h"
+#include "tumble/physics/utils/face.h"
+#include "tumble/math/quatf.h"
+#include "tumble/math/transform.h"
 #include "tumble/util/assert.h"
 #include "tumble/util/sort.h"
 
@@ -30,7 +33,8 @@ void clear(PairScratch &scratch) {
     scratch.points.length = 0;
     scratch.manifolds.length = 0;
     scratch.parts.length = 0;
-    scratch.triangles.length = 0;
+    scratch.faces.length = 0;
+    scratch.face_vertices.length = 0;
     scratch.group_ends.length = 0;
 }
 
@@ -215,12 +219,8 @@ static PairPoint &push_point(PairScratch &scratch) {
     return scratch.points[scratch.points.length - 1];
 }
 
-void add_midpoint_manifold(PairContext &context, const LocalManifold &local, const Mat4f &a_in_world, SubShapeId sub_shape_id_a,
-                           SubShapeId sub_shape_id_b) {
-    PairScratch &scratch = *context.scratch;
-    const Vec3f normal = vec3f::normalize(mat4f::multiply3x3_vec(a_in_world, vec3f::load(local.normal)));
+static void push_midpoints(PairScratch &scratch, const PairContext &context, const LocalManifold &local, const Mat4f &a_in_world, Vec3f normal) {
     const Vec3f shift = shift_of(context, a_in_world);
-    const uint32_t first = scratch.points.length;
     for (uint32_t i = 0; i < local.count; i++) {
         const Vec3f middle = mat4f::multiply3x3_vec(a_in_world, vec3f::load(local.points[i].point));
         const float half = 0.5f * local.points[i].separation;
@@ -230,10 +230,71 @@ void add_midpoint_manifold(PairContext &context, const LocalManifold &local, con
         point.feature = local.points[i].feature_id;
         point.primitive = 0;
     }
+}
+
+void add_midpoint_manifold(PairContext &context, const LocalManifold &local, const Mat4f &a_in_world, SubShapeId sub_shape_id_a,
+                           SubShapeId sub_shape_id_b) {
+    PairScratch &scratch = *context.scratch;
+    const Vec3f normal = vec3f::normalize(mat4f::multiply3x3_vec(a_in_world, vec3f::load(local.normal)));
+    const uint32_t first = scratch.points.length;
+    push_midpoints(scratch, context, local, a_in_world, normal);
     uint32_t count = local.count;
     if (count > manifold::MAX_CONTACT_POINTS) reduce_points(scratch.points.data + first, count, normal, normal);
     scratch.points.length = first + count;
     add_manifold(scratch, normal, first, count, sub_shape_id_a, sub_shape_id_b);
+}
+
+void add_child_part(PairContext &context, const LocalManifold &local, const Mat4f &a_in_world, SubShapeId sub_shape_id_a,
+                    SubShapeId sub_shape_id_b, const Shape *surface_shape, SubShapeId surface_sub_shape_id,
+                    const Transform &surface_transform) {
+    PairScratch &scratch = *context.scratch;
+    const bool surface_is_a = context.surface == PairSurface::A;
+    const Vec3f normal = vec3f::normalize(mat4f::multiply3x3_vec(a_in_world, vec3f::load(local.normal)));
+    const Vec3f from_surface = surface_is_a ? normal : vec3f::negate(normal);
+
+    PairPart part = {};
+    part.first_point = scratch.points.length;
+    part.point_count = local.count;
+    push_midpoints(scratch, context, local, a_in_world, normal);
+    vec3f::store(part.normal, normal);
+    part.reference_normal = part.normal;
+    part.sub_shape_id_a = sub_shape_id_a;
+    part.sub_shape_id_b = sub_shape_id_b;
+    part.by_normal = false;
+
+    PairFace face = {};
+    uint32_t deepest = 0;
+    face.separation = local.points[0].separation;
+    for (uint32_t i = 1; i < local.count; i++) {
+        face.separation = scalar::min(face.separation, local.points[i].separation);
+        if (local.points[i].separation < local.points[deepest].separation) deepest = i;
+    }
+    const PairPoint &deepest_point = scratch.points[part.first_point + deepest];
+    face.contact = surface_is_a ? deepest_point.on_a : deepest_point.on_b;
+    face.convex_sub_shape_id = surface_is_a ? sub_shape_id_b : sub_shape_id_a;
+
+    SupportingFace supporting;
+    const Mat4f surface_in_pair =
+        mat4f::from_rotation_translation(surface_transform.quaternion, vec3f::subtract(surface_transform.position, context.base));
+    shapes::get_shape_supporting_face(supporting, surface_shape, surface_sub_shape_id,
+                                      vec3f::transform_quat(vec3f::negate(from_surface), quatf::conjugate(surface_transform.quaternion)), surface_in_pair,
+                                      surface_transform.scale);
+    face.first_vertex = scratch.face_vertices.length;
+    face.vertex_count = supporting.num_vertices;
+    for (uint32_t i = 0; i < supporting.num_vertices; i++) {
+        Float3 vertex;
+        vec3f::store(vertex, supporting.vertices[i]);
+        scratch.face_vertices.push(vertex);
+    }
+    face.normal_cos = 1.0f;
+    if (supporting.num_vertices >= 3) {
+        const Vec3f face_normal = vec3f::cross(vec3f::subtract(supporting.vertices[1], supporting.vertices[0]),
+                                               vec3f::subtract(supporting.vertices[2], supporting.vertices[0]));
+        const float length = vec3f::length(face_normal);
+        if (length >= 1.0e-6f) face.normal_cos = vec3f::dot(face_normal, from_surface) / length;
+    }
+    scratch.parts.push(part);
+    scratch.faces.push(face);
 }
 
 PairPart add_surface_part(PairContext &context, const LocalManifold &local, const Mat4f &convex_in_world, bool convex_is_a,
@@ -261,6 +322,7 @@ PairPart add_surface_part(PairContext &context, const LocalManifold &local, cons
     part.reference_normal = part.normal;
     part.sub_shape_id_a = sub_shape::EMPTY_SUB_SHAPE_ID;
     part.sub_shape_id_b = sub_shape::EMPTY_SUB_SHAPE_ID;
+    part.by_normal = context.merge;
     return part;
 }
 
@@ -282,9 +344,10 @@ void add_parts(PairContext &context, const uint32_t *order, uint32_t count) {
         uint32_t found = scratch.clusters.length;
         for (uint32_t j = 0; j < scratch.clusters.length; j++) {
             const PairPart &cluster = scratch.clusters[j];
-            const bool joins = context.merge ? vec3f::dot(vec3f::load(cluster.normal), vec3f::load(part.normal)) > context.merge_cos &&
-                                                   vec3f::dot(vec3f::load(cluster.reference_normal), vec3f::load(part.reference_normal)) > context.merge_cos
-                                             : cluster.sub_shape_id_a == part.sub_shape_id_a && cluster.sub_shape_id_b == part.sub_shape_id_b;
+            const bool joins = cluster.by_normal != part.by_normal ? false
+                               : part.by_normal ? vec3f::dot(vec3f::load(cluster.normal), vec3f::load(part.normal)) > context.merge_cos &&
+                                                      vec3f::dot(vec3f::load(cluster.reference_normal), vec3f::load(part.reference_normal)) > context.merge_cos
+                                                : cluster.sub_shape_id_a == part.sub_shape_id_a && cluster.sub_shape_id_b == part.sub_shape_id_b;
             if (joins) {
                 found = j;
                 break;
@@ -312,12 +375,12 @@ void add_parts(PairContext &context, const uint32_t *order, uint32_t count) {
         }
         uint32_t point_count = scratch.points.length - first;
         const Vec3f normal = vec3f::load(cluster.normal);
-        if (context.merge || point_count > manifold::MAX_CONTACT_POINTS) {
-            reduce_points(scratch.points.data + first, point_count, normal, context.merge ? vec3f::load(cluster.reference_normal) : normal);
+        if (cluster.by_normal || point_count > manifold::MAX_CONTACT_POINTS) {
+            reduce_points(scratch.points.data + first, point_count, normal, cluster.by_normal ? vec3f::load(cluster.reference_normal) : normal);
         }
         scratch.points.length = first + point_count;
         add_manifold(scratch, normal, first, point_count, cluster.sub_shape_id_a, cluster.sub_shape_id_b);
-        scratch.manifolds[scratch.manifolds.length - 1].merged = context.merge;
+        scratch.manifolds[scratch.manifolds.length - 1].merged = cluster.by_normal;
     }
 }
 
@@ -334,23 +397,25 @@ bool is_voided(const PairScratch &scratch, SubShapeId convex_sub_shape_id, Float
     return false;
 }
 
-void void_vertices(PairScratch &scratch, const PairTriangle &triangle) {
-    for (uint32_t k = 0; k < 3; k++) {
-        if (is_voided(scratch, triangle.convex_sub_shape_id, triangle.vertices[k])) continue;
-        scratch.voided.push({triangle.vertices[k], triangle.convex_sub_shape_id});
+void void_vertices(PairScratch &scratch, const PairFace &face) {
+    const Float3 *vertices = scratch.face_vertices.data + face.first_vertex;
+    for (uint32_t k = 0; k < face.vertex_count; k++) {
+        if (is_voided(scratch, face.convex_sub_shape_id, vertices[k])) continue;
+        scratch.voided.push({vertices[k], face.convex_sub_shape_id});
     }
 }
 
-/** whether the triangle's vertex or edge nearest the contact is voided */
-bool nearest_feature_is_voided(const PairScratch &scratch, const PairTriangle &triangle) {
-    const Vec3f contact = vec3f::load(triangle.contact);
+/** whether the face's vertex or edge nearest the contact is voided */
+bool nearest_feature_is_voided(const PairScratch &scratch, const PairFace &face) {
+    const Float3 *vertices = scratch.face_vertices.data + face.first_vertex;
+    const Vec3f contact = vec3f::load(face.contact);
     float best_distance_sq = scalar::FLOAT_MAX;
     uint32_t best_first = 0;
     uint32_t best_second = 0;
-    uint32_t previous = 2;
-    Vec3f v1 = vec3f::subtract(vec3f::load(triangle.vertices[previous]), contact);
-    for (uint32_t current = 0; current < 3; current++) {
-        const Vec3f v2 = vec3f::subtract(vec3f::load(triangle.vertices[current]), contact);
+    uint32_t previous = face.vertex_count - 1;
+    Vec3f v1 = vec3f::subtract(vec3f::load(vertices[previous]), contact);
+    for (uint32_t current = 0; current < face.vertex_count; current++) {
+        const Vec3f v2 = vec3f::subtract(vec3f::load(vertices[current]), contact);
         const Vec3f v1_v2 = vec3f::subtract(v2, v1);
         const float denominator = vec3f::squared_length(v1_v2);
         float length_sq = -1.0f;
@@ -374,8 +439,8 @@ bool nearest_feature_is_voided(const PairScratch &scratch, const PairTriangle &t
         previous = current;
         v1 = v2;
     }
-    return is_voided(scratch, triangle.convex_sub_shape_id, triangle.vertices[best_first]) &&
-           (best_first == best_second || is_voided(scratch, triangle.convex_sub_shape_id, triangle.vertices[best_second]));
+    return is_voided(scratch, face.convex_sub_shape_id, vertices[best_first]) &&
+           (best_first == best_second || is_voided(scratch, face.convex_sub_shape_id, vertices[best_second]));
 }
 
 }  // namespace
@@ -389,19 +454,19 @@ void finish(PairContext &context) {
     scratch.voided.length = 0;
     scratch.delayed.length = 0;
     for (uint32_t i = 0; i < scratch.parts.length; i++) {
-        if (scratch.triangles[i].normal_cos > active_edges::COS_1_DEGREE) {
-            void_vertices(scratch, scratch.triangles[i]);
+        if (scratch.faces[i].normal_cos > active_edges::COS_1_DEGREE) {
+            void_vertices(scratch, scratch.faces[i]);
         } else {
             scratch.delayed.push(i);
         }
     }
-    const PairTriangle *triangles = scratch.triangles.data;
+    const PairFace *faces = scratch.faces.data;
     sort::insertion_sort(scratch.delayed.data, scratch.delayed.data + scratch.delayed.length,
-                         [triangles](uint32_t a, uint32_t b) { return triangles[a].separation < triangles[b].separation; });
+                         [faces](uint32_t a, uint32_t b) { return faces[a].separation < faces[b].separation; });
     for (uint32_t i = 0; i < scratch.delayed.length; i++) {
         const uint32_t part = scratch.delayed[i];
-        if (nearest_feature_is_voided(scratch, scratch.triangles[part])) scratch.kept[part] = 0;
-        void_vertices(scratch, scratch.triangles[part]);
+        if (nearest_feature_is_voided(scratch, scratch.faces[part])) scratch.kept[part] = 0;
+        void_vertices(scratch, scratch.faces[part]);
     }
 
     uint32_t first = 0;
@@ -414,7 +479,8 @@ void finish(PairContext &context) {
         add_parts(context, scratch.accepted.data, scratch.accepted.length);
     }
     scratch.parts.length = 0;
-    scratch.triangles.length = 0;
+    scratch.faces.length = 0;
+    scratch.face_vertices.length = 0;
     scratch.group_ends.length = 0;
 }
 

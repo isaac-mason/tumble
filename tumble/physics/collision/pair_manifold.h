@@ -52,23 +52,27 @@ struct PairPart {
     uint32_t point_count;
     SubShapeId sub_shape_id_a;
     SubShapeId sub_shape_id_b;
+    /** joins the parts of its normal when the context merges, else only those of its own sub shape ids */
+    bool by_normal;
 };
 
-/** what a mesh triangle's contact needs for internal edge removal */
-struct PairTriangle {
-    /** the triangle's vertices, in the pair's frame */
-    Float3 vertices[3];
-    /** the deepest point on the triangle */
+/** what a surface part's contact needs for internal edge removal: a triangle's or a child shape's supporting face */
+struct PairFace {
+    /** where the face's vertices start in the scratch's face vertices, in the pair's frame */
+    uint32_t first_vertex;
+    /** under three, or a face with no area, has no internal edges */
+    uint32_t vertex_count;
+    /** the deepest point on the surface */
     Float3 contact;
-    /** the convex side's sub shape id */
+    /** the colliding side's sub shape id */
     SubShapeId convex_sub_shape_id;
-    /** the deepest separation of the triangle's points */
+    /** the deepest separation of the part's points */
     float separation;
-    /** the cosine of the triangle's normal and the manifold's */
+    /** the cosine of the face's normal and the manifold's */
     float normal_cos;
 };
 
-/** a triangle vertex that a deeper contact has claimed, for one sub shape of the convex side */
+/** a face vertex that a deeper contact has claimed, for one sub shape of the colliding side */
 struct PairVoidedFeature {
     Float3 vertex;
     SubShapeId convex_sub_shape_id;
@@ -129,8 +133,9 @@ struct PairScratch {
     CachedLeaves leaf_walk;
     /** a leaf cache's axes while it is rebuilt */
     collections::Array<RememberedAxes> remembered;
-    /** the triangle of each part of a container's, by index, until `finish` makes the parts into manifolds */
-    collections::Array<PairTriangle> triangles;
+    /** the face of each part of a container's, by index, until `finish` makes the parts into manifolds */
+    collections::Array<PairFace> faces;
+    collections::Array<Float3> face_vertices;
     /** where each container pair's parts end, which merge among themselves */
     collections::Array<uint32_t> group_ends;
     collections::Array<PairVoidedFeature> voided;
@@ -143,6 +148,9 @@ struct PairScratch {
     collections::Array<uint32_t> cluster_sizes;
 };
 
+/** which side of a pair is a container's child shape, whose supporting face takes part in internal edge removal */
+enum class PairSurface : uint8_t { NONE, A, B };
+
 /** the state one pair's narrowphase runs in, passed down through the shapes' pair functions */
 struct PairContext {
     PairScratch *scratch;
@@ -152,6 +160,7 @@ struct PairContext {
     ConvexPairCache *convex_cache;
     LeafCache *leaf_cache;
     PolytopeScratch *polytopes;
+    PairSurface surface;
     /** parts of a normal join into one manifold */
     bool merge;
     /** normals closer than this cosine are one manifold's */
@@ -181,6 +190,14 @@ void add_manifold(PairScratch &scratch, Vec3f normal, uint32_t first_point, uint
  */
 void add_midpoint_manifold(PairContext &context, const LocalManifold &local, const Mat4f &a_in_world, SubShapeId sub_shape_id_a,
                            SubShapeId sub_shape_id_b);
+
+/**
+ * a convex pair's manifold as a part of a container's, the context's surface side being the container's child `surface_shape`
+ * at `surface_transform`: its supporting face is the part's face, and the part joins no other
+ */
+void add_child_part(PairContext &context, const LocalManifold &local, const Mat4f &a_in_world, SubShapeId sub_shape_id_a,
+                    SubShapeId sub_shape_id_b, const Shape *surface_shape, SubShapeId surface_sub_shape_id,
+                    const Transform &surface_transform);
 
 /**
  * the points of a manifold of a convex shape against a triangle or a plane, whose normal runs from that surface to the

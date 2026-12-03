@@ -181,13 +181,15 @@ void test_pair_manifold_finish_drops_edge_contacts_that_a_deeper_contact_claimed
         part.point_count = 1;
         part.sub_shape_id_b = i;
         scratch.parts.push(part);
-        PairTriangle triangle = {};
-        for (uint32_t k = 0; k < 3; k++) triangle.vertices[k] = specs[i].vertices[k];
-        triangle.contact = specs[i].contact;
-        triangle.convex_sub_shape_id = specs[i].convex;
-        triangle.separation = specs[i].separation;
-        triangle.normal_cos = specs[i].normal_cos;
-        scratch.triangles.push(triangle);
+        PairFace face = {};
+        face.first_vertex = scratch.face_vertices.length;
+        face.vertex_count = 3;
+        for (uint32_t k = 0; k < 3; k++) scratch.face_vertices.push(specs[i].vertices[k]);
+        face.contact = specs[i].contact;
+        face.convex_sub_shape_id = specs[i].convex;
+        face.separation = specs[i].separation;
+        face.normal_cos = specs[i].normal_cos;
+        scratch.faces.push(face);
     }
     scratch.group_ends.push(4);
     pair::finish(run.context);
@@ -218,4 +220,28 @@ void test_pair_manifold_compound_children_each_make_a_manifold(TestCtx &ctx) {
             CHECK(ctx, run.scratch.manifolds[i].sub_shape_id_a == (0xfffffffcu | i));
         }
     }
+}
+
+void test_pair_manifold_compound_seam_between_children_makes_no_sideways_contact(TestCtx &ctx) {
+    dispatch::init();
+    Ref<Shape> cell = box::create({.half_extents = vec3f::splat(0.5f)});
+    const CompoundShapeSettings::Child children[2] = {
+        {vec3f::make(-0.5f, 0.0f, 0.0f), quatf::identity(), cell},
+        {vec3f::make(0.5f, 0.0f, 0.0f), quatf::identity(), cell},
+    };
+    Ref<Shape> floor = compound::create({.children = children, .num_children = 2});
+    Ref<Shape> slider = box::create({.half_extents = vec3f::splat(0.25f)});
+    PairRun run;
+
+    const Transform sunk = transform::make(vec3f::make(-0.05f, 0.83f, 0.0f), quatf::set_axis_angle(vec3f::make(0, 0, 1), -0.785398f));
+    for (uint32_t merge = 0; merge < 2; merge++) {
+        start_run(run, merge != 0);
+        collide(run, slider, sunk, floor, at(0, 0, 0));
+        CHECK(ctx, run.scratch.manifolds.length == 1);
+        for (uint32_t i = 0; i < run.scratch.manifolds.length; i++) CHECK(ctx, scalar::abs(run.scratch.manifolds[i].normal.x) < 0.1f);
+    }
+
+    start_run(run, false);
+    collide(run, floor, at(0, 0, 0), slider, sunk);
+    CHECK(ctx, run.scratch.manifolds.length == 1 && scalar::abs(run.scratch.manifolds[0].normal.x) < 0.1f);
 }

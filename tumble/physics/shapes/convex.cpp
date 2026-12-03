@@ -482,8 +482,18 @@ void collide_pair_convex_vs_convex(PairContext &context, const CollideShapeSetti
         local.count == 0) {
         return;
     }
-    pair::add_midpoint_manifold(context, local, mat4f::from_rotation_translation(transform_a.quaternion, transform_a.position),
-                                sub_shape_id_a.value, sub_shape_id_b.value);
+    const Mat4f a_in_world = mat4f::from_rotation_translation(transform_a.quaternion, transform_a.position);
+    switch (context.surface) {
+        case PairSurface::NONE:
+            pair::add_midpoint_manifold(context, local, a_in_world, sub_shape_id_a.value, sub_shape_id_b.value);
+            break;
+        case PairSurface::A:
+            pair::add_child_part(context, local, a_in_world, sub_shape_id_a.value, sub_shape_id_b.value, shape_a, sub_shape_id_a.value, transform_a);
+            break;
+        case PairSurface::B:
+            pair::add_child_part(context, local, a_in_world, sub_shape_id_a.value, sub_shape_id_b.value, shape_b, sub_shape_id_b.value, transform_b);
+            break;
+    }
 }
 
 void collide_convex_vs_convex_local(CollideShapeCollector &collector, const CollideShapeSettings &settings,
