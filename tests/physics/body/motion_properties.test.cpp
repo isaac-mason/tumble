@@ -56,7 +56,6 @@ void test_motion_properties_create(TestCtx &ctx) {
     CHECK(ctx, mp.max_linear_velocity == __builtin_inff() && mp.max_angular_velocity == __builtin_inff());
     CHECK(ctx, mp.motion_quality == MotionQuality::DISCRETE);
     CHECK(ctx, mp.allowed_degrees_of_freedom == dof::DOF_ALL);
-    CHECK(ctx, mp.num_velocity_steps_override == 0 && mp.num_position_steps_override == 0);
     CHECK(ctx, mp.allow_sleeping && mp.sleep_test_timer == 0.0f);
     for (int i = 0; i < 3; i++) CHECK(ctx, mp.sleep_test_spheres[i].radius == 0.0f);
     CHECK(ctx, same_bits(mp.inertia_rotation, quatf::identity()));

@@ -210,11 +210,6 @@ void notify_shape_changed(FixedConstraint &constraint, BodyId body_id, Vec3f del
 
 void reset_warm_start(FixedConstraint &constraint) { zero_impulses(constraint); }
 
-void get_iteration_overrides(Constraints::IterationOverrides &out, const FixedConstraint &constraint) {
-    out.velocity = constraint.base.num_velocity_steps_override;
-    out.position = constraint.base.num_position_steps_override;
-}
-
 Vec3f get_total_lambda_position(const FixedConstraint &constraint) { return constraint.linear_impulse; }
 
 Vec3f get_total_lambda_rotation(const FixedConstraint &constraint) { return constraint.angular_impulse; }

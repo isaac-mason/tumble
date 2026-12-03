@@ -679,11 +679,6 @@ void set_limited_axis(SixDOFConstraint &constraint, uint32_t axis, float min, fl
     update_fixed_free_axis(constraint);
 }
 
-void get_iteration_overrides(Constraints::IterationOverrides &out, const SixDOFConstraint &constraint) {
-    out.velocity = constraint.base.num_velocity_steps_override;
-    out.position = constraint.base.num_position_steps_override;
-}
-
 }  // namespace six_dof_constraint
 
 TUMBLE_NAMESPACE_END

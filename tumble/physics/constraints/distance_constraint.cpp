@@ -281,11 +281,6 @@ void notify_shape_changed(DistanceConstraint &constraint, BodyId body_id, Vec3f 
 
 void reset_warm_start(DistanceConstraint &constraint) { zero_impulses(constraint); }
 
-void get_iteration_overrides(Constraints::IterationOverrides &out, const DistanceConstraint &constraint) {
-    out.velocity = constraint.base.num_velocity_steps_override;
-    out.position = constraint.base.num_position_steps_override;
-}
-
 float get_total_lambda(const DistanceConstraint &constraint) { return constraint.impulse + constraint.lower_impulse - constraint.upper_impulse; }
 
 Vec3f get_linear_impulse(const DistanceConstraint &constraint) { return vec3f::scale(constraint.last_axis, get_total_lambda(constraint)); }

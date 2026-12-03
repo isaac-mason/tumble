@@ -192,7 +192,7 @@ static void group_by_island(collections::Span<Islands::Island> list, uint32_t Is
     }
 }
 
-[[gnu::noinline]] void finalize(Islands &islands, TempAllocator &temp, const Bodies &bodies, const Constraints &constraints,
+[[gnu::noinline]] void finalize(Islands &islands, TempAllocator &temp, const Bodies &bodies,
               const WorldSettings &settings) {
     const uint32_t num_active_bodies = bodies.active_body_count;
 
@@ -214,11 +214,6 @@ static void group_by_island(collections::Span<Islands::Island> list, uint32_t Is
     islands.islands.reserve(num_islands);
     islands.islands.length = num_islands;
     const collections::Span<Islands::Island> list = islands.islands;
-    for (uint32_t i = 0; i < num_islands; i++) {
-        list[i].num_velocity_steps = 0;
-        list[i].num_position_steps = 0;
-    }
-
     // bodies by island, through the active list (which never holds a pooled slot)
     const uint32_t *body_islands = islands.body_islands.data;
     group_by_island(list, &Islands::Island::first_body, &Islands::Island::num_bodies, islands.island_bodies, num_active_bodies,
@@ -257,48 +252,6 @@ static void group_by_island(collections::Span<Islands::Island> list, uint32_t Is
         }
     }
     fill(islands.awake, list.length, (uint8_t)(settings.sleeping.allow_sleeping ? 0 : 1));
-
-    // each island's solver iterations: the max of its dynamic bodies' and constraints' overrides, and the world's
-    // default when any of them asks for it with 0
-    for (uint32_t i = 0; i < list.length; i++) {
-        Islands::Island &island = list[i];
-        uint32_t num_velocity_steps = 0;
-        uint32_t num_position_steps = 0;
-        bool apply_default_velocity = false;
-        bool apply_default_position = false;
-
-        const collections::Span<uint32_t> island_bodies = bodies_of(islands, island);
-        for (uint32_t b = 0; b < island_bodies.length; b++) {
-            const RigidBody &body = *bodies.pool[bodies.active_body_indices[island_bodies[b]]];
-            if (body.motion_type != MotionType::DYNAMIC) continue;
-            const uint32_t velocity_override = body.motion_properties.num_velocity_steps_override;
-            const uint32_t position_override = body.motion_properties.num_position_steps_override;
-            if (velocity_override > num_velocity_steps) num_velocity_steps = velocity_override;
-            if (velocity_override == 0) apply_default_velocity = true;
-            if (position_override > num_position_steps) num_position_steps = position_override;
-            if (position_override == 0) apply_default_position = true;
-        }
-
-        const collections::Span<ConstraintId> island_constraints = constraints_of(islands, island);
-        for (uint32_t c = 0; c < island_constraints.length; c++) {
-            Constraints::IterationOverrides overrides;
-            constraints::get_constraint_iteration_overrides(overrides, constraints, island_constraints[c]);
-            if (overrides.velocity > num_velocity_steps) num_velocity_steps = overrides.velocity;
-            if (overrides.velocity == 0) apply_default_velocity = true;
-            if (overrides.position > num_position_steps) num_position_steps = overrides.position;
-            if (overrides.position == 0) apply_default_position = true;
-        }
-
-        if (apply_default_velocity && settings.solver.velocity_iterations > num_velocity_steps) {
-            num_velocity_steps = settings.solver.velocity_iterations;
-        }
-        if (apply_default_position && settings.solver.position_iterations > num_position_steps) {
-            num_position_steps = settings.solver.position_iterations;
-        }
-
-        island.num_velocity_steps = num_velocity_steps;
-        island.num_position_steps = num_position_steps;
-    }
 }
 
 void begin_finish(Islands &islands, const Bodies &bodies) {

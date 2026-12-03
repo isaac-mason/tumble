@@ -45,10 +45,6 @@ struct MotionProperties {
     MotionQuality motion_quality;
     /** a dof mask */
     uint32_t allowed_degrees_of_freedom;
-    /** 0 takes the world's */
-    uint32_t num_velocity_steps_override;
-    /** 0 takes the world's */
-    uint32_t num_position_steps_override;
 
     Spheref sleep_test_spheres[3];
     bool allow_sleeping;

@@ -42,11 +42,9 @@ struct BodyMotion {
     bool torqued;
 };
 
-/** whether a dynamic body asks for its own iteration counts */
-static bool read_motions(World &world, SolverBodies &solver_bodies, BodyMotion *motions, float substep_time) {
+static void read_motions(World &world, SolverBodies &solver_bodies, BodyMotion *motions, float substep_time) {
     const float gravity_enabled = world.settings.gravity_enabled ? 1.0f : 0.0f;
     const Vec3f gravity = world.settings.gravity;
-    uint32_t overrides = 0;
     const bool memo_inertia = world.islands.joints.length > 0;
     for (uint32_t i = 0; i < world.bodies.active_body_count; i++) {
         RigidBody *body = world.bodies.pool[world.bodies.active_body_indices[i]];
@@ -58,7 +56,6 @@ static bool read_motions(World &world, SolverBodies &solver_bodies, BodyMotion *
         const MotionProperties &mp = body->motion_properties;
         BodyMotion &motion = motions[i];
         const bool dynamic = body->motion_type == MotionType::DYNAMIC;
-        if (dynamic) overrides |= mp.num_velocity_steps_override | mp.num_position_steps_override;
         motion.accelerates = dynamic && !rigid_body::is_sleeping(*body);
         motion.max_linear_velocity = dynamic ? mp.max_linear_velocity : scalar::INF;
         motion.max_angular_velocity = dynamic ? mp.max_angular_velocity : scalar::INF;
@@ -76,7 +73,6 @@ static bool read_motions(World &world, SolverBodies &solver_bodies, BodyMotion *
             motion.angular_acceleration = motion_properties::multiply_world_space_inverse_inertia_by_vector(mp, body->quaternion, vec3f::load(mp.torque));
         }
     }
-    return overrides != 0;
 }
 
 /** integrates forces into velocities (a = F/m + g, v += a dt), applies damping and the velocity clamps and the dof masks */
@@ -541,15 +537,13 @@ static bool wakes_a_body(const RigidBody &body_a, const RigidBody &body_b) {
 }
 
 /**
- * the joints to solve, in creation order, each prepared and its sleeping flag updated; whether one asks for its own
- * iteration counts. with may_wake, a joint that would wake a body stops the collection: the bodies of every user
+ * the joints to solve, in creation order, each prepared and its sleeping flag updated. with may_wake, a joint that would wake a body stops the collection: the bodies of every user
  * constraint are woken, `woke` is set, and the caller collects again without waking
  */
-static bool collect_joints(World &world, const JointContext &context, bool may_wake, bool &woke) {
+static void collect_joints(World &world, const JointContext &context, bool may_wake, bool &woke) {
     collections::Array<ConstraintId> &joints = world.islands.joints;
     joints.length = 0;
     joints.reserve(world.constraints.list.length);
-    uint32_t overrides = 0;
     woke = false;
     for (uint32_t i = 0; i < world.constraints.list.length; i++) {
         ConstraintBase &constraint = *constraints::get(world.constraints, world.constraints.list[i]);
@@ -562,20 +556,18 @@ static bool collect_joints(World &world, const JointContext &context, bool may_w
         if (may_wake && wakes_a_body(body_a, body_b)) {
             wake_bodies_in_user_constraints(world);
             woke = true;
-            return false;
+            return;
         }
         joints.data[joints.length++] = constraint.id;
-        overrides |= constraint.num_velocity_steps_override | constraint.num_position_steps_override;
         constraints::prepare_joint(world.bodies, constraint, context);
     }
-    return overrides != 0;
 }
 
 static void build_step_islands(World &world) {
     islands::prepare(world.islands, world.bodies, world.constraints, world.contact_constraints.contact_indices.length);
     islands::link_contact_constraints(world.islands, world.contact_constraints, world.contacts, world.bodies);
     islands::link_joints(world.islands, world.constraints, world.bodies);
-    islands::finalize(world.islands, world.temp_allocator, world.bodies, world.constraints, world.settings);
+    islands::finalize(world.islands, world.temp_allocator, world.bodies, world.settings);
 }
 
 void build_islands(World &world) { build_step_islands(world); }
@@ -1057,44 +1049,18 @@ static void sort_ccd_bodies(CCD &ccd, TempAllocator &temp) {
     }
 }
 
-struct SolveSet {
-    uint32_t push_passes;
-    uint32_t relax_passes;
-    uint32_t first_contact;
-    uint32_t num_contacts;
-    uint32_t first_joint;
-    uint32_t num_joints;
-    uint32_t group_joint_start[contact_solver::GRAPH_GROUP_COUNT + 1];
-    ContactSolver contacts;
-};
-
-static uint32_t solve_set_of(collections::Span<SolveSet> sets, uint32_t &num_sets, const Islands::Island &island) {
-    for (uint32_t s = 0; s < num_sets; s++) {
-        if (sets[s].push_passes == island.num_position_steps && sets[s].relax_passes == island.num_velocity_steps) return s;
+static void colour_joints(World &world, ContactSolver &contacts, collections::Span<ConstraintId> joint_ids, collections::Span<uint32_t> joint_groups,
+                          collections::Span<Constraints::JointRef> joints_by_group, uint32_t (&group_joint_start)[contact_solver::GRAPH_GROUP_COUNT + 1]) {
+    for (uint32_t i = 0; i < joint_ids.length; i++) {
+        const ConstraintBase &joint = *constraints::get(world.constraints, joint_ids[i]);
+        joint_groups[i] = contact_solver::colour_group(contacts, joint.body_a, joint.body_b);
+        group_joint_start[joint_groups[i] + 1]++;
     }
-    SolveSet &set = sets[num_sets];
-    set = {};
-    set.push_passes = island.num_position_steps;
-    set.relax_passes = island.num_velocity_steps;
-    return num_sets++;
-}
-
-static collections::Span<const Constraints::JointRef> joints_of(const SolveSet &set, collections::Span<Constraints::JointRef> joints_by_group, uint32_t group) {
-    return {joints_by_group.data + set.first_joint + set.group_joint_start[group], set.group_joint_start[group + 1] - set.group_joint_start[group]};
-}
-
-static void colour_joints(World &world, SolveSet &set, collections::Span<ConstraintId> joints_in_set_order, collections::Span<uint32_t> joint_groups,
-                          collections::Span<Constraints::JointRef> joints_by_group) {
-    for (uint32_t i = set.first_joint; i < set.first_joint + set.num_joints; i++) {
-        const ConstraintBase &joint = *constraints::get(world.constraints, joints_in_set_order[i]);
-        joint_groups[i] = contact_solver::colour_group(set.contacts, joint.body_a, joint.body_b);
-        set.group_joint_start[joint_groups[i] + 1]++;
-    }
-    for (uint32_t group = 0; group < contact_solver::GRAPH_GROUP_COUNT; group++) set.group_joint_start[group + 1] += set.group_joint_start[group];
+    for (uint32_t group = 0; group < contact_solver::GRAPH_GROUP_COUNT; group++) group_joint_start[group + 1] += group_joint_start[group];
     uint32_t fill[contact_solver::GRAPH_GROUP_COUNT];
-    for (uint32_t group = 0; group < contact_solver::GRAPH_GROUP_COUNT; group++) fill[group] = set.first_joint + set.group_joint_start[group];
-    for (uint32_t i = set.first_joint; i < set.first_joint + set.num_joints; i++) {
-        const ConstraintId id = joints_in_set_order[i];
+    for (uint32_t group = 0; group < contact_solver::GRAPH_GROUP_COUNT; group++) fill[group] = group_joint_start[group];
+    for (uint32_t i = 0; i < joint_ids.length; i++) {
+        const ConstraintId id = joint_ids[i];
         joints_by_group[fill[joint_groups[i]]++] = {constraints::get(world.constraints, id), constraint_id::type(id)};
     }
 }
@@ -1115,10 +1081,10 @@ static void colour_joints(World &world, SolveSet &set, collections::Span<Constra
     JointContext joint_context = {nullptr, world.bodies.active_body_count, world.bodies.step_stamp, substep_time, inv_substep_time,
                                   solver_settings.warm_starting};
     bool woke;
-    bool joints_overridden = collect_joints(world, joint_context, true, woke);
+    collect_joints(world, joint_context, true, woke);
     if (woke) {
         joint_context.static_slot = world.bodies.active_body_count;
-        joints_overridden = collect_joints(world, joint_context, false, woke);
+        collect_joints(world, joint_context, false, woke);
     }
 
     world.ccd.ccd_body_capacity = world.bodies.active_body_count;
@@ -1129,55 +1095,15 @@ static void colour_joints(World &world, SolveSet &set, collections::Span<Constra
     contact_solver::read_inactive_bodies(solver_bodies, world.temp_allocator, world.bodies, world.contact_constraints, world.contacts);
     BodyState *states = solver_bodies.states.data;
     BodyMotion *motions = temp_allocator::allocate<BodyMotion>(world.temp_allocator, active_body_count);
-    const bool bodies_overridden = read_motions(world, solver_bodies, motions, substep_time);
+    read_motions(world, solver_bodies, motions, substep_time);
 
-    const bool by_island = bodies_overridden || joints_overridden;
-    if (by_island) build_step_islands(world);
-    const uint32_t num_islands = by_island ? world.islands.islands.length : 1;
     const uint32_t total_contacts = world.contact_constraints.contact_indices.length;
     const uint32_t total_joints = world.islands.joints.length;
 
-    collections::Span<SolveSet> sets = temp_allocator::allocate_span<SolveSet>(world.temp_allocator, num_islands);
-    collections::Span<uint32_t> island_sets = temp_allocator::allocate_span<uint32_t>(world.temp_allocator, num_islands);
     collections::Span<uint32_t> contact_order = temp_allocator::allocate_span<uint32_t>(world.temp_allocator, total_contacts);
-    collections::Span<ConstraintId> joints_in_set_order = temp_allocator::allocate_span<ConstraintId>(world.temp_allocator, total_joints);
-    uint32_t num_sets = 0;
-    if (by_island) {
-        for (uint32_t i = 0; i < num_islands; i++) {
-            const Islands::Island &island = islands::sorted_island(world.islands, i);
-            island_sets[i] = solve_set_of(sets, num_sets, island);
-            sets[island_sets[i]].num_contacts += island.num_contacts;
-            sets[island_sets[i]].num_joints += island.num_constraints;
-        }
-        for (uint32_t s = 1; s < num_sets; s++) {
-            sets[s].first_contact = sets[s - 1].first_contact + sets[s - 1].num_contacts;
-            sets[s].first_joint = sets[s - 1].first_joint + sets[s - 1].num_joints;
-        }
-        for (uint32_t s = 0; s < num_sets; s++) {
-            sets[s].num_contacts = 0;
-            sets[s].num_joints = 0;
-        }
-        for (uint32_t i = 0; i < num_islands; i++) {
-            const Islands::Island &island = islands::sorted_island(world.islands, i);
-            SolveSet &set = sets[island_sets[i]];
-            const collections::Span<uint32_t> island_contacts = islands::contacts_of(world.islands, island);
-            const collections::Span<ConstraintId> island_joints = islands::constraints_of(world.islands, island);
-            constraints::sort_constraint_ids(world.constraints, island_joints);
-            for (uint32_t j = 0; j < island_contacts.length; j++) contact_order[set.first_contact + set.num_contacts + j] = island_contacts[j];
-            for (uint32_t j = 0; j < island_joints.length; j++) joints_in_set_order[set.first_joint + set.num_joints + j] = island_joints[j];
-            set.num_contacts += island_contacts.length;
-            set.num_joints += island_joints.length;
-        }
-    } else {
-        SolveSet &set = sets[num_sets++];
-        set = {};
-        set.push_passes = solver_settings.position_iterations;
-        set.relax_passes = solver_settings.velocity_iterations;
-        set.num_contacts = total_contacts;
-        set.num_joints = total_joints;
-        for (uint32_t i = 0; i < total_contacts; i++) contact_order[i] = i;
-        for (uint32_t i = 0; i < total_joints; i++) joints_in_set_order[i] = world.islands.joints[i];
-    }
+    collections::Span<ConstraintId> joint_ids = temp_allocator::allocate_span<ConstraintId>(world.temp_allocator, total_joints);
+    for (uint32_t i = 0; i < total_contacts; i++) contact_order[i] = i;
+    for (uint32_t i = 0; i < total_joints; i++) joint_ids[i] = world.islands.joints[i];
 
     const float contact_hertz = scalar::min(solver_settings.contact_hertz, 0.125f * inv_substep_time);
     const Softness contact_softness = softness::make(contact_hertz, solver_settings.contact_damping_ratio, substep_time);
@@ -1187,14 +1113,17 @@ static void colour_joints(World &world, SolveSet &set, collections::Span<Constra
 
     collections::Span<uint32_t> joint_groups = temp_allocator::allocate_span<uint32_t>(world.temp_allocator, total_joints);
     collections::Span<Constraints::JointRef> joints_by_group = temp_allocator::allocate_span<Constraints::JointRef>(world.temp_allocator, total_joints);
-    for (uint32_t s = 0; s < num_sets; s++) {
-        SolveSet &set = sets[s];
-        contact_solver::begin_colouring(set.contacts, world.temp_allocator, world.bodies);
-        colour_joints(world, set, joints_in_set_order, joint_groups, joints_by_group);
-        contact_solver::prepare(set.contacts, world.temp_allocator, world.contact_constraints, world.contacts, world.bodies, solver_bodies,
-                                collections::Span<const uint32_t>(contact_order.data + set.first_contact, set.num_contacts), warm_start_ratio,
-                                contact_softness, static_softness, world.settings.narrowphase.speculative_contact_distance);
-    }
+    ContactSolver contacts = {};
+    uint32_t group_joint_start[contact_solver::GRAPH_GROUP_COUNT + 1] = {};
+    contact_solver::begin_colouring(contacts, world.temp_allocator, world.bodies);
+    colour_joints(world, contacts, joint_ids, joint_groups, joints_by_group, group_joint_start);
+    contact_solver::prepare(contacts, world.temp_allocator, world.contact_constraints, world.contacts, world.bodies, solver_bodies,
+                            collections::Span<const uint32_t>(contact_order.data, total_contacts), warm_start_ratio, contact_softness, static_softness,
+                            world.settings.narrowphase.speculative_contact_distance);
+    const auto joints_in_group = [&](uint32_t group) {
+        return collections::Span<const Constraints::JointRef>{joints_by_group.data + group_joint_start[group],
+                                                              group_joint_start[group + 1] - group_joint_start[group]};
+    };
 
     for (uint32_t substep = 0; substep < substeps; substep++) {
         world.bodies.step_stamp++;
@@ -1202,53 +1131,40 @@ static void colour_joints(World &world, SolveSet &set, collections::Span<Constra
 
         acceleration_integration_update(active_body_count, motions, states, substep_time);
 
-        for (uint32_t s = 0; s < num_sets; s++) {
-            SolveSet &set = sets[s];
-            for (uint32_t group = 0; group < contact_solver::GRAPH_GROUP_COUNT; group++) {
-                constraints::warm_start_joints(joints_of(set, joints_by_group, group), joint_context);
-                if (substep > 0 || warm_start_ratio > 0.0f) contact_solver::warm_start(set.contacts, group);
-            }
+        for (uint32_t group = 0; group < contact_solver::GRAPH_GROUP_COUNT; group++) {
+            constraints::warm_start_joints(joints_in_group(group), joint_context);
+            if (substep > 0 || warm_start_ratio > 0.0f) contact_solver::warm_start(contacts, group);
         }
 
-        for (uint32_t s = 0; s < num_sets; s++) {
-            SolveSet &set = sets[s];
-            for (uint32_t pass = 0; pass < set.push_passes; pass++) {
-                for (uint32_t group = 0; group < contact_solver::GRAPH_GROUP_COUNT; group++) {
-                    constraints::solve_joints(joints_of(set, joints_by_group, group), joint_context, true);
-                    contact_solver::push(set.contacts, group, inv_substep_time, solver_settings.contact_push_max_velocity);
-                }
+        for (uint32_t pass = 0; pass < solver_settings.position_iterations; pass++) {
+            for (uint32_t group = 0; group < contact_solver::GRAPH_GROUP_COUNT; group++) {
+                constraints::solve_joints(joints_in_group(group), joint_context, true);
+                contact_solver::push(contacts, group, inv_substep_time, solver_settings.contact_push_max_velocity);
             }
         }
 
         integrate_positions(active_body_count, motions, states, substep_time);
 
-        for (uint32_t s = 0; s < num_sets; s++) {
-            SolveSet &set = sets[s];
-            for (uint32_t pass = 0; pass < set.relax_passes; pass++) {
-                for (uint32_t group = 0; group < contact_solver::GRAPH_GROUP_COUNT; group++) {
-                    constraints::solve_joints(joints_of(set, joints_by_group, group), joint_context, false);
-                    contact_solver::relax(set.contacts, group, inv_substep_time);
-                }
+        for (uint32_t pass = 0; pass < solver_settings.velocity_iterations; pass++) {
+            for (uint32_t group = 0; group < contact_solver::GRAPH_GROUP_COUNT; group++) {
+                constraints::solve_joints(joints_in_group(group), joint_context, false);
+                contact_solver::relax(contacts, group, inv_substep_time);
             }
         }
     }
 
-    for (uint32_t s = 0; s < num_sets; s++) {
-        for (uint32_t i = 0; i < solver_settings.restitution_iterations; i++) {
-            contact_solver::apply_restitution(sets[s].contacts, inv_substep_time, solver_settings.min_velocity_for_restitution);
-        }
-        contact_solver::store_impulses(sets[s].contacts, world.contacts);
+    for (uint32_t i = 0; i < solver_settings.restitution_iterations; i++) {
+        contact_solver::apply_restitution(contacts, inv_substep_time, solver_settings.min_velocity_for_restitution);
     }
-    constraints::append_joint_events(world.constraints, joints_in_set_order, world.events.joints);
+    contact_solver::store_impulses(contacts, world.contacts);
+    constraints::append_joint_events(world.constraints, joint_ids, world.events.joints);
 
     contact_solver::write_inactive_velocities(solver_bodies, world.bodies);
-    for (uint32_t s = num_sets; s-- > 0;) contact_solver::release(sets[s].contacts, world.temp_allocator);
+    contact_solver::release(contacts, world.temp_allocator);
     temp_allocator::free_span(world.temp_allocator, joints_by_group);
     temp_allocator::free_span(world.temp_allocator, joint_groups);
-    temp_allocator::free_span(world.temp_allocator, joints_in_set_order);
+    temp_allocator::free_span(world.temp_allocator, joint_ids);
     temp_allocator::free_span(world.temp_allocator, contact_order);
-    temp_allocator::free_span(world.temp_allocator, island_sets);
-    temp_allocator::free_span(world.temp_allocator, sets);
     islands::begin_finish(world.islands, world.bodies);
     finish_positions(world, states);
     temp_allocator::free(world.temp_allocator, motions, active_body_count);

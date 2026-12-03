@@ -163,28 +163,16 @@ void test_constraints_destroy_body_constraints(TestCtx &ctx) {
     release_constraint_scene(scene);
 }
 
-void test_constraints_overrides_and_sort(TestCtx &ctx) {
+void test_constraints_sort(TestCtx &ctx) {
     ConstraintScene scene = make_constraint_scene();
     RigidBody *a = add_body(scene, MotionType::DYNAMIC, {0.0f, 0.0f, 0.0f});
     RigidBody *b = add_body(scene, MotionType::DYNAMIC, {1.0f, 0.0f, 0.0f});
     const ConstraintId p0 = point_constraint::create(*scene.world, a, b, {});
     const ConstraintId p1 = point_constraint::create(*scene.world, a, b, {});
-    const ConstraintId d0 = distance_constraint::create(
-        *scene.world, a, b,
-        {.num_velocity_steps_override = 12, .num_position_steps_override = 4});
+    const ConstraintId d0 = distance_constraint::create(*scene.world, a, b, {});
     const ConstraintId f0 = fixed_constraint::create(*scene.world, a, b, {});
     const ConstraintId c0 = cone_constraint::create(*scene.world, a, b, {});
     const ConstraintId p2 = point_constraint::create(*scene.world, a, b, {});
-
-    Constraints::IterationOverrides overrides;
-    constraints::get_constraint_iteration_overrides(overrides, scene.world->constraints, d0);
-    CHECK(ctx, overrides.velocity == 12 && overrides.position == 4);
-    constraints::get_constraint_iteration_overrides(overrides, scene.world->constraints, p0);
-    CHECK(ctx, overrides.velocity == 0 && overrides.position == 0);
-    // a type with no pool reads zeros
-    overrides = {5, 5};
-    constraints::get_constraint_iteration_overrides(overrides, scene.world->constraints, constraint_id::ser(0, ConstraintType::USER_1, 0));
-    CHECK(ctx, overrides.velocity == 0 && overrides.position == 0);
 
     CHECK(ctx, constraints::get(scene.world->constraints, p2)->list_index == 5);
 

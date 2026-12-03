@@ -223,11 +223,6 @@ void notify_shape_changed(ConeConstraint &constraint, BodyId body_id, Vec3f delt
 
 void reset_warm_start(ConeConstraint &constraint) { zero_impulses(constraint); }
 
-void get_iteration_overrides(Constraints::IterationOverrides &out, const ConeConstraint &constraint) {
-    out.velocity = constraint.base.num_velocity_steps_override;
-    out.position = constraint.base.num_position_steps_override;
-}
-
 Vec3f get_total_lambda_position(const ConeConstraint &constraint) { return constraint.linear_impulse; }
 
 float get_total_lambda_rotation(const ConeConstraint &constraint) { return constraint.swing_impulse; }

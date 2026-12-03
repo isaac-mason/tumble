@@ -200,34 +200,6 @@ void test_update_islands_join_dynamic_bodies_only(TestCtx &ctx) {
     }
 }
 
-void test_update_island_iterations_from_overrides(TestCtx &ctx) {
-    WorldScene scene = make_world_scene(ctx);
-    scene.world->settings.solver.velocity_iterations = 10;
-    scene.world->settings.solver.position_iterations = 5;
-    Shape *shape = sphere::create({.radius = 0.5f});
-    RigidBody *body_default = add_body(scene, shape, MotionType::DYNAMIC, {0.0f, 0.6f, 0.0f});
-    RigidBody *body_custom = add_body(scene, shape, MotionType::DYNAMIC, {0.0f, 0.0f, 0.0f});
-    body_custom->motion_properties.num_velocity_steps_override = 20;
-    body_custom->motion_properties.num_position_steps_override = 15;
-    RigidBody *body_other = add_body(scene, shape, MotionType::DYNAMIC, {10.0f, 0.0f, 0.0f});
-    body_other->motion_properties.num_velocity_steps_override = 8;
-    body_other->motion_properties.num_position_steps_override = 3;
-
-    step_world(*scene.world);
-
-    const Islands::Island *island_1 = island_of(*scene.world, *body_default);
-    CHECK(ctx, island_1 != nullptr && island_1 == island_of(*scene.world, *body_custom));
-    // a default body asks for the world's 10 and 5, the custom one for 20 and 15: the max
-    CHECK(ctx, island_1->num_velocity_steps == 20);
-    CHECK(ctx, island_1->num_position_steps == 15);
-    // alone, with no body asking for the default
-    const Islands::Island *island_2 = island_of(*scene.world, *body_other);
-    CHECK(ctx, island_2 != nullptr && island_2 != island_1);
-    CHECK(ctx, island_2->num_velocity_steps == 8);
-    CHECK(ctx, island_2->num_position_steps == 3);
-    release_world_scene(scene);
-}
-
 void test_update_island_index_cleared_on_sleep_and_reassigned_on_wake(TestCtx &ctx) {
     WorldScene scene = make_world_scene(ctx);
     RigidBody *ground = add_floor(scene);
@@ -1138,78 +1110,4 @@ void test_update_bodies_drifting_within_fat_bounds_form_contact(TestCtx &ctx) {
     CHECK(ctx, body_contact_count(*scene.world, *body_a) > 0);
     CHECK(ctx, body_contact_count(*scene.world, *body_b) > 0);
     release_world_scene(scene);
-}
-
-namespace {
-
-void without_sleeping(WorldSettings &settings) { settings.sleeping.allow_sleeping = false; }
-
-void add_stack(WorldScene &scene, float x, uint32_t position_steps) {
-    for (uint32_t i = 0; i < 4; i++) {
-        RigidBody *box = add_unit_box(scene, {x, 0.5f + (float)i * 1.01f, 0.0f});
-        box->motion_properties.num_position_steps_override = position_steps;
-    }
-}
-
-float chain_stretch(uint32_t joint_position_steps, uint32_t joint_velocity_steps, uint32_t end_position_steps) {
-    dispatch::init();
-    WorldScene scene = {};
-    WorldSettings settings = make_world_test_settings(scene.moving, scene.not_moving);
-    without_sleeping(settings);
-    world_settings::disable_collision(settings, scene.moving, scene.moving);
-    scene.world = world::create(settings);
-    step_events(*scene.world);
-    RigidBody *links[13];
-    links[0] = add_body(scene, box::create({.half_extents = vec3f::splat(0.1f)}), MotionType::STATIC, {0.0f, 10.0f, 0.0f});
-    for (uint32_t i = 1; i < 13; i++) {
-        const float half_extent = i == 12 ? 0.6f : 0.1f;
-        links[i] = add_body(scene, box::create({.half_extents = vec3f::splat(half_extent)}), MotionType::DYNAMIC, {0.0f, 10.0f - (float)i * 0.3f, 0.0f});
-        const Vec3f joint_point = vec3f::make(0.0f, 10.0f - ((float)i - 0.5f) * 0.3f, 0.0f);
-        point_constraint::create(*scene.world, links[i - 1], links[i],
-                                 {.point_a = joint_point,
-                                  .point_b = joint_point,
-                                  .num_velocity_steps_override = joint_velocity_steps,
-                                  .num_position_steps_override = joint_position_steps});
-    }
-    links[12]->motion_properties.num_position_steps_override = end_position_steps;
-    links[12]->motion_properties.linear_velocity = vec3f::make(4.0f, 0.0f, 0.0f);
-    for (uint32_t step = 0; step < 90; step++) step_world(*scene.world);
-    float stretch = 0.0f;
-    for (uint32_t i = 1; i < 13; i++) stretch += vec3f::length(vec3f::subtract(links[i]->position, links[i - 1]->position)) - 0.3f;
-    release_world_scene(scene);
-    return stretch;
-}
-
-}  // namespace
-
-void test_update_overrides_change_only_their_island(TestCtx &ctx) {
-    float alone[12];
-    float beside[12];
-    for (uint32_t run = 0; run < 2; run++) {
-        WorldScene scene = make_world_scene(ctx, without_sleeping);
-        add_floor(scene);
-        add_stack(scene, -4.0f, 0);
-        if (run == 1) add_stack(scene, 4.0f, 6);
-        for (uint32_t step = 0; step < 60; step++) step_world(*scene.world);
-        float *positions = run == 0 ? alone : beside;
-        for (uint32_t i = 0; i < 4; i++) {
-            const Vec3f position = scene.world->bodies.pool[i + 1]->position;
-            positions[3 * i] = vec3f::x(position);
-            positions[3 * i + 1] = vec3f::y(position);
-            positions[3 * i + 2] = vec3f::z(position);
-        }
-        release_world_scene(scene);
-    }
-    CHECK(ctx, bits_equal(alone, beside, sizeof(alone)));
-}
-
-void test_update_pass_overrides_take_effect(TestCtx &ctx) {
-    const float default_stretch = chain_stretch(0, 0, 0);
-    const float biased_stretch = chain_stretch(8, 0, 0);
-    const float relaxed_stretch = chain_stretch(0, 8, 0);
-    const float body_stretch = chain_stretch(0, 0, 8);
-    CHECK(ctx, default_stretch > 0.0f);
-    CHECK(ctx, biased_stretch != default_stretch);
-    CHECK(ctx, relaxed_stretch < 0.9f * default_stretch);
-    CHECK(ctx, body_stretch == biased_stretch);
 }

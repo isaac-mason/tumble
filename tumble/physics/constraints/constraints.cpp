@@ -248,45 +248,6 @@ void notify_shape_changed(Constraints &constraints, const RigidBody &body, Vec3f
     }
 }
 
-void get_constraint_iteration_overrides(Constraints::IterationOverrides &out, const Constraints &constraints, ConstraintId id) {
-    out.velocity = 0;
-    out.position = 0;
-    const ConstraintType type = constraint_id::type(id);
-    if ((uint32_t)type >= constraint_id::CONSTRAINT_TYPE_COUNT) return;
-    const Constraints::Pool &pool = constraints.pools[(uint32_t)type];
-    if (pool.stride == 0) return;
-    const uint32_t index = constraint_id::index(id);
-    TUMBLE_ASSERT(index < pool.count);
-    switch (type) {
-        case ConstraintType::POINT:
-            point_constraint::get_iteration_overrides(out, record_at<PointConstraint>(pool, index));
-            break;
-        case ConstraintType::DISTANCE:
-            distance_constraint::get_iteration_overrides(out, record_at<DistanceConstraint>(pool, index));
-            break;
-        case ConstraintType::FIXED:
-            fixed_constraint::get_iteration_overrides(out, record_at<FixedConstraint>(pool, index));
-            break;
-        case ConstraintType::CONE:
-            cone_constraint::get_iteration_overrides(out, record_at<ConeConstraint>(pool, index));
-            break;
-        case ConstraintType::HINGE:
-            hinge_constraint::get_iteration_overrides(out, record_at<HingeConstraint>(pool, index));
-            break;
-        case ConstraintType::SLIDER:
-            slider_constraint::get_iteration_overrides(out, record_at<SliderConstraint>(pool, index));
-            break;
-        case ConstraintType::SWING_TWIST:
-            swing_twist_constraint::get_iteration_overrides(out, record_at<SwingTwistConstraint>(pool, index));
-            break;
-        case ConstraintType::SIX_DOF:
-            six_dof_constraint::get_iteration_overrides(out, record_at<SixDOFConstraint>(pool, index));
-            break;
-        default:
-            break;
-    }
-}
-
 static uint32_t list_index_of(const Constraints &constraints, ConstraintId id) {
     const Constraints::Pool &pool = constraints.pools[(uint32_t)constraint_id::type(id)];
     return base_at(pool, constraint_id::index(id))->list_index;

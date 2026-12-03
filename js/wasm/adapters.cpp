@@ -221,7 +221,7 @@ void default_settings(BodySettings &out) {
     const tumble::RigidBodySettings d = {};
     out = {d.shape, d.object_layer, (uint32_t)d.motion_type, d.user_data, float3_of(d.position), float4_of(d.quaternion),
            (uint32_t)d.motion_quality, d.allowed_degrees_of_freedom, d.gravity_factor, d.linear_damping, d.angular_damping, d.max_linear_velocity,
-           d.max_angular_velocity, d.num_velocity_steps_override, d.num_position_steps_override, d.friction, d.restitution,
+           d.max_angular_velocity, d.friction, d.restitution,
            (uint32_t)d.friction_combine_mode, (uint32_t)d.restitution_combine_mode, d.collision_groups, d.collision_mask, d.use_manifold_reduction,
            d.allow_sleeping, d.sensor, d.enhanced_internal_edge_removal, d.collide_kinematic_vs_non_dynamic, d.observes_contacts,
            d.mass, false, mass_properties::create()};
@@ -242,8 +242,6 @@ BodyId create(tumble::World *world, const BodySettings &s) {
     settings.angular_damping = s.angular_damping;
     settings.max_linear_velocity = s.max_linear_velocity;
     settings.max_angular_velocity = s.max_angular_velocity;
-    settings.num_velocity_steps_override = s.num_velocity_steps_override;
-    settings.num_position_steps_override = s.num_position_steps_override;
     settings.friction = s.friction;
     settings.restitution = s.restitution;
     settings.friction_combine_mode = (MaterialCombineMode)s.friction_combine_mode;

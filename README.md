@@ -777,9 +777,7 @@ for (float frame_time : frame_times) {
 
 Each step runs `settings.solver.substeps` substeps, 4 by default. Contacts are soft springs: `contact_hertz` and
 `contact_damping_ratio` set how stiff they are, and overlapping bodies are pushed apart at no more than
-`contact_push_max_velocity`. More substeps make stacks and joint chains stiffer, at a cost. A body or a constraint
-can ask for more solver passes per substep for its island alone, through `num_velocity_steps_override` (relaxing
-passes) and `num_position_steps_override` (biased passes, which correct penetration and joint drift).
+`contact_push_max_velocity`. More substeps make stacks and joint chains stiffer, at a cost.
 
 ### Events
 

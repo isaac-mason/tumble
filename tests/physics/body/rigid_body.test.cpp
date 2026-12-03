@@ -198,38 +198,29 @@ void test_rigid_body_remove_and_ids(TestCtx &ctx) {
     CHECK(ctx, rigid_body::get(*f.world, c->id) == c && rigid_body::get(*f.world, old_id) == nullptr);
     CHECK(ctx, f.world->bodies.active_body_count == 2 && active_list_consistent(f.world->bodies));
 
-    // a reused slot carries nothing of the old body's motion state: a static made where a dynamic with
-    // step overrides was has no inverse mass and no overrides, and a dynamic after it inherits none
-    c->motion_properties.num_velocity_steps_override = 12;
-    c->motion_properties.num_position_steps_override = 7;
+    // a reused slot carries nothing of the old body's motion state: a static made where a dynamic was has no inverse mass
     CHECK(ctx, c->motion_properties.inv_mass > 0.0f);
     CHECK(ctx, rigid_body::remove(*f.world, c));
     RigidBody *ground = rigid_body::create(*f.world, {.shape = shape, .object_layer = f.moving, .motion_type = MotionType::STATIC});
     CHECK(ctx, ground == c && ground->index == 0);
     CHECK(ctx, ground->motion_properties.inv_mass == 0.0f);
     CHECK(ctx, vec3f::length(ground->motion_properties.inv_inertia_diagonal) == 0.0f);
-    CHECK(ctx, ground->motion_properties.num_velocity_steps_override == 0 && ground->motion_properties.num_position_steps_override == 0);
     CHECK(ctx, ground->motion_properties.world_inverse_inertia_stamp == motion_properties::STEP_STAMP_NONE);
     CHECK(ctx, rigid_body::remove(*f.world, ground));
     RigidBody *d = rigid_body::create(*f.world, settings);
-    CHECK(ctx, d == c && d->motion_properties.num_velocity_steps_override == 0 && d->motion_properties.inv_mass > 0.0f);
+    CHECK(ctx, d == c && d->motion_properties.inv_mass > 0.0f);
 
     release_fixture(f);
     shape = nullptr;
 }
 
-void test_rigid_body_remove_drops_shape_and_step_overrides(TestCtx &ctx) {
+void test_rigid_body_remove_drops_shape(TestCtx &ctx) {
     const size_t blocks_before = util::allocated_blocks();
     Fixture f = make_fixture();
     Ref<Shape> shape = box::create({.half_extents = vec3f::splat(0.5f)});
 
-    // the step overrides in the settings land in the motion properties
-    RigidBody *a = rigid_body::create(*f.world,
-                                      {.shape = shape, .object_layer = f.moving, .motion_type = MotionType::DYNAMIC,
-                                       .num_velocity_steps_override = 12, .num_position_steps_override = 7});
+    RigidBody *a = rigid_body::create(*f.world, {.shape = shape, .object_layer = f.moving, .motion_type = MotionType::DYNAMIC});
     RigidBody *b = rigid_body::create(*f.world, {.shape = shape, .object_layer = f.moving, .motion_type = MotionType::DYNAMIC});
-    CHECK(ctx, a->motion_properties.num_velocity_steps_override == 12 && a->motion_properties.num_position_steps_override == 7);
-    CHECK(ctx, b->motion_properties.num_velocity_steps_override == 0 && b->motion_properties.num_position_steps_override == 0);
 
     // removed bodies let go of the shape they were given and hold one shared empty shape
     CHECK(ctx, f.world->bodies.pooled_body_shape == nullptr);
@@ -238,11 +229,10 @@ void test_rigid_body_remove_drops_shape_and_step_overrides(TestCtx &ctx) {
     CHECK(ctx, rigid_body::remove(*f.world, b));
     CHECK(ctx, b->shape == a->shape && b->shape == f.world->bodies.pooled_body_shape);
 
-    // a reused slot created without overrides reads 0, and takes its new shape
+    // a reused slot takes its new shape
     RigidBody *c = rigid_body::create(*f.world, {.shape = shape, .object_layer = f.moving, .motion_type = MotionType::DYNAMIC});
     RigidBody *d = rigid_body::create(*f.world, {.shape = shape, .object_layer = f.moving, .motion_type = MotionType::DYNAMIC});
     CHECK(ctx, (c == a || d == a) && c->shape == shape && d->shape == shape);
-    CHECK(ctx, a->motion_properties.num_velocity_steps_override == 0 && a->motion_properties.num_position_steps_override == 0);
 
     // the shared empty shape goes with the world: nothing is left once the box goes too
     release_fixture(f);

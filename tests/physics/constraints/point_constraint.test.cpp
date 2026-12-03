@@ -15,7 +15,7 @@ void test_point_constraint_create(TestCtx &ctx) {
     // world space: the points become body space offsets from each center of mass
     const ConstraintId id = point_constraint::create(
         *scene.world, a, b,
-        {.point_a = vec3f::make(2.0f, 2.0f, 3.0f), .point_b = vec3f::make(3.0f, 2.0f, 3.0f), .num_velocity_steps_override = 7});
+        {.point_a = vec3f::make(2.0f, 2.0f, 3.0f), .point_b = vec3f::make(3.0f, 2.0f, 3.0f)});
     CHECK(ctx, id != constraint_id::INVALID_CONSTRAINT_ID);
     CHECK(ctx, constraint_id::type(id) == ConstraintType::POINT && constraint_id::index(id) == 0);
     PointConstraint *constraint = point_constraint::get(*scene.world, id);
@@ -31,9 +31,6 @@ void test_point_constraint_create(TestCtx &ctx) {
     CHECK(ctx, a->constraint_ids.length == 1 && a->constraint_ids[0] == id);
     CHECK(ctx, b->constraint_ids.length == 1 && b->constraint_ids[0] == id);
 
-    Constraints::IterationOverrides overrides;
-    point_constraint::get_iteration_overrides(overrides, *constraint);
-    CHECK(ctx, overrides.velocity == 7 && overrides.position == 0);
     CHECK(ctx, constraint->base.list_index == 0);
 
     // local space: the points are taken as given

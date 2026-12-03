@@ -373,11 +373,6 @@ void notify_shape_changed(HingeConstraint &constraint, BodyId body_id, Vec3f del
 
 void reset_warm_start(HingeConstraint &constraint) { zero_impulses(constraint); }
 
-void get_iteration_overrides(Constraints::IterationOverrides &out, const HingeConstraint &constraint) {
-    out.velocity = constraint.base.num_velocity_steps_override;
-    out.position = constraint.base.num_position_steps_override;
-}
-
 }  // namespace hinge_constraint
 
 TUMBLE_NAMESPACE_END

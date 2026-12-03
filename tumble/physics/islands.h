@@ -28,9 +28,6 @@ struct Islands {
         uint32_t num_contacts;
         uint32_t first_constraint;
         uint32_t num_constraints;
-        /** the relaxing and biased passes per substep, the world's unless a body or constraint asks for more */
-        uint32_t num_velocity_steps;
-        uint32_t num_position_steps;
     };
 
     /** union-find parent per active body (active index to active index) */
@@ -93,7 +90,7 @@ void link_contact_constraints(Islands &islands, const ContactConstraints &contac
 /** links the step's joints */
 void link_joints(Islands &islands, const Constraints &constraints, const Bodies &bodies);
 /** groups the roots into islands, each with its bodies, contacts, constraints and iteration counts */
-void finalize(Islands &islands, TempAllocator &temp, const Bodies &bodies, const Constraints &constraints,
+void finalize(Islands &islands, TempAllocator &temp, const Bodies &bodies,
               const WorldSettings &settings);
 
 /**

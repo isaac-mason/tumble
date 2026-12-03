@@ -49,7 +49,7 @@ void build(IslandScene &scene, bool link_user) {
         }
         islands::link_joints(world.islands, world.constraints, world.bodies);
     }
-    islands::finalize(scene.contact.world->islands, scene.contact.world->temp_allocator, scene.contact.world->bodies, scene.contact.world->constraints,
+    islands::finalize(scene.contact.world->islands, scene.contact.world->temp_allocator, scene.contact.world->bodies,
                       scene.contact.world->settings);
 }
 
@@ -87,7 +87,7 @@ void test_islands_link_bodies_unions_to_the_lowest(TestCtx &ctx) {
     islands::link_bodies(scene.contact.world->islands, scene.contact.world->bodies, 0, sleep::INACTIVE_BODY_INDEX);
     CHECK(ctx, scene.contact.world->islands.body_links[0] == 0);
 
-    islands::finalize(scene.contact.world->islands, scene.contact.world->temp_allocator, scene.contact.world->bodies, scene.contact.world->constraints,
+    islands::finalize(scene.contact.world->islands, scene.contact.world->temp_allocator, scene.contact.world->bodies,
                       scene.contact.world->settings);
     CHECK(ctx, scene.contact.world->islands.islands.length == 2);
     CHECK(ctx, islands::sorted_island(scene.contact.world->islands, 0).num_bodies + islands::sorted_island(scene.contact.world->islands, 1).num_bodies == 5);
@@ -128,10 +128,6 @@ void test_islands_three_touching_bodies_one_island(TestCtx &ctx) {
     CHECK(ctx, alone.num_bodies == 1 && alone.num_contacts == 1);
     CHECK(ctx, a->island_index == 0 && distant->island_index == 1);
     CHECK(ctx, distant->island_index != a->island_index);
-
-    // each island solves the world's default counts
-    CHECK(ctx, chain.num_velocity_steps == scene.contact.world->settings.solver.velocity_iterations);
-    CHECK(ctx, chain.num_position_steps == scene.contact.world->settings.solver.position_iterations);
 
     release_island_scene(scene);
 }
@@ -191,44 +187,6 @@ void test_islands_user_constraint_links_two_islands(TestCtx &ctx) {
     build(scene, true);
     CHECK(ctx, scene.contact.world->islands.islands.length == 2);
     CHECK(ctx, scene.contact.world->islands.constraint_ids.length == 0);
-
-    release_island_scene(scene);
-}
-
-void test_islands_iteration_counts(TestCtx &ctx) {
-    IslandScene scene = make_island_scene();
-    scene.contact.world->settings.solver.velocity_iterations = 10;
-    scene.contact.world->settings.solver.position_iterations = 5;
-
-    // a default body touching one asking for 20 / 15, and a body alone asking for 8 / 3
-    RigidBody *body_default = add_sphere(scene, MotionType::DYNAMIC, {0.0f, 0.0f, 0.0f});
-    RigidBody *body_custom = add_sphere(scene, MotionType::DYNAMIC, {1.0f, 0.0f, 0.0f});
-    body_custom->motion_properties.num_velocity_steps_override = 20;
-    body_custom->motion_properties.num_position_steps_override = 15;
-    RigidBody *body_other = add_sphere(scene, MotionType::DYNAMIC, {10.0f, 0.0f, 0.0f});
-    body_other->motion_properties.num_velocity_steps_override = 8;
-    body_other->motion_properties.num_position_steps_override = 3;
-
-    begin_contact_step(scene.contact);
-    touch(ctx, scene, body_default, body_custom);
-    build(scene, true);
-
-    // max(default 10, 20) and max(default 5, 15): the default body asks for the world's counts with 0
-    const Islands::Island &pair = islands::sorted_island(scene.contact.world->islands, (uint32_t)island_of(scene, body_default));
-    CHECK(ctx, island_of(scene, body_default) == island_of(scene, body_custom));
-    CHECK(ctx, pair.num_velocity_steps == 20 && pair.num_position_steps == 15);
-
-    // nothing in the lone island asks for the default, so its own counts stand
-    const Islands::Island &alone = islands::sorted_island(scene.contact.world->islands, (uint32_t)island_of(scene, body_other));
-    CHECK(ctx, alone.num_velocity_steps == 8 && alone.num_position_steps == 3);
-
-    // a constraint asking for 12 velocity steps and the default position steps raises the lone island's counts
-    RigidBody *anchor = add_sphere(scene, MotionType::STATIC, {10.0f, 5.0f, 0.0f});
-    point_constraint::create(*scene.contact.world, anchor, body_other,
-                             {.point_a = vec3f::make(10.0f, 5.0f, 0.0f), .point_b = vec3f::make(10.0f, 5.0f, 0.0f), .num_velocity_steps_override = 12});
-    build(scene, true);
-    const Islands::Island &raised = islands::sorted_island(scene.contact.world->islands, (uint32_t)island_of(scene, body_other));
-    CHECK(ctx, raised.num_velocity_steps == 12 && raised.num_position_steps == 5);
 
     release_island_scene(scene);
 }

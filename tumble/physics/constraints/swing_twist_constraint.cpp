@@ -374,11 +374,6 @@ void notify_shape_changed(SwingTwistConstraint &constraint, BodyId body_id, Vec3
 
 void reset_warm_start(SwingTwistConstraint &constraint) { zero_impulses(constraint); }
 
-void get_iteration_overrides(Constraints::IterationOverrides &out, const SwingTwistConstraint &constraint) {
-    out.velocity = constraint.base.num_velocity_steps_override;
-    out.position = constraint.base.num_position_steps_override;
-}
-
 Vec3f get_total_lambda_position(const SwingTwistConstraint &constraint) { return constraint.linear_impulse; }
 
 float get_total_lambda_twist(const SwingTwistConstraint &constraint) {

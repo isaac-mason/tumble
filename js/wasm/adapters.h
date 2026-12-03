@@ -174,8 +174,6 @@ struct BodySettings {
     float angular_damping;
     float max_linear_velocity;
     float max_angular_velocity;
-    uint32_t num_velocity_steps_override;
-    uint32_t num_position_steps_override;
     float friction;
     float restitution;
     uint32_t friction_combine_mode;

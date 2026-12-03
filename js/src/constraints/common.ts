@@ -43,9 +43,6 @@ export type MotorSettings = {
 export type Common = {
     /** WORLD (the default), or LOCAL: relative to each body's centre of mass and orientation */
     space?: ConstraintSpace;
-    /** 0 (the default) takes the world's iteration counts */
-    numVelocityStepsOverride?: number;
-    numPositionStepsOverride?: number;
     /** hertz, 60 by default: how stiffly it holds, capped at a quarter of the substep rate */
     constraintHertz?: number;
     /** 2 by default; 1 is critically damped */

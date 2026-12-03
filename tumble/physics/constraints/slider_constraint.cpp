@@ -359,11 +359,6 @@ void notify_shape_changed(SliderConstraint &constraint, BodyId body_id, Vec3f de
 
 void reset_warm_start(SliderConstraint &constraint) { zero_impulses(constraint); }
 
-void get_iteration_overrides(Constraints::IterationOverrides &out, const SliderConstraint &constraint) {
-    out.velocity = constraint.base.num_velocity_steps_override;
-    out.position = constraint.base.num_position_steps_override;
-}
-
 Vec2f &get_total_lambda_position(Vec2f &out, const SliderConstraint &constraint) {
     out.x = constraint.perpendicular_impulse_y;
     out.y = constraint.perpendicular_impulse_z;

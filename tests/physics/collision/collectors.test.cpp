@@ -297,7 +297,7 @@ void test_world_tier_types(TestCtx &ctx) {
 
     // a constraint pool addresses its records by stride; every record starts with the base
     ConstraintBase base = constraints::make_constraint_base();
-    CHECK(ctx, base.pooled && base.enabled && base.id == constraint_id::INVALID_CONSTRAINT_ID && base.num_velocity_steps_override == 0);
+    CHECK(ctx, base.pooled && base.enabled && base.id == constraint_id::INVALID_CONSTRAINT_ID);
     const MotorSettings motor = motor_settings::create();
     CHECK(ctx, motor.spring.frequency_or_stiffness == 2.0f && motor.spring.damping == 1.0f && motor.max_torque_limit == __FLT_MAX__);
     CHECK(ctx, spring_settings::create().frequency_or_stiffness == 0.0f);

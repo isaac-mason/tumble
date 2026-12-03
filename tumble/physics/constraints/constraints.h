@@ -39,9 +39,6 @@ struct ConstraintBase {
     uint32_t sequence;
     /** the place in Constraints::list, which orders the solve at equal priority, as jolt's constraint index; ~0u when not in it */
     uint32_t list_index;
-    /** 0 takes the world's iteration counts */
-    uint32_t num_velocity_steps_override;
-    uint32_t num_position_steps_override;
     uint64_t user_data;
     uint32_t body_index_a;
     uint32_t body_index_b;
@@ -86,8 +83,6 @@ void apply_settings(ConstraintBase &base, const Settings &settings) {
     TUMBLE_ASSERT(settings.constraint_hertz >= 0.0f && settings.constraint_hertz <= scalar::FLOAT_MAX);
     TUMBLE_ASSERT(settings.constraint_damping_ratio >= 0.0f && settings.constraint_damping_ratio <= scalar::FLOAT_MAX);
     TUMBLE_ASSERT(settings.force_threshold >= 0.0f && settings.torque_threshold >= 0.0f);
-    base.num_velocity_steps_override = settings.num_velocity_steps_override;
-    base.num_position_steps_override = settings.num_position_steps_override;
     base.constraint_hertz = settings.constraint_hertz;
     base.constraint_damping_ratio = settings.constraint_damping_ratio;
     base.force_threshold = settings.force_threshold;
@@ -115,11 +110,6 @@ struct Constraints {
         collections::Array<uint32_t> free_indices;
         /** records in storage, live and free */
         uint32_t count;
-    };
-
-    struct IterationOverrides {
-        uint32_t velocity;
-        uint32_t position;
     };
 
 
@@ -173,7 +163,6 @@ bool remove(World &world, ConstraintId id);
 /** frees every constraint of the body */
 void destroy_body_constraints(Constraints &constraints, Bodies &bodies, RigidBody &body);
 
-void get_constraint_iteration_overrides(Constraints::IterationOverrides &out, const Constraints &constraints, ConstraintId id);
 /** by the order they were created */
 void sort_constraint_ids(const Constraints &constraints, collections::Span<ConstraintId> ids);
 

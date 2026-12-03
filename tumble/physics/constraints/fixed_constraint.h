@@ -50,8 +50,6 @@ struct FixedConstraintSettings {
     /** world space only: place the attachment point between the bodies' centers of mass, weighted towards the lighter body */
     bool auto_detect_point = false;
     /** 0 takes the world's iteration counts */
-    uint32_t num_velocity_steps_override = 0;
-    uint32_t num_position_steps_override = 0;
     /** the stiffness the constraint holds with, capped at a quarter of the substep rate */
     float constraint_hertz = 60.0f;
     /** 1 is critically damped */
@@ -79,7 +77,6 @@ void solve(FixedConstraint &constraint, const JointContext &context, bool use_bi
 /** the body's centre of mass moved by delta_com in its local space: the point on it follows, so the joint holds where it was */
 void notify_shape_changed(FixedConstraint &constraint, BodyId body_id, Vec3f delta_com);
 void reset_warm_start(FixedConstraint &constraint);
-void get_iteration_overrides(Constraints::IterationOverrides &out, const FixedConstraint &constraint);
 /** world space, along the axes prepared for the last step: the substep impulse the warm start applies, the r x p aside */
 Vec3f get_linear_impulse(const FixedConstraint &constraint);
 Vec3f get_angular_impulse(const FixedConstraint &constraint);

@@ -109,10 +109,6 @@ static void set_rigid_body(RigidBody *body, Bodies &bodies, const RigidBodySetti
     mp.angular_damping = o.angular_damping;
     mp.max_linear_velocity = o.max_linear_velocity;
     mp.max_angular_velocity = o.max_angular_velocity;
-    mp.num_velocity_steps_override = o.num_velocity_steps_override;
-    mp.num_position_steps_override = o.num_position_steps_override;
-    TUMBLE_ASSERT(mp.num_velocity_steps_override < 256);
-    TUMBLE_ASSERT(mp.num_position_steps_override < 256);
     mp.allowed_degrees_of_freedom = o.allowed_degrees_of_freedom;
     mp.allow_sleeping = o.allow_sleeping;
     mp.motion_quality = o.motion_quality;

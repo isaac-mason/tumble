@@ -22,9 +22,6 @@ export type RigidBodySettings = {
     angularDamping?: number;
     maxLinearVelocity?: number;
     maxAngularVelocity?: number;
-    /** for a dynamic body in contact; 0 takes the world's */
-    numVelocityStepsOverride?: number;
-    numPositionStepsOverride?: number;
     friction?: number;
     restitution?: number;
     frictionCombineMode?: MaterialCombineMode;

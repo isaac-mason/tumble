@@ -33,8 +33,6 @@ MotionProperties create() {
 
     out.motion_quality = MotionQuality::DISCRETE;
     out.allowed_degrees_of_freedom = dof::DOF_ALL;
-    out.num_velocity_steps_override = 0;
-    out.num_position_steps_override = 0;
 
     for (int i = 0; i < 3; i++) out.sleep_test_spheres[i] = {{0.0f, 0.0f, 0.0f}, 0.0f};
     out.allow_sleeping = true;
