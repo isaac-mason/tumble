@@ -672,7 +672,7 @@ void test_passive_contact_reporting_preserves_stack_motion(TestCtx &ctx) {
         WorldSettings settings = world_settings::create();
         settings.solver.contact_hertz = 30.0f;
         settings.solver.substeps = 4;
-        settings.solver.velocity_iterations = settings.solver.position_iterations = 1;
+        settings.solver.relax_passes = settings.solver.push_passes = 1;
         settings.sleeping.allow_sleeping = false;
         settings.gravity = vec3f::make(0.1f, -9.81f, 0.0f);
         const auto layer = world_settings::add_object_layer(settings, world_settings::add_broadphase_layer(settings));

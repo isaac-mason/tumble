@@ -594,7 +594,7 @@ void test_user_shape_exact_contacts_reuse_pair_scratch(TestCtx &ctx) {
     init_cells();
     World &world = *scene.world;
     world.settings.gravity_enabled = false;
-    world.settings.narrowphase.use_body_pair_contact_cache = false;
+    world.settings.narrowphase.contact_recycle_distance = 0.0f;
     const auto terrain = add_floor_body(scene, floor.shape);
     add_awake_body(scene, box::create({.half_extents = vec3f::make(2.95f, .25f, 2.95f)}), {0, .25f, 0});
     const PairPoint *storage = nullptr;

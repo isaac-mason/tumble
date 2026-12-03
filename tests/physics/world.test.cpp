@@ -16,13 +16,13 @@ void test_world_create_copies_settings_and_destroy_frees(TestCtx &ctx) {
 
     uint32_t moving, not_moving;
     WorldSettings settings = make_world_test_settings(moving, not_moving);
-    settings.solver.velocity_iterations = 7;
+    settings.solver.relax_passes = 7;
     World *world = world::create(settings);
     CHECK(ctx, world != nullptr);
 
     // the defaults, the tuned value, and the layers, copied: the settings were released before any of this
-    CHECK(ctx, world->settings.solver.velocity_iterations == 7);
-    CHECK(ctx, world->settings.solver.position_iterations == 1);
+    CHECK(ctx, world->settings.solver.relax_passes == 7);
+    CHECK(ctx, world->settings.solver.push_passes == 1);
     CHECK(ctx, vec3f::y(world->settings.gravity) == -9.81f && world->settings.gravity_enabled);
     CHECK(ctx, world->settings.narrowphase.speculative_contact_distance == 0.02f);
     CHECK(ctx, world->settings.narrowphase.internal_edge_removal_vertex_tolerance_sq == 1e-8f);

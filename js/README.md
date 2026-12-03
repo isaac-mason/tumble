@@ -315,8 +315,7 @@ function frame(elapsed: number): void {
 }
 ```
 
-A resting body can sink into the body below by up to `settings.solver.penetrationSlop`, which is 2 cm. This keeps
-stacks from jittering.
+A continuously cast body can end inside what it hits by up to `settings.ccd.maxPenetration`, which is 2 cm.
 
 ### Materials
 

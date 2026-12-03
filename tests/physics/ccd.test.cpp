@@ -86,8 +86,8 @@ void test_ccd_starting_overlap_uses_remaining_penetration_allowance(TestCtx &ctx
     WorldScene scene = make_world_scene(ctx, [](WorldSettings &settings) {
         // Isolate the sweep from the discrete contact solver.
         settings.gravity_enabled = false;
-        settings.solver.velocity_iterations = 0;
-        settings.solver.position_iterations = 0;
+        settings.solver.relax_passes = 0;
+        settings.solver.push_passes = 0;
     });
     add_thin_wall(scene);
     const BodyId bullet = add_bullet(scene, -0.285f);

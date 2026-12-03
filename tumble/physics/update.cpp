@@ -254,7 +254,6 @@ static void reindex_rows(World &world, const Contacts::Contact &contact, uint32_
  * from a narrowphase, built into constraints; whether any constraint was created
  */
 static bool collide_contact(World &world, int32_t contact_index, RigidBody *body_a, RigidBody *body_b) {
-    const bool use_body_pair_cache = world.settings.narrowphase.use_body_pair_contact_cache;
     Contacts::Contact &contact = world.contacts.contacts[(uint32_t)contact_index];
     contact.collided_frame = world.contacts.frame_stamp;
 
@@ -284,7 +283,7 @@ static bool collide_contact(World &world, int32_t contact_index, RigidBody *body
     bool pair_handled = false;
     bool any_constraints_created = false;
     const uint32_t first_row = world.contact_constraints.rows.length;
-    const bool pair_cacheable = use_body_pair_cache && body_a->caches_pairs && body_b->caches_pairs;
+    const bool pair_cacheable = body_a->caches_pairs && body_b->caches_pairs;
     const Contacts::PoseCache &pose_cache = contact.pose_cache;
     const bool has_contacts = contact.manifold_count != 0;
     const bool senses = body_a->sensor || body_b->sensor;
@@ -443,7 +442,7 @@ static void integrate_positions(uint32_t count, const BodyMotion *motions, BodyS
                 ccd_body.fraction_plus_slop = 1.0f;
                 ccd_body.linear_cast_threshold_sq = threshold * threshold;
                 ccd_body.max_penetration =
-                    scalar::min(world.settings.solver.penetration_slop, world.settings.ccd.linear_cast_max_penetration * inner_radius);
+                    scalar::min(world.settings.ccd.max_penetration, world.settings.ccd.linear_cast_max_penetration * inner_radius);
                 world.ccd.ccd_bodies.data[world.ccd.ccd_bodies.length++] = ccd_body;
                 sim.ccd_body_index = (int32_t)(world.ccd.ccd_bodies.length - 1);
 
@@ -678,7 +677,7 @@ static bool on_ccd_contact_added(World &world, RigidBody &body_a, RigidBody &bod
             manifold::reset(contact_manifold);
             contact_manifold.base_offset = bodies::sim(world.bodies, body_a).center_of_mass_position;
             manifold::manifold_between_two_faces(contact_manifold, hit.point_a, hit.point_b, hit.penetration_axis,
-                                                 world.settings.narrowphase.manifold_tolerance, hit.face_a, hit.face_b);
+                                                 world.settings.ccd.manifold_tolerance, hit.face_a, hit.face_b);
             contact_manifold.sub_shape_id_a = hit.sub_shape_id_a;
             contact_manifold.sub_shape_id_b = hit.sub_shape_id_b;
             contact_manifold.penetration_depth = hit.penetration_depth;
@@ -739,7 +738,7 @@ static void resolve_ccd_contact(World &world, const CCD::Body &ccd_body, RigidBo
     const ContactSettings &settings = ccd_body.contact_settings;
 
     float normal_velocity_bias = 0.0f;
-    if (settings.combined_restitution > 0.0f && normal_velocity < -world.settings.ccd.min_velocity_for_restitution) {
+    if (settings.combined_restitution > 0.0f && normal_velocity < -world.settings.solver.min_velocity_for_restitution) {
         normal_velocity_bias = settings.combined_restitution * normal_velocity;
     }
 
@@ -957,7 +956,7 @@ static void colour_joints(World &world, ContactSolver &contacts, collections::Sp
             if (substep > 0 || warm_start_ratio > 0.0f) contact_solver::warm_start(contacts, group);
         }
 
-        for (uint32_t pass = 0; pass < solver_settings.position_iterations; pass++) {
+        for (uint32_t pass = 0; pass < solver_settings.push_passes; pass++) {
             for (uint32_t group = 0; group < contact_solver::GRAPH_GROUP_COUNT; group++) {
                 constraints::solve_joints(joints_in_group(group), joint_context, true);
                 contact_solver::push(contacts, group, inv_substep_time, solver_settings.contact_push_max_velocity);
@@ -966,7 +965,7 @@ static void colour_joints(World &world, ContactSolver &contacts, collections::Sp
 
         integrate_positions(active_body_count, motions, states, substep_time);
 
-        for (uint32_t pass = 0; pass < solver_settings.velocity_iterations; pass++) {
+        for (uint32_t pass = 0; pass < solver_settings.relax_passes; pass++) {
             for (uint32_t group = 0; group < contact_solver::GRAPH_GROUP_COUNT; group++) {
                 constraints::solve_joints(joints_in_group(group), joint_context, false);
                 contact_solver::relax(contacts, group, inv_substep_time);
@@ -974,7 +973,7 @@ static void colour_joints(World &world, ContactSolver &contacts, collections::Sp
         }
     }
 
-    for (uint32_t i = 0; i < solver_settings.restitution_iterations; i++) {
+    for (uint32_t i = 0; i < solver_settings.restitution_passes; i++) {
         contact_solver::apply_restitution(contacts, inv_substep_time, solver_settings.min_velocity_for_restitution);
     }
     contact_solver::store_impulses(contacts, world.contacts);

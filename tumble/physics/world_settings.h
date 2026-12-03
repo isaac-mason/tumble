@@ -13,21 +13,16 @@ struct WorldSettings {
     struct Narrowphase {
         /** closer than this is colliding (gjk), m */
         float collision_tolerance = 1e-4f;
-        bool return_deepest_point = false;
         /** a mesh's contact on an edge or vertex that is not active takes the triangle's normal, so its shared edges give no ghost collisions */
         bool collide_only_with_active_edges = true;
         /** speculative contacts are found within this distance, m (2 cm); too big gives ghost collisions */
         float speculative_contact_distance = 0.02f;
-        /** points within this distance are on one plane when a manifold is built between two faces, m (1 mm) */
-        float manifold_tolerance = 1e-3f;
         /** the simulation's own collides see back facing triangles */
         bool collide_with_backfaces = false;
         /** the triangles of a mesh and the hits of a user shape with similar normals merge into one manifold; a body can turn it off for itself */
         bool use_manifold_reduction = true;
         /** cos of the largest angle between normals that still merge, and between a manifold and the last step's that it continues (5 degrees) */
         float normal_cos_max_delta_rotation = 0.996194698f;
-        /** a pair that barely moved reuses last step's manifolds without a narrowphase */
-        bool use_body_pair_contact_cache = true;
         /**
          * a pair keeps last step's manifolds while neither body has turned 10 degrees since its last narrowphase and
          * the bodies' relative motion, their turn across their extents included, stays inside this distance, m (5 cm);
@@ -42,16 +37,14 @@ struct WorldSettings {
     struct Solver {
         /** below this relative normal velocity restitution is 0, so things settle, m/s */
         float min_velocity_for_restitution = 1.0f;
-        /** relaxing passes per substep, for an island whose bodies and constraints ask for no more */
-        uint32_t velocity_iterations = 1;
-        /** biased passes per substep, which push out penetration and joint drift, for an island whose bodies and constraints ask for no more */
-        uint32_t position_iterations = 1;
+        /** relaxing passes per substep */
+        uint32_t relax_passes = 1;
+        /** biased passes per substep, which push out penetration and joint drift */
+        uint32_t push_passes = 1;
         bool warm_starting = true;
-        /** how far a continuously cast body may end inside what it hits, m (2 cm) */
-        float penetration_slop = 0.02f;
         uint32_t substeps = 4;
         /** passes over the contacts after the substeps that turn closing speed above min_velocity_for_restitution into bounce */
-        uint32_t restitution_iterations = 2;
+        uint32_t restitution_passes = 2;
         /** contact stiffness, capped at an eighth of the substep rate */
         float contact_hertz = 30.0f;
         float contact_damping_ratio = 10.0f;
@@ -72,8 +65,10 @@ struct WorldSettings {
         float linear_cast_threshold = 0.05f;
         /** the fraction of the inner radius a cast may penetrate */
         float linear_cast_max_penetration = 0.25f;
-        /** m/s */
-        float min_velocity_for_restitution = 1.0f;
+        /** how far a continuously cast body may end inside what it hits, m (2 cm) */
+        float max_penetration = 0.02f;
+        /** points within this distance are on one plane when a cast's manifold is built between two faces, m (1 mm) */
+        float manifold_tolerance = 1e-3f;
     };
 
     Layers layers;

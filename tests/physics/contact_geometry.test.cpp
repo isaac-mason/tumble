@@ -5,8 +5,8 @@ static void check_translated_contact(TestCtx &ctx, bool mesh_ground, float heigh
     WorldScene scene = make_world_scene(ctx, [](WorldSettings &settings) {
         settings.gravity_enabled = false;
         settings.solver.warm_starting = false;
-        settings.solver.velocity_iterations = 0;
-        settings.solver.position_iterations = 0;
+        settings.solver.relax_passes = 0;
+        settings.solver.push_passes = 0;
     });
     float vertices[] = {-2, 0, -2, -2, 0, 2, 2, 0, 2, 2, 0, -2};
     uint32_t indices[] = {0, 1, 2, 0, 2, 3};
@@ -45,7 +45,7 @@ void test_contact_geometry_reduced_seam_keeps_source_surfaces(TestCtx &ctx) {
     for (int order = 0; order < 2; ++order) {
         WorldScene scene = make_world_scene(ctx, [](WorldSettings &settings) {
             settings.gravity_enabled = false;
-            settings.solver.velocity_iterations = settings.solver.position_iterations = 0;
+            settings.solver.relax_passes = settings.solver.push_passes = 0;
             settings.solver.warm_starting = false;
         });
         float vertices[] = {-1,0,-1, -1,0,1, 0,0,1, 0,0,-1, 1,0.03125f,1, 1,0.03125f,-1};
@@ -137,7 +137,7 @@ void test_contact_cached_rotation_keeps_witnesses_on_surfaces(TestCtx &ctx) {
     WorldScene scene = make_world_scene(ctx);
     World &world = *scene.world;
     world.settings.gravity_enabled = false;
-    world.settings.solver.velocity_iterations = world.settings.solver.position_iterations = 0;
+    world.settings.solver.relax_passes = world.settings.solver.push_passes = 0;
     add_body(scene, box::create({.half_extents = vec3f::make(2,.5f,2)}), MotionType::STATIC, {0,-.5f,0});
     const BodyId box_body = add_body(scene, box::create({.half_extents = vec3f::make(.25f,.2578125f,.25f)}), MotionType::DYNAMIC, {0,.25f,0});
     step_world(world);
@@ -158,10 +158,10 @@ void test_contact_cached_rotation_keeps_witnesses_on_surfaces(TestCtx &ctx) {
 
 static void configure_warm_start_probe(WorldSettings &settings) {
     settings.gravity_enabled = false;
-    settings.narrowphase.use_body_pair_contact_cache = false;
+    settings.narrowphase.contact_recycle_distance = 0.0f;
     settings.solver.substeps = 1;
-    settings.solver.velocity_iterations = 0;
-    settings.solver.position_iterations = 0;
+    settings.solver.relax_passes = 0;
+    settings.solver.push_passes = 0;
 }
 
 static void check_sliding_box_impulse(TestCtx &ctx, float slide) {

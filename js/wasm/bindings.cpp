@@ -61,24 +61,20 @@ TUMBLE_BINDINGS {
 
     VALUE_AS(WorldSettings::Narrowphase, "NarrowphaseSettings")
         .field(FIELD(WorldSettings::Narrowphase, collision_tolerance))
-        .field(FIELD(WorldSettings::Narrowphase, return_deepest_point))
         .field(FIELD(WorldSettings::Narrowphase, collide_only_with_active_edges))
         .field(FIELD(WorldSettings::Narrowphase, speculative_contact_distance))
-        .field(FIELD(WorldSettings::Narrowphase, manifold_tolerance))
         .field(FIELD(WorldSettings::Narrowphase, collide_with_backfaces))
         .field(FIELD(WorldSettings::Narrowphase, use_manifold_reduction))
         .field(FIELD(WorldSettings::Narrowphase, normal_cos_max_delta_rotation))
-        .field(FIELD(WorldSettings::Narrowphase, use_body_pair_contact_cache))
         .field(FIELD(WorldSettings::Narrowphase, contact_recycle_distance))
         .field(FIELD(WorldSettings::Narrowphase, internal_edge_removal_vertex_tolerance_sq));
     VALUE_AS(WorldSettings::Solver, "SolverSettings")
         .field(FIELD(WorldSettings::Solver, min_velocity_for_restitution))
-        .field(FIELD(WorldSettings::Solver, velocity_iterations))
-        .field(FIELD(WorldSettings::Solver, position_iterations))
+        .field(FIELD(WorldSettings::Solver, relax_passes))
+        .field(FIELD(WorldSettings::Solver, push_passes))
         .field(FIELD(WorldSettings::Solver, warm_starting))
-        .field(FIELD(WorldSettings::Solver, penetration_slop))
         .field(FIELD(WorldSettings::Solver, substeps))
-        .field(FIELD(WorldSettings::Solver, restitution_iterations))
+        .field(FIELD(WorldSettings::Solver, restitution_passes))
         .field(FIELD(WorldSettings::Solver, contact_hertz))
         .field(FIELD(WorldSettings::Solver, contact_damping_ratio))
         .field(FIELD(WorldSettings::Solver, contact_push_max_velocity));
@@ -89,7 +85,8 @@ TUMBLE_BINDINGS {
     VALUE_AS(WorldSettings::Ccd, "CcdSettings")
         .field(FIELD(WorldSettings::Ccd, linear_cast_threshold))
         .field(FIELD(WorldSettings::Ccd, linear_cast_max_penetration))
-        .field(FIELD(WorldSettings::Ccd, min_velocity_for_restitution));
+        .field(FIELD(WorldSettings::Ccd, max_penetration))
+        .field(FIELD(WorldSettings::Ccd, manifold_tolerance));
     RECORD(WorldSettings)
         .field(FIELD(WorldSettings, gravity), bind::WRITABLE)
         .field(FIELD(WorldSettings, gravity_enabled), bind::WRITABLE)

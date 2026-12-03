@@ -7,7 +7,7 @@
 import type { Instance } from '../module.js';
 
 /** fnv-1a of the description the manifest produced; the wasm carries the same and the loader refuses a mismatch. */
-export const SCHEMA_HASH = 0x7a4e5398;
+export const SCHEMA_HASH = 0xdf442127;
 /** bytes of scratch the loader allocates for value params: the most any one call needs. */
 export const SCRATCH_BYTES = 416;
 
@@ -1095,30 +1095,24 @@ export const MassProperties = {
 
 export type NarrowphaseSettings = {
     collisionTolerance: number;
-    returnDeepestPoint: boolean;
     collideOnlyWithActiveEdges: boolean;
     speculativeContactDistance: number;
-    manifoldTolerance: number;
     collideWithBackfaces: boolean;
     useManifoldReduction: boolean;
     normalCosMaxDeltaRotation: number;
-    useBodyPairContactCache: boolean;
     contactRecycleDistance: number;
     internalEdgeRemovalVertexToleranceSq: number;
 };
 export const NarrowphaseSettings = {
-    size: 36,
+    size: 28,
     create(): NarrowphaseSettings {
         return {
             collisionTolerance: 0,
-            returnDeepestPoint: false,
             collideOnlyWithActiveEdges: false,
             speculativeContactDistance: 0,
-            manifoldTolerance: 0,
             collideWithBackfaces: false,
             useManifoldReduction: false,
             normalCosMaxDeltaRotation: 0,
-            useBodyPairContactCache: false,
             contactRecycleDistance: 0,
             internalEdgeRemovalVertexToleranceSq: 0,
         };
@@ -1127,87 +1121,73 @@ export const NarrowphaseSettings = {
     read(out: NarrowphaseSettings, address: number): NarrowphaseSettings {
         const mem = wasm.mem;
         out.collisionTolerance = mem.f32[(address + 0) >> 2]!;
-        out.returnDeepestPoint = mem.u8[address + 4]! !== 0;
-        out.collideOnlyWithActiveEdges = mem.u8[address + 5]! !== 0;
+        out.collideOnlyWithActiveEdges = mem.u8[address + 4]! !== 0;
         out.speculativeContactDistance = mem.f32[(address + 8) >> 2]!;
-        out.manifoldTolerance = mem.f32[(address + 12) >> 2]!;
-        out.collideWithBackfaces = mem.u8[address + 16]! !== 0;
-        out.useManifoldReduction = mem.u8[address + 17]! !== 0;
-        out.normalCosMaxDeltaRotation = mem.f32[(address + 20) >> 2]!;
-        out.useBodyPairContactCache = mem.u8[address + 24]! !== 0;
-        out.contactRecycleDistance = mem.f32[(address + 28) >> 2]!;
-        out.internalEdgeRemovalVertexToleranceSq = mem.f32[(address + 32) >> 2]!;
+        out.collideWithBackfaces = mem.u8[address + 12]! !== 0;
+        out.useManifoldReduction = mem.u8[address + 13]! !== 0;
+        out.normalCosMaxDeltaRotation = mem.f32[(address + 16) >> 2]!;
+        out.contactRecycleDistance = mem.f32[(address + 20) >> 2]!;
+        out.internalEdgeRemovalVertexToleranceSq = mem.f32[(address + 24) >> 2]!;
         return out;
     },
     /** writes the value at a byte address of the wasm's memory. */
     write(address: number, value: NarrowphaseSettings): void {
         const mem = wasm.mem;
         mem.f32[(address + 0) >> 2] = value.collisionTolerance;
-        mem.u8[address + 4] = value.returnDeepestPoint ? 1 : 0;
-        mem.u8[address + 5] = value.collideOnlyWithActiveEdges ? 1 : 0;
+        mem.u8[address + 4] = value.collideOnlyWithActiveEdges ? 1 : 0;
         mem.f32[(address + 8) >> 2] = value.speculativeContactDistance;
-        mem.f32[(address + 12) >> 2] = value.manifoldTolerance;
-        mem.u8[address + 16] = value.collideWithBackfaces ? 1 : 0;
-        mem.u8[address + 17] = value.useManifoldReduction ? 1 : 0;
-        mem.f32[(address + 20) >> 2] = value.normalCosMaxDeltaRotation;
-        mem.u8[address + 24] = value.useBodyPairContactCache ? 1 : 0;
-        mem.f32[(address + 28) >> 2] = value.contactRecycleDistance;
-        mem.f32[(address + 32) >> 2] = value.internalEdgeRemovalVertexToleranceSq;
+        mem.u8[address + 12] = value.collideWithBackfaces ? 1 : 0;
+        mem.u8[address + 13] = value.useManifoldReduction ? 1 : 0;
+        mem.f32[(address + 16) >> 2] = value.normalCosMaxDeltaRotation;
+        mem.f32[(address + 20) >> 2] = value.contactRecycleDistance;
+        mem.f32[(address + 24) >> 2] = value.internalEdgeRemovalVertexToleranceSq;
     },
     /** writes it at a byte offset of any buffer (little-endian), laid out as in the wasm's memory. */
     writeTo(view: DataView, offset: number, value: NarrowphaseSettings): void {
         view.setFloat32(offset + 0, value.collisionTolerance, true);
-        view.setUint8(offset + 4, value.returnDeepestPoint ? 1 : 0);
-        view.setUint8(offset + 5, value.collideOnlyWithActiveEdges ? 1 : 0);
+        view.setUint8(offset + 4, value.collideOnlyWithActiveEdges ? 1 : 0);
         view.setFloat32(offset + 8, value.speculativeContactDistance, true);
-        view.setFloat32(offset + 12, value.manifoldTolerance, true);
-        view.setUint8(offset + 16, value.collideWithBackfaces ? 1 : 0);
-        view.setUint8(offset + 17, value.useManifoldReduction ? 1 : 0);
-        view.setFloat32(offset + 20, value.normalCosMaxDeltaRotation, true);
-        view.setUint8(offset + 24, value.useBodyPairContactCache ? 1 : 0);
-        view.setFloat32(offset + 28, value.contactRecycleDistance, true);
-        view.setFloat32(offset + 32, value.internalEdgeRemovalVertexToleranceSq, true);
+        view.setUint8(offset + 12, value.collideWithBackfaces ? 1 : 0);
+        view.setUint8(offset + 13, value.useManifoldReduction ? 1 : 0);
+        view.setFloat32(offset + 16, value.normalCosMaxDeltaRotation, true);
+        view.setFloat32(offset + 20, value.contactRecycleDistance, true);
+        view.setFloat32(offset + 24, value.internalEdgeRemovalVertexToleranceSq, true);
     },
     /** reads it at a byte offset of any buffer (little-endian) into out, and returns out. */
     readFrom(out: NarrowphaseSettings, view: DataView, offset: number): NarrowphaseSettings {
         out.collisionTolerance = view.getFloat32(offset + 0, true);
-        out.returnDeepestPoint = view.getUint8(offset + 4) !== 0;
-        out.collideOnlyWithActiveEdges = view.getUint8(offset + 5) !== 0;
+        out.collideOnlyWithActiveEdges = view.getUint8(offset + 4) !== 0;
         out.speculativeContactDistance = view.getFloat32(offset + 8, true);
-        out.manifoldTolerance = view.getFloat32(offset + 12, true);
-        out.collideWithBackfaces = view.getUint8(offset + 16) !== 0;
-        out.useManifoldReduction = view.getUint8(offset + 17) !== 0;
-        out.normalCosMaxDeltaRotation = view.getFloat32(offset + 20, true);
-        out.useBodyPairContactCache = view.getUint8(offset + 24) !== 0;
-        out.contactRecycleDistance = view.getFloat32(offset + 28, true);
-        out.internalEdgeRemovalVertexToleranceSq = view.getFloat32(offset + 32, true);
+        out.collideWithBackfaces = view.getUint8(offset + 12) !== 0;
+        out.useManifoldReduction = view.getUint8(offset + 13) !== 0;
+        out.normalCosMaxDeltaRotation = view.getFloat32(offset + 16, true);
+        out.contactRecycleDistance = view.getFloat32(offset + 20, true);
+        out.internalEdgeRemovalVertexToleranceSq = view.getFloat32(offset + 24, true);
         return out;
     },
 };
 
 export type SolverSettings = {
     minVelocityForRestitution: number;
-    velocityIterations: number;
-    positionIterations: number;
+    relaxPasses: number;
+    pushPasses: number;
     warmStarting: boolean;
-    penetrationSlop: number;
     substeps: number;
-    restitutionIterations: number;
+    restitutionPasses: number;
     contactHertz: number;
     contactDampingRatio: number;
     contactPushMaxVelocity: number;
 };
 export const SolverSettings = {
-    size: 40,
+    size: 36,
     create(): SolverSettings {
         return {
             minVelocityForRestitution: 0,
-            velocityIterations: 0,
-            positionIterations: 0,
+            relaxPasses: 0,
+            pushPasses: 0,
             warmStarting: false,
-            penetrationSlop: 0,
             substeps: 0,
-            restitutionIterations: 0,
+            restitutionPasses: 0,
             contactHertz: 0,
             contactDampingRatio: 0,
             contactPushMaxVelocity: 0,
@@ -1217,56 +1197,52 @@ export const SolverSettings = {
     read(out: SolverSettings, address: number): SolverSettings {
         const mem = wasm.mem;
         out.minVelocityForRestitution = mem.f32[(address + 0) >> 2]!;
-        out.velocityIterations = mem.u32[(address + 4) >> 2]!;
-        out.positionIterations = mem.u32[(address + 8) >> 2]!;
+        out.relaxPasses = mem.u32[(address + 4) >> 2]!;
+        out.pushPasses = mem.u32[(address + 8) >> 2]!;
         out.warmStarting = mem.u8[address + 12]! !== 0;
-        out.penetrationSlop = mem.f32[(address + 16) >> 2]!;
-        out.substeps = mem.u32[(address + 20) >> 2]!;
-        out.restitutionIterations = mem.u32[(address + 24) >> 2]!;
-        out.contactHertz = mem.f32[(address + 28) >> 2]!;
-        out.contactDampingRatio = mem.f32[(address + 32) >> 2]!;
-        out.contactPushMaxVelocity = mem.f32[(address + 36) >> 2]!;
+        out.substeps = mem.u32[(address + 16) >> 2]!;
+        out.restitutionPasses = mem.u32[(address + 20) >> 2]!;
+        out.contactHertz = mem.f32[(address + 24) >> 2]!;
+        out.contactDampingRatio = mem.f32[(address + 28) >> 2]!;
+        out.contactPushMaxVelocity = mem.f32[(address + 32) >> 2]!;
         return out;
     },
     /** writes the value at a byte address of the wasm's memory. */
     write(address: number, value: SolverSettings): void {
         const mem = wasm.mem;
         mem.f32[(address + 0) >> 2] = value.minVelocityForRestitution;
-        mem.u32[(address + 4) >> 2] = value.velocityIterations;
-        mem.u32[(address + 8) >> 2] = value.positionIterations;
+        mem.u32[(address + 4) >> 2] = value.relaxPasses;
+        mem.u32[(address + 8) >> 2] = value.pushPasses;
         mem.u8[address + 12] = value.warmStarting ? 1 : 0;
-        mem.f32[(address + 16) >> 2] = value.penetrationSlop;
-        mem.u32[(address + 20) >> 2] = value.substeps;
-        mem.u32[(address + 24) >> 2] = value.restitutionIterations;
-        mem.f32[(address + 28) >> 2] = value.contactHertz;
-        mem.f32[(address + 32) >> 2] = value.contactDampingRatio;
-        mem.f32[(address + 36) >> 2] = value.contactPushMaxVelocity;
+        mem.u32[(address + 16) >> 2] = value.substeps;
+        mem.u32[(address + 20) >> 2] = value.restitutionPasses;
+        mem.f32[(address + 24) >> 2] = value.contactHertz;
+        mem.f32[(address + 28) >> 2] = value.contactDampingRatio;
+        mem.f32[(address + 32) >> 2] = value.contactPushMaxVelocity;
     },
     /** writes it at a byte offset of any buffer (little-endian), laid out as in the wasm's memory. */
     writeTo(view: DataView, offset: number, value: SolverSettings): void {
         view.setFloat32(offset + 0, value.minVelocityForRestitution, true);
-        view.setUint32(offset + 4, value.velocityIterations, true);
-        view.setUint32(offset + 8, value.positionIterations, true);
+        view.setUint32(offset + 4, value.relaxPasses, true);
+        view.setUint32(offset + 8, value.pushPasses, true);
         view.setUint8(offset + 12, value.warmStarting ? 1 : 0);
-        view.setFloat32(offset + 16, value.penetrationSlop, true);
-        view.setUint32(offset + 20, value.substeps, true);
-        view.setUint32(offset + 24, value.restitutionIterations, true);
-        view.setFloat32(offset + 28, value.contactHertz, true);
-        view.setFloat32(offset + 32, value.contactDampingRatio, true);
-        view.setFloat32(offset + 36, value.contactPushMaxVelocity, true);
+        view.setUint32(offset + 16, value.substeps, true);
+        view.setUint32(offset + 20, value.restitutionPasses, true);
+        view.setFloat32(offset + 24, value.contactHertz, true);
+        view.setFloat32(offset + 28, value.contactDampingRatio, true);
+        view.setFloat32(offset + 32, value.contactPushMaxVelocity, true);
     },
     /** reads it at a byte offset of any buffer (little-endian) into out, and returns out. */
     readFrom(out: SolverSettings, view: DataView, offset: number): SolverSettings {
         out.minVelocityForRestitution = view.getFloat32(offset + 0, true);
-        out.velocityIterations = view.getUint32(offset + 4, true);
-        out.positionIterations = view.getUint32(offset + 8, true);
+        out.relaxPasses = view.getUint32(offset + 4, true);
+        out.pushPasses = view.getUint32(offset + 8, true);
         out.warmStarting = view.getUint8(offset + 12) !== 0;
-        out.penetrationSlop = view.getFloat32(offset + 16, true);
-        out.substeps = view.getUint32(offset + 20, true);
-        out.restitutionIterations = view.getUint32(offset + 24, true);
-        out.contactHertz = view.getFloat32(offset + 28, true);
-        out.contactDampingRatio = view.getFloat32(offset + 32, true);
-        out.contactPushMaxVelocity = view.getFloat32(offset + 36, true);
+        out.substeps = view.getUint32(offset + 16, true);
+        out.restitutionPasses = view.getUint32(offset + 20, true);
+        out.contactHertz = view.getFloat32(offset + 24, true);
+        out.contactDampingRatio = view.getFloat32(offset + 28, true);
+        out.contactPushMaxVelocity = view.getFloat32(offset + 32, true);
         return out;
     },
 };
@@ -1307,18 +1283,24 @@ export const SleepingSettings = {
     },
 };
 
-export type CcdSettings = { linearCastThreshold: number; linearCastMaxPenetration: number; minVelocityForRestitution: number };
+export type CcdSettings = {
+    linearCastThreshold: number;
+    linearCastMaxPenetration: number;
+    maxPenetration: number;
+    manifoldTolerance: number;
+};
 export const CcdSettings = {
-    size: 12,
+    size: 16,
     create(): CcdSettings {
-        return { linearCastThreshold: 0, linearCastMaxPenetration: 0, minVelocityForRestitution: 0 };
+        return { linearCastThreshold: 0, linearCastMaxPenetration: 0, maxPenetration: 0, manifoldTolerance: 0 };
     },
     /** reads the value at a byte address of the wasm's memory into out, and returns out. */
     read(out: CcdSettings, address: number): CcdSettings {
         const mem = wasm.mem;
         out.linearCastThreshold = mem.f32[(address + 0) >> 2]!;
         out.linearCastMaxPenetration = mem.f32[(address + 4) >> 2]!;
-        out.minVelocityForRestitution = mem.f32[(address + 8) >> 2]!;
+        out.maxPenetration = mem.f32[(address + 8) >> 2]!;
+        out.manifoldTolerance = mem.f32[(address + 12) >> 2]!;
         return out;
     },
     /** writes the value at a byte address of the wasm's memory. */
@@ -1326,19 +1308,22 @@ export const CcdSettings = {
         const mem = wasm.mem;
         mem.f32[(address + 0) >> 2] = value.linearCastThreshold;
         mem.f32[(address + 4) >> 2] = value.linearCastMaxPenetration;
-        mem.f32[(address + 8) >> 2] = value.minVelocityForRestitution;
+        mem.f32[(address + 8) >> 2] = value.maxPenetration;
+        mem.f32[(address + 12) >> 2] = value.manifoldTolerance;
     },
     /** writes it at a byte offset of any buffer (little-endian), laid out as in the wasm's memory. */
     writeTo(view: DataView, offset: number, value: CcdSettings): void {
         view.setFloat32(offset + 0, value.linearCastThreshold, true);
         view.setFloat32(offset + 4, value.linearCastMaxPenetration, true);
-        view.setFloat32(offset + 8, value.minVelocityForRestitution, true);
+        view.setFloat32(offset + 8, value.maxPenetration, true);
+        view.setFloat32(offset + 12, value.manifoldTolerance, true);
     },
     /** reads it at a byte offset of any buffer (little-endian) into out, and returns out. */
     readFrom(out: CcdSettings, view: DataView, offset: number): CcdSettings {
         out.linearCastThreshold = view.getFloat32(offset + 0, true);
         out.linearCastMaxPenetration = view.getFloat32(offset + 4, true);
-        out.minVelocityForRestitution = view.getFloat32(offset + 8, true);
+        out.maxPenetration = view.getFloat32(offset + 8, true);
+        out.manifoldTolerance = view.getFloat32(offset + 12, true);
         return out;
     },
 };
@@ -6614,16 +6599,16 @@ export type WorldSettingsValue = {
     ccd: CcdSettings;
 };
 export const WorldSettings = {
-    size: 192,
+    size: 176,
     align: 16,
     /** byte offset of each field, for hot paths that read the views directly. */
     offset: {
         gravity: 64,
         gravityEnabled: 80,
         narrowphase: 84,
-        solver: 120,
-        sleeping: 160,
-        ccd: 172,
+        solver: 112,
+        sleeping: 148,
+        ccd: 160,
     },
     createValue(): WorldSettingsValue {
         return {
@@ -6643,32 +6628,29 @@ export const WorldSettings = {
         view.setFloat32(offset + 76, value.gravity[2], true);
         view.setUint8(offset + 80, value.gravityEnabled ? 1 : 0);
         view.setFloat32(offset + 84, value.narrowphase.collisionTolerance, true);
-        view.setUint8(offset + 88, value.narrowphase.returnDeepestPoint ? 1 : 0);
-        view.setUint8(offset + 89, value.narrowphase.collideOnlyWithActiveEdges ? 1 : 0);
+        view.setUint8(offset + 88, value.narrowphase.collideOnlyWithActiveEdges ? 1 : 0);
         view.setFloat32(offset + 92, value.narrowphase.speculativeContactDistance, true);
-        view.setFloat32(offset + 96, value.narrowphase.manifoldTolerance, true);
-        view.setUint8(offset + 100, value.narrowphase.collideWithBackfaces ? 1 : 0);
-        view.setUint8(offset + 101, value.narrowphase.useManifoldReduction ? 1 : 0);
-        view.setFloat32(offset + 104, value.narrowphase.normalCosMaxDeltaRotation, true);
-        view.setUint8(offset + 108, value.narrowphase.useBodyPairContactCache ? 1 : 0);
-        view.setFloat32(offset + 112, value.narrowphase.contactRecycleDistance, true);
-        view.setFloat32(offset + 116, value.narrowphase.internalEdgeRemovalVertexToleranceSq, true);
-        view.setFloat32(offset + 120, value.solver.minVelocityForRestitution, true);
-        view.setUint32(offset + 124, value.solver.velocityIterations, true);
-        view.setUint32(offset + 128, value.solver.positionIterations, true);
-        view.setUint8(offset + 132, value.solver.warmStarting ? 1 : 0);
-        view.setFloat32(offset + 136, value.solver.penetrationSlop, true);
-        view.setUint32(offset + 140, value.solver.substeps, true);
-        view.setUint32(offset + 144, value.solver.restitutionIterations, true);
-        view.setFloat32(offset + 148, value.solver.contactHertz, true);
-        view.setFloat32(offset + 152, value.solver.contactDampingRatio, true);
-        view.setFloat32(offset + 156, value.solver.contactPushMaxVelocity, true);
-        view.setUint8(offset + 160, value.sleeping.allowSleeping ? 1 : 0);
-        view.setFloat32(offset + 164, value.sleeping.timeBeforeSleep, true);
-        view.setFloat32(offset + 168, value.sleeping.pointVelocitySleepThreshold, true);
-        view.setFloat32(offset + 172, value.ccd.linearCastThreshold, true);
-        view.setFloat32(offset + 176, value.ccd.linearCastMaxPenetration, true);
-        view.setFloat32(offset + 180, value.ccd.minVelocityForRestitution, true);
+        view.setUint8(offset + 96, value.narrowphase.collideWithBackfaces ? 1 : 0);
+        view.setUint8(offset + 97, value.narrowphase.useManifoldReduction ? 1 : 0);
+        view.setFloat32(offset + 100, value.narrowphase.normalCosMaxDeltaRotation, true);
+        view.setFloat32(offset + 104, value.narrowphase.contactRecycleDistance, true);
+        view.setFloat32(offset + 108, value.narrowphase.internalEdgeRemovalVertexToleranceSq, true);
+        view.setFloat32(offset + 112, value.solver.minVelocityForRestitution, true);
+        view.setUint32(offset + 116, value.solver.relaxPasses, true);
+        view.setUint32(offset + 120, value.solver.pushPasses, true);
+        view.setUint8(offset + 124, value.solver.warmStarting ? 1 : 0);
+        view.setUint32(offset + 128, value.solver.substeps, true);
+        view.setUint32(offset + 132, value.solver.restitutionPasses, true);
+        view.setFloat32(offset + 136, value.solver.contactHertz, true);
+        view.setFloat32(offset + 140, value.solver.contactDampingRatio, true);
+        view.setFloat32(offset + 144, value.solver.contactPushMaxVelocity, true);
+        view.setUint8(offset + 148, value.sleeping.allowSleeping ? 1 : 0);
+        view.setFloat32(offset + 152, value.sleeping.timeBeforeSleep, true);
+        view.setFloat32(offset + 156, value.sleeping.pointVelocitySleepThreshold, true);
+        view.setFloat32(offset + 160, value.ccd.linearCastThreshold, true);
+        view.setFloat32(offset + 164, value.ccd.linearCastMaxPenetration, true);
+        view.setFloat32(offset + 168, value.ccd.maxPenetration, true);
+        view.setFloat32(offset + 172, value.ccd.manifoldTolerance, true);
     },
     /** reads it at a byte offset of any buffer (little-endian) into out, and returns out. */
     readFrom(out: WorldSettingsValue, view: DataView, offset: number): WorldSettingsValue {
@@ -6677,32 +6659,29 @@ export const WorldSettings = {
         out.gravity[2] = view.getFloat32(offset + 72, true);
         out.gravityEnabled = view.getUint8(offset + 80) !== 0;
         out.narrowphase.collisionTolerance = view.getFloat32(offset + 84, true);
-        out.narrowphase.returnDeepestPoint = view.getUint8(offset + 88) !== 0;
-        out.narrowphase.collideOnlyWithActiveEdges = view.getUint8(offset + 89) !== 0;
+        out.narrowphase.collideOnlyWithActiveEdges = view.getUint8(offset + 88) !== 0;
         out.narrowphase.speculativeContactDistance = view.getFloat32(offset + 92, true);
-        out.narrowphase.manifoldTolerance = view.getFloat32(offset + 96, true);
-        out.narrowphase.collideWithBackfaces = view.getUint8(offset + 100) !== 0;
-        out.narrowphase.useManifoldReduction = view.getUint8(offset + 101) !== 0;
-        out.narrowphase.normalCosMaxDeltaRotation = view.getFloat32(offset + 104, true);
-        out.narrowphase.useBodyPairContactCache = view.getUint8(offset + 108) !== 0;
-        out.narrowphase.contactRecycleDistance = view.getFloat32(offset + 112, true);
-        out.narrowphase.internalEdgeRemovalVertexToleranceSq = view.getFloat32(offset + 116, true);
-        out.solver.minVelocityForRestitution = view.getFloat32(offset + 120, true);
-        out.solver.velocityIterations = view.getUint32(offset + 124, true);
-        out.solver.positionIterations = view.getUint32(offset + 128, true);
-        out.solver.warmStarting = view.getUint8(offset + 132) !== 0;
-        out.solver.penetrationSlop = view.getFloat32(offset + 136, true);
-        out.solver.substeps = view.getUint32(offset + 140, true);
-        out.solver.restitutionIterations = view.getUint32(offset + 144, true);
-        out.solver.contactHertz = view.getFloat32(offset + 148, true);
-        out.solver.contactDampingRatio = view.getFloat32(offset + 152, true);
-        out.solver.contactPushMaxVelocity = view.getFloat32(offset + 156, true);
-        out.sleeping.allowSleeping = view.getUint8(offset + 160) !== 0;
-        out.sleeping.timeBeforeSleep = view.getFloat32(offset + 164, true);
-        out.sleeping.pointVelocitySleepThreshold = view.getFloat32(offset + 168, true);
-        out.ccd.linearCastThreshold = view.getFloat32(offset + 172, true);
-        out.ccd.linearCastMaxPenetration = view.getFloat32(offset + 176, true);
-        out.ccd.minVelocityForRestitution = view.getFloat32(offset + 180, true);
+        out.narrowphase.collideWithBackfaces = view.getUint8(offset + 96) !== 0;
+        out.narrowphase.useManifoldReduction = view.getUint8(offset + 97) !== 0;
+        out.narrowphase.normalCosMaxDeltaRotation = view.getFloat32(offset + 100, true);
+        out.narrowphase.contactRecycleDistance = view.getFloat32(offset + 104, true);
+        out.narrowphase.internalEdgeRemovalVertexToleranceSq = view.getFloat32(offset + 108, true);
+        out.solver.minVelocityForRestitution = view.getFloat32(offset + 112, true);
+        out.solver.relaxPasses = view.getUint32(offset + 116, true);
+        out.solver.pushPasses = view.getUint32(offset + 120, true);
+        out.solver.warmStarting = view.getUint8(offset + 124) !== 0;
+        out.solver.substeps = view.getUint32(offset + 128, true);
+        out.solver.restitutionPasses = view.getUint32(offset + 132, true);
+        out.solver.contactHertz = view.getFloat32(offset + 136, true);
+        out.solver.contactDampingRatio = view.getFloat32(offset + 140, true);
+        out.solver.contactPushMaxVelocity = view.getFloat32(offset + 144, true);
+        out.sleeping.allowSleeping = view.getUint8(offset + 148) !== 0;
+        out.sleeping.timeBeforeSleep = view.getFloat32(offset + 152, true);
+        out.sleeping.pointVelocitySleepThreshold = view.getFloat32(offset + 156, true);
+        out.ccd.linearCastThreshold = view.getFloat32(offset + 160, true);
+        out.ccd.linearCastMaxPenetration = view.getFloat32(offset + 164, true);
+        out.ccd.maxPenetration = view.getFloat32(offset + 168, true);
+        out.ccd.manifoldTolerance = view.getFloat32(offset + 172, true);
         return out;
     },
 
@@ -6730,24 +6709,24 @@ export const WorldSettings = {
     },
 
     readSolver(out: SolverSettings, worldSettings: WorldSettings): SolverSettings {
-        return SolverSettings.read(out, worldSettings + 120);
+        return SolverSettings.read(out, worldSettings + 112);
     },
     writeSolver(worldSettings: WorldSettings, value: SolverSettings): void {
-        SolverSettings.write(worldSettings + 120, value);
+        SolverSettings.write(worldSettings + 112, value);
     },
 
     readSleeping(out: SleepingSettings, worldSettings: WorldSettings): SleepingSettings {
-        return SleepingSettings.read(out, worldSettings + 160);
+        return SleepingSettings.read(out, worldSettings + 148);
     },
     writeSleeping(worldSettings: WorldSettings, value: SleepingSettings): void {
-        SleepingSettings.write(worldSettings + 160, value);
+        SleepingSettings.write(worldSettings + 148, value);
     },
 
     readCcd(out: CcdSettings, worldSettings: WorldSettings): CcdSettings {
-        return CcdSettings.read(out, worldSettings + 172);
+        return CcdSettings.read(out, worldSettings + 160);
     },
     writeCcd(worldSettings: WorldSettings, value: CcdSettings): void {
-        CcdSettings.write(worldSettings + 172, value);
+        CcdSettings.write(worldSettings + 160, value);
     },
 
     create(): WorldSettings {
@@ -6979,8 +6958,8 @@ export const RigidBody = {
     get(world: World, id: number): RigidBody | null {
         const mem = wasm.mem;
         const index = id & 0x7fffff;
-        if (index >= mem.u32[(world + 304) >> 2]!) return null;
-        const rigidBody = mem.u32[(mem.u32[(world + 300) >> 2]! >> 2) + index]!;
+        if (index >= mem.u32[(world + 288) >> 2]!) return null;
+        const rigidBody = mem.u32[(mem.u32[(world + 284) >> 2]! >> 2) + index]!;
         return mem.u32[rigidBody >> 2] === id ? (rigidBody as RigidBody) : null;
     },
 
