@@ -404,6 +404,16 @@ Use meshes for static bodies. A mesh is hollow. It has no volume, no inside and 
 
 <ExamplesTable ids="example_static_compound_shapes" />
 
+### Smooth floors
+
+A body sliding across the seam between two shapes can catch on the edge where they meet. Within one mesh, heightfield or
+container, internal edges are removed and bodies slide over seams as over one surface. Between separate bodies they are
+not, so build a floor or a wall as one shape, not as many bodies placed edge to edge.
+
+Use a mesh, heightfield or container that lists only exposed faces for a surface boxes slide over. Convex children of a
+compound have their internal edges removed for rolling and sliding round shapes, but a box sliding flat across the seam
+between two box children can still meet the next child's side face.
+
 ### Decorators
 
 <Snippet source="./cpp/shapes.cpp" select="decorators" />
@@ -682,8 +692,8 @@ The voxel sample is a custom shape over a grid of cells:
 
 A type that is not convex leaves `set_support` null and is a container: it lists its leaves, and the engine collides each
 leaf near the other shape. A leaf is a triangle, a quad cell face or a convex child shape, with a stable sub shape id and,
-for triangles, which edges are active. Internal edges are removed, so a body slides over the seams between leaves without
-catching, as it does over a triangle mesh.
+for triangles, which edges are active. Every leaf of one container gives the same sub shape id count. Internal edges are
+removed, so a body slides over the seams between triangle and quad leaves without catching, as it does over a triangle mesh.
 
 `for_each_leaf` is the one hook: it calls a visitor with every leaf within a bounds. The engine keeps the leaves a pair
 touches, with the geometry you gave, between steps and calls it again only once the other shape leaves their bounds.
