@@ -429,14 +429,18 @@ void contacts(DebugDraw &out, const World &world) {
     const ContactConstraints &manifolds = world.contact_constraints;
     for (uint32_t i = 0; i < manifolds.contact_indices.length; i++) {
         const Contacts::Contact &contact = contact_constraints::contact_at(manifolds, world.contacts, i);
-        const ContactConstraints::Constraint &constraint = contact.constraint;
-        for (uint32_t j = 0; j < constraint.num_contact_points; j++) {
-            const Vec3f a = contact_constraints::world_point_a(contact, constraint.contact_points[j], world.bodies);
-            // cross at contact point a, red
-            push_cross(out, a, 0.05f, color::RED);
-            // normal line from contact point a, magenta
-            Vec3f tip = vec3f::scale_and_add(a, vec3f::load(constraint.normal), 0.15f);
-            push_line(out, a, tip, color::PURPLE);
+        const ManifoldRecord *records = contacts::manifolds_of(world.contacts, contact);
+        for (uint32_t m = 0; m < contact.manifold_count; m++) {
+            if (!contacts::is_constrained(world.contacts, records[m])) continue;
+            const ContactConstraints::Constraint &constraint = records[m].constraint;
+            for (uint32_t j = 0; j < constraint.num_contact_points; j++) {
+                const Vec3f a = contact_constraints::world_point_a(contact, constraint.contact_points[j], world.bodies);
+                // cross at contact point a, red
+                push_cross(out, a, 0.05f, color::RED);
+                // normal line from contact point a, magenta
+                Vec3f tip = vec3f::scale_and_add(a, vec3f::load(constraint.normal), 0.15f);
+                push_line(out, a, tip, color::PURPLE);
+            }
         }
     }
 }
@@ -458,36 +462,40 @@ void contact_constraints(DebugDraw &out, const World &world) {
     const Color edge_color = color::make(204, 204, 0);
     for (uint32_t i = 0; i < manifolds.contact_indices.length; i++) {
         const Contacts::Contact &contact = contact_constraints::contact_at(manifolds, world.contacts, i);
-        const ContactConstraints::Constraint &constraint = contact.constraint;
-        if (constraint.num_contact_points == 0) continue;
+        const ManifoldRecord *records = contacts::manifolds_of(world.contacts, contact);
+        for (uint32_t m = 0; m < contact.manifold_count; m++) {
+            if (!contacts::is_constrained(world.contacts, records[m])) continue;
+            const ContactConstraints::Constraint &constraint = records[m].constraint;
+            if (constraint.num_contact_points == 0) continue;
 
-        const bool manifold_impulse =
-            constraint.friction_lambda_1 != 0.0f || constraint.friction_lambda_2 != 0.0f || constraint.twist_lambda != 0.0f;
-        for (uint32_t j = 0; j < constraint.num_contact_points; j++) {
-            const ContactConstraints::WorldContactPoint &point = constraint.contact_points[j];
-            const bool has_impulse = manifold_impulse || point.normal_lambda != 0.0f;
-            const float size = has_impulse ? 0.04f : 0.02f;
-            // point a cyan, point b magenta, bright if active
-            const Vec3f point_a = contact_constraints::world_point_a(contact, point, world.bodies);
-            push_cross(out, point_a, size, has_impulse ? color::CYAN : color::make(0, 102, 153));
-            push_cross(out, contact_constraints::world_point_b(contact, point, world.bodies), size, has_impulse ? color::PURPLE : DARK_PURPLE);
-            // edge between consecutive a points, yellow
-            if (j > 0) push_line(out, contact_constraints::world_point_a(contact, constraint.contact_points[j - 1], world.bodies), point_a, edge_color);
+            const bool manifold_impulse =
+                constraint.friction_lambda_1 != 0.0f || constraint.friction_lambda_2 != 0.0f || constraint.twist_lambda != 0.0f;
+            for (uint32_t j = 0; j < constraint.num_contact_points; j++) {
+                const ContactConstraints::WorldContactPoint &point = constraint.contact_points[j];
+                const bool has_impulse = manifold_impulse || point.normal_lambda != 0.0f;
+                const float size = has_impulse ? 0.04f : 0.02f;
+                // point a cyan, point b magenta, bright if active
+                const Vec3f point_a = contact_constraints::world_point_a(contact, point, world.bodies);
+                push_cross(out, point_a, size, has_impulse ? color::CYAN : color::make(0, 102, 153));
+                push_cross(out, contact_constraints::world_point_b(contact, point, world.bodies), size, has_impulse ? color::PURPLE : DARK_PURPLE);
+                // edge between consecutive a points, yellow
+                if (j > 0) push_line(out, contact_constraints::world_point_a(contact, constraint.contact_points[j - 1], world.bodies), point_a, edge_color);
+            }
+
+            // close loop if 3+ points
+            if (constraint.num_contact_points > 2) {
+                push_line(out, contact_constraints::world_point_a(contact, constraint.contact_points[constraint.num_contact_points - 1], world.bodies),
+                          contact_constraints::world_point_a(contact, constraint.contact_points[0], world.bodies), edge_color);
+            }
+
+            const Vec3f first = contact_constraints::world_point_a(contact, constraint.contact_points[0], world.bodies);
+            Vec3f tip;
+            // normal arrow from first point, magenta
+            push_line(out, first, (tip = vec3f::scale_and_add(first, vec3f::load(constraint.normal), 0.3f)), color::PURPLE);
+            // tangent 1 green, tangent 2 blue
+            push_line(out, first, (tip = vec3f::scale_and_add(first, vec3f::load(constraint.tangent_1), 0.2f)), color::GREEN);
+            push_line(out, first, (tip = vec3f::scale_and_add(first, vec3f::load(constraint.tangent_2), 0.2f)), color::make(0, 102, 255));
         }
-
-        // close loop if 3+ points
-        if (constraint.num_contact_points > 2) {
-            push_line(out, contact_constraints::world_point_a(contact, constraint.contact_points[constraint.num_contact_points - 1], world.bodies),
-                      contact_constraints::world_point_a(contact, constraint.contact_points[0], world.bodies), edge_color);
-        }
-
-        const Vec3f first = contact_constraints::world_point_a(contact, constraint.contact_points[0], world.bodies);
-        Vec3f tip;
-        // normal arrow from first point, magenta
-        push_line(out, first, (tip = vec3f::scale_and_add(first, vec3f::load(constraint.normal), 0.3f)), color::PURPLE);
-        // tangent 1 green, tangent 2 blue
-        push_line(out, first, (tip = vec3f::scale_and_add(first, vec3f::load(constraint.tangent_1), 0.2f)), color::GREEN);
-        push_line(out, first, (tip = vec3f::scale_and_add(first, vec3f::load(constraint.tangent_2), 0.2f)), color::make(0, 102, 255));
     }
 }
 

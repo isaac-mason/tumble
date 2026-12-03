@@ -2,6 +2,7 @@
 
 #include "test.h"
 #include "physics/event_log.h"
+#include "physics/world_test_scene.h"
 #include "tumble/math/vec3f.h"
 #include "tumble/physics/body/rigid_body.h"
 #include "tumble/physics/body/rigid_body_step.h"
@@ -83,14 +84,14 @@ inline void begin_contact_step(ContactScene &scene) {
     scene.world->bodies.step_stamp++;
 }
 
-/** the narrowphase's call for one manifold, through the pair's record (made on first use) */
+/** the narrowphase's call for one manifold, through the pair's contact (made on first use) */
 inline bool add_contact(ContactScene &scene, BodyId body_id_a, BodyId body_id_b,
                         const ContactManifold &manifold) {
     RigidBody *body_a = bodies::get(scene.world->bodies, body_id_a);
     RigidBody *body_b = bodies::get(scene.world->bodies, body_id_b);
-    int32_t record = pairs::find_pair_record(scene.world->pairs, *body_a, *body_b);
-    if (record == pairs::INVALID_PAIR_KEY) record = pairs::add_pair_record(scene.world->pairs, *body_a, *body_b);
-    return contact_constraints::add_contact_constraint(scene.world->contact_constraints, scene.world->contacts, scene.world->pairs, scene.world->bodies, record,
+    int32_t index = contacts::find_contact(scene.world->contacts, *body_a, *body_b);
+    if (index == contacts::INVALID_CONTACT_KEY) index = contacts::create_contact(scene.world->contacts, *body_a, *body_b);
+    return contact_constraints::add_contact_constraint(scene.world->contact_constraints, scene.world->contacts, scene.world->bodies, index,
                                                        *body_a, *body_b, manifold, scene.world->settings, scene.world->events);
 }
 

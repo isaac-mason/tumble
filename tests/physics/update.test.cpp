@@ -828,8 +828,8 @@ void test_update_speculative_friction_acts_at_each_bodys_point(TestCtx &ctx) {
 
     CHECK(ctx, scene.world->contact_constraints.contact_indices.length == 1);
     const Contacts::Contact &contact = contact_constraints::contact_at(scene.world->contact_constraints, scene.world->contacts, 0);
-    const ContactConstraints::Constraint &constraint = contact.constraint;
-    CHECK(ctx, contact.body_index_a == record_of(*scene.world, ball).index);
+    const ContactConstraints::Constraint &constraint = contact_constraints::constraint_at(scene.world->contact_constraints, scene.world->contacts, 0);
+    CHECK(ctx, contact.body_index[0] == record_of(*scene.world, ball).index);
     // the ball's friction acts at its own point at the bottom of the ball, the floor's at the floor, not halfway across
     // the gap
     CHECK(ctx, constraint.num_contact_points == 1);
@@ -847,7 +847,7 @@ void step_world_checking_events(TestCtx &ctx, World &world) {
     step_world(world);
     const EventLog &log = step_events(world);
     for (uint32_t i = 0; i < log.pairs.length; i++) {
-        for (uint32_t j = i + 1; j < log.pairs.length; j++) CHECK(ctx, log.pairs[i].pair_record != log.pairs[j].pair_record);
+        for (uint32_t j = i + 1; j < log.pairs.length; j++) CHECK(ctx, log.pairs[i].contact_index != log.pairs[j].contact_index);
     }
     const uint32_t added = log.contacts_added.length;
     const uint32_t total = added + log.contacts_persisted.length;
@@ -1053,10 +1053,10 @@ void test_update_removal_purge_then_steps(TestCtx &ctx) {
     BodyId a = make_pair_box(scene, {0.0f, 0.0f, 0.0f});
     BodyId b = make_pair_box(scene, {0.4f, 0.0f, 0.0f});
     step_world(*scene.world);
-    CHECK(ctx, scene.world->pairs.record_count == 1);
+    CHECK(ctx, scene.world->contacts.contact_count == 1);
 
     CHECK(ctx, rigid_body::remove(*scene.world, b));
-    CHECK(ctx, scene.world->pairs.record_count == 0);
+    CHECK(ctx, scene.world->contacts.contact_count == 0);
     for (uint32_t i = 0; i < 5; i++) {
         step_world(*scene.world);
         CHECK(ctx, step_events(*scene.world).pairs.length == 0);
@@ -1077,19 +1077,19 @@ void test_update_hub_with_spokes_then_steps(TestCtx &ctx) {
         spokes[i] = rigid_body::create(*scene.world, settings);
     }
     step_world(*scene.world);
-    CHECK(ctx, scene.world->pairs.record_count == 4);
+    CHECK(ctx, scene.world->contacts.contact_count == 4);
     CHECK(ctx, step_events(*scene.world).pairs.length == 4);
 
     CHECK(ctx, rigid_body::remove(*scene.world, spokes[0]));
     CHECK(ctx, rigid_body::remove(*scene.world, spokes[1]));
-    CHECK(ctx, scene.world->pairs.record_count == 2);
+    CHECK(ctx, scene.world->contacts.contact_count == 2);
 
     RigidBodySettings settings = body_settings(spoke_shape, scene.moving, MotionType::DYNAMIC, spoke_positions[0]);
     settings.gravity_factor = 0.0f;
     rigid_body::create(*scene.world, settings);
     for (uint32_t i = 0; i < 5; i++) {
         step_world(*scene.world);
-        CHECK(ctx, scene.world->pairs.record_count == 3);
+        CHECK(ctx, scene.world->contacts.contact_count == 3);
     }
     CHECK(ctx, bodies::is_valid(scene.world->bodies, hub));
     release_world_scene(scene);

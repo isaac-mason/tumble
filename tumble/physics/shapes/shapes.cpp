@@ -71,6 +71,18 @@ bool caches_pairs(const Shape *shape) {
     }
 }
 
+bool yields_multiple_manifolds(const Shape *shape) {
+    switch (shape->type) {
+        case ShapeType::TRANSFORMED: return yields_multiple_manifolds(as<TransformedShape>(shape).shape);
+        case ShapeType::SCALED: return yields_multiple_manifolds(as<ScaledShape>(shape).shape);
+        case ShapeType::OFFSET_CENTER_OF_MASS: return yields_multiple_manifolds(as<OffsetCenterOfMassShape>(shape).shape);
+        case ShapeType::COMPOUND:
+        case ShapeType::STATIC_COMPOUND:
+        case ShapeType::TRIANGLE_MESH: return true;
+        default: return def_of(shape).yields_multiple_manifolds;
+    }
+}
+
 static constexpr float SCALE_TOLERANCE_SQ = 1.0e-8f;
 static constexpr float ROTATION_IDENTITY_TOLERANCE_SQ = 1.0e-12f;
 

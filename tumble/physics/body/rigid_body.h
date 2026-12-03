@@ -170,6 +170,9 @@ struct RigidBody {
     /** read only: shapes::caches_pairs of its shape, worked out as the shape is set */
     bool caches_pairs;
 
+    /** read only: shapes::yields_multiple_manifolds of its shape, worked out as the shape is set */
+    bool yields_multiple_manifolds;
+
     uint32_t object_layer;
 
     /** -1 if none */
@@ -181,7 +184,7 @@ struct RigidBody {
     /** in the broadphase move set, awaiting pair discovery */
     bool in_move_set;
 
-    /** the head of its list of persistent pairs, a pairs::pair_edge_key; -1 for none */
+    /** the head of its list of persistent pairs, a contacts::edge_key; -1 for none */
     int32_t head_pair_key;
     uint32_t pair_count;
     uint32_t pair_discovery_stamp;

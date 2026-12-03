@@ -118,8 +118,8 @@ void link_constraint(Islands &islands, const Bodies &bodies, ConstraintId id, co
                                                 const Bodies &bodies) {
     for (uint32_t constraint_index = 0; constraint_index < contact_constraints.contact_indices.length; constraint_index++) {
         const Contacts::Contact &contact = contact_constraints::contact_at(contact_constraints, contacts, constraint_index);
-        const RigidBody &body_a = *bodies.pool[contact.body_index_a];
-        const RigidBody &body_b = *bodies.pool[contact.body_index_b];
+        const RigidBody &body_a = *bodies.pool[contact.body_index[0]];
+        const RigidBody &body_b = *bodies.pool[contact.body_index[1]];
 
         // the bodies go into one island only when both are dynamic: a contact cannot change a kinematic body's velocity,
         // so one needs no island with what it touches

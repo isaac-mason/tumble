@@ -235,6 +235,12 @@ struct ShapeDef {
      * collide anew
      */
     bool skips_pair_cache;
+    /**
+     * the shape can touch another in more than one place the pair's contact tells apart by sub shape id, each a manifold of its own,
+     * as a compound's children or a mesh's triangles do; the solver takes such a contact a manifold at a time. a type
+     * whose collide function reports hits with more than one pair of sub shape ids sets this
+     */
+    bool yields_multiple_manifolds;
 };
 
 namespace shapes {
@@ -257,6 +263,8 @@ inline const ShapeDef &def_of(const Shape *shape) { return shape_defs[shape_type
 inline bool is_convex(const Shape *shape) { return def_of(shape).set_support != nullptr; }
 /** false when a leaf anywhere in the shape (under wrappers and compound children) skips the pair cache */
 bool caches_pairs(const Shape *shape);
+/** true when a leaf anywhere in the shape (under wrappers and compound children) can give a pair more than one manifold */
+bool yields_multiple_manifolds(const Shape *shape);
 
 void set_shape_def(const ShapeDef &def);
 /** a handler for the pair; a later set for the same pair replaces an earlier one */

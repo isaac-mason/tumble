@@ -28,6 +28,7 @@ struct ContactBatch {
     uint32_t state_a[4];
     uint32_t state_b[4];
     uint32_t contact_index[4];
+    uint32_t manifold_index[4];
     uint32_t first_point;
     uint32_t num_points;
     uint32_t translation_locked_lanes;
@@ -101,8 +102,10 @@ uint32_t colour_group(ContactSolver &solver, const RigidBody &body_a, const Rigi
 /** as above, from the bodies a joint's prepare found, a slot at or past the active bodies being no active body */
 uint32_t colour_group(ContactSolver &solver, const JointBody &body_a, const JointBody &body_b);
 /**
- * the batches for `constraint_indices`. a contact keeps last step's colour while it is still free for both bodies, the
- * rest are coloured after in order, and the colours are stored back on the contacts
+ * the batches for the constrained contacts `constraint_indices` names. a contact keeps last step's colour while it is still
+ * free for both bodies, the rest are coloured after in order, and the colours are stored back on the contacts. a contact
+ * of one manifold goes in a batch of four with others of its colour; a contact flagged multi_manifold has each of its
+ * manifolds in a batch of its own, in the contact's colour
  */
 void prepare(ContactSolver &solver, TempAllocator &temp, ContactConstraints &contact_constraints, Contacts &contacts, Bodies &bodies,
              collections::Span<const uint32_t> constraint_indices, float warm_start_ratio, Softness contact_softness,

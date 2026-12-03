@@ -23,7 +23,7 @@ static void check_translated_contact(TestCtx &ctx, bool mesh_ground, float heigh
         step_world(world);
         CHECK(ctx, world.contact_constraints.contact_indices.length == 1);
         if (world.contact_constraints.contact_indices.length == 0) break;
-        const auto &row = world.contacts.contacts[world.contact_constraints.contact_indices[0]].constraint;
+        const auto &row = contact_constraints::constraint_at(world.contact_constraints, world.contacts, 0);
         CHECK(ctx, row.num_contact_points > 0);
         for (uint32_t i = 0; i < row.num_contact_points; ++i) {
             CHECK_NEAR(ctx, row.contact_points[i].anchor_b.y, -0.2578125f, 1e-6f);
@@ -66,7 +66,7 @@ void test_contact_geometry_reduced_seam_keeps_source_surfaces(TestCtx &ctx) {
         const float initial_depth = added.length ? added[0].penetration : 0;
         bool flat = false, tilted = false;
         for (uint32_t j = 0; j < world.contact_constraints.contact_indices.length; ++j) {
-            const auto &contact = world.contacts.contacts[world.contact_constraints.contact_indices[j]];
+            const auto &contact = contact_constraints::manifold_at(world.contact_constraints, world.contacts, j);
             for (uint32_t i = 0; i < contact.constraint.num_contact_points; ++i) {
                 const auto &point = contact.constraint.contact_points[i];
                 const auto &source = contact.sources[i];
@@ -172,14 +172,14 @@ static void check_sliding_box_impulse(TestCtx &ctx, float slide, float limit, bo
     auto &rows = world.contact_constraints.contact_indices;
     CHECK(ctx, rows.length == 1);
     if (rows.length == 1) {
-        auto &old = world.contacts.contacts[rows[0]];
+        auto &old = first_manifold(world, rows[0]);
         CHECK(ctx, old.constraint.num_contact_points == 4);
         for (uint32_t i = 0; i < old.constraint.num_contact_points; ++i) old.constraint.contact_points[i].normal_lambda = 1;
         rigid_body::set_position(world, body, vec3f::make(slide, .25f, 0), false);
         step_world(world);
         CHECK(ctx, rows.length == 1);
         if (rows.length == 1) {
-            const auto &fresh = world.contacts.contacts[rows[0]].constraint;
+            const auto &fresh = first_manifold(world, rows[0]).constraint;
             CHECK(ctx, fresh.num_contact_points == 4);
             for (uint32_t i = 0; i < fresh.num_contact_points; ++i)
                 CHECK(ctx, fresh.contact_points[i].normal_lambda == (inherits ? 1.0f : 0.0f));
@@ -210,7 +210,7 @@ void test_contact_geometry_slide_across_material_seam(TestCtx &ctx) {
     auto &rows = world.contact_constraints.contact_indices;
     CHECK(ctx, rows.length == 1);
     if (rows.length == 1) {
-        auto &old = world.contacts.contacts[rows[0]];
+        auto &old = first_manifold(world, rows[0]);
         for (uint32_t i = 0; i < old.constraint.num_contact_points; ++i) {
             CHECK(ctx, shapes::get_shape_material(mesh, old.sources[i].leaf_a) == 1);
             old.constraint.contact_points[i].normal_lambda = 1;
@@ -221,7 +221,7 @@ void test_contact_geometry_slide_across_material_seam(TestCtx &ctx) {
     CHECK(ctx, rows.length == 1);
     bool kept = false, crossed = false;
     if (rows.length == 1) {
-        const auto &fresh = world.contacts.contacts[rows[0]];
+        const auto &fresh = first_manifold(world, rows[0]);
         for (uint32_t i = 0; i < fresh.constraint.num_contact_points; ++i) {
             const auto &point = fresh.constraint.contact_points[i];
             if (shapes::get_shape_material(mesh, fresh.sources[i].leaf_a) == 2) {

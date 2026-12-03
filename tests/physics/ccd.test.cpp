@@ -149,24 +149,24 @@ void test_ccd_sweeps_target_moved_into_path_this_step(TestCtx &ctx) {
 }
 
 
-void test_ccd_contact_creates_pair_record(TestCtx &ctx) {
+void test_ccd_contact_creates_contact(TestCtx &ctx) {
     WorldScene scene = make_world_scene(ctx);
     const BodyId wall = add_thin_wall(scene);
     // far enough that no fat bounds overlap at the start of the step: the broadphase never finds the pair
     const BodyId bullet = add_bullet(scene, -5.0f);
-    CHECK(ctx, pairs::find_pair_record(scene.world->pairs, *bodies::get(scene.world->bodies, wall), *bodies::get(scene.world->bodies, bullet)) == pairs::INVALID_PAIR_KEY);
+    CHECK(ctx, contacts::find_contact(scene.world->contacts, *bodies::get(scene.world->bodies, wall), *bodies::get(scene.world->bodies, bullet)) == contacts::INVALID_CONTACT_KEY);
 
     step_world(*scene.world);
 
     CHECK(ctx, step_events(*scene.world).pairs.length == 0);
     CHECK(ctx, step_events(*scene.world).contacts_added.length == 1);
-    CHECK(ctx, pairs::find_pair_record(scene.world->pairs, *bodies::get(scene.world->bodies, wall), *bodies::get(scene.world->bodies, bullet)) != pairs::INVALID_PAIR_KEY);
+    CHECK(ctx, contacts::find_contact(scene.world->contacts, *bodies::get(scene.world->bodies, wall), *bodies::get(scene.world->bodies, bullet)) != contacts::INVALID_CONTACT_KEY);
     CHECK(ctx, pair_contact_count(*scene.world, wall, bullet) == 1);
     CHECK(ctx, vec3f::x(rigid_body::get_position(*scene.world, bullet)) < 0.0f);
 
-    // the next step keeps the record through the usual sweep
+    // the next step keeps the contact through the usual sweep
     step_world(*scene.world);
-    CHECK(ctx, pairs::find_pair_record(scene.world->pairs, *bodies::get(scene.world->bodies, wall), *bodies::get(scene.world->bodies, bullet)) != pairs::INVALID_PAIR_KEY);
+    CHECK(ctx, contacts::find_contact(scene.world->contacts, *bodies::get(scene.world->bodies, wall), *bodies::get(scene.world->bodies, bullet)) != contacts::INVALID_CONTACT_KEY);
     CHECK(ctx, vec3f::x(rigid_body::get_position(*scene.world, bullet)) < 0.0f);
     release_world_scene(scene);
 }

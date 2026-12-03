@@ -64,7 +64,7 @@ static OverlappingPair make_overlapping_pair(TestCtx &ctx) {
 }
 
 static bool paired(const World &world, BodyId a, BodyId b) {
-    return pairs::find_pair_record(world.pairs, *bodies::get(world.bodies, a), *bodies::get(world.bodies, b)) != pairs::INVALID_PAIR_KEY;
+    return contacts::find_contact(world.contacts, *bodies::get(world.bodies, a), *bodies::get(world.bodies, b)) != contacts::INVALID_CONTACT_KEY;
 }
 
 void test_collide_connected_is_off_by_default_for_every_joint_type(TestCtx &ctx) {

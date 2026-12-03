@@ -43,7 +43,7 @@ void set_materials(World &world, const WorldMaterial *materials, uint32_t count)
     table.reserve(count);
     for (uint32_t i = 0; i < count; i++) table.data[i] = materials[i];
     table.length = count;
-    pairs::invalidate_all_recycling(world.pairs);
+    contacts::invalidate_all_recycling(world.contacts);
 }
 
 void step(World &world, float delta_time) { update::step(world, delta_time); }

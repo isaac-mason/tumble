@@ -277,9 +277,9 @@ void test_world_tier_types(TestCtx &ctx) {
     InternalEdgeRemovingCollector wrapper = {};
     CHECK(ctx, wrapper.chained == nullptr && wrapper.delayed_results.length == 0 && wrapper.voided_features.length == 0);
 
-    // pair edge keys pack a record and a side
-    CHECK(ctx, pairs::pair_edge_key(5, 1) == 11 && pairs::get_pair_edge_record(11) == 5 && pairs::get_pair_edge_side(11) == 1);
-    CHECK(ctx, pairs::get_pair_edge_side(pairs::pair_edge_key(5, 0)) == 0);
+    // contact edge keys pack a contact and a side
+    CHECK(ctx, contacts::edge_key(5, 1) == 11 && contacts::edge_contact(11) == 5 && contacts::edge_side(11) == 1);
+    CHECK(ctx, contacts::edge_side(contacts::edge_key(5, 0)) == 0);
 
     const ContactSettings defaults = ContactSettings();
     CHECK(ctx, defaults.inv_mass_scale_2 == 1.0f && defaults.combined_friction == 0.0f && !defaults.is_sensor);

@@ -140,7 +140,7 @@ static void free_constraint(Constraints &constraints, Bodies &bodies, Constraint
 }
 
 static void drop_pair(World &world, RigidBody &body_a, RigidBody &body_b) {
-    pairs::remove_pair(world.pairs, world.contacts, world.bodies, body_a, body_b, world.events);
+    contacts::remove_contact(world.contacts, world.bodies, body_a, body_b, world.events);
 }
 
 static void find_pair_again(World &world, uint32_t body_index_a, uint32_t body_index_b) {

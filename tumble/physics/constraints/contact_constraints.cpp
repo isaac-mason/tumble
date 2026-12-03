@@ -105,16 +105,21 @@ static void set_friction(ContactConstraints::Constraint &constraint, const Conta
     constraint.surface_twist = num_points > 1 ? vec3f::dot(settings.relative_angular_surface_velocity, vec3f::load(constraint.normal)) : 0.0f;
 }
 
+/** the contact joins the constrained ones once, at its first constrained manifold: the narrowphase builds a contact's manifolds together */
+static void add_constrained_contact(ContactConstraints &contact_constraints, int32_t contact_index) {
+    collections::Array<uint32_t> &indices = contact_constraints.contact_indices;
+    if (indices.length == 0 || indices[indices.length - 1] != (uint32_t)contact_index) indices.push((uint32_t)contact_index);
+}
+
 /**
- * the next constraint slot with the manifold-level fields both the narrowphase and the cache paths share: body ids,
- * sort key, normal and tangent basis, combined materials and scaled masses.
+ * the manifold's constraint, its contact made one of the constrained ones, with the fields both the narrowphase and the
+ * cache paths share: normal and tangent basis, combined materials and scaled masses.
  */
 static ContactConstraints::Constraint *begin_contact_constraint(ContactConstraints &contact_constraints, const Bodies &bodies, const RigidBody &body_a,
-                                                   const RigidBody &body_b, Contacts::Contact &contact, Vec3f world_space_normal,
-                                                   const ContactSettings &settings) {
-    const int32_t contact_index = contact.contact_index;
-    contact_constraints.contact_indices.push((uint32_t)contact_index);
-    ContactConstraints::Constraint &constraint = contact.constraint;
+                                                   const RigidBody &body_b, int32_t contact_index, ManifoldRecord &record,
+                                                   Vec3f world_space_normal, const ContactSettings &settings) {
+    add_constrained_contact(contact_constraints, contact_index);
+    ContactConstraints::Constraint &constraint = record.constraint;
 
     // normal and the orthonormal tangent basis from it
     vec3f::store(constraint.normal, world_space_normal);
@@ -156,13 +161,13 @@ struct PreviousManifold {
     float twist_lambda;
 };
 
-static ContactEvent make_contact_event(int32_t contact_index, int32_t constraint_index, const RigidBody &body_a, const RigidBody &body_b,
+static ContactEvent make_contact_event(int32_t contact_index, uint32_t manifold_index, const RigidBody &body_a, const RigidBody &body_b,
                                        SubShapeId sub_shape_id_a, SubShapeId sub_shape_id_b, int32_t material_id_a,
                                        int32_t material_id_b, Vec3f normal, float penetration, uint32_t num_points,
                                        const Float3 *points_a, const Float3 *points_b) {
     ContactEvent event;
     event.contact_index = contact_index;
-    event.constraint_index = constraint_index;
+    event.manifold_index = manifold_index;
     event.body_index_a = body_a.index;
     event.body_index_b = body_b.index;
     event.body_id_a = body_a.id;
@@ -194,7 +199,7 @@ static void observe_contact(WorldEvents &events, const RigidBody &body_a, const 
                                    num_points > 0 ? vec3f::load(points_a[0]) : vec3f::zero(), normal, penetration});
 }
 
-bool add_contact_constraint(ContactConstraints &contact_constraints, Contacts &contacts, Pairs &pairs, const Bodies &bodies, int32_t pair_record,
+bool add_contact_constraint(ContactConstraints &contact_constraints, Contacts &contacts, const Bodies &bodies, int32_t contact_index,
                             RigidBody &body_a_in, RigidBody &body_b_in, const ContactManifold &manifold_in,
                             const WorldSettings &settings, WorldEvents &events) {
     TUMBLE_ASSERT(manifold_in.num_contact_points <= manifold::MAX_CONTACT_POINTS);
@@ -216,34 +221,31 @@ bool add_contact_constraint(ContactConstraints &contact_constraints, Contacts &c
     const ContactManifold &contact_manifold = *manifold_ptr;
     const uint32_t num_points = contact_manifold.num_contact_points;
 
-    // find or create the contact nested under this pair record (every contact of the chain shares the id-sorted body
-    // pair, so matching sub-shape ids is enough after the swap above)
-    Contacts::Contact *existing_contact =
-        contacts::find_contact_in_pair(contacts, pairs, pair_record, contact_manifold.sub_shape_id_a, contact_manifold.sub_shape_id_b);
+    // find or add the pair's manifold for these sub shapes (the contact's bodies are id-sorted, as after the swap above)
+    Contacts::Contact &contact = contacts.contacts[(uint32_t)contact_index];
+    ManifoldRecord *existing = contacts::find_manifold(contacts, contact, contact_manifold.sub_shape_id_a, contact_manifold.sub_shape_id_b);
     // Independent manifolds must have distinct public keys in this step.
-    if (existing_contact && existing_contact->last_processed_frame == contacts.frame_stamp) {
+    if (existing && existing->last_processed_frame == contacts.frame_stamp) {
         TUMBLE_ASSERT(false && "duplicate contact manifold for the same body and subshape pair");
         return false;
     }
-    Contacts::Contact *contact = existing_contact;
-    if (contact == nullptr) {
-        contact = contacts::create_contact(contacts, pairs, pair_record, body_a, body_b, contact_manifold.sub_shape_id_a,
-                                           contact_manifold.sub_shape_id_b);
-    }
-    const bool persisted = existing_contact != nullptr;
+    ManifoldRecord *record = existing;
+    if (record == nullptr) record = contacts::add_manifold(contacts, contact, contact_manifold.sub_shape_id_a, contact_manifold.sub_shape_id_b);
+    const bool persisted = existing != nullptr;
+    const uint32_t manifold_index = (uint32_t)(record - contacts::manifolds_of(contacts, contact));
 
-    // stamp contact as processed this frame (for stale contact cleanup)
-    contact->last_processed_frame = contacts.frame_stamp;
+    // stamp as processed this frame (for stale manifold cleanup)
+    record->last_processed_frame = contacts.frame_stamp;
 
-    const bool reuse_impulses = persisted && contact->has_solved &&
-        vec3f::dot(vec3f::load(contact->constraint.normal), contact_manifold.world_space_normal) >= settings.narrowphase.normal_cos_max_delta_rotation;
+    const bool reuse_impulses = persisted && record->has_solved &&
+        vec3f::dot(vec3f::load(record->constraint.normal), contact_manifold.world_space_normal) >= settings.narrowphase.normal_cos_max_delta_rotation;
     PreviousManifold read;
     if (reuse_impulses) {
-        const ContactConstraints::Constraint &previous = contact->constraint;
+        const ContactConstraints::Constraint &previous = record->constraint;
         read.num_contact_points = previous.num_contact_points;
         for (uint32_t j = 0; j < previous.num_contact_points; j++) {
-            read.local_points_a[j] = contact->local_points_a[j];
-            read.local_points_b[j] = contact->local_points_b[j];
+            read.local_points_a[j] = record->local_points_a[j];
+            read.local_points_b[j] = record->local_points_b[j];
             read.normal_lambdas[j] = previous.contact_points[j].normal_lambda;
         }
         read.friction_impulse = friction_impulse(previous);
@@ -256,7 +258,7 @@ bool add_contact_constraint(ContactConstraints &contact_constraints, Contacts &c
 
     // the world space normal into body b's local space
     const Vec3f world_space_normal = contact_manifold.world_space_normal;
-    vec3f::store(contact->contact_normal, vec3f::normalize(mat4f::multiply3x3_transposed_vec(rotation_b, world_space_normal)));
+    vec3f::store(record->contact_normal, vec3f::normalize(mat4f::multiply3x3_transposed_vec(rotation_b, world_space_normal)));
 
     // each body's centre of mass relative to the base offset: the manifold's points go to body space and to moment arms
     // without passing through world space
@@ -280,14 +282,13 @@ bool add_contact_constraint(ContactConstraints &contact_constraints, Contacts &c
     const int32_t material_id_a = shapes::get_shape_material(body_a.shape, contact_manifold.sub_shape_id_a);
     const int32_t material_id_b = shapes::get_shape_material(body_b.shape, contact_manifold.sub_shape_id_b);
     ContactSettings contact_settings = make_contact_settings(contact_constraints, body_a, material_id_a, body_b, material_id_b);
-    contact->combined_friction = contact_settings.combined_friction;
-    contact->combined_restitution = contact_settings.combined_restitution;
+    record->combined_friction = contact_settings.combined_friction;
+    record->combined_restitution = contact_settings.combined_restitution;
 
     bool kept = true;
     if (events::reports_contacts(events)) {
-        const bool would_constrain = !contact_settings.is_sensor && has_dynamic_mass(body_a, body_b, contact_settings);
         const ContactEvent event = make_contact_event(
-            contact->contact_index, would_constrain ? (int32_t)contact_constraints.contact_indices.length : -1, body_a, body_b, contact_manifold.sub_shape_id_a,
+            contact_index, manifold_index, body_a, body_b, contact_manifold.sub_shape_id_a,
             contact_manifold.sub_shape_id_b, material_id_a, material_id_b, contact_manifold.world_space_normal,
             contact_manifold.penetration_depth, num_points, positions_a, positions_b);
         kept = events::report_contact(events, persisted, event, contact_settings);
@@ -302,7 +303,7 @@ bool add_contact_constraint(ContactConstraints &contact_constraints, Contacts &c
 
     ContactConstraints::Constraint *constraint = nullptr;
     if (constrained) {
-        constraint = begin_contact_constraint(contact_constraints, bodies, body_a, body_b, *contact, world_space_normal, contact_settings);
+        constraint = begin_contact_constraint(contact_constraints, bodies, body_a, body_b, contact_index, *record, world_space_normal, contact_settings);
     }
 
     if (constraint != nullptr) {
@@ -324,7 +325,7 @@ bool add_contact_constraint(ContactConstraints &contact_constraints, Contacts &c
                 }
                 const ContactPointSource &source = contact_manifold.sources[i];
                 for (uint32_t j = 0; j < read.num_contact_points; ++j) {
-                    if ((used & (1u << j)) || !(source == contact->sources[j])) continue;
+                    if ((used & (1u << j)) || !(source == record->sources[j])) continue;
                     const float da = vec3f::squared_distance(vec3f::load(local_positions_a[i]), vec3f::load(read.local_points_a[j]));
                     const float db = vec3f::squared_distance(vec3f::load(local_positions_b[i]), vec3f::load(read.local_points_b[j]));
                     if (da > threshold || db > threshold) continue;
@@ -359,23 +360,23 @@ bool add_contact_constraint(ContactConstraints &contact_constraints, Contacts &c
         }
 
         for (uint32_t i = 0; i < num_points; i++) {
-            contact->sources[i] = contact_manifold.sources[i];
-            contact->local_points_a[i] = local_positions_a[i];
-            contact->local_points_b[i] = local_positions_b[i];
+            record->sources[i] = contact_manifold.sources[i];
+            record->local_points_a[i] = local_positions_a[i];
+            record->local_points_b[i] = local_positions_b[i];
         }
-        contact->has_solved = true;
+        record->has_solved = true;
         return true;
     }
 
     // no constraint (a sensor, no dynamic mass): the points still go to the write-side cache, so the next step reports
     // the contact persisted, with no impulses
-    contact->has_solved = false;
-    ContactConstraints::Constraint &cached = contact->constraint;
+    record->has_solved = false;
+    ContactConstraints::Constraint &cached = record->constraint;
     cached.num_contact_points = num_points;
     for (uint32_t i = 0; i < num_points; i++) {
-        contact->sources[i] = contact_manifold.sources[i];
-        contact->local_points_a[i] = local_positions_a[i];
-        contact->local_points_b[i] = local_positions_b[i];
+        record->sources[i] = contact_manifold.sources[i];
+        record->local_points_a[i] = local_positions_a[i];
+        record->local_points_b[i] = local_positions_b[i];
         vec3f::store(cached.contact_points[i].anchor_a, vec3f::subtract(contact_manifold.relative_contact_points_on_a[i], com_minus_base_a));
         vec3f::store(cached.contact_points[i].anchor_b, vec3f::subtract(contact_manifold.relative_contact_points_on_b[i], com_minus_base_b));
     }
@@ -384,30 +385,31 @@ bool add_contact_constraint(ContactConstraints &contact_constraints, Contacts &c
 }
 
 bool add_contact_constraint_from_cache(ContactConstraints &contact_constraints, Contacts &contacts, const Bodies &bodies, RigidBody &body_a,
-                                       RigidBody &body_b, Contacts::Contact &contact, WorldEvents &events) {
-    // stamp contact as processed this frame (for stale contact cleanup)
-    contact.last_processed_frame = contacts.frame_stamp;
+                                       RigidBody &body_b, int32_t contact_index, uint32_t manifold_index, WorldEvents &events) {
+    ManifoldRecord &record = contacts::manifolds_of(contacts, contacts.contacts[(uint32_t)contact_index])[manifold_index];
+    // stamp as processed this frame (for stale manifold cleanup)
+    record.last_processed_frame = contacts.frame_stamp;
 
-    ContactConstraints::Constraint &cached = contact.constraint;
+    ContactConstraints::Constraint &cached = record.constraint;
     const uint32_t num_points = cached.num_contact_points;
 
     const bool reports = events::reports_contacts(events);
     const bool observed = body_a.observes_contacts || body_b.observes_contacts;
     // Recycled solver anchors and their tangent basis keep their orientation until narrowphase replaces the manifold.
     // A previously unconstrained manifold (e.g. a sensor) has only its body-local normal.
-    const Vec3f world_space_normal = contact.has_solved ? vec3f::load(cached.normal)
-        : vec3f::normalize(mat4f::multiply3x3_vec(mat4f::from_quat(bodies::sim(bodies, body_b).quaternion), vec3f::load(contact.contact_normal)));
+    const Vec3f world_space_normal = record.has_solved ? vec3f::load(cached.normal)
+        : vec3f::normalize(mat4f::multiply3x3_vec(mat4f::from_quat(bodies::sim(bodies, body_b).quaternion), vec3f::load(record.contact_normal)));
     const Vec3f normal_a = vec3f::transform_quat(world_space_normal, quatf::conjugate(bodies::sim(bodies, body_a).quaternion));
     const Vec3f normal_b = vec3f::transform_quat(world_space_normal, quatf::conjugate(bodies::sim(bodies, body_b).quaternion));
     const float centre_separation = vec3f::dot(vec3f::subtract(bodies::sim(bodies, body_b).center_of_mass_position, bodies::sim(bodies, body_a).center_of_mass_position), world_space_normal);
     for (uint32_t i = 0; i < num_points; i++) {
-        cached.contact_points[i].separation = centre_separation + vec3f::dot(normal_b, vec3f::load(contact.local_points_b[i])) -
-                                              vec3f::dot(normal_a, vec3f::load(contact.local_points_a[i]));
+        cached.contact_points[i].separation = centre_separation + vec3f::dot(normal_b, vec3f::load(record.local_points_b[i])) -
+                                              vec3f::dot(normal_a, vec3f::load(record.local_points_a[i]));
     }
 
     ContactSettings contact_settings = {};
-    contact_settings.combined_friction = contact.combined_friction;
-    contact_settings.combined_restitution = contact.combined_restitution;
+    contact_settings.combined_friction = record.combined_friction;
+    contact_settings.combined_restitution = record.combined_restitution;
     contact_settings.is_sensor = body_a.sensor || body_b.sensor;
     bool kept = true;
     if (reports || observed) {
@@ -415,26 +417,25 @@ bool add_contact_constraint_from_cache(ContactConstraints &contact_constraints, 
         Float3 positions_b[manifold::MAX_CONTACT_POINTS];
         for (uint32_t i = 0; i < num_points; i++) {
             vec3f::store(positions_a[i], vec3f::add(bodies::sim(bodies, body_a).center_of_mass_position,
-                                                     vec3f::transform_quat(vec3f::load(contact.local_points_a[i]), bodies::sim(bodies, body_a).quaternion)));
+                                                     vec3f::transform_quat(vec3f::load(record.local_points_a[i]), bodies::sim(bodies, body_a).quaternion)));
             vec3f::store(positions_b[i], vec3f::add(bodies::sim(bodies, body_b).center_of_mass_position,
-                                                     vec3f::transform_quat(vec3f::load(contact.local_points_b[i]), bodies::sim(bodies, body_b).quaternion)));
+                                                     vec3f::transform_quat(vec3f::load(record.local_points_b[i]), bodies::sim(bodies, body_b).quaternion)));
         }
         // we don't have the penetration depth anymore: estimate it as the deepest of the points
         float max_penetration = -scalar::FLOAT_MAX;
         for (uint32_t i = 0; i < num_points; i++) max_penetration = scalar::max(max_penetration, -cached.contact_points[i].separation);
         const float penetration = num_points == 0 ? 0.0f : max_penetration;
         if (reports) {
-            const int32_t material_id_a = shapes::get_shape_material(body_a.shape, contact.sub_shape_id_a);
-            const int32_t material_id_b = shapes::get_shape_material(body_b.shape, contact.sub_shape_id_b);
-            const bool would_constrain = !contact_settings.is_sensor && has_dynamic_mass(body_a, body_b, contact_settings);
+            const int32_t material_id_a = shapes::get_shape_material(body_a.shape, record.sub_shape_id_a);
+            const int32_t material_id_b = shapes::get_shape_material(body_b.shape, record.sub_shape_id_b);
             const ContactEvent event = make_contact_event(
-                contact.contact_index, would_constrain ? (int32_t)contact_constraints.contact_indices.length : -1, body_a, body_b,
-                contact.sub_shape_id_a, contact.sub_shape_id_b, material_id_a, material_id_b, world_space_normal, penetration, num_points,
+                contact_index, manifold_index, body_a, body_b,
+                record.sub_shape_id_a, record.sub_shape_id_b, material_id_a, material_id_b, world_space_normal, penetration, num_points,
                 positions_a, positions_b);
             kept = events::report_contact(events, true, event, contact_settings);
         }
         if (kept && observed) {
-            observe_contact(events, body_a, body_b, contact.sub_shape_id_a, contact.sub_shape_id_b, positions_a, num_points,
+            observe_contact(events, body_a, body_b, record.sub_shape_id_a, record.sub_shape_id_b, positions_a, num_points,
                             world_space_normal, penetration);
         }
     }
@@ -442,37 +443,37 @@ bool add_contact_constraint_from_cache(ContactConstraints &contact_constraints, 
     const bool constrained = kept && !contact_settings.is_sensor && has_dynamic_mass(body_a, body_b, contact_settings);
 
     if (constrained) {
-        if (contact.has_solved) {
-            contact_constraints.contact_indices.push((uint32_t)contact.contact_index);
+        if (record.has_solved) {
+            add_constrained_contact(contact_constraints, contact_index);
             set_constraint_settings(cached, bodies, body_a, body_b, contact_settings);
         } else {
-            begin_contact_constraint(contact_constraints, bodies, body_a, body_b, contact, world_space_normal, contact_settings);
+            begin_contact_constraint(contact_constraints, bodies, body_a, body_b, contact_index, record, world_space_normal, contact_settings);
             cached.num_contact_points = num_points;
         }
         Vec3f r_as[manifold::MAX_CONTACT_POINTS];
         if (!vec3f::exact_equals(contact_settings.relative_angular_surface_velocity, vec3f::zero()) ||
             !vec3f::exact_equals(contact_settings.relative_linear_surface_velocity, vec3f::zero())) {
             const Mat4f rotation_a = mat4f::from_quat(bodies::sim(bodies, body_a).quaternion);
-            for (uint32_t i = 0; i < num_points; i++) r_as[i] = mat4f::multiply3x3_vec(rotation_a, vec3f::load(contact.local_points_a[i]));
+            for (uint32_t i = 0; i < num_points; i++) r_as[i] = mat4f::multiply3x3_vec(rotation_a, vec3f::load(record.local_points_a[i]));
         }
         set_friction(cached, contact_settings, r_as, cached.friction_lambda_1, cached.friction_lambda_2, cached.twist_lambda);
-        contact.has_solved = true;
+        record.has_solved = true;
         return true;
     }
 
     // no constraint: the points carried over are kept for persisted semantics, but nothing solves, so the
     // lambdas read zero
-    contact.has_solved = false;
+    record.has_solved = false;
     zero_lambdas(cached, num_points);
     return false;
 }
 
 Vec3f world_point_a(const Contacts::Contact &contact, const ContactConstraints::WorldContactPoint &point, const Bodies &bodies) {
-    return vec3f::add(bodies::sim(bodies, *bodies.pool[contact.body_index_a]).center_of_mass_position, vec3f::load(point.anchor_a));
+    return vec3f::add(bodies::sim(bodies, *bodies.pool[contact.body_index[0]]).center_of_mass_position, vec3f::load(point.anchor_a));
 }
 
 Vec3f world_point_b(const Contacts::Contact &contact, const ContactConstraints::WorldContactPoint &point, const Bodies &bodies) {
-    return vec3f::add(bodies::sim(bodies, *bodies.pool[contact.body_index_b]).center_of_mass_position, vec3f::load(point.anchor_b));
+    return vec3f::add(bodies::sim(bodies, *bodies.pool[contact.body_index[1]]).center_of_mass_position, vec3f::load(point.anchor_b));
 }
 
 }  // namespace contact_constraints

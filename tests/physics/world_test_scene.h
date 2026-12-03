@@ -74,30 +74,30 @@ inline BodyId add_body(WorldScene &scene, Shape *shape, MotionType motion_type, 
 
 inline void step_world(World &world, float delta_time = WORLD_TEST_DELTA_TIME) { world::step(world, delta_time); }
 
-/** the contacts nested under the pair record of the two bodies, 0 when there is no record */
-inline uint32_t pair_contact_count(const World &world, BodyId a, BodyId b) {
-    const int32_t record = pairs::find_pair_record(world.pairs, *bodies::get(world.bodies, a), *bodies::get(world.bodies, b));
-    if (record == pairs::INVALID_PAIR_KEY) return 0;
-    uint32_t count = 0;
-    for (int32_t id = world.pairs.first_contact[(uint32_t)record]; id != contacts::INVALID_CONTACT_KEY;
-         id = world.contacts.contacts[(uint32_t)id].next_in_pair) {
-        count++;
-    }
-    return count;
+/** the manifold record a contact event reports */
+inline ManifoldRecord &manifold_of(World &world, const ContactEvent &event) {
+    return contacts::manifolds_of(world.contacts, world.contacts.contacts[(uint32_t)event.contact_index])[event.manifold_index];
 }
 
-/** the live contacts of a body, through its pair edges and each record's chain */
+/** the contact's first manifold record */
+inline ManifoldRecord &first_manifold(World &world, uint32_t contact_index) {
+    return contacts::manifolds_of(world.contacts, world.contacts.contacts[contact_index])[0];
+}
+
+/** the manifolds of the contact of the two bodies, 0 when there is no contact */
+inline uint32_t pair_contact_count(const World &world, BodyId a, BodyId b) {
+    const int32_t index = contacts::find_contact(world.contacts, *bodies::get(world.bodies, a), *bodies::get(world.bodies, b));
+    return index == contacts::INVALID_CONTACT_KEY ? 0 : world.contacts.contacts[(uint32_t)index].manifold_count;
+}
+
+/** the live manifolds of a body, through its contact edges */
 inline uint32_t body_contact_count(const World &world, BodyId body_id) {
     uint32_t count = 0;
-    int32_t edge_key = bodies::get(world.bodies, body_id)->head_pair_key;
-    while (edge_key != pairs::INVALID_PAIR_KEY) {
-        const int32_t record = pairs::get_pair_edge_record(edge_key);
-        const int32_t side = pairs::get_pair_edge_side(edge_key);
-        for (int32_t id = world.pairs.first_contact[(uint32_t)record]; id != contacts::INVALID_CONTACT_KEY;
-             id = world.contacts.contacts[(uint32_t)id].next_in_pair) {
-            count++;
-        }
-        edge_key = world.pairs.records[(uint32_t)record].edges[side].next;
+    int32_t key = bodies::get(world.bodies, body_id)->head_pair_key;
+    while (key != contacts::INVALID_CONTACT_KEY) {
+        const Contacts::Contact &contact = world.contacts.contacts[(uint32_t)contacts::edge_contact(key)];
+        count += contact.manifold_count;
+        key = contact.edges[contacts::edge_side(key)].next;
     }
     return count;
 }

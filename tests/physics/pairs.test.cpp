@@ -71,11 +71,11 @@ bool emitted(const World &world, BodyId a_id, BodyId b_id) {
 uint32_t pair_list_length(const World &world, BodyId body_id) {
     uint32_t count = 0;
     int32_t edge_key = bodies::get(world.bodies, body_id)->head_pair_key;
-    while (edge_key != pairs::INVALID_PAIR_KEY) {
+    while (edge_key != contacts::INVALID_CONTACT_KEY) {
         count++;
-        const int32_t record = pairs::get_pair_edge_record(edge_key);
-        const int32_t side = pairs::get_pair_edge_side(edge_key);
-        edge_key = world.pairs.records[(uint32_t)record].edges[side].next;
+        const int32_t record = contacts::edge_contact(edge_key);
+        const int32_t side = contacts::edge_side(edge_key);
+        edge_key = world.contacts.contacts[(uint32_t)record].edges[side].next;
     }
     return count;
 }
@@ -124,10 +124,10 @@ uint32_t run_combo(Shape *shape, const PairBodySpec &a, const PairBodySpec &b, b
 }  // namespace
 
 void test_pairs_edge_keys(TestCtx &ctx) {
-    CHECK(ctx, pairs::pair_edge_key(0, 0) == 0 && pairs::pair_edge_key(0, 1) == 1 && pairs::pair_edge_key(5, 1) == 11);
-    CHECK(ctx, pairs::get_pair_edge_record(pairs::pair_edge_key(123, 1)) == 123);
-    CHECK(ctx, pairs::get_pair_edge_side(pairs::pair_edge_key(123, 1)) == 1);
-    CHECK(ctx, pairs::get_pair_edge_side(pairs::pair_edge_key(123, 0)) == 0);
+    CHECK(ctx, contacts::edge_key(0, 0) == 0 && contacts::edge_key(0, 1) == 1 && contacts::edge_key(5, 1) == 11);
+    CHECK(ctx, contacts::edge_contact(contacts::edge_key(123, 1)) == 123);
+    CHECK(ctx, contacts::edge_side(contacts::edge_key(123, 1)) == 1);
+    CHECK(ctx, contacts::edge_side(contacts::edge_key(123, 0)) == 0);
 }
 
 void test_pairs_reporting_truth_table(TestCtx &ctx) {
@@ -177,7 +177,7 @@ void test_pairs_cluster_records_and_events(TestCtx &ctx) {
     find_pairs(world);
 
     // one record and one emitted pair per overlapping pair; the move set consumed
-    CHECK(ctx, world.pairs.record_count == 3 && world.pairs.colliding_pairs.length == 3);
+    CHECK(ctx, world.contacts.contact_count == 3 && world.pairs.colliding_pairs.length == 3);
     CHECK(ctx, emitted(world, a, b) && emitted(world, a, c) && emitted(world, b, c));
     CHECK(ctx, pair_list_length(world, a) == 2 && pair_list_length(world, b) == 2 && pair_list_length(world, c) == 2);
     CHECK(ctx, pair_list_length(world, far) == 0);
@@ -189,15 +189,15 @@ void test_pairs_cluster_records_and_events(TestCtx &ctx) {
         const Pairs::CollidingPair &pair = world.pairs.colliding_pairs[i];
         const RigidBody *record_a = world.bodies.pool[pair.body_index_a];
         const RigidBody *record_b = world.bodies.pool[pair.body_index_b];
-        records[i] = pair.pair_record;
-        CHECK(ctx, pair.pair_record == pairs::find_pair_record(world.pairs, *record_a, *record_b));
+        records[i] = pair.contact_index;
+        CHECK(ctx, pair.contact_index == contacts::find_contact(world.contacts, *record_a, *record_b));
         CHECK(ctx, record_a->user_data >= 101 && record_a->user_data <= 103 && record_b->user_data >= 101 && record_b->user_data <= 103);
     }
 
     // the next step finds the same records, and none new
     find_pairs(world);
-    CHECK(ctx, world.pairs.record_count == 3 && world.pairs.colliding_pairs.length == 3);
-    for (uint32_t i = 0; i < world.pairs.colliding_pairs.length; i++) CHECK(ctx, world.pairs.colliding_pairs[i].pair_record == records[i]);
+    CHECK(ctx, world.contacts.contact_count == 3 && world.pairs.colliding_pairs.length == 3);
+    for (uint32_t i = 0; i < world.pairs.colliding_pairs.length; i++) CHECK(ctx, world.pairs.colliding_pairs[i].contact_index == records[i]);
 
     release_world(world);
     shape = nullptr;
@@ -212,8 +212,8 @@ void test_pairs_record_survives_while_overlapping(TestCtx &ctx) {
     const BodyId a = add_body(world, shape, layer, {0, 0, 0});
     const BodyId b = add_body(world, shape, layer, {0.4f, 0, 0});
     find_pairs(world);
-    const int32_t record = pairs::find_pair_record(world.pairs, *bodies::get(world.bodies, a), *bodies::get(world.bodies, b));
-    CHECK(ctx, record != pairs::INVALID_PAIR_KEY && world.pairs.record_count == 1);
+    const int32_t record = contacts::find_contact(world.contacts, *bodies::get(world.bodies, a), *bodies::get(world.bodies, b));
+    CHECK(ctx, record != contacts::INVALID_CONTACT_KEY && world.contacts.contact_count == 1);
 
     // b slides along y, escaping its fat leaf more than once, while the boxes keep overlapping: the same record, every step
     bool same_record = true;
@@ -222,9 +222,9 @@ void test_pairs_record_survives_while_overlapping(TestCtx &ctx) {
         rigid_body::set_position(world, b, vec3f::make(0.4f, 0.04f * (float)step, 0), false);
         escaped = escaped || bodies::get(world.bodies, b)->in_move_set;
         find_pairs(world);
-        same_record = same_record && world.pairs.record_count == 1 && pairs::find_pair_record(world.pairs, *bodies::get(world.bodies, a), *bodies::get(world.bodies, b)) == record &&
-                      pairs::find_pair_record(world.pairs, *bodies::get(world.bodies, b), *bodies::get(world.bodies, a)) == record && world.pairs.colliding_pairs.length == 1 &&
-                      world.pairs.colliding_pairs.length == 1 && world.pairs.colliding_pairs[0].pair_record == record;
+        same_record = same_record && world.contacts.contact_count == 1 && contacts::find_contact(world.contacts, *bodies::get(world.bodies, a), *bodies::get(world.bodies, b)) == record &&
+                      contacts::find_contact(world.contacts, *bodies::get(world.bodies, b), *bodies::get(world.bodies, a)) == record && world.pairs.colliding_pairs.length == 1 &&
+                      world.pairs.colliding_pairs.length == 1 && world.pairs.colliding_pairs[0].contact_index == record;
     }
     CHECK(ctx, escaped);
     CHECK(ctx, same_record);
@@ -232,8 +232,8 @@ void test_pairs_record_survives_while_overlapping(TestCtx &ctx) {
     // once they part beyond the fat boxes the record goes
     rigid_body::set_position(world, b, vec3f::make(5, 0, 0), false);
     find_pairs(world);
-    CHECK(ctx, world.pairs.record_count == 0 && world.pairs.colliding_pairs.length == 0 && world.pairs.colliding_pairs.length == 0);
-    CHECK(ctx, bodies::get(world.bodies, a)->head_pair_key == pairs::INVALID_PAIR_KEY && bodies::get(world.bodies, b)->head_pair_key == pairs::INVALID_PAIR_KEY);
+    CHECK(ctx, world.contacts.contact_count == 0 && world.pairs.colliding_pairs.length == 0 && world.pairs.colliding_pairs.length == 0);
+    CHECK(ctx, bodies::get(world.bodies, a)->head_pair_key == contacts::INVALID_CONTACT_KEY && bodies::get(world.bodies, b)->head_pair_key == contacts::INVALID_CONTACT_KEY);
 
     release_world(world);
     shape = nullptr;
@@ -250,13 +250,13 @@ void test_pairs_persist_through_sleep(TestCtx &ctx) {
 
     // the first pass discovers and emits the pair, and the record persists
     find_pairs(world);
-    CHECK(ctx, world.pairs.colliding_pairs.length == 1 && world.pairs.record_count == 1);
+    CHECK(ctx, world.pairs.colliding_pairs.length == 1 && world.contacts.contact_count == 1);
 
     // both asleep: the record persists but is not emitted (both have INACTIVE_BODY_INDEX)
     rigid_body::sleep(world, a);
     rigid_body::sleep(world, b);
     find_pairs(world);
-    CHECK(ctx, world.pairs.colliding_pairs.length == 0 && world.pairs.record_count == 1 && world.pairs.colliding_pairs.length == 0);
+    CHECK(ctx, world.pairs.colliding_pairs.length == 0 && world.contacts.contact_count == 1 && world.pairs.colliding_pairs.length == 0);
 
     // waking one (without moving it) re-emits the persisted pair
     rigid_body::wake(world, a);
@@ -276,19 +276,19 @@ void test_pairs_teleport_sleeping_destroys_record(TestCtx &ctx) {
     const BodyId a = add_body(world, shape, layer, {0, 0, 0});
     const BodyId b = add_body(world, shape, layer, {0.4f, 0, 0});
     find_pairs(world);
-    CHECK(ctx, world.pairs.record_count == 1);
+    CHECK(ctx, world.contacts.contact_count == 1);
 
     rigid_body::sleep(world, a);
     rigid_body::sleep(world, b);
     find_pairs(world);
-    CHECK(ctx, world.pairs.record_count == 1 && world.pairs.colliding_pairs.length == 0);
+    CHECK(ctx, world.contacts.contact_count == 1 && world.pairs.colliding_pairs.length == 0);
 
     // a sleeping body teleported away without waking: the moved flag routes the pair past the sleeping-pair skip, so the
     // separated record is destroyed this step
     rigid_body::set_position(world, a, vec3f::make(100, 0, 0), false);
     find_pairs(world);
-    CHECK(ctx, world.pairs.record_count == 0);
-    CHECK(ctx, world.pairs.free_records.length == 1 && world.pairs.records[0].body_index[0] == pairs::INVALID_PAIR_KEY);
+    CHECK(ctx, world.contacts.contact_count == 0);
+    CHECK(ctx, world.contacts.free_indices.length == 1 && world.contacts.contacts[0].body_index[0] == contacts::INVALID_CONTACT_KEY);
 
     release_world(world);
     shape = nullptr;
@@ -303,14 +303,14 @@ void test_pairs_teleport_sleeping_discovers_pair(TestCtx &ctx) {
     const BodyId a = add_body(world, shape, layer, {0, 0, 0});
     const BodyId b = add_body(world, shape, layer, {50, 0, 0});
     find_pairs(world);
-    CHECK(ctx, world.pairs.colliding_pairs.length == 0 && world.pairs.record_count == 0);
+    CHECK(ctx, world.pairs.colliding_pairs.length == 0 && world.contacts.contact_count == 0);
     rigid_body::sleep(world, a);
     rigid_body::sleep(world, b);
 
     // a sleeping body teleported onto another without waking still discovers the overlap
     rigid_body::set_position(world, a, vec3f::make(50.4f, 0, 0), false);
     find_pairs(world);
-    CHECK(ctx, world.pairs.colliding_pairs.length == 0 && world.pairs.record_count == 1);
+    CHECK(ctx, world.pairs.colliding_pairs.length == 0 && world.contacts.contact_count == 1);
 
     // waking one emits it
     rigid_body::wake(world, a);
@@ -330,11 +330,11 @@ void test_pairs_removal_purges(TestCtx &ctx) {
     const BodyId a = add_body(world, shape, layer, {0, 0, 0});
     const BodyId b = add_body(world, shape, layer, {0.4f, 0, 0});
     find_pairs(world);
-    CHECK(ctx, world.pairs.colliding_pairs.length == 1 && world.pairs.record_count == 1);
+    CHECK(ctx, world.pairs.colliding_pairs.length == 1 && world.contacts.contact_count == 1);
 
     // removing one body of the pair purges its record from both lists
     rigid_body::remove(world, b);
-    CHECK(ctx, world.pairs.record_count == 0 && bodies::get(world.bodies, a)->head_pair_key == pairs::INVALID_PAIR_KEY);
+    CHECK(ctx, world.contacts.contact_count == 0 && bodies::get(world.bodies, a)->head_pair_key == contacts::INVALID_CONTACT_KEY);
 
     find_pairs(world);
     CHECK(ctx, world.pairs.colliding_pairs.length == 0 && world.pairs.colliding_pairs.length == 0);
@@ -344,7 +344,7 @@ void test_pairs_removal_purges(TestCtx &ctx) {
     const BodyId c = add_body(world, shape, layer, {-0.4f, 0, 0});
     rigid_body::remove(world, c);
     find_pairs(world);
-    CHECK(ctx, world.pairs.record_count == 0 && world.pairs.moved.length == 0);
+    CHECK(ctx, world.contacts.contact_count == 0 && world.pairs.moved.length == 0);
 
     release_world(world);
     shape = nullptr;
@@ -369,7 +369,7 @@ void test_pairs_recycled_bodies_stay_distinct(TestCtx &ctx) {
     CHECK(ctx, high_ids);
 
     find_pairs(world);
-    CHECK(ctx, world.pairs.record_count == 3 && world.pairs.colliding_pairs.length == 3);
+    CHECK(ctx, world.contacts.contact_count == 3 && world.pairs.colliding_pairs.length == 3);
 
     release_world(world);
     shape = nullptr;
@@ -388,22 +388,22 @@ void test_pairs_hub_with_spokes(TestCtx &ctx) {
                             add_body(world, spoke_shape, layer, {0, 0.58f, 0}), add_body(world, spoke_shape, layer, {0, -0.58f, 0})};
 
     find_pairs(world);
-    CHECK(ctx, world.pairs.record_count == 4 && world.pairs.colliding_pairs.length == 4 && pair_list_length(world, hub) == 4);
+    CHECK(ctx, world.contacts.contact_count == 4 && world.pairs.colliding_pairs.length == 4 && pair_list_length(world, hub) == 4);
 
     // removing two spokes unlinks their records from the hub's list (one the head, one interior)
     rigid_body::remove(world, spokes[0]);
     rigid_body::remove(world, spokes[1]);
-    CHECK(ctx, world.pairs.record_count == 2 && pair_list_length(world, hub) == 2 && world.pairs.free_records.length == 2);
+    CHECK(ctx, world.contacts.contact_count == 2 && pair_list_length(world, hub) == 2 && world.contacts.free_indices.length == 2);
 
     find_pairs(world);
     CHECK(ctx, world.pairs.colliding_pairs.length == 2 && emitted(world, hub, spokes[2]) && emitted(world, hub, spokes[3]));
 
     // a new overlapping body reuses a freed record slot
-    const uint32_t record_slots = world.pairs.records.length;
+    const uint32_t record_slots = world.contacts.contacts.length;
     const BodyId replacement = add_body(world, spoke_shape, layer, {0.58f, 0, 0});
     find_pairs(world);
-    CHECK(ctx, world.pairs.record_count == 3 && world.pairs.colliding_pairs.length == 3 && emitted(world, hub, replacement));
-    CHECK(ctx, world.pairs.records.length == record_slots && world.pairs.free_records.length == 1);
+    CHECK(ctx, world.contacts.contact_count == 3 && world.pairs.colliding_pairs.length == 3 && emitted(world, hub, replacement));
+    CHECK(ctx, world.contacts.contacts.length == record_slots && world.contacts.free_indices.length == 1);
     CHECK(ctx, pair_list_length(world, hub) == 3);
 
     release_world(world);
@@ -419,12 +419,12 @@ void test_pairs_pose_cache(TestCtx &ctx) {
 
     const BodyId a = add_body(world, shape, layer, {0, 0, 0});
     const BodyId b = add_body(world, shape, layer, {0.4f, 0, 0});
-    const int32_t record = pairs::add_pair_record(world.pairs, *bodies::get(world.bodies, a), *bodies::get(world.bodies, b));
-    const Pairs::PoseCache &cache = world.pairs.pose_cache[(uint32_t)record];
-    CHECK(ctx, !cache.valid && world.pairs.first_contact[(uint32_t)record] == contacts::INVALID_CONTACT_KEY);
+    const int32_t record = contacts::create_contact(world.contacts, *bodies::get(world.bodies, a), *bodies::get(world.bodies, b));
+    const Contacts::PoseCache &cache = world.contacts.contacts[(uint32_t)record].pose_cache;
+    CHECK(ctx, !cache.valid && world.contacts.contacts[(uint32_t)record].manifold_count == 0);
 
     bodies::sim(world.bodies, *bodies::get(world.bodies, a)).quaternion = quatf::make(0, 0, 0.6f, 0.8f);
-    pairs::set_cache(world.pairs, world.bodies, record, *bodies::get(world.bodies, a), *bodies::get(world.bodies, b), true);
+    contacts::set_cache(world.contacts, world.bodies, record, *bodies::get(world.bodies, a), *bodies::get(world.bodies, b), true);
     CHECK(ctx, cache.valid);
     CHECK(ctx, near3(cache.relative_position, 0.112f, -0.384f, 0.0f, 1e-5f));
     CHECK(ctx, cache.relative_rotation.z == -0.6f && cache.relative_rotation.w == 0.8f);
@@ -433,9 +433,9 @@ void test_pairs_pose_cache(TestCtx &ctx) {
     // a reused record starts invalid
     rigid_body::remove(world, b);
     const BodyId c = add_body(world, shape, layer, {0.4f, 0, 0});
-    const int32_t reused = pairs::add_pair_record(world.pairs, *bodies::get(world.bodies, a), *bodies::get(world.bodies, c));
-    CHECK(ctx, reused == record && !world.pairs.pose_cache[(uint32_t)reused].valid);
-    CHECK(ctx, pairs::find_pair_record(world.pairs, *bodies::get(world.bodies, c), *bodies::get(world.bodies, a)) == reused);
+    const int32_t reused = contacts::create_contact(world.contacts, *bodies::get(world.bodies, a), *bodies::get(world.bodies, c));
+    CHECK(ctx, reused == record && !world.contacts.contacts[(uint32_t)reused].pose_cache.valid);
+    CHECK(ctx, contacts::find_contact(world.contacts, *bodies::get(world.bodies, c), *bodies::get(world.bodies, a)) == reused);
 
     release_world(world);
     shape = nullptr;
@@ -450,17 +450,17 @@ void test_pairs_recycle_within_the_distance(TestCtx &ctx) {
     Ref<Shape> shape = box::create({.half_extents = vec3f::splat(0.5f)});
     const BodyId a = add_body(world, shape, layer, {0, 0, 0});
     const BodyId b = add_body(world, shape, layer, {1, 0, 0});
-    const int32_t record = pairs::add_pair_record(world.pairs, *bodies::get(world.bodies, a), *bodies::get(world.bodies, b));
-    pairs::set_cache(world.pairs, world.bodies, record, *bodies::get(world.bodies, a), *bodies::get(world.bodies, b), true);
-    const Pairs::PoseCache &cache = world.pairs.pose_cache[(uint32_t)record];
+    const int32_t record = contacts::create_contact(world.contacts, *bodies::get(world.bodies, a), *bodies::get(world.bodies, b));
+    contacts::set_cache(world.contacts, world.bodies, record, *bodies::get(world.bodies, a), *bodies::get(world.bodies, b), true);
+    const Contacts::PoseCache &cache = world.contacts.contacts[(uint32_t)record].pose_cache;
 
-    CHECK(ctx, pairs::can_recycle(cache, world.bodies, *bodies::get(world.bodies, a), *bodies::get(world.bodies, b), 0.05f));
+    CHECK(ctx, contacts::can_recycle(cache, world.bodies, *bodies::get(world.bodies, a), *bodies::get(world.bodies, b), 0.05f));
     bodies::sim(world.bodies, *bodies::get(world.bodies, b)).position = vec3f::make(1.04f, 0, 0);
-    CHECK(ctx, pairs::can_recycle(cache, world.bodies, *bodies::get(world.bodies, a), *bodies::get(world.bodies, b), 0.05f));
+    CHECK(ctx, contacts::can_recycle(cache, world.bodies, *bodies::get(world.bodies, a), *bodies::get(world.bodies, b), 0.05f));
     bodies::sim(world.bodies, *bodies::get(world.bodies, b)).position = vec3f::make(1, 0, 0);
     bodies::sim(world.bodies, *bodies::get(world.bodies, b)).quaternion = turned(3.0f);
-    CHECK(ctx, pairs::can_recycle(cache, world.bodies, *bodies::get(world.bodies, a), *bodies::get(world.bodies, b), 0.05f));
-    CHECK(ctx, !pairs::can_recycle(cache, world.bodies, *bodies::get(world.bodies, a), *bodies::get(world.bodies, b), 0.0f));
+    CHECK(ctx, contacts::can_recycle(cache, world.bodies, *bodies::get(world.bodies, a), *bodies::get(world.bodies, b), 0.05f));
+    CHECK(ctx, !contacts::can_recycle(cache, world.bodies, *bodies::get(world.bodies, a), *bodies::get(world.bodies, b), 0.0f));
 
     release_world(world);
     shape = nullptr;
@@ -473,31 +473,31 @@ void test_pairs_recycle_rejects_translation_turn_and_slack(TestCtx &ctx) {
     Ref<Shape> shape = box::create({.half_extents = vec3f::splat(0.5f)});
     const BodyId a = add_body(world, shape, layer, {0, 0, 0});
     const BodyId b = add_body(world, shape, layer, {1, 0, 0});
-    const int32_t record = pairs::add_pair_record(world.pairs, *bodies::get(world.bodies, a), *bodies::get(world.bodies, b));
-    pairs::set_cache(world.pairs, world.bodies, record, *bodies::get(world.bodies, a), *bodies::get(world.bodies, b), true);
-    const Pairs::PoseCache &cache = world.pairs.pose_cache[(uint32_t)record];
+    const int32_t record = contacts::create_contact(world.contacts, *bodies::get(world.bodies, a), *bodies::get(world.bodies, b));
+    contacts::set_cache(world.contacts, world.bodies, record, *bodies::get(world.bodies, a), *bodies::get(world.bodies, b), true);
+    const Contacts::PoseCache &cache = world.contacts.contacts[(uint32_t)record].pose_cache;
 
     // the relative translation past the distance
     bodies::sim(world.bodies, *bodies::get(world.bodies, b)).position = vec3f::make(1.06f, 0, 0);
-    CHECK(ctx, !pairs::can_recycle(cache, world.bodies, *bodies::get(world.bodies, a), *bodies::get(world.bodies, b), 0.05f));
+    CHECK(ctx, !contacts::can_recycle(cache, world.bodies, *bodies::get(world.bodies, a), *bodies::get(world.bodies, b), 0.05f));
 
     // both bodies turned 11 degrees together: no relative motion, but each turned past 10 degrees
     bodies::sim(world.bodies, *bodies::get(world.bodies, b)).position = vec3f::make(1, 0, 0);
     bodies::sim(world.bodies, *bodies::get(world.bodies, a)).quaternion = turned(11.0f);
     bodies::sim(world.bodies, *bodies::get(world.bodies, b)).quaternion = turned(11.0f);
     bodies::sim(world.bodies, *bodies::get(world.bodies, b)).position = vec3f::transform_quat(vec3f::make(1, 0, 0), rigid_body::get_quaternion(world, a));
-    CHECK(ctx, !pairs::can_recycle(cache, world.bodies, *bodies::get(world.bodies, a), *bodies::get(world.bodies, b), 0.05f));
+    CHECK(ctx, !contacts::can_recycle(cache, world.bodies, *bodies::get(world.bodies, a), *bodies::get(world.bodies, b), 0.05f));
 
     // a turn that fits alone does not once the translation has used up the slack
     bodies::sim(world.bodies, *bodies::get(world.bodies, a)).quaternion = quatf::identity();
     bodies::sim(world.bodies, *bodies::get(world.bodies, b)).quaternion = turned(3.0f);
     bodies::sim(world.bodies, *bodies::get(world.bodies, b)).position = vec3f::make(1.03f, 0, 0);
-    CHECK(ctx, !pairs::can_recycle(cache, world.bodies, *bodies::get(world.bodies, a), *bodies::get(world.bodies, b), 0.05f));
+    CHECK(ctx, !contacts::can_recycle(cache, world.bodies, *bodies::get(world.bodies, a), *bodies::get(world.bodies, b), 0.05f));
 
     // a turn swept across the bodies' extents
     bodies::sim(world.bodies, *bodies::get(world.bodies, b)).position = vec3f::make(1, 0, 0);
     bodies::sim(world.bodies, *bodies::get(world.bodies, b)).quaternion = turned(5.0f);
-    CHECK(ctx, !pairs::can_recycle(cache, world.bodies, *bodies::get(world.bodies, a), *bodies::get(world.bodies, b), 0.05f));
+    CHECK(ctx, !contacts::can_recycle(cache, world.bodies, *bodies::get(world.bodies, a), *bodies::get(world.bodies, b), 0.05f));
 
     release_world(world);
     shape = nullptr;
@@ -525,8 +525,7 @@ void test_pairs_recycled_contact_takes_a_new_friction_next_step(TestCtx &ctx) {
     const BodyId box = resting_box(world, layer, floor_shape, box_shape, floor);
     CHECK(ctx, world.contact_constraints.contact_indices.length == 1);
     CHECK_NEAR(ctx, contact_constraints::constraint_at(world.contact_constraints, world.contacts, 0).friction, 0.5f, 1e-6f);
-    const int32_t record = world.contacts.contacts[(uint32_t)contact_constraints::contact_at(world.contact_constraints, world.contacts, 0).contact_index].pair_record;
-    CHECK(ctx, world.pairs.pose_cache[(uint32_t)record].valid);
+    CHECK(ctx, contact_constraints::contact_at(world.contact_constraints, world.contacts, 0).pose_cache.valid);
 
     rigid_body::set_friction(world, box, 0.0f);
     world::step(world, 1.0f / 60.0f);

@@ -572,7 +572,13 @@ void test_user_shape_live_reduction_toggle_regroups_stationary_cells(TestCtx &ct
     for (int frame = 0; frame < 3; ++frame) {
         bodies::get(world.bodies, terrain)->use_manifold_reduction = frame != 1;
         step_world(world);
-        CHECK(ctx, world.contact_constraints.contact_indices.length == (frame == 1 ? 2u : 1u));
+        uint32_t constrained = 0;
+        for (uint32_t j = 0; j < world.contact_constraints.contact_indices.length; ++j) {
+            const auto &contact = world.contacts.contacts[world.contact_constraints.contact_indices[j]];
+            const ManifoldRecord *manifolds = contacts::manifolds_of(world.contacts, contact);
+            for (uint32_t m = 0; m < contact.manifold_count; ++m) constrained += contacts::is_constrained(world.contacts, manifolds[m]);
+        }
+        CHECK(ctx, constrained == (frame == 1 ? 2u : 1u));
     }
     release_world_scene(scene);
 }
@@ -593,15 +599,21 @@ void test_user_shape_exact_contacts_reuse_overflow_manifolds(TestCtx &ctx) {
         bodies::get(world.bodies, terrain)->use_manifold_reduction = frame == 1;
         step_world(world);
         const auto &rows = world.contact_constraints.contact_indices;
-        CHECK(ctx, rows.length == (frame == 1 ? 1u : 36u));
-        if (frame != 1) {
-            bool seen[36] = {};
-            for (uint32_t j = 0; j < rows.length; ++j) {
-                const auto &contact = world.contacts.contacts[rows[j]];
+        uint32_t constrained = 0;
+        bool seen[36] = {};
+        for (uint32_t j = 0; j < rows.length; ++j) {
+            const auto &contact = world.contacts.contacts[rows[j]];
+            const ManifoldRecord *manifolds = contacts::manifolds_of(world.contacts, contact);
+            for (uint32_t m = 0; m < contact.manifold_count; ++m) {
+                if (!contacts::is_constrained(world.contacts, manifolds[m])) continue;
+                constrained++;
                 uint32_t cell;
                 SubShapeId remainder;
-                if (pop_cell(cell, remainder, cells_of(floor.shape), contact.sub_shape_id_a) && cell < 36) seen[cell] = true;
+                if (pop_cell(cell, remainder, cells_of(floor.shape), manifolds[m].sub_shape_id_a) && cell < 36) seen[cell] = true;
             }
+        }
+        CHECK(ctx, constrained == (frame == 1 ? 1u : 36u));
+        if (frame != 1) {
             for (bool found : seen) CHECK(ctx, found);
         }
         if (frame == 0) storage = world.narrowphase_scratch.overflow_manifolds.data;
@@ -638,7 +650,7 @@ void test_user_shape_material_overrides_follow_reported_manifold(TestCtx &ctx) {
             const auto &rows = world.contact_constraints.contact_indices;
             CHECK(ctx, rows.length == (reduce ? 0u : 1u));
             if (!reduce && rows.length == 1) {
-                const auto &c = world.contacts.contacts[rows[0]];
+                const ManifoldRecord &c = contact_constraints::manifold_at(world.contact_constraints, world.contacts, 0);
                 CHECK(ctx, shapes::get_shape_material(rigid_body::get_shape(world, ground), c.sub_shape_id_a) != sensor_material);
                 CHECK(ctx, c.constraint.friction == .875f);
             }

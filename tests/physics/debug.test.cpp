@@ -348,7 +348,7 @@ void test_debug_contacts_of_a_resting_box(TestCtx &ctx) {
         return;
     }
     const Contacts::Contact &contact = contact_constraints::contact_at(scene.world->contact_constraints, scene.world->contacts, 0);
-    const ContactConstraints::Constraint &constraint = contact.constraint;
+    const ContactConstraints::Constraint &constraint = contact_constraints::constraint_at(scene.world->contact_constraints, scene.world->contacts, 0);
     CHECK(ctx, constraint.num_contact_points == 4);
     CHECK_NEAR(ctx, scalar::abs(constraint.normal.y), 1.0f, 1e-4f);
 

@@ -21,15 +21,15 @@ struct PairEvent {
     BodyId body_id_b;
     uint64_t user_data_a;
     uint64_t user_data_b;
-    /** the persistent pair record, stable for the step */
-    int32_t pair_record;
+    /** the pair's persistent contact, stable for the step */
+    int32_t contact_index;
 };
 
 /** a contact the narrowphase made or kept, with its manifold */
 struct ContactEvent {
+    /** the pair's contact, and the manifold's place among its manifolds */
     int32_t contact_index;
-    /** -1 for a contact that makes no constraint */
-    int32_t constraint_index;
+    uint32_t manifold_index;
     uint32_t body_index_a;
     uint32_t body_index_b;
     BodyId body_id_a;

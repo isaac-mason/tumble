@@ -282,6 +282,7 @@ static thread_local PolytopeScratch g_reach_scratch;
 static void update_body_shape(Bodies &bodies, RigidBody *body) {
     BodySim &sim = bodies::sim(bodies, *body);
     body->caches_pairs = shapes::caches_pairs(body->shape);
+    body->yields_multiple_manifolds = shapes::yields_multiple_manifolds(body->shape);
     ConvexGeometry geometry;
     sim.convex_reach = convex::get_convex_geometry(geometry, body->shape, vec3f::splat(1.0f), g_reach_scratch) ? geometry.reach : -1.0f;
     const AABox local_bounds = body->shape->aabb;
@@ -349,7 +350,7 @@ bool remove(World &world, BodyId body_id) {
 
     sleep::sleep(bodies, body);
     constraints::destroy_body_constraints(world.constraints, bodies, *body);
-    pairs::purge_body_pairs(world.pairs, world.contacts, bodies, *body, world.events);
+    contacts::purge_body_contacts(world.contacts, bodies, *body, world.events);
     broadphase::remove_body(world.broadphase, body);
     solver_sets::remove_body(bodies, *body);
 
@@ -603,16 +604,13 @@ void set_shape(World &world, BodyId body_id, Shape *shape, bool wake) {
     body->shape = shape;
     update_body_shape(world.bodies, body);
     // the pair cache would rebuild last step's contacts, made with the old shape
-    pairs::invalidate_body_cache(world.pairs, *body);
+    contacts::invalidate_body_cache(world.contacts, *body);
     // The same leaf and feature numbers can name different geometry after an edit.
-    for (int32_t edge = body->head_pair_key; edge != pairs::INVALID_PAIR_KEY;) {
-        const int32_t record = pairs::get_pair_edge_record(edge);
-        for (int32_t index = world.pairs.first_contact[record]; index != contacts::INVALID_CONTACT_KEY;) {
-            Contacts::Contact &contact = world.contacts.contacts[index];
-            contact.has_solved = false;
-            index = contact.next_in_pair;
-        }
-        edge = world.pairs.records[record].edges[pairs::get_pair_edge_side(edge)].next;
+    for (int32_t key = body->head_pair_key; key != contacts::INVALID_CONTACT_KEY;) {
+        Contacts::Contact &contact = world.contacts.contacts[(uint32_t)contacts::edge_contact(key)];
+        ManifoldRecord *manifolds = contacts::manifolds_of(world.contacts, contact);
+        for (uint32_t i = 0; i < contact.manifold_count; i++) manifolds[i].has_solved = false;
+        key = contact.edges[contacts::edge_side(key)].next;
     }
     constraints::notify_shape_changed(world.constraints, *body, vec3f::subtract(body->shape->center_of_mass, previous_center_of_mass));
     notify_bounds_changed(world, body);
@@ -662,28 +660,28 @@ void set_friction(World &world, BodyId body_id, float friction) {
     RigidBody *body = resolve(world, body_id);
     if (body == nullptr) return;
     body->friction = friction;
-    pairs::invalidate_recycling(world.pairs, *body);
+    contacts::invalidate_recycling(world.contacts, *body);
 }
 
 void set_restitution(World &world, BodyId body_id, float restitution) {
     RigidBody *body = resolve(world, body_id);
     if (body == nullptr) return;
     body->restitution = restitution;
-    pairs::invalidate_recycling(world.pairs, *body);
+    contacts::invalidate_recycling(world.contacts, *body);
 }
 
 void set_friction_combine_mode(World &world, BodyId body_id, MaterialCombineMode mode) {
     RigidBody *body = resolve(world, body_id);
     if (body == nullptr) return;
     body->friction_combine_mode = mode;
-    pairs::invalidate_recycling(world.pairs, *body);
+    contacts::invalidate_recycling(world.contacts, *body);
 }
 
 void set_restitution_combine_mode(World &world, BodyId body_id, MaterialCombineMode mode) {
     RigidBody *body = resolve(world, body_id);
     if (body == nullptr) return;
     body->restitution_combine_mode = mode;
-    pairs::invalidate_recycling(world.pairs, *body);
+    contacts::invalidate_recycling(world.contacts, *body);
 }
 
 void set_motion_type(World &world, BodyId body_id, MotionType motion_type, bool wake) {

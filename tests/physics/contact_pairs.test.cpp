@@ -319,10 +319,10 @@ void test_recycling_separated_pair_keeps_body_asleep(TestCtx &ctx) {
     const BodyId asleep = rigid_body::create(*scene.world, settings);
     rigid_body::sleep(*scene.world, asleep);
     step_world(*scene.world);
-    const int32_t record = pairs::find_pair_record(scene.world->pairs, *bodies::get(scene.world->bodies, awake), *bodies::get(scene.world->bodies, asleep));
-    CHECK(ctx, record != pairs::INVALID_PAIR_KEY);
-    if (record != pairs::INVALID_PAIR_KEY) {
-        CHECK(ctx, scene.world->pairs.pose_cache[record].valid && !scene.world->pairs.pose_cache[record].touching);
+    const int32_t index = contacts::find_contact(scene.world->contacts, *bodies::get(scene.world->bodies, awake), *bodies::get(scene.world->bodies, asleep));
+    CHECK(ctx, index != contacts::INVALID_CONTACT_KEY);
+    if (index != contacts::INVALID_CONTACT_KEY) {
+        CHECK(ctx, scene.world->contacts.contacts[(uint32_t)index].pose_cache.valid && !scene.world->contacts.contacts[(uint32_t)index].pose_cache.touching);
         CHECK(ctx, rigid_body::is_sleeping(*scene.world, asleep));
         step_world(*scene.world);
         CHECK(ctx, rigid_body::is_sleeping(*scene.world, asleep));
@@ -377,7 +377,7 @@ void test_mixed_compound_contacts_follow_listener_per_child(TestCtx &ctx) {
             auto check_solid = [&](SubShapeId expected) {
                 CHECK(ctx, world.contact_constraints.contact_indices.length == 1);
                 if (world.contact_constraints.contact_indices.length != 1) return;
-                const auto &contact = world.contacts.contacts[world.contact_constraints.contact_indices[0]];
+                const auto &contact = contact_constraints::manifold_at(world.contact_constraints, world.contacts, 0);
                 CHECK(ctx, contact.sub_shape_id_b == expected);
                 CHECK(ctx, contact.constraint.contact_points[0].normal_lambda > 0);
                 CHECK(ctx, !rigid_body::is_sleeping(*scene.world, body));
