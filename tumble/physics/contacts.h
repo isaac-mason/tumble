@@ -13,7 +13,7 @@
 #include "tumble/physics/island_links.h"
 #include "tumble/physics/manifold/manifold.h"
 #include "tumble/physics/manifold/persistent_manifold.h"
-#include "tumble/physics/shapes/triangle_mesh.h"
+#include "tumble/physics/shapes/container.h"
 #include "tumble/util/collections.h"
 
 TUMBLE_NAMESPACE_BEGIN
@@ -30,7 +30,7 @@ namespace contacts {
 constexpr int32_t INVALID_CONTACT_KEY = -1;
 /** a contact not yet given a graph colour */
 constexpr uint32_t NO_COLOUR = ~0u;
-/** manifold blocks hold 1 << class records, up to the most a mesh can give */
+/** manifold blocks hold 1 << class records, up to the most a container can give */
 constexpr uint32_t MANIFOLD_CLASS_COUNT = 16;
 
 }  // namespace contacts
@@ -80,8 +80,8 @@ struct Contacts {
         IslandLinks island;
         /** a shape of the pair can give more than one manifold: it is solved a manifold at a time, not in the wide batches */
         bool multi_manifold;
-        /** its entry in Contacts::mesh_caches, -1 for none */
-        int32_t mesh_cache_index;
+        /** its entry in Contacts::leaf_caches, -1 for none */
+        int32_t leaf_cache_index;
         /** its manifolds, the first manifold_count of the block of 1 << manifold_class at manifold_block */
         uint32_t manifold_count;
         uint32_t manifold_class;
@@ -98,9 +98,9 @@ struct Contacts {
     /** manifolds in blocks of 1 << class, by class; a freed block waits on its class's list */
     collections::Array<Manifold> manifold_blocks[contacts::MANIFOLD_CLASS_COUNT];
     collections::Array<uint32_t> free_manifold_blocks[contacts::MANIFOLD_CLASS_COUNT];
-    /** the triangles of the convex and mesh pairs; a freed one keeps its storage for the next */
-    collections::Array<MeshContactCache> mesh_caches;
-    collections::Array<int32_t> free_mesh_caches;
+    /** the leaves of the container pairs; a freed one keeps its storage for the next */
+    collections::Array<LeafCache> leaf_caches;
+    collections::Array<int32_t> free_leaf_caches;
     /**
      * a removed body's manifolds, reported at the start of the next step: [body_id_a, body_id_b, sub_shape_id_a,
      * sub_shape_id_b] each
@@ -172,8 +172,8 @@ void invalidate_recycling(Contacts &contacts, const RigidBody &body);
 void invalidate_all_recycling(Contacts &contacts);
 /** the contact's convex cache for body a's and b's shapes in that order, emptied when it was made for others */
 ConvexPairCache &get_convex_cache(Contacts &contacts, int32_t contact_index, const RigidBody &body_a, const RigidBody &body_b);
-/** the contact's mesh contact cache, made on first use */
-MeshContactCache &get_mesh_cache(Contacts &contacts, int32_t contact_index);
+/** the contact's leaf cache, made on first use */
+LeafCache &get_leaf_cache(Contacts &contacts, int32_t contact_index);
 
 }  // namespace contacts
 

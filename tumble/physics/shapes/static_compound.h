@@ -49,15 +49,16 @@ void cast_ray(CastRayCollector &collector, const CastRaySettings &settings, cons
 void collide_point(CollidePointCollector &collector, const CollidePointSettings &settings, Vec3f point,
                    const Shape *shape_b, const SubShapeIdBuilder &sub_shape_id_b, const Transform &transform_b);
 
+/** every child whose leaf in the bvh meets the box, in the compound's unscaled space */
+void for_each_leaf(const Shape *shape, const AABox &bounds, LeafVisitor visit, void *context);
+
 /** a's children whose bounds overlap b's, against b through the collide table */
-template <typename Out>
-void collide_static_compound_vs_shape(Out &collector, const CollideShapeSettings &settings,
+void collide_static_compound_vs_shape(CollideShapeCollector &collector, const CollideShapeSettings &settings,
                                       const Shape *shape_a, const SubShapeIdBuilder &sub_shape_id_a,
                                       const Transform &transform_a, const Shape *shape_b,
                                       const SubShapeIdBuilder &sub_shape_id_b, const Transform &transform_b);
 /** a against b's children whose bounds overlap a's, through the collide table */
-template <typename Out>
-void collide_shape_vs_static_compound(Out &collector, const CollideShapeSettings &settings,
+void collide_shape_vs_static_compound(CollideShapeCollector &collector, const CollideShapeSettings &settings,
                                       const Shape *shape_a, const SubShapeIdBuilder &sub_shape_id_a,
                                       const Transform &transform_a, const Shape *shape_b,
                                       const SubShapeIdBuilder &sub_shape_id_b, const Transform &transform_b);

@@ -147,19 +147,38 @@ static bool set_voxel(Voxels &voxels, int x, int y, int z, bool filled) {
     return true;
 }
 
-static VoxelFace face_of(SubShapeId sub_shape_id) {
-    SubShapeIdBuilder::PopResult popped;
-    sub_shape::pop_index(popped, sub_shape_id, VOXEL_FACE_COUNT);
-    return (VoxelFace)popped.value;
+/** a leaf is a face of a voxel: its index among the leaves is the voxel's, in chunk order, times six, plus the face */
+static uint32_t leaf_count(const Voxels &voxels) { return (uint32_t)voxels.chunks.length * CHUNK_VOXEL_COUNT * VOXEL_FACE_COUNT; }
+
+static uint32_t leaf_index(const Voxels &voxels, VoxelFace face, int x, int y, int z) {
+    const uint32_t chunk = (uint32_t)chunk_index(voxels, floor_div_chunk(x), floor_div_chunk(y), floor_div_chunk(z));
+    return (chunk * CHUNK_VOXEL_COUNT + (uint32_t)voxel_index(x, y, z)) * VOXEL_FACE_COUNT + face;
 }
 
 static SubShapeId with_face(const SubShapeIdBuilder &parent, VoxelFace face, const Voxels &voxels, int x, int y, int z) {
     SubShapeIdBuilder out;
-    sub_shape::push_index(out, parent, face, VOXEL_FACE_COUNT);
-    const uint32_t chunk = (uint32_t)chunk_index(voxels, floor_div_chunk(x), floor_div_chunk(y), floor_div_chunk(z));
-    SubShapeIdBuilder cell;
-    sub_shape::push_index(cell, out, chunk * CHUNK_VOXEL_COUNT + voxel_index(x, y, z), voxels.chunks.length * CHUNK_VOXEL_COUNT);
-    return cell.value;
+    sub_shape::push_index(out, parent, leaf_index(voxels, face, x, y, z), leaf_count(voxels));
+    return out.value;
+}
+
+/** the face and the voxel's coordinates a leaf index names */
+static void split_leaf(VoxelFace &face, int &x, int &y, int &z, const Voxels &voxels, uint32_t index) {
+    face = (VoxelFace)(index % VOXEL_FACE_COUNT);
+    const uint32_t cell = index / VOXEL_FACE_COUNT;
+    const int chunk = (int)(cell / CHUNK_VOXEL_COUNT);
+    const int within = (int)(cell % CHUNK_VOXEL_COUNT);
+    const int cx = chunk % voxels.chunk_count[0];
+    const int cy = (chunk / voxels.chunk_count[0]) % voxels.chunk_count[1];
+    const int cz = chunk / (voxels.chunk_count[0] * voxels.chunk_count[1]);
+    x = (cx + voxels.chunk_bounds[0]) * CHUNK_SIZE + (within & CHUNK_MASK);
+    y = (cy + voxels.chunk_bounds[1]) * CHUNK_SIZE + ((within >> CHUNK_BITS) & CHUNK_MASK);
+    z = (cz + voxels.chunk_bounds[2]) * CHUNK_SIZE + ((within >> (2 * CHUNK_BITS)) & CHUNK_MASK);
+}
+
+static VoxelFace face_of(SubShapeId sub_shape_id, const Voxels &voxels) {
+    SubShapeIdBuilder::PopResult popped;
+    sub_shape::pop_index(popped, sub_shape_id, leaf_count(voxels));
+    return (VoxelFace)(popped.value % VOXEL_FACE_COUNT);
 }
 
 /* the shape's functions */
@@ -167,8 +186,8 @@ static SubShapeId with_face(const SubShapeIdBuilder &parent, VoxelFace face, con
 // static only: no mass
 static void voxels_mass_properties(MassProperties &out, const Shape *) { out = mass_properties::create(); }
 
-static void voxels_surface_normal(SurfaceNormalResult &io, const Shape *, SubShapeId sub_shape_id) {
-    const float *normal = FACE_NORMALS[face_of(sub_shape_id)];
+static void voxels_surface_normal(SurfaceNormalResult &io, const Shape *shape, SubShapeId sub_shape_id) {
+    const float *normal = FACE_NORMALS[face_of(sub_shape_id, voxels_of(shape))];
     io.normal = vec3f::make(normal[0], normal[1], normal[2]);
 }
 
@@ -176,17 +195,12 @@ static int32_t voxels_material(const Shape *, SubShapeId) { return -1; }
 
 static void voxels_supporting_face(SupportingFaceResult &io, Vec3f, const Shape *shape, SubShapeId id) {
     const Voxels &voxels = voxels_of(shape);
-    SubShapeIdBuilder::PopResult face_part, cell;
-    sub_shape::pop_index(face_part, id, VOXEL_FACE_COUNT);
-    sub_shape::pop_index(cell, face_part.remainder, voxels.chunks.length * CHUNK_VOXEL_COUNT);
-    const VoxelFace face = (VoxelFace)face_part.value;
-    const uint32_t chunk = cell.value / CHUNK_VOXEL_COUNT;
-    const int cx = chunk % voxels.chunk_count[0];
-    const int cy = (chunk / voxels.chunk_count[0]) % voxels.chunk_count[1];
-    const int cz = chunk / (voxels.chunk_count[0] * voxels.chunk_count[1]);
-    const float x = (float)((cx + voxels.chunk_bounds[0]) * CHUNK_SIZE + (int)(cell.value & CHUNK_MASK));
-    const float y = (float)((cy + voxels.chunk_bounds[1]) * CHUNK_SIZE + (int)((cell.value >> CHUNK_BITS) & CHUNK_MASK));
-    const float z = (float)((cz + voxels.chunk_bounds[2]) * CHUNK_SIZE + (int)((cell.value >> (2 * CHUNK_BITS)) & CHUNK_MASK));
+    SubShapeIdBuilder::PopResult leaf;
+    sub_shape::pop_index(leaf, id, leaf_count(voxels));
+    VoxelFace face;
+    int vx, vy, vz;
+    split_leaf(face, vx, vy, vz, voxels, leaf.value);
+    const float x = (float)vx, y = (float)vy, z = (float)vz;
     // counter clockwise seen from outside
     static const float CORNERS[VOXEL_FACE_COUNT][4][3] = {
         {{0, 0, 0}, {0, 1, 0}, {0, 1, 1}, {0, 0, 1}}, {{1, 0, 0}, {1, 0, 1}, {1, 1, 1}, {1, 1, 0}},
@@ -338,31 +352,22 @@ static void voxels_collide_point(CollidePointCollector &collector, const Collide
 
 static bool voxel_solid(const void *context, int x, int y, int z) { return get_voxel(*static_cast<const Voxels *>(context), x, y, z); }
 
+static void make_face_leaf(ShapeLeaf &leaf, const Voxels &voxels, const CellFace &face, int x, int y, int z) {
+    leaf.kind = ShapeLeaf::Kind::QUAD;
+    leaf.index = leaf_index(voxels, (VoxelFace)face.direction, x, y, z);
+    leaf.count = leaf_count(voxels);
+    for (uint32_t k = 0; k < 4; k++) leaf.corners[k] = face.corners[k];
+    leaf.active_edges = face.active_edges;
+}
+
 /**
- * a convex shape against the faces of the filled voxels its bounds reach that no voxel covers, each face two triangles in
- * the convex shape's frame: a seam between two voxels' faces, or the inside corner of a step, catches nothing
+ * the faces of the filled voxels the bounds reach that no voxel covers: a seam between two voxels' faces, or the inside corner
+ * of a step, catches nothing
  */
-static void collide_convex_vs_voxels(CollideShapeCollector &collector, const CollideShapeSettings &settings,
-                                     const Shape *shape_a, const SubShapeIdBuilder &sub_shape_id_a, const Transform &transform_a,
-                                     const Shape *shape_b, const SubShapeIdBuilder &sub_shape_id_b, const Transform &transform_b) {
-    const Voxels &voxels = voxels_of(shape_b);
-    static PolytopeScratch scratch;
-    ConvexGeometry geometry;
-    if (!convex::get_convex_geometry(geometry, shape_a, transform_a.scale, scratch)) return;
-
-    const Quatf inverse_b = quatf::conjugate(transform_b.quaternion);
-    const Vec3f position_a_in_b = vec3f::transform_quat(vec3f::subtract(transform_a.position, transform_b.position), inverse_b);
-    const Quatf rotation_a_in_b = quatf::multiply(inverse_b, transform_a.quaternion);
-    const AABox reach = aabox::expand_by_margin(
-        aabox::transform_mat4(shape_a->aabb, mat4f::from_rotation_translation_scale(rotation_a_in_b, position_a_in_b, transform_a.scale)),
-        settings.max_separation_distance);
-    const int min[3] = {(int)floorf(vec3f::x(reach.min)), (int)floorf(vec3f::y(reach.min)), (int)floorf(vec3f::z(reach.min))};
-    const int max[3] = {(int)floorf(vec3f::x(reach.max)), (int)floorf(vec3f::y(reach.max)), (int)floorf(vec3f::z(reach.max))};
-
-    const Mat4f a_in_world = mat4f::from_rotation_translation(transform_a.quaternion, transform_a.position);
-    Mat4f world_to_a = mat4f::identity();
-    mat4f::invert(world_to_a, a_in_world);
-    const Mat4f voxels_to_a = mat4f::multiply(world_to_a, mat4f::from_rotation_translation(transform_b.quaternion, transform_b.position));
+static void voxels_for_each_leaf(const Shape *shape, const AABox &bounds, LeafVisitor visit, void *context) {
+    const Voxels &voxels = voxels_of(shape);
+    const int min[3] = {(int)floorf(vec3f::x(bounds.min)), (int)floorf(vec3f::y(bounds.min)), (int)floorf(vec3f::z(bounds.min))};
+    const int max[3] = {(int)floorf(vec3f::x(bounds.max)), (int)floorf(vec3f::y(bounds.max)), (int)floorf(vec3f::z(bounds.max))};
     for (int z = min[2]; z <= max[2]; z++) {
         for (int y = min[1]; y <= max[1]; y++) {
             for (int x = min[0]; x <= max[0]; x++) {
@@ -370,19 +375,31 @@ static void collide_convex_vs_voxels(CollideShapeCollector &collector, const Col
                 CellFace faces[6];
                 const uint32_t face_count = convex::exposed_cell_faces(faces, x, y, z, voxel_solid, &voxels);
                 for (uint32_t f = 0; f < face_count; f++) {
-                    Float3 corners[4];
-                    for (uint32_t k = 0; k < 4; k++) vec3f::store(corners[k], vec3f::transform_mat4(vec3f::load(faces[f].corners[k]), voxels_to_a));
-                    LocalManifold manifolds[2];
-                    Float3 triangles[6];
-                    convex::collide_geometry_and_cell_face(manifolds, triangles, geometry, corners, faces[f].active_edges,
-                                                           settings.max_separation_distance);
-                    const SubShapeId face_id = with_face(sub_shape_id_b, (VoxelFace)faces[f].direction, voxels, x, y, z);
-                    convex::add_cell_face_hit(collector, settings, manifolds, shape_a, sub_shape_id_a.value, triangles, face_id, a_in_world, transform_a.scale);
-                    if (collide_shape::should_early_out(collector)) return;
+                    ShapeLeaf leaf = {};
+                    make_face_leaf(leaf, voxels, faces[f], x, y, z);
+                    if (!visit(context, leaf)) return;
                 }
             }
         }
     }
+}
+
+/** the face a leaf index names, when its voxel is still filled and the face still bare */
+static bool voxels_get_leaf(ShapeLeaf &out, const Shape *shape, uint32_t index) {
+    const Voxels &voxels = voxels_of(shape);
+    if (index >= leaf_count(voxels)) return false;
+    VoxelFace face;
+    int x, y, z;
+    split_leaf(face, x, y, z, voxels, index);
+    if (!get_voxel(voxels, x, y, z)) return false;
+    CellFace faces[6];
+    const uint32_t face_count = convex::exposed_cell_faces(faces, x, y, z, voxel_solid, &voxels);
+    for (uint32_t f = 0; f < face_count; f++) {
+        if (faces[f].direction != (uint32_t)face) continue;
+        make_face_leaf(out, voxels, faces[f], x, y, z);
+        return true;
+    }
+    return false;
 }
 
 /** frees the shape when the last Ref to it lets go: the terrain body's, then the example's */
@@ -396,20 +413,19 @@ static ShapeDef voxels_def() {
     def.get_surface_normal = voxels_surface_normal;
     def.get_supporting_face = voxels_supporting_face;
     def.get_material = voxels_material;
+    def.for_each_leaf = voxels_for_each_leaf;
+    def.get_leaf = voxels_get_leaf;
+    // the voxels are edited live: which faces are bare changes under a resting body, so its pairs collide anew every step
+    def.skips_pair_cache = true;
     def.cast_ray = voxels_cast_ray;
     def.collide_point = voxels_collide_point;
     return shapes::define_shape(def);
 }
 
-/** the voxel type beside the built-ins, colliding with every convex type both ways; no casts against it */
+/** the voxel type beside the built-ins: its leaves collide with every convex type, and are swept against */
 static void register_voxels() {
     const ShapeDef def = voxels_def();
     dispatch::init(&def, 1);
-    for (uint32_t type = 0; type < shapes::SHAPE_TYPE_COUNT; type++) {
-        if (shapes::shape_defs[type].set_support == nullptr) continue;
-        shapes::set_collide_shape_fn((ShapeType)type, SHAPE_VOXELS, collide_convex_vs_voxels);
-        shapes::set_collide_shape_fn(SHAPE_VOXELS, (ShapeType)type, collide_shape::reversed_collide_shape_vs_shape<collide_convex_vs_voxels>);
-    }
 }
 
 static Shape *create_voxel_shape(Voxels *voxels) {

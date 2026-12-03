@@ -121,7 +121,7 @@ void test_contacts_create_links_both_bodies(TestCtx &ctx) {
     CHECK(ctx, index == 0 && world.contacts.contacts.length == 1 && active_contact_count(world.contacts) == 1 && world.contacts.contact_count == 1);
     CHECK(ctx, contact.body_id_a == a && contact.body_id_b == b);
     CHECK(ctx, contact.body_index[0] == (int32_t)bodies::get(world.bodies, a)->index && contact.body_index[1] == (int32_t)bodies::get(world.bodies, b)->index);
-    CHECK(ctx, contact.manifold_count == 0 && contact.colour == contacts::NO_COLOUR && !contact.pose_cache.valid && contact.mesh_cache_index == -1);
+    CHECK(ctx, contact.manifold_count == 0 && contact.colour == contacts::NO_COLOUR && !contact.pose_cache.valid && contact.leaf_cache_index == -1);
     CHECK(ctx, !contact.multi_manifold);
 
     // the head of each body's list, with empty links

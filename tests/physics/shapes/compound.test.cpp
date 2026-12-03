@@ -325,13 +325,13 @@ void test_compound_dispatch_wiring(TestCtx &ctx) {
     dispatch::init();
     const ShapeType others[] = {ShapeType::SPHERE, ShapeType::BOX, ShapeType::CAPSULE, ShapeType::CONVEX_HULL};
     for (ShapeType t : others) {
-        CHECK(ctx, shapes::collide_fn(ShapeType::COMPOUND, t) == compound::collide_compound_vs_shape<CollideShapeCollector>);
-        CHECK(ctx, shapes::collide_fn(t, ShapeType::COMPOUND) == compound::collide_shape_vs_compound<CollideShapeCollector>);
+        CHECK(ctx, shapes::collide_fn(ShapeType::COMPOUND, t) == compound::collide_compound_vs_shape);
+        CHECK(ctx, shapes::collide_fn(t, ShapeType::COMPOUND) == compound::collide_shape_vs_compound);
         CHECK(ctx, shapes::cast_fn(ShapeType::COMPOUND, t) == compound::cast_compound_vs_shape);
         CHECK(ctx, shapes::cast_fn(t, ShapeType::COMPOUND) == compound::cast_shape_vs_compound);
     }
     // compound vs compound walks b first
-    CHECK(ctx, shapes::collide_fn(ShapeType::COMPOUND, ShapeType::COMPOUND) == compound::collide_shape_vs_compound<CollideShapeCollector>);
+    CHECK(ctx, shapes::collide_fn(ShapeType::COMPOUND, ShapeType::COMPOUND) == compound::collide_shape_vs_compound);
     CHECK(ctx, shapes::cast_fn(ShapeType::COMPOUND, ShapeType::COMPOUND) == compound::cast_shape_vs_compound);
     CHECK(ctx, shapes::collide_fn(ShapeType::COMPOUND, ShapeType::EMPTY) == nullptr);
 

@@ -46,6 +46,16 @@ void add_manifold(PairScratch &scratch, Vec3f normal, uint32_t first_point, uint
     scratch.manifolds.push(manifold);
 }
 
+void add_manifold(PairContext &context, Vec3f normal, const PairPoint *points, uint32_t count, SubShapeId sub_shape_id_a,
+                  SubShapeId sub_shape_id_b) {
+    PairScratch &scratch = *context.scratch;
+    const uint32_t first = scratch.points.length;
+    for (uint32_t i = 0; i < count; i++) scratch.points.push(points[i]);
+    if (count > manifold::MAX_CONTACT_POINTS) reduce_points(scratch.points.data + first, count, normal, normal);
+    scratch.points.length = first + count;
+    add_manifold(scratch, normal, first, count, sub_shape_id_a, sub_shape_id_b);
+}
+
 namespace {
 
 struct Point2 {
@@ -264,25 +274,18 @@ void add_single_part(PairContext &context, const PairPart &part) {
 
 void add_parts(PairContext &context, const uint32_t *order, uint32_t count) {
     PairScratch &scratch = *context.scratch;
-    if (!context.merge) {
-        for (uint32_t i = 0; i < count; i++) {
-            const PairPart part = scratch.parts[order[i]];
-            add_single_part(context, part);
-        }
-        return;
-    }
-
     scratch.clusters.length = 0;
     scratch.cluster_sizes.length = 0;
     scratch.membership.length = 0;
     for (uint32_t i = 0; i < count; i++) {
         const PairPart &part = scratch.parts[order[i]];
-        const Vec3f normal = vec3f::load(part.normal);
-        const Vec3f reference = vec3f::load(part.reference_normal);
         uint32_t found = scratch.clusters.length;
         for (uint32_t j = 0; j < scratch.clusters.length; j++) {
-            if (vec3f::dot(vec3f::load(scratch.clusters[j].normal), normal) > context.merge_cos &&
-                vec3f::dot(vec3f::load(scratch.clusters[j].reference_normal), reference) > context.merge_cos) {
+            const PairPart &cluster = scratch.clusters[j];
+            const bool joins = context.merge ? vec3f::dot(vec3f::load(cluster.normal), vec3f::load(part.normal)) > context.merge_cos &&
+                                                   vec3f::dot(vec3f::load(cluster.reference_normal), vec3f::load(part.reference_normal)) > context.merge_cos
+                                             : cluster.sub_shape_id_a == part.sub_shape_id_a && cluster.sub_shape_id_b == part.sub_shape_id_b;
+            if (joins) {
                 found = j;
                 break;
             }
@@ -309,10 +312,12 @@ void add_parts(PairContext &context, const uint32_t *order, uint32_t count) {
         }
         uint32_t point_count = scratch.points.length - first;
         const Vec3f normal = vec3f::load(cluster.normal);
-        reduce_points(scratch.points.data + first, point_count, normal, vec3f::load(cluster.reference_normal));
+        if (context.merge || point_count > manifold::MAX_CONTACT_POINTS) {
+            reduce_points(scratch.points.data + first, point_count, normal, context.merge ? vec3f::load(cluster.reference_normal) : normal);
+        }
         scratch.points.length = first + point_count;
         add_manifold(scratch, normal, first, point_count, cluster.sub_shape_id_a, cluster.sub_shape_id_b);
-        scratch.manifolds[scratch.manifolds.length - 1].merged = true;
+        scratch.manifolds[scratch.manifolds.length - 1].merged = context.merge;
     }
 }
 
@@ -411,69 +416,6 @@ void finish(PairContext &context) {
     scratch.parts.length = 0;
     scratch.triangles.length = 0;
     scratch.group_ends.length = 0;
-}
-
-static uint32_t mix(uint32_t sub_shape_id, uint32_t primitive) {
-    const uint32_t spread = sub_shape_id * 0x9E3779B1u;
-    return primitive ^ ((spread << 16) | (spread >> 16));
-}
-
-static void add_hit(CollideShapeCollector &collector, const CollideShapeHit &hit) {
-    PairContext &context = *static_cast<PairContext *>(collector.context);
-    PairScratch &scratch = *context.scratch;
-    PairPart part = {};
-    part.first_point = scratch.points.length;
-    const bool joins_last = scratch.parts.length > scratch.triangles.length && scratch.parts[scratch.parts.length - 1].sub_shape_id_a == hit.sub_shape_id_a &&
-                            scratch.parts[scratch.parts.length - 1].sub_shape_id_b == hit.sub_shape_id_b;
-    const Vec3f normal = vec3f::normalize(hit.penetration_axis);
-    vec3f::store(part.normal, normal);
-    part.reference_normal = part.normal;
-    part.sub_shape_id_a = hit.sub_shape_id_a;
-    part.sub_shape_id_b = hit.sub_shape_id_b;
-    if (hit.num_points == 0) {
-        PairPoint &point = push_point(scratch);
-        vec3f::store(point.on_a, vec3f::subtract(hit.point_a, context.base));
-        vec3f::store(point.on_b, vec3f::subtract(hit.point_b, context.base));
-        point.feature = 0;
-        point.primitive = mix(hit.sub_shape_id_b, UINT32_MAX);
-        part.point_count = 1;
-    } else {
-        const Vec3f shift = vec3f::subtract(hit.points_origin, context.base);
-        for (uint32_t i = 0; i < hit.num_points; i++) {
-            PairPoint &point = push_point(scratch);
-            vec3f::store(point.on_a, vec3f::add(hit.points_a[i], shift));
-            vec3f::store(point.on_b, vec3f::add(hit.points_b[i], shift));
-            point.feature = hit.has_features ? hit.features[i] : 0;
-            point.primitive = mix(hit.sub_shape_id_b, hit.has_features ? hit.primitives[i] : UINT32_MAX);
-        }
-        part.point_count = hit.num_points;
-    }
-    if (joins_last) {
-        scratch.parts[scratch.parts.length - 1].point_count += part.point_count;
-        return;
-    }
-    scratch.parts.push(part);
-}
-
-void collide_by_collector(PairContext &context, const CollideShapeSettings &settings, const Shape *shape_a,
-                          const SubShapeIdBuilder &sub_shape_id_a, const Transform &transform_a, const Shape *shape_b,
-                          const SubShapeIdBuilder &sub_shape_id_b, const Transform &transform_b) {
-    const CollideShapeVsShapeFn fn = shapes::collide_fn(shape_a->type, shape_b->type);
-    if (fn == nullptr) return;
-    PairScratch &scratch = *context.scratch;
-    const uint32_t first_part = scratch.parts.length;
-
-    CollideShapeSettings hit_settings = settings;
-    hit_settings.relative_witnesses = true;
-    CollideShapeCollector collector = collide_shape::create_collector(CollectorKind::CUSTOM);
-    collector.custom_add_hit = add_hit;
-    collector.context = &context;
-    fn(collector, hit_settings, shape_a, sub_shape_id_a, transform_a, shape_b, sub_shape_id_b, transform_b);
-
-    scratch.accepted.length = 0;
-    for (uint32_t i = first_part; i < scratch.parts.length; i++) scratch.accepted.push(i);
-    add_parts(context, scratch.accepted.data, scratch.accepted.length);
-    scratch.parts.length = first_part;
 }
 
 }  // namespace pair

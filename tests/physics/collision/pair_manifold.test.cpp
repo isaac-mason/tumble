@@ -15,10 +15,9 @@
 
 namespace {
 
-/** a pair's narrowphase run by hand: the scratch, the walk and polytope room it needs, and the context over them */
+/** a pair's narrowphase run by hand: the scratch and polytope room it needs, and the context over them */
 struct PairRun {
     PairScratch scratch;
-    MeshContactCache walk;
     PolytopeScratch polytopes[2];
     PairContext context;
     CollideShapeSettings settings;
@@ -27,7 +26,6 @@ struct PairRun {
 void start_run(PairRun &run, bool merge) {
     run.context = pair::create(run.scratch, vec3f::zero());
     run.context.polytopes = run.polytopes;
-    run.context.mesh_walk = &run.walk;
     run.context.merge = merge;
     run.context.merge_cos = 0.996f;
     run.settings = collide_shape::default_settings();

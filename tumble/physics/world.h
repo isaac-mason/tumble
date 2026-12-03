@@ -23,8 +23,6 @@ TUMBLE_NAMESPACE_BEGIN
 
 struct NarrowphaseScratch {
     PairScratch pair;
-    /** the triangles of a mesh walked for a pair that keeps none */
-    MeshContactCache mesh_walk;
     /** room for a convex pair's scaled polytopes */
     PolytopeScratch polytopes[2];
     /** a ccd hit's manifold, and the same turned to the order of its contact's bodies */

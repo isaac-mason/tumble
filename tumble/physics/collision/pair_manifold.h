@@ -7,6 +7,7 @@
 #include "tumble/math/types.h"
 #include "tumble/math/vec3f.h"
 #include "tumble/physics/body/sub_shape.h"
+#include "tumble/physics/collision/convex_manifold.h"
 #include "tumble/physics/collision/collide_shape_vs_shape.h"
 #include "tumble/physics/manifold/manifold.h"
 #include "tumble/util/collections.h"
@@ -15,7 +16,7 @@ TUMBLE_NAMESPACE_BEGIN
 
 struct ConvexPairCache;
 struct LocalManifold;
-struct MeshContactCache;
+struct LeafCache;
 struct PolytopeScratch;
 struct Shape;
 
@@ -73,14 +74,22 @@ struct PairVoidedFeature {
     SubShapeId convex_sub_shape_id;
 };
 
+/** a leaf of a container near a shape and the separating axis the pair last had with it; a quad has two entries, one for each of its triangles */
+struct LeafCacheEntry {
+    uint32_t index;
+    SatCache sat;
+};
+
 /** one step's room for a pair's narrowphase, kept between pairs so a step allocates nothing once it has grown */
 struct PairScratch {
     collections::Array<PairPoint> points;
     collections::Array<PairManifold> manifolds;
     collections::Array<PairPart> parts;
-    /** the triangle of each part of a mesh, by index, until `finish` makes the parts into manifolds */
+    /** the leaves of the containers being walked without a cache, each walk's after the walks it is inside of */
+    collections::Array<LeafCacheEntry> leaf_walk;
+    /** the triangle of each part of a container's, by index, until `finish` makes the parts into manifolds */
     collections::Array<PairTriangle> triangles;
-    /** where each mesh pair's parts end, which merge among themselves */
+    /** where each container pair's parts end, which merge among themselves */
     collections::Array<uint32_t> group_ends;
     collections::Array<PairVoidedFeature> voided;
     /** the parts that take part in the manifolds, by index */
@@ -97,11 +106,9 @@ struct PairContext {
     PairScratch *scratch;
     /** body a's origin: every point is relative to it */
     Vec3f base;
-    /** the pair's caches, for the pair of the bodies' own shapes: null for the pairs of a compound's children */
+    /** the pair's caches, for the pair of the bodies' own shapes: null for the pairs of a container's leaves, which keep theirs in the leaf cache */
     ConvexPairCache *convex_cache;
-    MeshContactCache *mesh_cache;
-    /** the walk of a mesh the pair has no cache for */
-    MeshContactCache *mesh_walk;
+    LeafCache *leaf_cache;
     PolytopeScratch *polytopes;
     /** parts of a normal join into one manifold */
     bool merge;
@@ -113,6 +120,14 @@ namespace pair {
 
 PairContext create(PairScratch &scratch, Vec3f base);
 void clear(PairScratch &scratch);
+
+/**
+ * a manifold of `points`, relative to the context's base (body a's origin) with the shapes' features as their feature ids,
+ * matched to the last step's by sub shape ids and feature ids; `normal` is unit, in the world, from a to b. cut to four points
+ * when there are more
+ */
+void add_manifold(PairContext &context, Vec3f normal, const PairPoint *points, uint32_t count, SubShapeId sub_shape_id_a,
+                  SubShapeId sub_shape_id_b);
 
 /** a manifold of the points from `first_point`, made of the pair's convex shapes: matched by its sub shape ids */
 void add_manifold(PairScratch &scratch, Vec3f normal, uint32_t first_point, uint32_t point_count, SubShapeId sub_shape_id_a,
@@ -134,16 +149,19 @@ PairPart add_surface_part(PairContext &context, const LocalManifold &local, cons
                           uint32_t primitive);
 
 /**
- * the mesh pairs' parts made into manifolds, each pair's among themselves, after internal edge removal: contacts that
+ * the container pairs' parts made into manifolds, each pair's among themselves, after internal edge removal: contacts that
  * touch a triangle's face stand, then contacts on an edge or vertex deepest first, each dropped when the vertex or edge it
- * touches was claimed by a contact of the same convex shape's before, across all the mesh pairs of the body pair
+ * touches was claimed by a contact of the same convex shape's before, across all the container pairs of the body pair
  */
 void finish(PairContext &context);
 
 /** the part as a manifold of its own, matched by its sub shape ids */
 void add_single_part(PairContext &context, const PairPart &part);
 
-/** the parts, by index, made into manifolds: one each, or those of one normal together when the context merges */
+/**
+ * the parts, by index, made into manifolds: those of one normal together when the context merges, else those of one pair of
+ * sub shape ids together
+ */
 void add_parts(PairContext &context, const uint32_t *order, uint32_t count);
 
 /**
@@ -151,11 +169,6 @@ void add_parts(PairContext &context, const uint32_t *order, uint32_t count);
  * the two that add the most area, a tie going to the deeper; `normal` is the manifold's, which the separations are along
  */
 void reduce_points(PairPoint *points, uint32_t &count, Vec3f normal, Vec3f plane_normal);
-
-/** the pair collided by a shape's collector function, its hits made into manifolds: the pair function of a shape that has none */
-void collide_by_collector(PairContext &context, const CollideShapeSettings &settings, const Shape *shape_a,
-                          const SubShapeIdBuilder &sub_shape_id_a, const Transform &transform_a, const Shape *shape_b,
-                          const SubShapeIdBuilder &sub_shape_id_b, const Transform &transform_b);
 
 }  // namespace pair
 

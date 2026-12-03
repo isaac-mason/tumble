@@ -68,6 +68,11 @@ void update(Shape *shape);
 
 /** the child list of a compound or a static compound */
 const collections::Array<CompoundShape::Child> &children_of(const Shape *shape);
+/** the child as the leaf of index `index` among `count` */
+void make_leaf(ShapeLeaf &leaf, const CompoundShape::Child &child, uint32_t index, uint32_t count);
+/** every child whose bounds meet the box, in the compound's unscaled space */
+void for_each_leaf(const Shape *shape, const AABox &bounds, LeafVisitor visit, void *context);
+bool get_leaf(ShapeLeaf &out, const Shape *shape, uint32_t index);
 /** a child's world transform: the parent's scale applies to the child's position and passes on unchanged */
 void child_transform(Transform &out, const Transform &parent, const CompoundShape::Child &child);
 
@@ -89,13 +94,11 @@ void collide_point_vs_compound(CollidePointCollector &collector, const CollidePo
                                const Transform &transform_b);
 
 /** each of a's children against b, through the collide table */
-template <typename Out>
-void collide_compound_vs_shape(Out &collector, const CollideShapeSettings &settings,
+void collide_compound_vs_shape(CollideShapeCollector &collector, const CollideShapeSettings &settings,
                                const Shape *shape_a, const SubShapeIdBuilder &sub_shape_id_a, const Transform &transform_a,
                                const Shape *shape_b, const SubShapeIdBuilder &sub_shape_id_b, const Transform &transform_b);
 /** a against each of b's children, through the collide table */
-template <typename Out>
-void collide_shape_vs_compound(Out &collector, const CollideShapeSettings &settings,
+void collide_shape_vs_compound(CollideShapeCollector &collector, const CollideShapeSettings &settings,
                                const Shape *shape_a, const SubShapeIdBuilder &sub_shape_id_a, const Transform &transform_a,
                                const Shape *shape_b, const SubShapeIdBuilder &sub_shape_id_b, const Transform &transform_b);
 void cast_compound_vs_shape(CastShapeCollector &collector, const CastShapeSettings &settings, const Shape *shape_a,

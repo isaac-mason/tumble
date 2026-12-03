@@ -134,7 +134,7 @@ int32_t create_contact(Contacts &contacts, RigidBody &body_a_in, RigidBody &body
     contact.body_id_b = body_b.id;
     contact.colour = NO_COLOUR;
     contact.multi_manifold = body_a.yields_multiple_manifolds || body_b.yields_multiple_manifolds;
-    contact.mesh_cache_index = -1;
+    contact.leaf_cache_index = -1;
     contact.manifold_class = 0;
     contact.manifold_block = acquire_block(contacts, 0);
 
@@ -168,10 +168,10 @@ void destroy_contact(Contacts &contacts, Bodies &bodies, Islands &islands, int32
     unlink_edge(contacts, bodies, contact_index, 1);
 
     release_block(contacts, contact.manifold_class, contact.manifold_block);
-    if (contact.mesh_cache_index != -1) {
-        contacts.mesh_caches[(uint32_t)contact.mesh_cache_index].valid = false;
-        contacts.free_mesh_caches.push(contact.mesh_cache_index);
-        contact.mesh_cache_index = -1;
+    if (contact.leaf_cache_index != -1) {
+        contacts.leaf_caches[(uint32_t)contact.leaf_cache_index].valid = false;
+        contacts.free_leaf_caches.push(contact.leaf_cache_index);
+        contact.leaf_cache_index = -1;
     }
     contact.body_index[0] = INVALID_CONTACT_KEY;
     contacts.free_indices.push(contact_index);
@@ -319,18 +319,18 @@ ConvexPairCache &get_convex_cache(Contacts &contacts, int32_t contact_index, con
     return cache.convex;
 }
 
-MeshContactCache &get_mesh_cache(Contacts &contacts, int32_t contact_index) {
-    int32_t &index = contacts.contacts[(uint32_t)contact_index].mesh_cache_index;
+LeafCache &get_leaf_cache(Contacts &contacts, int32_t contact_index) {
+    int32_t &index = contacts.contacts[(uint32_t)contact_index].leaf_cache_index;
     if (index == -1) {
-        if (contacts.free_mesh_caches.length > 0) {
-            index = contacts.free_mesh_caches[contacts.free_mesh_caches.length - 1];
-            contacts.free_mesh_caches.pop();
+        if (contacts.free_leaf_caches.length > 0) {
+            index = contacts.free_leaf_caches[contacts.free_leaf_caches.length - 1];
+            contacts.free_leaf_caches.pop();
         } else {
-            index = (int32_t)contacts.mesh_caches.length;
-            contacts.mesh_caches.push({});
+            index = (int32_t)contacts.leaf_caches.length;
+            contacts.leaf_caches.push({});
         }
     }
-    return contacts.mesh_caches[(uint32_t)index];
+    return contacts.leaf_caches[(uint32_t)index];
 }
 
 void invalidate_body_cache(Contacts &contacts, const RigidBody &body) {
@@ -339,7 +339,7 @@ void invalidate_body_cache(Contacts &contacts, const RigidBody &body) {
         Contacts::Contact &contact = contacts.contacts[(uint32_t)edge_contact(key)];
         contact.pose_cache.valid = false;
         contact.simplex_cache.shape_a = nullptr;
-        if (contact.mesh_cache_index != -1) contacts.mesh_caches[(uint32_t)contact.mesh_cache_index].valid = false;
+        if (contact.leaf_cache_index != -1) contacts.leaf_caches[(uint32_t)contact.leaf_cache_index].valid = false;
         key = contact.edges[edge_side(key)].next;
     }
 }

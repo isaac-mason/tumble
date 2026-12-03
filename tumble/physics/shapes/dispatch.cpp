@@ -4,6 +4,7 @@
 #include "tumble/physics/shapes/box.h"
 #include "tumble/physics/shapes/capsule.h"
 #include "tumble/physics/shapes/compound.h"
+#include "tumble/physics/shapes/container.h"
 #include "tumble/physics/shapes/convex.h"
 #include "tumble/physics/shapes/convex_hull.h"
 #include "tumble/physics/shapes/empty.h"
@@ -60,15 +61,30 @@ void init(const ShapeDef *user_defs, uint32_t user_def_count) {
         }
     }
 
-    // convex vs triangle mesh, both ways: the mesh's bvh walk, the reverse through the swapping wrapper
+    // convex vs a container, both ways: the container's leaves collided by the engine, the reverse through the swapping wrappers
+    for (uint32_t i = 0; i < shapes::SHAPE_TYPE_COUNT; i++) {
+        const ShapeDef &container_def = shapes::shape_defs[i];
+        if (container_def.for_each_leaf == nullptr) continue;
+        for (uint32_t j = 0; j < shapes::SHAPE_TYPE_COUNT; j++) {
+            const ShapeDef &convex_def = shapes::shape_defs[j];
+            if (convex_def.set_support == nullptr) continue;
+            shapes::set_collide_shape_fn(convex_def.type, container_def.type, container::collide_convex_vs_container);
+            shapes::set_collide_shape_fn(container_def.type, convex_def.type,
+                                         collide_shape::reversed_collide_shape_vs_shape<container::collide_convex_vs_container>);
+            shapes::set_pair_fn(convex_def.type, container_def.type, container::collide_pair_container<false>);
+            shapes::set_pair_fn(container_def.type, convex_def.type, container::collide_pair_container<true>);
+            shapes::set_cast_shape_fn(convex_def.type, container_def.type, container::cast_convex_vs_container);
+            shapes::set_cast_shape_fn(container_def.type, convex_def.type,
+                                      cast_shape::reversed_cast_shape_vs_shape<container::cast_convex_vs_container>);
+        }
+    }
+    // the mesh's own walks of its bvh, in place of its leaves'
     for (uint32_t i = 0; i < shapes::SHAPE_TYPE_COUNT; i++) {
         const ShapeDef &convex_def = shapes::shape_defs[i];
         if (convex_def.set_support == nullptr) continue;
         shapes::set_collide_shape_fn(convex_def.type, ShapeType::TRIANGLE_MESH, triangle_mesh::collide_convex_vs_triangle_mesh);
         shapes::set_collide_shape_fn(ShapeType::TRIANGLE_MESH, convex_def.type,
                                      collide_shape::reversed_collide_shape_vs_shape<triangle_mesh::collide_convex_vs_triangle_mesh>);
-        shapes::set_pair_fn(convex_def.type, ShapeType::TRIANGLE_MESH, triangle_mesh::collide_pair_convex_vs_triangle_mesh<false>);
-        shapes::set_pair_fn(ShapeType::TRIANGLE_MESH, convex_def.type, triangle_mesh::collide_pair_convex_vs_triangle_mesh<true>);
         shapes::set_cast_shape_fn(convex_def.type, ShapeType::TRIANGLE_MESH, triangle_mesh::cast_convex_vs_triangle_mesh);
         shapes::set_cast_shape_fn(ShapeType::TRIANGLE_MESH, convex_def.type,
                                   cast_shape::reversed_cast_shape_vs_shape<triangle_mesh::cast_convex_vs_triangle_mesh>);
@@ -77,6 +93,18 @@ void init(const ShapeDef *user_defs, uint32_t user_def_count) {
     shapes::set_cast_shape_fn(ShapeType::SPHERE, ShapeType::TRIANGLE_MESH, triangle_mesh::cast_sphere_vs_triangle_mesh);
     shapes::set_cast_shape_fn(ShapeType::TRIANGLE_MESH, ShapeType::SPHERE,
                               cast_shape::reversed_cast_shape_vs_shape<triangle_mesh::cast_sphere_vs_triangle_mesh>);
+
+    // a shape with its own pair function against every convex shape, over its leaves
+    for (uint32_t i = 0; i < shapes::SHAPE_TYPE_COUNT; i++) {
+        const ShapeDef &own_def = shapes::shape_defs[i];
+        if (own_def.collide_pair == nullptr) continue;
+        for (uint32_t j = 0; j < shapes::SHAPE_TYPE_COUNT; j++) {
+            const ShapeDef &convex_def = shapes::shape_defs[j];
+            if (convex_def.set_support == nullptr) continue;
+            shapes::set_pair_fn(own_def.type, convex_def.type, container::collide_pair_by_def<true>);
+            shapes::set_pair_fn(convex_def.type, own_def.type, container::collide_pair_by_def<false>);
+        }
+    }
 
     // convex vs plane, both ways: the convex's support point against the plane, the reverse through the swapping wrapper
     for (uint32_t i = 0; i < shapes::SHAPE_TYPE_COUNT; i++) {
@@ -97,10 +125,10 @@ void init(const ShapeDef *user_defs, uint32_t user_def_count) {
     for (uint32_t i = 0; i < shapes::SHAPE_TYPE_COUNT; i++) {
         const ShapeDef &other = shapes::shape_defs[i];
         if (other.get_surface_normal == nullptr || other.type == ShapeType::EMPTY) continue;
-        shapes::set_collide_shape_fn(ShapeType::COMPOUND, other.type, compound::collide_compound_vs_shape<CollideShapeCollector>);
-        shapes::set_collide_shape_fn(other.type, ShapeType::COMPOUND, compound::collide_shape_vs_compound<CollideShapeCollector>);
-        shapes::set_pair_fn(ShapeType::COMPOUND, other.type, compound::collide_compound_vs_shape<PairContext>);
-        shapes::set_pair_fn(other.type, ShapeType::COMPOUND, compound::collide_shape_vs_compound<PairContext>);
+        shapes::set_collide_shape_fn(ShapeType::COMPOUND, other.type, compound::collide_compound_vs_shape);
+        shapes::set_collide_shape_fn(other.type, ShapeType::COMPOUND, compound::collide_shape_vs_compound);
+        shapes::set_pair_fn(ShapeType::COMPOUND, other.type, container::collide_pair_container<true>);
+        shapes::set_pair_fn(other.type, ShapeType::COMPOUND, container::collide_pair_container<false>);
         shapes::set_cast_shape_fn(ShapeType::COMPOUND, other.type, compound::cast_compound_vs_shape);
         shapes::set_cast_shape_fn(other.type, ShapeType::COMPOUND, compound::cast_shape_vs_compound);
     }
@@ -146,10 +174,10 @@ void init(const ShapeDef *user_defs, uint32_t user_def_count) {
     for (uint32_t i = 0; i < shapes::SHAPE_TYPE_COUNT; i++) {
         const ShapeDef &other = shapes::shape_defs[i];
         if (other.get_surface_normal == nullptr || other.type == ShapeType::EMPTY) continue;
-        shapes::set_collide_shape_fn(ShapeType::STATIC_COMPOUND, other.type, static_compound::collide_static_compound_vs_shape<CollideShapeCollector>);
-        shapes::set_collide_shape_fn(other.type, ShapeType::STATIC_COMPOUND, static_compound::collide_shape_vs_static_compound<CollideShapeCollector>);
-        shapes::set_pair_fn(ShapeType::STATIC_COMPOUND, other.type, static_compound::collide_static_compound_vs_shape<PairContext>);
-        shapes::set_pair_fn(other.type, ShapeType::STATIC_COMPOUND, static_compound::collide_shape_vs_static_compound<PairContext>);
+        shapes::set_collide_shape_fn(ShapeType::STATIC_COMPOUND, other.type, static_compound::collide_static_compound_vs_shape);
+        shapes::set_collide_shape_fn(other.type, ShapeType::STATIC_COMPOUND, static_compound::collide_shape_vs_static_compound);
+        shapes::set_pair_fn(ShapeType::STATIC_COMPOUND, other.type, container::collide_pair_container<true>);
+        shapes::set_pair_fn(other.type, ShapeType::STATIC_COMPOUND, container::collide_pair_container<false>);
         shapes::set_cast_shape_fn(ShapeType::STATIC_COMPOUND, other.type, static_compound::cast_static_compound_vs_shape);
         shapes::set_cast_shape_fn(other.type, ShapeType::STATIC_COMPOUND, static_compound::cast_shape_vs_static_compound);
     }

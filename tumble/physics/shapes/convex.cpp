@@ -407,14 +407,6 @@ void add_triangle_hit(CollideShapeCollector &collector, const CollideShapeSettin
     add_reversed_hit(collector, settings, manifold, shape_a, sub_shape_id_a, sub_shape_id_b, a_in_world, scale_a, &face, primitive);
 }
 
-void add_cell_face_hit(CollideShapeCollector &collector, const CollideShapeSettings &settings, const LocalManifold (&manifolds)[2],
-                       const Shape *shape_a, SubShapeId leaf_a, const Float3 (&triangles)[6], SubShapeId face_id,
-                       const Mat4f &a_in_world, Vec3f scale_a) {
-    for (uint32_t t = 0; t < 2; ++t) {
-        add_triangle_hit(collector, settings, manifolds[t], shape_a, leaf_a, triangles + 3 * t, face_id, a_in_world, scale_a, t);
-    }
-}
-
 uint32_t exposed_cell_faces(CellFace *out, int x, int y, int z, CellSolidFn solid, const void *context) {
     static const int AXES[6][3] = {{-1, 0, 0}, {1, 0, 0}, {0, -1, 0}, {0, 1, 0}, {0, 0, -1}, {0, 0, 1}};
     uint32_t count = 0;
@@ -444,20 +436,6 @@ uint32_t exposed_cell_faces(CellFace *out, int x, int y, int z, CellSolidFn soli
         }
     }
     return count;
-}
-
-void collide_geometry_and_cell_face(LocalManifold out[2], Float3 triangles[6], const ConvexGeometry &geometry, const Float3 corners[4],
-                                    uint32_t active_edges, float speculative_distance) {
-    triangles[0] = corners[0];
-    triangles[1] = corners[1];
-    triangles[2] = corners[2];
-    triangles[3] = corners[0];
-    triangles[4] = corners[2];
-    triangles[5] = corners[3];
-    const uint32_t first = active_edges & 0b011;
-    const uint32_t second = (active_edges >> 1) & 0b110;
-    collide_geometry_and_triangle(out[0], geometry, triangles, first, speculative_distance, nullptr);
-    collide_geometry_and_triangle(out[1], geometry, triangles + 3, second, speculative_distance, nullptr);
 }
 
 static thread_local PolytopeScratch g_pair_scratch[2];

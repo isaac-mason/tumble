@@ -14,9 +14,9 @@
 #include "tumble/physics/constraints/constraint_part/contact_constraint_part.h"
 #include "tumble/physics/constraints/contact_solver.h"
 #include "tumble/physics/manifold/manifold.h"
+#include "tumble/physics/shapes/container.h"
 #include "tumble/physics/shapes/convex.h"
 #include "tumble/physics/shapes/shapes.h"
-#include "tumble/physics/shapes/triangle_mesh.h"
 #include "tumble/util/sort.h"
 
 TUMBLE_NAMESPACE_BEGIN
@@ -151,13 +151,12 @@ static bool narrowphase_pair(World &world, RigidBody &body_a, RigidBody &body_b,
     const Transform transform_b = body_transform(world.bodies, body_b);
     PairContext context = pair::create(scratch.pair, transform_a.position);
     context.polytopes = scratch.polytopes;
-    context.mesh_walk = &scratch.mesh_walk;
     context.merge = narrowphase_settings.use_manifold_reduction && body_a.use_manifold_reduction && body_b.use_manifold_reduction;
     context.merge_cos = narrowphase_settings.normal_cos_max_delta_rotation;
     if (fn == convex::collide_pair_convex_vs_convex) {
         context.convex_cache = &contacts::get_convex_cache(world.contacts, contact_index, body_a, body_b);
-    } else if (fn == triangle_mesh::collide_pair_convex_vs_triangle_mesh<false> || fn == triangle_mesh::collide_pair_convex_vs_triangle_mesh<true>) {
-        context.mesh_cache = &contacts::get_mesh_cache(world.contacts, contact_index);
+    } else if (fn == container::collide_pair_container<false> || fn == container::collide_pair_container<true>) {
+        context.leaf_cache = &contacts::get_leaf_cache(world.contacts, contact_index);
     }
 
     CollideShapeSettings settings = collide_shape::default_settings();

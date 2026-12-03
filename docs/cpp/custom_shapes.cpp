@@ -195,8 +195,8 @@ Shape *create_ellipsoid(Vec3f radii, float density) {
 int main() {
     /* SNIPPET_START: register */
     // register the type next to the built-ins. it then collides with every convex type, mesh and
-    // plane, in compounds and inside wrappers. to replace a generic pair function, such as
-    // ellipsoid against mesh, set your own afterwards
+    // plane, in compounds and inside wrappers. a pair function of your own, set afterwards
+    // with shapes::set_pair_fn, replaces the generic one for a pair of types
     const ShapeDef def = ellipsoid_def();
     dispatch::init(&def, 1);
     /* SNIPPET_END: register */

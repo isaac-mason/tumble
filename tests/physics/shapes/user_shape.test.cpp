@@ -3,6 +3,7 @@
 #include "test.h"
 #include "tumble/math/scalar.h"
 #include "tumble/math/vec3f.h"
+#include "tumble/physics/collision/pair_manifold.h"
 #include "tumble/physics/debug.h"
 #include "tumble/physics/shapes/compound.h"
 #include "tumble/physics/shapes/convex.h"
@@ -184,11 +185,16 @@ void counting_collide(CollideShapeCollector &collector, const CollideShapeSettin
     convex::collide_convex_vs_convex(collector, settings, shape_a, sub_shape_id_a, transform_a, shape_b, sub_shape_id_b, transform_b);
 }
 
+void counting_pair(PairContext &context, const CollideShapeSettings &settings, const Shape *shape_a, const SubShapeIdBuilder &sub_shape_id_a,
+                   const Transform &transform_a, const Shape *shape_b, const SubShapeIdBuilder &sub_shape_id_b, const Transform &transform_b) {
+    counters.own_collides++;
+    convex::collide_pair_convex_vs_convex(context, settings, shape_a, sub_shape_id_a, transform_a, shape_b, sub_shape_id_b, transform_b);
+}
+
 void test_user_shape_own_pair_row_replaces_the_generic_one(TestCtx &ctx) {
     init_with_ball(true);
-    CHECK(ctx, shapes::collide_fn(ShapeType::USER_1, ShapeType::BOX) == convex::collide_convex_vs_convex);
-    shapes::set_collide_shape_fn(ShapeType::USER_1, ShapeType::BOX, counting_collide);
-    shapes::set_collide_shape_fn(ShapeType::BOX, ShapeType::USER_1, collide_shape::reversed_collide_shape_vs_shape<counting_collide>);
+    CHECK(ctx, shapes::pair_fn(ShapeType::USER_1, ShapeType::BOX) == convex::collide_pair_convex_vs_convex);
+    shapes::set_pair_fn(ShapeType::USER_1, ShapeType::BOX, counting_pair);
 
     Ref<Shape> shape = create_ball(0.5f);
     WorldScene scene = make_floor_scene();
@@ -201,7 +207,23 @@ void test_user_shape_own_pair_row_replaces_the_generic_one(TestCtx &ctx) {
 
     // a second init starts the tables over: the generic row is back
     init_with_ball();
-    CHECK(ctx, shapes::collide_fn(ShapeType::USER_1, ShapeType::BOX) == convex::collide_convex_vs_convex);
+    CHECK(ctx, shapes::pair_fn(ShapeType::USER_1, ShapeType::BOX) == convex::collide_pair_convex_vs_convex);
+}
+
+void test_user_shape_collide_query_row_does_not_replace_the_simulation(TestCtx &ctx) {
+    init_with_ball(true);
+    shapes::set_collide_shape_fn(ShapeType::USER_1, ShapeType::BOX, counting_collide);
+    shapes::set_collide_shape_fn(ShapeType::BOX, ShapeType::USER_1, collide_shape::reversed_collide_shape_vs_shape<counting_collide>);
+    CHECK(ctx, shapes::collide_fn(ShapeType::USER_1, ShapeType::BOX) == counting_collide);
+    CHECK(ctx, shapes::pair_fn(ShapeType::USER_1, ShapeType::BOX) == convex::collide_pair_convex_vs_convex);
+
+    Ref<Shape> shape = create_ball(0.5f);
+    WorldScene scene = make_floor_scene();
+    add_awake_body(scene, shape, {0.0f, 0.5f, 0.0f});
+    for (uint32_t i = 0; i < 10; i++) step_world(*scene.world);
+    CHECK(ctx, counters.own_collides == 0);
+    release_world_scene(scene);
+    shape = nullptr;
 }
 
 void draw_cross(DebugDraw &out, const Shape *, const Transform &transform, Color color) {
@@ -232,4 +254,137 @@ void test_user_shape_draws_its_bounds_or_its_own_lines(TestCtx &ctx) {
     CHECK_NEAR(ctx, buffers.lines[0].position.y, 2.0f, 1e-6f);
 
     shape = nullptr;
+}
+
+namespace {
+
+/** two floors in user slots 2 and 3, each a plate a body rests on at its origin's height: one collided by its own pair function, one by its leaves */
+struct PlateShape : Shape {
+    static constexpr ShapeType TYPE = ShapeType::USER_2;
+};
+
+struct TilesShape : Shape {
+    static constexpr ShapeType TYPE = ShapeType::USER_3;
+};
+
+constexpr uint32_t PLATE_FEATURE = 5;
+uint32_t plate_pairs;
+uint32_t plate_leaf_walks;
+
+void plate_surface_normal(SurfaceNormalResult &io, const Shape *, SubShapeId) { io.normal = vec3f::axis_y(); }
+void plate_supporting_face(SupportingFaceResult &io, Vec3f, const Shape *, SubShapeId) { io.face.num_vertices = 0; }
+int32_t plate_material(const Shape *, SubShapeId) { return -1; }
+void plate_cast_ray(CastRayCollector &collector, const CastRaySettings &, const Rayf &, const Shape *, const SubShapeIdBuilder &, const Transform &) {
+    cast_ray::add_miss(collector);
+}
+void plate_collide_point(CollidePointCollector &, const CollidePointSettings &, Vec3f, const Shape *, const SubShapeIdBuilder &, const Transform &) {}
+void destroy_plate(Shape *shape) { shapes::release<PlateShape>(shape); }
+void destroy_tiles(Shape *shape) { shapes::release<TilesShape>(shape); }
+
+/** the plate's top at its origin's height, any sphere above it: one point, named by a feature id */
+void plate_collide_pair(PairContext &context, const CollideShapeSettings &settings, const Shape *, const SubShapeIdBuilder &plate_id,
+                        const Transform &plate_transform, const Shape *ball, const SubShapeIdBuilder &ball_id, const Transform &ball_transform,
+                        bool plate_is_a) {
+    plate_pairs++;
+    const float radius = 0.5f * vec3f::y(aabox::size(ball->aabb)) * vec3f::y(ball_transform.scale);
+    const Vec3f centre = ball_transform.position;
+    const float top = vec3f::y(plate_transform.position);
+    if (vec3f::y(centre) - radius - top > settings.max_separation_distance) return;
+    const Vec3f on_ball = vec3f::subtract(vec3f::make(vec3f::x(centre), vec3f::y(centre) - radius, vec3f::z(centre)), context.base);
+    const Vec3f on_plate = vec3f::subtract(vec3f::make(vec3f::x(centre), top, vec3f::z(centre)), context.base);
+    PairPoint point = {};
+    point.feature = PLATE_FEATURE;
+    point.primitive = UINT32_MAX;
+    vec3f::store(point.on_a, plate_is_a ? on_plate : on_ball);
+    vec3f::store(point.on_b, plate_is_a ? on_ball : on_plate);
+    const Vec3f up = plate_is_a ? vec3f::axis_y() : vec3f::negate(vec3f::axis_y());
+    pair::add_manifold(context, up, &point, 1, plate_is_a ? plate_id.value : ball_id.value, plate_is_a ? ball_id.value : plate_id.value);
+}
+
+/** one quad, 20 m a side, whose corners the plate's origin carries; no `get_leaf`, so the engine walks it every step */
+void plate_for_each_leaf(const Shape *, const AABox &, LeafVisitor visit, void *context) {
+    plate_leaf_walks++;
+    ShapeLeaf leaf = {};
+    leaf.kind = ShapeLeaf::Kind::QUAD;
+    leaf.index = 0;
+    leaf.count = 1;
+    leaf.corners[0] = {-10.0f, 0.0f, -10.0f};
+    leaf.corners[1] = {-10.0f, 0.0f, 10.0f};
+    leaf.corners[2] = {10.0f, 0.0f, 10.0f};
+    leaf.corners[3] = {10.0f, 0.0f, -10.0f};
+    leaf.active_edges = 0xF;
+    visit(context, leaf);
+}
+
+void init_with_plates() {
+    ShapeDef defs[3] = {};
+    defs[0] = ball_def(false);
+    for (uint32_t i = 1; i < 3; i++) {
+        defs[i].type = i == 1 ? PlateShape::TYPE : TilesShape::TYPE;
+        defs[i].destroy = i == 1 ? destroy_plate : destroy_tiles;
+        defs[i].get_surface_normal = plate_surface_normal;
+        defs[i].get_supporting_face = plate_supporting_face;
+        defs[i].get_material = plate_material;
+        defs[i].cast_ray = plate_cast_ray;
+        defs[i].collide_point = plate_collide_point;
+    }
+    defs[1].collide_pair = plate_collide_pair;
+    defs[2].for_each_leaf = plate_for_each_leaf;
+    defs[1] = shapes::define_shape(defs[1]);
+    defs[2] = shapes::define_shape(defs[2]);
+    dispatch::init(defs, 3);
+    counters = {};
+    plate_pairs = 0;
+    plate_leaf_walks = 0;
+}
+
+template <typename T>
+Shape *create_plate() {
+    T *shape = shapes::allocate<T>();
+    shape->aabb = aabox::make(vec3f::make(-10.0f, -1.0f, -10.0f), vec3f::make(10.0f, 0.0f, 10.0f));
+    shape->center_of_mass = vec3f::make(0.0f, -0.5f, 0.0f);
+    shape->volume = 1.0f;
+    shape->material_id = -1;
+    return shape;
+}
+
+/** a ball dropped on the plate: its height at rest, and the contact points the step's events name */
+template <typename T>
+float rest_on_plate(uint32_t &out_persisted) {
+    init_with_plates();
+    Ref<Shape> plate = create_plate<T>();
+    Ref<Shape> ball = create_ball(0.5f);
+    WorldScene scene = {};
+    WorldSettings settings = make_world_test_settings(scene.moving, scene.not_moving);
+    scene.world = world::create(settings);
+    step_events(*scene.world);
+    add_body(scene, plate, MotionType::STATIC, {0.0f, 0.0f, 0.0f});
+    const BodyId body = add_awake_body(scene, ball, {0.3f, 1.5f, -0.2f});
+    for (uint32_t i = 0; i < 180; i++) step_world(*scene.world);
+    out_persisted = step_events(*scene.world).contacts_persisted.length;
+    const float height = vec3f::y(rigid_body::get_position(*scene.world, body));
+    release_world_scene(scene);
+    ball = nullptr;
+    plate = nullptr;
+    return height;
+}
+
+}  // namespace
+
+void test_user_shape_own_pair_function_writes_manifolds_with_feature_ids(TestCtx &ctx) {
+    uint32_t persisted;
+    const float height = rest_on_plate<PlateShape>(persisted);
+    CHECK_NEAR(ctx, height, 0.5f, 0.02f);
+    CHECK(ctx, persisted > 0);
+    CHECK(ctx, plate_pairs > 0);
+    CHECK(ctx, plate_leaf_walks == 0);
+}
+
+void test_user_shape_container_without_get_leaf_collides_by_walking_its_leaves(TestCtx &ctx) {
+    uint32_t persisted;
+    const float height = rest_on_plate<TilesShape>(persisted);
+    CHECK_NEAR(ctx, height, 0.5f, 0.02f);
+    CHECK(ctx, persisted > 0);
+    CHECK(ctx, plate_pairs == 0);
+    CHECK(ctx, plate_leaf_walks > 0);
 }

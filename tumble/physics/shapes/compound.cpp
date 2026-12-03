@@ -354,10 +354,38 @@ void collide_point_vs_compound(CollidePointCollector &collector, const CollidePo
     }
 }
 
+/* leaves */
+
+void make_leaf(ShapeLeaf &leaf, const CompoundShape::Child &child, uint32_t index, uint32_t count) {
+    leaf.kind = ShapeLeaf::Kind::SHAPE;
+    leaf.index = index;
+    leaf.count = count;
+    leaf.shape = child.shape;
+    leaf.position = child.position;
+    leaf.quaternion = child.quaternion;
+}
+
+void for_each_leaf(const Shape *shape, const AABox &bounds, LeafVisitor visit, void *context) {
+    const collections::Array<CompoundShape::Child> &children = shapes::as<CompoundShape>(shape).data->children;
+    const collections::Array<Box3f> &child_bounds = shapes::as<CompoundShape>(shape).data->child_bounds;
+    for (uint32_t child_index = 0; child_index < children.length; child_index++) {
+        if (!aabox::intersects(aabox::load(child_bounds[child_index]), bounds)) continue;
+        ShapeLeaf leaf = {};
+        make_leaf(leaf, children[child_index], child_index, children.length);
+        if (!visit(context, leaf)) return;
+    }
+}
+
+bool get_leaf(ShapeLeaf &out, const Shape *shape, uint32_t index) {
+    const collections::Array<CompoundShape::Child> &children = children_of(shape);
+    if (index >= children.length) return false;
+    make_leaf(out, children[index], index, children.length);
+    return true;
+}
+
 /* collide shape */
 
-template <typename Out>
-void collide_compound_vs_shape(Out &collector, const CollideShapeSettings &settings,
+void collide_compound_vs_shape(CollideShapeCollector &collector, const CollideShapeSettings &settings,
                                const Shape *shape_a, const SubShapeIdBuilder &sub_shape_id_a, const Transform &transform_a,
                                const Shape *shape_b, const SubShapeIdBuilder &sub_shape_id_b, const Transform &transform_b) {
     const collections::Array<CompoundShape::Child> &children = shapes::as<CompoundShape>(shape_a).data->children;
@@ -367,7 +395,7 @@ void collide_compound_vs_shape(Out &collector, const CollideShapeSettings &setti
     const AABox query_bounds = bounds_in_compound_space(shape_b, transform_b, transform_a, settings.max_separation_distance);
 
     for (uint32_t child_index = 0; child_index < children.length; child_index++) {
-        if (shapes::Walk<Out>::done(collector)) break;
+        if (collide_shape::should_early_out(collector)) break;
 
         // skip children whose bounds the other shape's bounds miss
         if (!aabox::intersects(aabox::load(child_bounds[child_index]), query_bounds)) continue;
@@ -380,14 +408,12 @@ void collide_compound_vs_shape(Out &collector, const CollideShapeSettings &setti
         Transform child_world;
         child_transform(child_world, transform_a, child);
 
-        const auto fn = shapes::Walk<Out>::fn(child.shape->type, shape_b->type);
+        const CollideShapeVsShapeFn fn = shapes::collide_fn(child.shape->type, shape_b->type);
         if (fn != nullptr) fn(collector, settings, child.shape, child_sub_shape_id, child_world, shape_b, sub_shape_id_b, transform_b);
     }
 }
-TUMBLE_INSTANTIATE_WALK(collide_compound_vs_shape)
 
-template <typename Out>
-void collide_shape_vs_compound(Out &collector, const CollideShapeSettings &settings,
+void collide_shape_vs_compound(CollideShapeCollector &collector, const CollideShapeSettings &settings,
                                const Shape *shape_a, const SubShapeIdBuilder &sub_shape_id_a, const Transform &transform_a,
                                const Shape *shape_b, const SubShapeIdBuilder &sub_shape_id_b, const Transform &transform_b) {
     const collections::Array<CompoundShape::Child> &children = shapes::as<CompoundShape>(shape_b).data->children;
@@ -397,7 +423,7 @@ void collide_shape_vs_compound(Out &collector, const CollideShapeSettings &setti
     const AABox query_bounds = bounds_in_compound_space(shape_a, transform_a, transform_b, settings.max_separation_distance);
 
     for (uint32_t child_index = 0; child_index < children.length; child_index++) {
-        if (shapes::Walk<Out>::done(collector)) break;
+        if (collide_shape::should_early_out(collector)) break;
 
         // skip children whose bounds the other shape's bounds miss
         if (!aabox::intersects(aabox::load(child_bounds[child_index]), query_bounds)) continue;
@@ -410,11 +436,10 @@ void collide_shape_vs_compound(Out &collector, const CollideShapeSettings &setti
         Transform child_world;
         child_transform(child_world, transform_b, child);
 
-        const auto fn = shapes::Walk<Out>::fn(shape_a->type, child.shape->type);
+        const CollideShapeVsShapeFn fn = shapes::collide_fn(shape_a->type, child.shape->type);
         if (fn != nullptr) fn(collector, settings, shape_a, sub_shape_id_a, transform_a, child.shape, child_sub_shape_id, child_world);
     }
 }
-TUMBLE_INSTANTIATE_WALK(collide_shape_vs_compound)
 
 /* cast shape */
 
@@ -493,6 +518,8 @@ ShapeDef def() {
     shape_def.get_inner_radius = get_inner_radius;
     shape_def.get_leaf_shape = get_leaf_shape;
     shape_def.get_sub_shape_transformed_shape = get_sub_shape_transformed_shape;
+    shape_def.for_each_leaf = for_each_leaf;
+    shape_def.get_leaf = get_leaf;
     shape_def.cast_ray = cast_ray_vs_compound;
     shape_def.collide_point = collide_point_vs_compound;
     return shapes::define_shape(shape_def);

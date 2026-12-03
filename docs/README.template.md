@@ -680,8 +680,21 @@ The voxel sample is a custom shape over a grid of cells:
 
 <ExamplesTable ids="example_voxel_custom_shape" />
 
-A type that is not convex leaves `set_support` null. It sets its own pair functions with `shapes::set_collide_shape_fn`
-and `shapes::set_cast_shape_fn`, after `dispatch::init`.
+A type that is not convex leaves `set_support` null and is a container: it lists its leaves, and the engine collides each
+leaf near the other shape. A leaf is a triangle, a quad cell face or a convex child shape, with a stable sub shape id and,
+for triangles, which edges are active. Internal edges are removed, so a body slides over the seams between leaves without
+catching, as it does over a triangle mesh.
+
+- `for_each_leaf` calls a visitor with every leaf within a bounds.
+- `get_leaf` returns one leaf by its index. With it, the engine keeps the leaves a pair touches between steps and walks the
+  container again only once the other shape leaves their bounds. Without it, the container is walked each step.
+- `for_each_leaf_index` gives the indices alone, for a container whose leaves cost to build. The engine keeps its cache by it.
+
+A type whose geometry has no leaves sets `collide_pair` instead, which collides it with a convex shape and writes manifolds
+with `pair::add_manifold`, naming each contact by a feature id. A pair function of your own, set with `shapes::set_pair_fn`,
+replaces the generic one for a pair of types. `shapes::set_collide_shape_fn` and `shapes::set_cast_shape_fn` replace the
+query and cast functions only. Call them after `dispatch::init`. A container with no override of its own is queried and
+swept through its leaves.
 
 A contact's material comes from its shape's `get_material`, for the contact's sub shape id. Hits carry no material.
 `rigid_body::get_material` returns a hit's material. So a type made of parts with their own materials, such as the
@@ -691,8 +704,8 @@ Some types use sub shape ids that name state you keep between steps, such as a p
 type sets `skips_pair_cache`. Normally, a pair that barely moved reuses the last step's contacts, which would name state
 you have cleared. With the flag set, the type's pairs always collide again.
 
-A type whose collide function reports hits with more than one pair of sub shape ids, one for each place it touches another
-shape, sets `yields_multiple_manifolds`. Each pair of sub shape ids is a manifold of the body pair's contact, and the
+A type whose pairs have more than one pair of sub shape ids, one for each place it touches another
+shape, sets `yields_multiple_manifolds`. A type with `for_each_leaf` does so by default. Each pair of sub shape ids is a manifold of the body pair's contact, and the
 solver takes such a contact a manifold at a time instead of in its wide batches.
 
 ## Debug drawing

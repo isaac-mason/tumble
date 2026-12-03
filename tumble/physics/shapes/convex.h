@@ -107,11 +107,6 @@ void add_reversed_hit(CollideShapeCollector &collector, const CollideShapeSettin
                       const Shape *shape_a, SubShapeId sub_shape_id_a, SubShapeId sub_shape_id_b, const Mat4f &a_in_world, Vec3f scale_a,
                       const SupportingFace *face_b, uint32_t primitive = 0);
 
-/** Submit a cell face as one discrete contact while retaining the generating triangle of each witness. */
-void add_cell_face_hit(CollideShapeCollector &collector, const CollideShapeSettings &settings, const LocalManifold (&manifolds)[2],
-                       const Shape *shape_a, SubShapeId leaf_a, const Float3 (&triangles)[6], SubShapeId face_id,
-                       const Mat4f &a_in_world, Vec3f scale_a);
-
 /**
  * a triangle manifold from collide_geometry_and_triangle as a hit of shape a against the triangle, b: the normal reversed
  * to point from a to b, the points into world space by `a_in_world`, the triangle as b's face when the settings collect
@@ -127,13 +122,6 @@ void add_triangle_hit(CollideShapeCollector &collector, const CollideShapeSettin
  * and the inside corner between a floor and a wall do not catch
  */
 uint32_t exposed_cell_faces(CellFace *out, int x, int y, int z, CellSolidFn solid, const void *context);
-
-/**
- * the geometry against a cell face, its corners in the geometry's frame, as the face's two triangles: their manifolds
- * into `out`, the second triangle's corners into `triangles` (three per triangle) for add_triangle_hit
- */
-void collide_geometry_and_cell_face(LocalManifold out[2], Float3 triangles[6], const ConvexGeometry &geometry, const Float3 corners[4],
-                                    uint32_t active_edges, float speculative_distance);
 
 /** world-space entry point for convex vs convex collision: moves b into a's local space and delegates to the local function. */
 void collide_convex_vs_convex(CollideShapeCollector &collector, const CollideShapeSettings &settings,

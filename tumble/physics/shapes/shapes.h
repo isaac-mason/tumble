@@ -160,6 +160,30 @@ struct SupportingFaceResult {
     Vec3f scale;
 };
 
+/**
+ * a piece of a container shape, in the container's unscaled local space: a triangle or a quad of its surface, or a shape it
+ * holds. its sub shape id is `index` as a level among `count`, pushed by the engine
+ */
+struct ShapeLeaf {
+    enum class Kind : uint32_t {
+        /** `corners[0..2]`, counter clockwise seen from the front */
+        TRIANGLE = 0,
+        /** `corners[0..3]`, counter clockwise seen from the front, collided as the triangles (0, 1, 2) and (0, 2, 3) */
+        QUAD = 1,
+        /** `shape` placed by `position` and `quaternion` */
+        SHAPE = 2,
+    };
+    Kind kind;
+    uint32_t index;
+    uint32_t count;
+    Float3 corners[4];
+    /** bit k for the edge from corner k to the next; a contact on an edge or vertex whose edges are all clear takes the face's normal */
+    uint32_t active_edges;
+    const Shape *shape;
+    Float3 position;
+    Float4 quaternion;
+};
+
 struct GetLeafShapeResult {
     /** null when the path did not resolve */
     const Shape *shape;
@@ -204,6 +228,28 @@ typedef void (*CastShapeVsShapeFn)(CastShapeCollector &collector, const CastShap
                                    Vec3f displacement_a, const Shape *shape_b, const SubShapeIdBuilder &sub_shape_id_b,
                                    const Transform &transform_b);
 
+/** called for each leaf; false stops the enumeration */
+typedef bool (*LeafVisitor)(void *context, const ShapeLeaf &leaf);
+/**
+ * calls `visit` for each leaf of the container whose bounds may meet `bounds`, a box in the container's unscaled local
+ * space; leaves out of the box may come too. a sub shape id names a leaf by its index among the container's, stable while
+ * the leaf exists
+ */
+typedef void (*ForEachLeafFn)(const Shape *shape, const AABox &bounds, LeafVisitor visit, void *context);
+/** called for each leaf index with the kind of leaf it names; false stops the enumeration */
+typedef bool (*LeafIndexVisitor)(void *context, uint32_t index, ShapeLeaf::Kind kind);
+/** `for_each_leaf` without the leaves' geometry: the indices alone, for a container whose leaves cost to build */
+typedef void (*ForEachLeafIndexFn)(const Shape *shape, const AABox &bounds, LeafIndexVisitor visit, void *context);
+/** the leaf of that index, false when the container has none there; lets the engine keep the leaves a pair touches between steps */
+typedef bool (*GetLeafFn)(ShapeLeaf &out, const Shape *shape, uint32_t index);
+/**
+ * collides the shape against a convex shape, writing manifolds with feature ids through pair::add_manifold; `shape_is_a`
+ * says which of the pair the shape is, and manifold normals run from a to b
+ */
+typedef void (*CollideConvexPairFn)(PairContext &context, const CollideShapeSettings &settings, const Shape *shape,
+                                    const SubShapeIdBuilder &sub_shape_id, const Transform &transform, const Shape *convex,
+                                    const SubShapeIdBuilder &convex_sub_shape_id, const Transform &convex_transform, bool shape_is_a);
+
 /** appends the shape's wireframe at `transform` (scale included) to `out`, through debug::line */
 typedef void (*ShapeDrawFn)(DebugDraw &out, const Shape *shape, const Transform &transform, Color color);
 
@@ -228,6 +274,18 @@ struct ShapeDef {
     GetSubShapeTransformedShapeFn get_sub_shape_transformed_shape;
     CastRayFn cast_ray;
     CollidePointFn collide_point;
+    /**
+     * present for containers: shapes made of leaves the engine collides one by one against a convex shape, matching each to
+     * its last step's by sub shape id; null otherwise. a container collides, is cast against and queried through its leaves
+     * unless its type's rows are set otherwise
+     */
+    ForEachLeafFn for_each_leaf;
+    /** optional for a container: what the engine keeps a cache of leaves by, in place of `for_each_leaf` */
+    ForEachLeafIndexFn for_each_leaf_index;
+    /** optional for a container: without it the leaves are enumerated again every step and keep nothing between steps */
+    GetLeafFn get_leaf;
+    /** optional: collides the shape against every convex shape in place of its leaves, when it is a shape no leaves describe */
+    CollideConvexPairFn collide_pair;
     /** null draws the shape's bounds */
     ShapeDrawFn draw;
     /**
@@ -238,8 +296,8 @@ struct ShapeDef {
     bool skips_pair_cache;
     /**
      * the shape can touch another in more than one place the pair's contact tells apart by sub shape id, each a manifold of its own,
-     * as a compound's children or a mesh's triangles do; the solver takes such a contact a manifold at a time. a type
-     * whose collide function reports hits with more than one pair of sub shape ids sets this
+     * as a compound's children or a mesh's triangles do; the solver takes such a contact a manifold at a time. a container
+     * has it without setting it; a type whose `collide_pair` writes more than one pair of sub shape ids sets this
      */
     bool yields_multiple_manifolds;
 };
@@ -269,19 +327,14 @@ bool caches_pairs(const Shape *shape);
 bool yields_multiple_manifolds(const Shape *shape);
 
 void set_shape_def(const ShapeDef &def);
-/** a handler for the pair; a later set for the same pair replaces an earlier one, and the pair's manifold function with it */
+/** a handler for the pair's queries; a later set for the same pair replaces an earlier one. the simulation collides by the pair's manifold function */
 void set_collide_shape_fn(ShapeType type_a, ShapeType type_b, CollideShapeVsShapeFn fn);
-/** the pair's manifold function, made by the narrowphase of bodies: a pair without one is collided by its collide function */
+/** the pair's manifold function, made by the narrowphase of bodies */
 void set_pair_fn(ShapeType type_a, ShapeType type_b, CollidePairFn fn);
 void set_cast_shape_fn(ShapeType type_a, ShapeType type_b, CastShapeVsShapeFn fn);
 inline CollideShapeVsShapeFn collide_fn(ShapeType a, ShapeType b) { return collide_table[shape_type_index(a)][shape_type_index(b)]; }
 inline CastShapeVsShapeFn cast_fn(ShapeType a, ShapeType b) { return cast_table[shape_type_index(a)][shape_type_index(b)]; }
-/** the pair's manifold function: its own, else the collide function's hits made into manifolds, else none */
-inline CollidePairFn pair_fn(ShapeType a, ShapeType b) {
-    const CollidePairFn fn = pair_table[shape_type_index(a)][shape_type_index(b)];
-    if (fn != nullptr) return fn;
-    return collide_fn(a, b) != nullptr ? pair::collide_by_collector : nullptr;
-}
+inline CollidePairFn pair_fn(ShapeType a, ShapeType b) { return pair_table[shape_type_index(a)][shape_type_index(b)]; }
 
 /** what a walk of a shape's children needs of its output: the table to look a pair up in, and when to stop. a query's output is a collector, the narrowphase's a pair context */
 template <typename Out>

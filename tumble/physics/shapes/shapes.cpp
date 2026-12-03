@@ -49,7 +49,6 @@ void set_shape_def(const ShapeDef &def) { shape_defs[shape_type_index(def.type)]
 
 void set_collide_shape_fn(ShapeType type_a, ShapeType type_b, CollideShapeVsShapeFn fn) {
     collide_table[shape_type_index(type_a)][shape_type_index(type_b)] = fn;
-    pair_table[shape_type_index(type_a)][shape_type_index(type_b)] = nullptr;
 }
 
 void set_pair_fn(ShapeType type_a, ShapeType type_b, CollidePairFn fn) {
@@ -82,10 +81,7 @@ bool yields_multiple_manifolds(const Shape *shape) {
         case ShapeType::TRANSFORMED: return yields_multiple_manifolds(as<TransformedShape>(shape).shape);
         case ShapeType::SCALED: return yields_multiple_manifolds(as<ScaledShape>(shape).shape);
         case ShapeType::OFFSET_CENTER_OF_MASS: return yields_multiple_manifolds(as<OffsetCenterOfMassShape>(shape).shape);
-        case ShapeType::COMPOUND:
-        case ShapeType::STATIC_COMPOUND:
-        case ShapeType::TRIANGLE_MESH: return true;
-        default: return def_of(shape).yields_multiple_manifolds;
+        default: return def_of(shape).for_each_leaf != nullptr || def_of(shape).yields_multiple_manifolds;
     }
 }
 

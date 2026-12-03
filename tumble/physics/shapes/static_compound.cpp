@@ -250,8 +250,7 @@ static bool cast_should_early_out(const CastShapeCollector &collector) {
     return collector.early_out_fraction <= -collector::UNBOUNDED;
 }
 
-template <typename Out>
-void collide_static_compound_vs_shape(Out &collector, const CollideShapeSettings &settings,
+void collide_static_compound_vs_shape(CollideShapeCollector &collector, const CollideShapeSettings &settings,
                                       const Shape *shape_a, const SubShapeIdBuilder &sub_shape_id_a,
                                       const Transform &transform_a, const Shape *shape_b,
                                       const SubShapeIdBuilder &sub_shape_id_b, const Transform &transform_b) {
@@ -269,7 +268,7 @@ void collide_static_compound_vs_shape(Out &collector, const CollideShapeSettings
     query_bounds = aabox::expand_by_margin(query_bounds, settings.max_separation_distance);
     query_bounds = divide_box_by_scale(query_bounds, transform_a.scale);
 
-    walk_overlapping(data, query_bounds, collector, shapes::Walk<Out>::done, [&](uint32_t child_index) {
+    walk_overlapping(data, query_bounds, collector, collide_shape::should_early_out, [&](uint32_t child_index) {
         const CompoundShape::Child &child = data.children[child_index];
 
         SubShapeIdBuilder child_sub_shape_id;
@@ -278,14 +277,12 @@ void collide_static_compound_vs_shape(Out &collector, const CollideShapeSettings
         Transform child_world;
         compound::child_transform(child_world, transform_a, child);
 
-        const auto fn = shapes::Walk<Out>::fn(child.shape->type, shape_b->type);
+        const CollideShapeVsShapeFn fn = shapes::collide_fn(child.shape->type, shape_b->type);
         if (fn != nullptr) fn(collector, settings, child.shape, child_sub_shape_id, child_world, shape_b, sub_shape_id_b, transform_b);
     });
 }
-TUMBLE_INSTANTIATE_WALK(collide_static_compound_vs_shape)
 
-template <typename Out>
-void collide_shape_vs_static_compound(Out &collector, const CollideShapeSettings &settings,
+void collide_shape_vs_static_compound(CollideShapeCollector &collector, const CollideShapeSettings &settings,
                                       const Shape *shape_a, const SubShapeIdBuilder &sub_shape_id_a,
                                       const Transform &transform_a, const Shape *shape_b,
                                       const SubShapeIdBuilder &sub_shape_id_b, const Transform &transform_b) {
@@ -303,7 +300,7 @@ void collide_shape_vs_static_compound(Out &collector, const CollideShapeSettings
     query_bounds = aabox::expand_by_margin(query_bounds, settings.max_separation_distance);
     query_bounds = divide_box_by_scale(query_bounds, transform_b.scale);
 
-    walk_overlapping(data, query_bounds, collector, shapes::Walk<Out>::done, [&](uint32_t child_index) {
+    walk_overlapping(data, query_bounds, collector, collide_shape::should_early_out, [&](uint32_t child_index) {
         const CompoundShape::Child &child = data.children[child_index];
 
         SubShapeIdBuilder child_sub_shape_id;
@@ -312,11 +309,23 @@ void collide_shape_vs_static_compound(Out &collector, const CollideShapeSettings
         Transform child_world;
         compound::child_transform(child_world, transform_b, child);
 
-        const auto fn = shapes::Walk<Out>::fn(shape_a->type, child.shape->type);
+        const CollideShapeVsShapeFn fn = shapes::collide_fn(shape_a->type, child.shape->type);
         if (fn != nullptr) fn(collector, settings, shape_a, sub_shape_id_a, transform_a, child.shape, child_sub_shape_id, child_world);
     });
 }
-TUMBLE_INSTANTIATE_WALK(collide_shape_vs_static_compound)
+
+/* leaves */
+
+void for_each_leaf(const Shape *shape, const AABox &bounds, LeafVisitor visit, void *context) {
+    const StaticCompoundShape::Data &data = *shapes::as<StaticCompoundShape>(shape).data;
+    if (data.bvh.length == 0) return;
+    bool stopped = false;
+    walk_overlapping(data, bounds, stopped, [](const bool &stop) { return stop; }, [&](uint32_t child_index) {
+        ShapeLeaf leaf = {};
+        compound::make_leaf(leaf, data.children[child_index], child_index, data.children.length);
+        if (!visit(context, leaf)) stopped = true;
+    });
+}
 
 /* cast shape */
 
@@ -486,6 +495,8 @@ ShapeDef def() {
     shape_def.get_inner_radius = compound::get_inner_radius;
     shape_def.get_leaf_shape = compound::get_leaf_shape;
     shape_def.get_sub_shape_transformed_shape = compound::get_sub_shape_transformed_shape;
+    shape_def.for_each_leaf = for_each_leaf;
+    shape_def.get_leaf = compound::get_leaf;
     shape_def.cast_ray = cast_ray;
     shape_def.collide_point = collide_point;
     return shapes::define_shape(shape_def);
