@@ -1168,10 +1168,25 @@ AxisQuery compute_separating_axis_wide(const Polytope &a, const Polytope &b, con
     return res;
 }
 
+struct RebuiltContact {
+    bool valid = false;
+    SatCache cache;
+    LocalManifold manifold;
+};
+
+inline void keep_contact(RebuiltContact &kept, const LocalManifold &manifold, const SatCache &cache) {
+    kept.valid = true;
+    kept.cache = cache;
+    kept.manifold.normal = manifold.normal;
+    kept.manifold.count = manifold.count;
+    for (uint32_t i = 0; i < manifold.count; ++i) kept.manifold.points[i] = manifold.points[i];
+}
+
 void collide_polytopes_xf(LocalManifold &manifold, const Polytope &a, const Polytope &b, const Xf &b_to_a, SatCache &cache,
                           float speculative_distance) {
     clear(manifold);
     cache.hit = 0;
+    RebuiltContact rebuilt;
 
     switch (cache.type) {
         case Axis::FACE_A: {
@@ -1189,6 +1204,7 @@ void collide_polytopes_xf(LocalManifold &manifold, const Polytope &a, const Poly
                 cache.hit = 1;
                 return;
             }
+            if (local.type == Axis::FACE_A) keep_contact(rebuilt, manifold, local);
         } break;
         case Axis::FACE_B: {
             const PlaneV plane = plane_at(b, cache.index_b);
@@ -1205,6 +1221,7 @@ void collide_polytopes_xf(LocalManifold &manifold, const Polytope &a, const Poly
                 cache.hit = 1;
                 return;
             }
+            if (local.type == Axis::FACE_B) keep_contact(rebuilt, manifold, local);
         } break;
         case Axis::EDGE_PAIR: {
             const Polytope::HalfEdge &edge1 = a.edges[cache.index_a];
@@ -1264,7 +1281,14 @@ void collide_polytopes_xf(LocalManifold &manifold, const Polytope &a, const Poly
         return;
     }
 
-    if (query.face_a.separation > query.face_b.separation) {
+    const bool face_a_wins = query.face_a.separation > query.face_b.separation;
+    const SeparatingAxis &chosen = face_a_wins ? query.face_a : query.face_b;
+    if (rebuilt.valid && rebuilt.cache.type == chosen.type && rebuilt.cache.index_a == chosen.index_a && rebuilt.cache.index_b == chosen.index_b) {
+        manifold.normal = rebuilt.manifold.normal;
+        manifold.count = rebuilt.manifold.count;
+        for (uint32_t i = 0; i < manifold.count; ++i) manifold.points[i] = rebuilt.manifold.points[i];
+        cache = rebuilt.cache;
+    } else if (face_a_wins) {
         build_face_a_contact(manifold, a, b, b_to_a, query.face_a, cache, speculative_distance);
     } else {
         build_face_b_contact(manifold, a, b, b_to_a, query.face_b, cache, speculative_distance);
