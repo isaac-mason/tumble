@@ -925,7 +925,6 @@ inline V128 edge_candidate_w(V128 a1, V128 a2, V128 c, V128 bound) {
     return v4f::bit_or(exterior, v4f::bit_and(max_is_interior, v4f::bit_or(max_beats_bound, nearly_parallel)));
 }
 
-/** writes up to three entries past the last kept one */
 inline int cull_edges_wide(const Polytope &p, const float *plane_separations, float bound, int *edge_indices) {
     const int edge_count = (int)(p.half_edge_count >> 1);
     const V128 bound_w = v4f::splat(bound);
