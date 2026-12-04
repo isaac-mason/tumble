@@ -557,6 +557,27 @@ void resolve_starting_overlap(GjkCastShapeResult &result, const CastFrame &frame
 
 }  // namespace
 
+namespace {
+
+constexpr float SWEEP_CULL_SLACK = 1e-3f;
+
+bool triangle_sweep_reaches_shape(const CastFrame &frame, float max_fraction, Vec3f a, Vec3f b, Vec3f c) {
+    const Vec3f trail = vec3f::scale(frame.displacement_in_shape, -scalar::max(0.0f, max_fraction));
+    const Vec3f a_local = vec3f::transform_mat4(a, frame.container_in_shape);
+    const Vec3f b_local = vec3f::transform_mat4(b, frame.container_in_shape);
+    const Vec3f c_local = vec3f::transform_mat4(c, frame.container_in_shape);
+    const Vec3f start_min = vec3f::min(a_local, vec3f::min(b_local, c_local));
+    const Vec3f start_max = vec3f::max(a_local, vec3f::max(b_local, c_local));
+    const Vec3f swept_min = vec3f::min(start_min, vec3f::add(start_min, trail));
+    const Vec3f swept_max = vec3f::max(start_max, vec3f::add(start_max, trail));
+    const Vec3f beyond_max = vec3f::subtract(swept_min, frame.shape_bounds.max);
+    const Vec3f beyond_min = vec3f::subtract(frame.shape_bounds.min, swept_max);
+    const Vec3f worst = vec3f::max(beyond_max, beyond_min);
+    return scalar::max(vec3f::x(worst), scalar::max(vec3f::y(worst), vec3f::z(worst))) <= 0.0f;
+}
+
+}  // namespace
+
 void make_cast_frame(CastFrame &frame, const CastShapeSettings &settings, const Shape *shape, const SubShapeIdBuilder &sub_shape_id,
                      const Transform &shape_transform, Vec3f displacement, const Transform &container_transform) {
     frame.settings = &settings;
@@ -589,6 +610,10 @@ void make_cast_frame(CastFrame &frame, const CastShapeSettings &settings, const 
     frame.walk_ray.direction = vec3f::scale(walk_displacement, inverse_length);
     frame.half_extents = vec3f::add(aabox::extents(start_bounds), vec3f::divide(vec3f::splat(settings.extra_radius), vec3f::abs(frame.container_scale)));
 
+    const float reach = frame.radius + settings.collision_tolerance + SWEEP_CULL_SLACK;
+    frame.shape_bounds = aabox::expand_by_extents(aabox::scale(shape->aabb, frame.scale), vec3f::splat(reach));
+    frame.displacement_in_shape = mat4f::multiply3x3_vec(frame.container_in_shape, frame.displacement);
+
     const AABox end_bounds = {vec3f::add(start_bounds.min, walk_displacement), vec3f::add(start_bounds.max, walk_displacement)};
     frame.swept_bounds = aabox::expand_by_extents(aabox::union_(start_bounds, end_bounds),
                                                   vec3f::divide(vec3f::splat(settings.extra_radius), vec3f::abs(frame.container_scale)));
@@ -600,6 +625,8 @@ void cast_triangle(CastShapeCollector &collector, CastFrame &frame, Vec3f a, Vec
     a = vec3f::multiply(a, frame.container_scale);
     b = vec3f::multiply(b, frame.container_scale);
     c = vec3f::multiply(c, frame.container_scale);
+
+    if (!triangle_sweep_reaches_shape(frame, collector.early_out_fraction, a, b, c)) return;
 
     const Vec3f normal = vec3f::scale(vec3f::cross(vec3f::subtract(b, a), vec3f::subtract(c, a)), frame.scale_sign);
 

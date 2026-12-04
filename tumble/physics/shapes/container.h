@@ -120,6 +120,9 @@ struct CastFrame {
     /** a ray along the sweep from the swept bounds' centre in the container's unscaled space, and the half extents its tests grow bounds by */
     Rayf walk_ray;
     Vec3f half_extents;
+    /** the shape's bounds in its own space, grown by what a hit can reach past them, and the sweep in that space */
+    AABox shape_bounds;
+    Vec3f displacement_in_shape;
 };
 
 void make_cast_frame(CastFrame &frame, const CastShapeSettings &settings, const Shape *shape, const SubShapeIdBuilder &sub_shape_id,
