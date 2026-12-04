@@ -220,6 +220,20 @@ void find_colliding_pairs(Pairs &pairs, Contacts &contacts, Broadphase &broadpha
     } else {
         const uint32_t num_slots = contacts.contacts.length;
         for (uint32_t slot = 0; slot < num_slots; slot++) {
+            if (slot + 8 < num_slots) {
+                const Contacts::Contact &ahead = contacts.contacts[slot + 8];
+                if (ahead.body_index[0] != contacts::INVALID_CONTACT_KEY) {
+                    __builtin_prefetch(bodies.pool[(uint32_t)ahead.body_index[0]]);
+                    __builtin_prefetch(bodies.pool[(uint32_t)ahead.body_index[1]]);
+                }
+            }
+            if (slot + 4 < num_slots) {
+                const Contacts::Contact &ahead = contacts.contacts[slot + 4];
+                if (ahead.body_index[0] != contacts::INVALID_CONTACT_KEY) {
+                    __builtin_prefetch(&bodies::sim(bodies, *bodies.pool[(uint32_t)ahead.body_index[0]]).aabb);
+                    __builtin_prefetch(&bodies::sim(bodies, *bodies.pool[(uint32_t)ahead.body_index[1]]).aabb);
+                }
+            }
             if (contacts.contacts[slot].body_index[0] == contacts::INVALID_CONTACT_KEY) continue;
             sweep_contact(pairs, contacts, broadphase, layers, bodies, islands, speculative_contact_distance, events, (int32_t)slot);
         }

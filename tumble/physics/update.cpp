@@ -336,6 +336,21 @@ static bool changes_touching(const Contacts::Contact &contact, const RigidBody &
     world.pairs.touch_changes.length = 0;
 
     for (uint32_t i = 0; i < colliding_pairs.length; i++) {
+        if (i + 8 < colliding_pairs.length) {
+            const Pairs::CollidingPair &ahead = colliding_pairs[i + 8];
+            __builtin_prefetch(world.bodies.pool[ahead.body_index_a]);
+            __builtin_prefetch(world.bodies.pool[ahead.body_index_b]);
+            __builtin_prefetch(&world.contacts.contacts[(uint32_t)ahead.contact_index]);
+        }
+        if (i + 4 < colliding_pairs.length) {
+            const Pairs::CollidingPair &ahead = colliding_pairs[i + 4];
+            __builtin_prefetch(&bodies::sim(world.bodies, *world.bodies.pool[ahead.body_index_a]));
+            __builtin_prefetch(&bodies::sim(world.bodies, *world.bodies.pool[ahead.body_index_b]));
+            const char *contact = (const char *)&world.contacts.contacts[(uint32_t)ahead.contact_index];
+            __builtin_prefetch(contact + 64);
+            __builtin_prefetch(contact + 128);
+            __builtin_prefetch(contact + 192);
+        }
         const int32_t contact_index = colliding_pairs[i].contact_index;
         RigidBody *body_a = world.bodies.pool[colliding_pairs[i].body_index_a];
         RigidBody *body_b = world.bodies.pool[colliding_pairs[i].body_index_b];
