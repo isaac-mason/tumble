@@ -21,7 +21,7 @@ constexpr int EDGE_PROBE_MIN_TESTS = 10;
 constexpr uint32_t MAX_CLIP_POINTS = 64;
 constexpr int NULL_INDEX = -1;
 /** polytopes with at least this many vertices search their axes four lanes at a time */
-constexpr uint32_t WIDE_MIN_VERTICES = 16;
+constexpr uint32_t WIDE_MIN_VERTICES = 8;
 
 struct V3 {
     float x, y, z;

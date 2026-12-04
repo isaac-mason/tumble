@@ -3,6 +3,7 @@
 #include "tumble/math/vec3f.h"
 #include "tumble/physics/collision/convex_manifold.h"
 #include "tumble/physics/collision/polytope.h"
+#include "tumble/physics/shapes/convex_hull.h"
 #include "test.h"
 #include "test_math.h"
 #include "test_rng.h"
@@ -204,4 +205,72 @@ void test_convex_manifold_sphere_on_box_matches_the_general_polytope(TestCtx &ct
     CHECK(ctx, inside > 100);
     CHECK(ctx, apart > 1000);
     CHECK(ctx, mismatches == 0);
+}
+
+static bool same_manifold(const LocalManifold &a, const LocalManifold &b) {
+    if (a.count != b.count) return false;
+    if (a.count > 0 && (a.normal.x != b.normal.x || a.normal.y != b.normal.y || a.normal.z != b.normal.z)) return false;
+    for (uint32_t i = 0; i < a.count; i++) {
+        const ManifoldPoint &p = a.points[i];
+        const ManifoldPoint &q = b.points[i];
+        if (p.point.x != q.point.x || p.point.y != q.point.y || p.point.z != q.point.z || p.separation != q.separation || p.feature_id != q.feature_id) return false;
+    }
+    return true;
+}
+
+void test_convex_manifold_polytopes_after_a_cache_miss_match_a_cold_search(TestCtx &ctx) {
+    uint32_t rng = 0x5eed1234u;
+    const auto between = [&rng](float low, float high) { return low + (high - low) * mulberry32_unit(rng); };
+    const uint32_t point_counts[] = {9, 12, 16, 24, 48, 90};
+
+    Shape *shapes_made[6];
+    Polytope box_polytope;
+    polytope::create_box(box_polytope, {0.6f, 0.4f, 0.5f});
+    for (int k = 0; k < 6; k++) {
+        Vec3f points[90];
+        for (uint32_t i = 0; i < point_counts[k]; i++) {
+            const Vec3f direction = vec3f::normalize(vec3f::make(between(-1.0f, 1.0f), between(-1.0f, 1.0f), between(-1.0f, 1.0f)));
+            points[i] = vec3f::scale(direction, between(0.5f, 0.75f));
+        }
+        shapes_made[k] = convex_hull::create({.positions = points, .num_positions = point_counts[k]});
+        CHECK(ctx, shapes_made[k] != nullptr);
+    }
+
+    int misses = 0;
+    int mismatches = 0;
+    for (int trial = 0; trial < 3000; trial++) {
+        const bool a_is_box = trial % 5 == 0;
+        const bool b_is_box = trial % 7 == 0;
+        const Polytope &a = a_is_box ? box_polytope : shapes::as<ConvexHullShape>(shapes_made[trial % 6]).data->polytope;
+        const Polytope &b = b_is_box ? box_polytope : shapes::as<ConvexHullShape>(shapes_made[(trial / 6) % 6]).data->polytope;
+
+        const auto random_pose = [&](float spread) {
+            Vec3f axis = vec3f::make(between(-1.0f, 1.0f), between(-1.0f, 1.0f), between(-1.0f, 1.0f));
+            if (vec3f::squared_length(axis) < 1e-4f) axis = vec3f::make(0.0f, 1.0f, 0.0f);
+            const Quatf turn = quatf::set_axis_angle(vec3f::normalize(axis), between(0.0f, 6.2831853f));
+            return mat4f::from_rotation_translation(turn, vec3f::make(between(-spread, spread), between(-spread, spread), between(-spread, spread)));
+        };
+
+        const Mat4f first = random_pose(1.0f);
+        SatCache stale = convex_manifold::create_sat_cache();
+        LocalManifold scratch;
+        convex_manifold::collide_polytopes(scratch, a, b, first, SPECULATIVE, stale);
+
+        const Mat4f second = random_pose(1.0f);
+        SatCache warm = stale;
+        SatCache cold = convex_manifold::create_sat_cache();
+        LocalManifold from_warm, from_cold;
+        convex_manifold::collide_polytopes(from_warm, a, b, second, SPECULATIVE, warm);
+        convex_manifold::collide_polytopes(from_cold, a, b, second, SPECULATIVE, cold);
+        if (warm.hit == 1) continue;
+
+        misses++;
+        const bool same_cache = warm.type == cold.type && warm.index_a == cold.index_a && warm.index_b == cold.index_b && warm.separation == cold.separation;
+        if (!same_manifold(from_warm, from_cold) || !same_cache) mismatches++;
+    }
+    CHECK(ctx, misses > 1000);
+    CHECK(ctx, mismatches == 0);
+
+    for (Shape *shape : shapes_made) release_ref(shape);
+    polytope::destroy(box_polytope);
 }
