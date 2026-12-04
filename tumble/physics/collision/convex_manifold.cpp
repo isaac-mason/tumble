@@ -926,6 +926,44 @@ inline float face_separation_wide(V3 direction, float plane_separation_value, co
     return plane_separation_value - (direction.x * p.points[best].x + direction.y * p.points[best].y + direction.z * p.points[best].z);
 }
 
+inline V128 edge_candidate_w(V128 a1, V128 a2, V128 c, V128 bound) {
+    const V128 hi = v4f::max(a1, a2);
+    const V128 lo = v4f::min(a1, a2);
+    const V128 exterior = v4f::ge(hi, bound);
+    const V128 u = v4f::sub(lo, v4f::mul(c, hi));
+    const V128 max_is_interior = v4f::ge(u, v4f::zero());
+    const V128 s = v4f::sub(v4f::splat(1.0f), v4f::mul(c, c));
+    const V128 bound_term = v4f::mul(v4f::sub(bound, hi), v4f::add(bound, hi));
+    const V128 max_beats_bound = v4f::ge(v4f::mul(u, u), v4f::mul(bound_term, s));
+    const V128 nearly_parallel = v4f::lt(s, v4f::splat(PARALLEL_TOLERANCE));
+    return v4f::bit_or(exterior, v4f::bit_and(max_is_interior, v4f::bit_or(max_beats_bound, nearly_parallel)));
+}
+
+/** writes up to three entries past the last kept one */
+inline int cull_edges_wide(const Polytope &p, const float *plane_separations, float bound, int *edge_indices) {
+    const int edge_count = (int)(p.half_edge_count >> 1);
+    const V128 bound_w = v4f::splat(bound);
+    int kept = 0;
+    int e = 0;
+    for (; e + 4 <= edge_count; e += 4) {
+        const Polytope::HalfEdge *h = p.edges + 2 * e;
+        const V128 a1 = v4f::make(plane_separations[h[0].face], plane_separations[h[2].face], plane_separations[h[4].face], plane_separations[h[6].face]);
+        const V128 a2 = v4f::make(plane_separations[h[1].face], plane_separations[h[3].face], plane_separations[h[5].face], plane_separations[h[7].face]);
+        const V128 c = v4f::load4(p.edge_cosines + e);
+        const uint32_t bits = v4f::bitmask(edge_candidate_w(a1, a2, c, bound_w));
+        for (int lane = 0; lane < 4; ++lane) {
+            edge_indices[kept] = 2 * (e + lane);
+            kept += (int)((bits >> lane) & 1u);
+        }
+    }
+    for (; e < edge_count; ++e) {
+        const int i = 2 * e;
+        edge_indices[kept] = i;
+        kept += test_edge_candidate(plane_separations[p.edges[i].face], plane_separations[p.edges[i + 1].face], p.edge_cosines[e], bound);
+    }
+    return kept;
+}
+
 inline void face_dots_wide(const Polytope &p, V3 d, float *dots) {
     const float *nx = p.soa_normals;
     const float *ny = nx + p.face_stride;
@@ -1044,7 +1082,7 @@ AxisQuery compute_separating_axis_wide(const Polytope &a, const Polytope &b, con
     }
 
     int edge_indices_a[polytope::MAX_EDGES + 4];
-    int edge_indices_b[polytope::MAX_EDGES];
+    int edge_indices_b[polytope::MAX_EDGES + 4];
     int na = 0, nb = 0;
 
     const float max_face_separation = scalar::max(res.face_a.separation, res.face_b.separation);
@@ -1060,14 +1098,8 @@ AxisQuery compute_separating_axis_wide(const Polytope &a, const Polytope &b, con
     face_plane_separations_wide(a, center_b_in_a, plane_dot_a);
     face_plane_separations_wide(b, center_a_in_b, plane_dot_b);
 
-    for (int i = 0; i < (int)a.half_edge_count; i += 2) {
-        edge_indices_a[na] = i;
-        na += test_edge_candidate(plane_dot_a[a.edges[i].face], plane_dot_a[a.edges[i + 1].face], a.edge_cosines[i >> 1], threshold_a);
-    }
-    for (int i = 0; i < (int)b.half_edge_count; i += 2) {
-        edge_indices_b[nb] = i;
-        nb += test_edge_candidate(plane_dot_b[b.edges[i].face], plane_dot_b[b.edges[i + 1].face], b.edge_cosines[i >> 1], threshold_b);
-    }
+    na = cull_edges_wide(a, plane_dot_a, threshold_a, edge_indices_a);
+    nb = cull_edges_wide(b, plane_dot_b, threshold_b, edge_indices_b);
 
     if (nb * ((na + 3) >> 2) >= EDGE_PROBE_MIN_TESTS) {
         const float probe_bound = max_face_separation - (0.1f * LINEAR_SLOP + 0.001f * scalar::abs(center_distance + radius));
@@ -1080,21 +1112,6 @@ AxisQuery compute_separating_axis_wide(const Polytope &a, const Polytope &b, con
     }
 
     if (na == 0 || nb == 0) return res;
-
-    alignas(16) float b_normal_x[polytope::MAX_FACES], b_normal_y[polytope::MAX_FACES], b_normal_z[polytope::MAX_FACES];
-    for (int f = 0; f < face_count_b; f++) {
-        const V3 n = neg(rotate(r, plane_at(b, f).normal));
-        b_normal_x[f] = n.x;
-        b_normal_y[f] = n.y;
-        b_normal_z[f] = n.z;
-    }
-    alignas(16) float b_point_x[polytope::MAX_VERTICES], b_point_y[polytope::MAX_VERTICES], b_point_z[polytope::MAX_VERTICES];
-    for (uint32_t v = 0; v < b.vertex_count; v++) {
-        const V3 p = neg(transform_point(xf_b, point_at(b, (int)v)));
-        b_point_x[v] = p.x;
-        b_point_y[v] = p.y;
-        b_point_z[v] = p.z;
-    }
 
     constexpr int NE = (int)polytope::MAX_EDGES + 4;
     alignas(16) float a_n0x[NE], a_n0y[NE], a_n0z[NE], a_n1x[NE], a_n1y[NE], a_n1z[NE];
@@ -1135,10 +1152,10 @@ AxisQuery compute_separating_axis_wide(const Polytope &a, const Polytope &b, con
     for (int j = 0; j < nb; ++j) {
         const Polytope::HalfEdge &edge = b.edges[edge_indices_b[j]];
         const Polytope::HalfEdge &twin = b.edges[edge_indices_b[j] + 1];
-        const V3 nc = {b_normal_x[edge.face], b_normal_y[edge.face], b_normal_z[edge.face]};
-        const V3 nd = {b_normal_x[twin.face], b_normal_y[twin.face], b_normal_z[twin.face]};
-        const V3 pb = {b_point_x[edge.origin], b_point_y[edge.origin], b_point_z[edge.origin]};
-        const V3 qb = {b_point_x[twin.origin], b_point_y[twin.origin], b_point_z[twin.origin]};
+        const V3 nc = neg(rotate(r, plane_at(b, edge.face).normal));
+        const V3 nd = neg(rotate(r, plane_at(b, twin.face).normal));
+        const V3 pb = neg(transform_point(xf_b, point_at(b, edge.origin)));
+        const V3 qb = neg(transform_point(xf_b, point_at(b, twin.origin)));
 
         const V3W c_w = splat_w(nc);
         const V3W d_w = splat_w(nd);
