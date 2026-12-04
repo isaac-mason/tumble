@@ -204,9 +204,7 @@ void collide_geometries(LocalManifold &out, const ConvexGeometry &a, const Conve
                         ConvexPairCache *cache) {
     using Kind = ConvexGeometry::Kind;
     if (b.kind > a.kind) {
-        Mat4f a_in_b = mat4f::identity();
-        mat4f::invert(a_in_b, b_in_a);
-        collide_geometries(out, b, a, a_in_b, speculative_distance, cache);
+        collide_geometries(out, b, a, mat4f::invert_rotation_translation(b_in_a), speculative_distance, cache);
         convex_manifold::flip(out, b_in_a);
         return;
     }

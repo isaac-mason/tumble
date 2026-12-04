@@ -248,6 +248,13 @@ inline Mat4f from_rotation_translation(Quatf q, Vec3f v) {
 
 inline Vec3f get_translation(const Mat4f &mat) { return {vec3f::fix_w(mat.c[3])}; }
 
+/** the inverse of a rotation and translation: the rotation transposed, the translation turned back and negated. */
+inline Mat4f invert_rotation_translation(const Mat4f &m) {
+    const Mat4f rotation_inverse = transpose({{m.c[0], m.c[1], m.c[2], v4f::make(0, 0, 0, 1)}});
+    const Vec3f translation = vec3f::negate(multiply3x3_transposed_vec(m, get_translation(m)));
+    return {{rotation_inverse.c[0], rotation_inverse.c[1], rotation_inverse.c[2], v4f::set_lane<3>(translation.v, 1.0f)}};
+}
+
 inline Mat4f from_rotation_translation_scale(Quatf q, Vec3f v, Vec3f s) {
     Mat4f out;
     rotation_columns(out.c[0], out.c[1], out.c[2], q);

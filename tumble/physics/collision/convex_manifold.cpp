@@ -1998,12 +1998,55 @@ void collide_capsules(LocalManifold &out, const CapsuleGeometry &a, const Capsul
               SINGLE_FEATURE);
 }
 
+namespace {
+
+void push_sphere_out_through_nearest_face(LocalManifold &out, const Polytope &a, V3 center, float radius) {
+    int best_index = 0;
+    float best_distance = -FLT_MAX;
+    for (int index = 0; index < (int)a.face_count; ++index) {
+        const float dist = plane_separation(plane_at(a, index), center);
+        if (dist > best_distance) {
+            best_index = index;
+            best_distance = dist;
+        }
+    }
+    const V3 normal = plane_at(a, best_index).normal;
+    const V3 ca = mul_sub(center, best_distance, normal);
+    const V3 cb = mul_sub(center, radius, normal);
+    out.normal = f3(normal);
+    out.count = 1;
+    set_point(out, 0, lerp(ca, cb, 0.5f), best_distance - radius, SINGLE_FEATURE);
+}
+
+}  // namespace
+
 void collide_polytope_and_sphere(LocalManifold &out, const Polytope &a, const SphereGeometry &b, const Mat4f &b_in_a,
                                  float speculative_distance, GjkCache *cache) {
     clear(out);
     const V3 local_center = v3(b.center);
     const V3 center = transform_point(xf_of(b_in_a), local_center);
     const float radius = b.radius;
+
+    if (polytope::is_box(a)) {
+        const V3 half_extents = v3(a.aabb_extents);
+        const V3 closest = {scalar::clamp(center.x, -half_extents.x, half_extents.x), scalar::clamp(center.y, -half_extents.y, half_extents.y),
+                            scalar::clamp(center.z, -half_extents.z, half_extents.z)};
+        const V3 offset = sub(center, closest);
+        const float squared_distance = length_squared(offset);
+        const float reach = radius + speculative_distance;
+        if (squared_distance > reach * reach) return;
+        const float minimum_distance = 100.0f * FLT_EPSILON;
+        if (squared_distance > minimum_distance * minimum_distance) {
+            const float distance = scalar::sqrt(squared_distance);
+            const V3 normal = mul(1.0f / distance, offset);
+            out.normal = f3(normal);
+            out.count = 1;
+            set_point(out, 0, lerp(closest, mul_sub(center, radius, normal), 0.5f), distance - radius, SINGLE_FEATURE);
+            return;
+        }
+        push_sphere_out_through_nearest_face(out, a, center, radius);
+        return;
+    }
 
     const Distance d = polytope_distance(a, &local_center, 1, b_in_a, radius + speculative_distance, cache);
     if (d.distance > radius + speculative_distance) {
@@ -2021,21 +2064,7 @@ void collide_polytope_and_sphere(LocalManifold &out, const Polytope &a, const Sp
         return;
     }
 
-    int best_index = 0;
-    float best_distance = -FLT_MAX;
-    for (int index = 0; index < (int)a.face_count; ++index) {
-        const float dist = plane_separation(plane_at(a, index), center);
-        if (dist > best_distance) {
-            best_index = index;
-            best_distance = dist;
-        }
-    }
-    const V3 normal = plane_at(a, best_index).normal;
-    const V3 ca = mul_sub(center, best_distance, normal);
-    const V3 cb = mul_sub(center, radius, normal);
-    out.normal = f3(normal);
-    out.count = 1;
-    set_point(out, 0, lerp(ca, cb, 0.5f), best_distance - radius, SINGLE_FEATURE);
+    push_sphere_out_through_nearest_face(out, a, center, radius);
 }
 
 void collide_polytope_and_capsule(LocalManifold &out, const Polytope &a, const CapsuleGeometry &b, const Mat4f &b_in_a,

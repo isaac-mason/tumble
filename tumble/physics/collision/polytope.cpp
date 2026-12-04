@@ -311,6 +311,8 @@ void make_box(Polytope &out, Float3 half_extents, void *block) {
     out.bytes = 0;
 }
 
+bool is_box(const Polytope &polytope) { return polytope.edges == box_topology().edges; }
+
 uint32_t find_support_vertex(const Polytope &polytope, Float3 direction) {
     uint32_t best = 0;
     float best_dot = -FLT_MAX;

@@ -438,7 +438,7 @@ void test_kcc_golden_slopes(TestCtx &ctx) {
     // not up the steep slope, whose foot is near x -2.7
     CHECK(ctx, x_of(*character) > -3.0f);
     CHECK_NEAR(ctx, y_of(*character), 0.0f, 0.01f);
-    check_golden(ctx, "slopes", golden.physics.value, 0x4dd8b7bau);
+    check_golden(ctx, "slopes", golden.physics.value, 0x8e8e81bbu);
     release(scene, character);
 }
 
@@ -463,7 +463,7 @@ void test_kcc_golden_walls_and_a_wedge(TestCtx &ctx) {
     // in the corner, touching both walls and the floor
     CHECK(ctx, character->contacts.length >= 3);
     CHECK(ctx, x_of(*character) < 5.2f);
-    check_golden(ctx, "walls_and_a_wedge", golden.physics.value, 0x94307921u);
+    check_golden(ctx, "walls_and_a_wedge", golden.physics.value, 0xf3a2c45du);
     release(scene, character);
 }
 
@@ -500,7 +500,7 @@ void test_kcc_golden_platforms(TestCtx &ctx) {
     // standing still, carried round by the turning platform
     CHECK(ctx, character->ground.body_id == turner);
     CHECK(ctx, z_of(*character) < turning_from - 1.0f);
-    check_golden(ctx, "platforms", golden.physics.value, 0xf2e77026u);
+    check_golden(ctx, "platforms", golden.physics.value, 0x8de04997u);
     release(scene, character);
 }
 
@@ -528,7 +528,7 @@ void test_kcc_golden_pushing_and_standing_on_dynamics(TestCtx &ctx) {
     CHECK(ctx, vec3f::x(rigid_body::get_position(*scene.world, small_crate)) > 5.5f);
     CHECK(ctx, character->ground.body_id == slab);
     CHECK_NEAR(ctx, y_of(*character), 0.3f, 0.01f);
-    check_golden(ctx, "pushing_and_standing_on_dynamics", golden.physics.value, 0x7b188c5eu);
+    check_golden(ctx, "pushing_and_standing_on_dynamics", golden.physics.value, 0xff1021ecu);
     release(scene, character);
 }
 
@@ -704,7 +704,7 @@ void test_kcc_golden_unpushable_crate(TestCtx &ctx) {
     }
     CHECK_NEAR(ctx, vec3f::x(rigid_body::get_position(*scene.world, unpushable)), 1.5f, 1e-3f);
     CHECK(ctx, vec3f::x(rigid_body::get_position(*scene.world, pushable)) > 3.5f);
-    check_golden(ctx, "unpushable_crate", golden.physics.value, 0x89b4d5e0u);
+    check_golden(ctx, "unpushable_crate", golden.physics.value, 0x72bd1de7u);
     check_golden(ctx, "unpushable_crate log", golden.log.value, 0xdbb8a9eeu);
     release(scene, character);
 }
@@ -783,7 +783,7 @@ void test_kcc_golden_slide_prevention(TestCtx &ctx) {
         }
         // walked up the slope when told, either way
         CHECK(ctx, x_of(*character) > 0.2f);
-        check_golden(ctx, prevent == 1 ? "slide_prevention" : "slide_prevention off", golden.physics.value, prevent == 1 ? 0xe82fbe72u : 0x10605eebu);
+        check_golden(ctx, prevent == 1 ? "slide_prevention" : "slide_prevention off", golden.physics.value, prevent == 1 ? 0xf901ddb5u : 0x063006ebu);
         check_golden(ctx, prevent == 1 ? "slide_prevention log" : "slide_prevention off log", golden.log.value, prevent == 1 ? 0x07825431u : 0x07825431u);
         release(scene, character);
     }

@@ -5,6 +5,7 @@
 #include "tumble/physics/collision/polytope.h"
 #include "test.h"
 #include "test_math.h"
+#include "test_rng.h"
 
 static constexpr float SPECULATIVE = 0.02f;
 
@@ -155,4 +156,52 @@ void test_convex_manifold_mirrored_polytope_collides_as_the_mirror(TestCtx &ctx)
     for (uint32_t i = 0; i < m.count; i++) CHECK_NEAR(ctx, m.points[i].point.x < 0.0f ? -m.points[i].point.x : m.points[i].point.x, 1.0f, 1e-5f);
     polytope::destroy(box);
     polytope::destroy(ground);
+}
+
+/** a sphere at random poses about a box, in front of every face, edge and corner, inside and out of reach: the box's closed form and the general polytope's distance agree */
+void test_convex_manifold_sphere_on_box_matches_the_general_polytope(TestCtx &ctx) {
+    uint32_t rng = 0x0badc0deu;
+    const auto between = [&rng](float low, float high) { return low + (high - low) * mulberry32_unit(rng); };
+    alignas(16) uint8_t block[polytope::required_bytes(8, 6, 24)];
+    uint32_t touching = 0;
+    uint32_t inside = 0;
+    uint32_t apart = 0;
+    uint32_t mismatches = 0;
+    for (uint32_t trial = 0; trial < 20000; trial++) {
+        const Float3 half_extents = {between(0.05f, 1.0f), between(0.05f, 1.0f), between(0.05f, 1.0f)};
+        Polytope closed_form_box, general_box;
+        polytope::make_box(closed_form_box, half_extents, block);
+        polytope::create_box(general_box, half_extents);
+
+        const SphereGeometry sphere = {{between(-0.2f, 0.2f), between(-0.2f, 0.2f), between(-0.2f, 0.2f)}, between(0.02f, 0.6f)};
+        Vec3f axis = vec3f::make(between(-1.0f, 1.0f), between(-1.0f, 1.0f), between(-1.0f, 1.0f));
+        if (vec3f::squared_length(axis) < 1e-4f) axis = vec3f::make(0.0f, 1.0f, 0.0f);
+        const Quatf turn = quatf::set_axis_angle(vec3f::normalize(axis), between(0.0f, 6.2831853f));
+        const float spread = (trial % 4 == 0) ? 0.3f : 1.8f;
+        const Mat4f sphere_in_box = mat4f::from_rotation_translation(turn, vec3f::make(between(-spread, spread), between(-spread, spread), between(-spread, spread)));
+
+        LocalManifold expected, actual;
+        GjkCache cache = gjk::create_cache();
+        convex_manifold::collide_polytope_and_sphere(expected, general_box, sphere, sphere_in_box, SPECULATIVE, &cache);
+        convex_manifold::collide_polytope_and_sphere(actual, closed_form_box, sphere, sphere_in_box, SPECULATIVE, nullptr);
+
+        bool agrees = expected.count == actual.count;
+        if (agrees && actual.count == 1) {
+            const float normal_dot = expected.normal.x * actual.normal.x + expected.normal.y * actual.normal.y + expected.normal.z * actual.normal.z;
+            agrees = normal_dot > 0.9999f && scalar::abs(expected.points[0].separation - actual.points[0].separation) < 1e-4f &&
+                     scalar::abs(expected.points[0].point.x - actual.points[0].point.x) < 1e-3f &&
+                     scalar::abs(expected.points[0].point.y - actual.points[0].point.y) < 1e-3f &&
+                     scalar::abs(expected.points[0].point.z - actual.points[0].point.z) < 1e-3f && expected.points[0].feature_id == actual.points[0].feature_id;
+            if (actual.points[0].separation < -sphere.radius) inside++;
+            else touching++;
+        } else if (actual.count == 0) {
+            apart++;
+        }
+        if (!agrees) mismatches++;
+        polytope::destroy(general_box);
+    }
+    CHECK(ctx, touching > 1000);
+    CHECK(ctx, inside > 100);
+    CHECK(ctx, apart > 1000);
+    CHECK(ctx, mismatches == 0);
 }
