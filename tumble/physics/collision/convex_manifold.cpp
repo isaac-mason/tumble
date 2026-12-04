@@ -880,37 +880,50 @@ inline V3W splat_w(V3 v) { return {v4f::splat(v.x), v4f::splat(v.y), v4f::splat(
 inline V3W load_w(const float *x, const float *y, const float *z) { return {v4f::load4(x), v4f::load4(y), v4f::load4(z)}; }
 inline V128 dot_w(const V3W &a, const V3W &b) { return v4f::add(v4f::add(v4f::mul(a.x, b.x), v4f::mul(a.y, b.y)), v4f::mul(a.z, b.z)); }
 
-inline float face_separation_wide(V3 direction, float plane_separation_value, const Polytope &p, int *vertex_index) {
+constexpr uint32_t INDEX_BITS_VERTEX = 8;
+constexpr uint32_t INDEX_BITS_FACE = 9;
+static_assert(polytope::MAX_VERTICES <= (1u << INDEX_BITS_VERTEX));
+static_assert(polytope::MAX_FACES <= (1u << INDEX_BITS_FACE));
+
+inline uint32_t min_index_w(V128 keys, uint32_t bits) {
+    V128 m = v4f::min(keys, v4f::shuffle<2, 3, 0, 1>(keys));
+    m = v4f::min(m, v4f::shuffle<1, 0, 3, 2>(m));
+    return (uint32_t)v4i::lane<0>(m) & ((1u << bits) - 1u);
+}
+
+inline uint32_t max_index_w(V128 keys, uint32_t bits) {
+    V128 m = v4f::max(keys, v4f::shuffle<2, 3, 0, 1>(keys));
+    m = v4f::max(m, v4f::shuffle<1, 0, 3, 2>(m));
+    return (uint32_t)v4i::lane<0>(m) & ((1u << bits) - 1u);
+}
+
+inline int support_vertex_wide(const Polytope &p, V3 direction) {
     const float *vx = p.soa_points;
     const float *vy = vx + p.point_stride;
     const float *vz = vy + p.point_stride;
-    const V3W d = splat_w(direction);
-    V128 best_dot = v4f::splat(-FLT_MAX);
-    V128 best_index = v4f::splat(-1.0f);
-    V128 index = v4f::make(0.0f, 1.0f, 2.0f, 3.0f);
-    const V128 four = v4f::splat(4.0f);
+    const float bias = direction.x * p.aabb_center.x + direction.y * p.aabb_center.y + direction.z * p.aabb_center.z +
+                       1.0625f * (scalar::abs(direction.x) * p.aabb_extents.x + scalar::abs(direction.y) * p.aabb_extents.y +
+                                  scalar::abs(direction.z) * p.aabb_extents.z);
+    const V128 nx = v4f::splat(-direction.x), ny = v4f::splat(-direction.y), nz = v4f::splat(-direction.z);
+    const V128 bias_w = v4f::splat(bias);
+    const V128 index_mask = v4i::splat((int32_t)((1u << INDEX_BITS_VERTEX) - 1u));
+    const V128 four = v4i::splat(4);
+    V128 index = v4i::make(0, 1, 2, 3);
+    V128 best = v4f::splat(scalar::INF);
     for (uint32_t i = 0; i < p.point_stride; i += 4) {
-        const V128 dots = dot_w(d, load_w(vx + i, vy + i, vz + i));
-        const V128 better = v4f::gt(dots, best_dot);
-        best_dot = v4f::select(dots, best_dot, better);
-        best_index = v4f::select(index, best_index, better);
-        index = v4f::add(index, four);
+        V128 key = v4f::add(v4f::add(v4f::add(bias_w, v4f::mul(nx, v4f::load4(vx + i))), v4f::mul(ny, v4f::load4(vy + i))),
+                            v4f::mul(nz, v4f::load4(vz + i)));
+        key = v4f::select(index, key, index_mask);
+        best = v4f::min(best, key);
+        index = v4i::add(index, four);
     }
-    alignas(16) float dots[4];
-    alignas(16) float indices[4];
-    v4f::store4(dots, best_dot);
-    v4f::store4(indices, best_index);
-    int best = 0;
-    float best_value = -FLT_MAX;
-    for (int lane = 0; lane < 4; ++lane) {
-        const int lane_index = (int)indices[lane];
-        if (lane_index >= 0 && (dots[lane] > best_value || (dots[lane] == best_value && lane_index < best))) {
-            best = lane_index;
-            best_value = dots[lane];
-        }
-    }
+    return (int)min_index_w(best, INDEX_BITS_VERTEX);
+}
+
+inline float face_separation_wide(V3 direction, float plane_separation_value, const Polytope &p, int *vertex_index) {
+    const int best = support_vertex_wide(p, direction);
     *vertex_index = best;
-    return plane_separation_value - best_value;
+    return plane_separation_value - (direction.x * p.points[best].x + direction.y * p.points[best].y + direction.z * p.points[best].z);
 }
 
 inline void face_dots_wide(const Polytope &p, V3 d, float *dots) {
@@ -919,6 +932,30 @@ inline void face_dots_wide(const Polytope &p, V3 d, float *dots) {
     const float *nz = ny + p.face_stride;
     const V3W d_w = splat_w(d);
     for (uint32_t i = 0; i < p.face_stride; i += 4) v4f::store4(dots + i, dot_w(load_w(nx + i, ny + i, nz + i), d_w));
+}
+
+inline int face_dots_seed_wide(const Polytope &p, V3 d, float *dots) {
+    const float *nx = p.soa_normals;
+    const float *ny = nx + p.face_stride;
+    const float *nz = ny + p.face_stride;
+    const V3W d_w = splat_w(d);
+    const V128 index_mask = v4i::splat((int32_t)((1u << INDEX_BITS_FACE) - 1u));
+    const V128 four = v4i::splat(4);
+    V128 index = v4i::make(0, 1, 2, 3);
+    V128 best = v4f::splat(-scalar::INF);
+    for (uint32_t i = 0; i < p.face_stride; i += 4) {
+        const V128 values = dot_w(load_w(nx + i, ny + i, nz + i), d_w);
+        v4f::store4(dots + i, values);
+        best = v4f::max(best, v4f::select(index, values, index_mask));
+        index = v4i::add(index, four);
+    }
+    const int seed = (int)max_index_w(best, INDEX_BITS_FACE);
+    if (seed < (int)p.face_count) return seed;
+    int fallback = 0;
+    for (int i = 1; i < (int)p.face_count; ++i) {
+        if (dots[i] > dots[fallback]) fallback = i;
+    }
+    return fallback;
 }
 
 inline void face_plane_separations_wide(const Polytope &p, V3 other_center, float *separations) {
@@ -943,11 +980,7 @@ AxisQuery compute_separating_axis_wide(const Polytope &a, const Polytope &b, con
     const float radius_bound = radius - (LINEAR_SLOP + 0.001f * (center_distance + radius));
 
     alignas(16) float dot_a[polytope::MAX_FACES + 4];
-    face_dots_wide(a, delta_center, dot_a);
-    int seed_index_a = 0;
-    for (int i = 1; i < face_count_a; ++i) {
-        if (dot_a[i] > dot_a[seed_index_a]) seed_index_a = i;
-    }
+    const int seed_index_a = face_dots_seed_wide(a, delta_center, dot_a);
 
     int seed_vertex_b = 0;
     float seed_separation_a;
@@ -980,11 +1013,7 @@ AxisQuery compute_separating_axis_wide(const Polytope &a, const Polytope &b, con
 
     const int face_count_b = (int)b.face_count;
     alignas(16) float dot_b[polytope::MAX_FACES + 4];
-    face_dots_wide(b, neg(rotate(inv_r, delta_center)), dot_b);
-    int seed_index_b = 0;
-    for (int i = 1; i < face_count_b; ++i) {
-        if (dot_b[i] > dot_b[seed_index_b]) seed_index_b = i;
-    }
+    const int seed_index_b = face_dots_seed_wide(b, neg(rotate(inv_r, delta_center)), dot_b);
 
     int seed_vertex_a = 0;
     float seed_separation_b;
