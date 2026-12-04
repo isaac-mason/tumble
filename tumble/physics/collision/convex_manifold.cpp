@@ -912,6 +912,20 @@ inline float face_separation_wide(V3 direction, float plane_separation_value, co
     return plane_separation_value - best_dot;
 }
 
+inline float support_dots_wide(V3 direction, const Polytope &p, float *dots) {
+    const float *vx = p.soa_points;
+    const float *vy = vx + p.point_stride;
+    const float *vz = vy + p.point_stride;
+    const V3W d = splat_w(direction);
+    V128 best = v4f::splat(-FLT_MAX);
+    for (uint32_t i = 0; i < p.point_stride; i += 4) {
+        const V128 values = dot_w(d, load_w(vx + i, vy + i, vz + i));
+        v4f::store4(dots + i, values);
+        best = v4f::max(best, values);
+    }
+    return horizontal_max(best);
+}
+
 inline V128 edge_candidate_w(V128 a1, V128 a2, V128 c, V128 bound) {
     const V128 hi = v4f::max(a1, a2);
     const V128 lo = v4f::min(a1, a2);
@@ -949,35 +963,39 @@ inline int cull_edges_wide(const Polytope &p, const float *plane_separations, fl
     return kept;
 }
 
-inline void face_dots_wide(const Polytope &p, V3 d, float *dots) {
-    const float *nx = p.soa_normals;
-    const float *ny = nx + p.face_stride;
-    const float *nz = ny + p.face_stride;
-    const V3W d_w = splat_w(d);
-    for (uint32_t i = 0; i < p.face_stride; i += 4) v4f::store4(dots + i, dot_w(load_w(nx + i, ny + i, nz + i), d_w));
-}
-
-inline int face_dots_seed_wide(const Polytope &p, V3 d, float *dots) {
-    const float *nx = p.soa_normals;
-    const float *ny = nx + p.face_stride;
-    const float *nz = ny + p.face_stride;
-    const V3W d_w = splat_w(d);
-    V128 best = v4f::splat(-FLT_MAX);
+inline void face_plane_separations_wide(const Polytope &p, V3 other_center, float *separations) {
+    const V128 cx = v4f::splat(other_center.x), cy = v4f::splat(other_center.y), cz = v4f::splat(other_center.z);
+    const float *planes = &p.planes[0].x;
     uint32_t i = 0;
     for (; i + 4 <= p.face_count; i += 4) {
-        const V128 values = dot_w(load_w(nx + i, ny + i, nz + i), d_w);
-        v4f::store4(dots + i, values);
-        best = v4f::max(best, values);
+        const V128 r0 = v4f::load4(planes + 4 * i), r1 = v4f::load4(planes + 4 * i + 4);
+        const V128 r2 = v4f::load4(planes + 4 * i + 8), r3 = v4f::load4(planes + 4 * i + 12);
+        const V128 xy01 = v4f::shuffle2<0, 4, 1, 5>(r0, r1);
+        const V128 xy23 = v4f::shuffle2<0, 4, 1, 5>(r2, r3);
+        const V128 zw01 = v4f::shuffle2<2, 6, 3, 7>(r0, r1);
+        const V128 zw23 = v4f::shuffle2<2, 6, 3, 7>(r2, r3);
+        const V128 x = v4f::shuffle2<0, 1, 4, 5>(xy01, xy23);
+        const V128 y = v4f::shuffle2<2, 3, 6, 7>(xy01, xy23);
+        const V128 z = v4f::shuffle2<0, 1, 4, 5>(zw01, zw23);
+        const V128 w = v4f::shuffle2<2, 3, 6, 7>(zw01, zw23);
+        v4f::store4(separations + i, v4f::sub(v4f::add(v4f::add(v4f::mul(x, cx), v4f::mul(y, cy)), v4f::mul(z, cz)), w));
     }
-    for (; i < p.face_stride; i += 4) v4f::store4(dots + i, dot_w(load_w(nx + i, ny + i, nz + i), d_w));
-    float best_dot = horizontal_max(best);
-    for (uint32_t k = p.face_count & ~3u; k < p.face_count; ++k) best_dot = scalar::max(best_dot, dots[k]);
-    return first_index_equal(dots, p.face_stride, best_dot);
+    for (; i < p.face_count; ++i) {
+        const Float4 &plane = p.planes[i];
+        separations[i] = plane.x * other_center.x + plane.y * other_center.y + plane.z * other_center.z - plane.w;
+    }
 }
 
-inline void face_plane_separations_wide(const Polytope &p, V3 other_center, float *separations) {
-    face_dots_wide(p, other_center, separations);
-    for (uint32_t i = 0; i < p.face_count; i++) separations[i] -= p.planes[i].w;
+inline int plane_separations_seed_wide(const Polytope &p, V3 other_center, float *separations) {
+    face_plane_separations_wide(p, other_center, separations);
+    V128 best = v4f::splat(-FLT_MAX);
+    uint32_t i = 0;
+    for (; i + 4 <= p.face_count; i += 4) best = v4f::max(best, v4f::load4(separations + i));
+    float best_value = horizontal_max(best);
+    for (; i < p.face_count; ++i) best_value = scalar::max(best_value, separations[i]);
+    for (i = 0; i + 1 < p.face_count && separations[i] != best_value; ++i) {
+    }
+    return (int)i;
 }
 
 AxisQuery compute_separating_axis_wide(const Polytope &a, const Polytope &b, const Xf &xf_b, float speculative_distance) {
@@ -996,8 +1014,13 @@ AxisQuery compute_separating_axis_wide(const Polytope &a, const Polytope &b, con
     const float radius = a.inner_radius + b.inner_radius;
     const float radius_bound = radius - (LINEAR_SLOP + 0.001f * (center_distance + radius));
 
-    alignas(16) float dot_a[polytope::MAX_FACES + 4];
-    const int seed_index_a = face_dots_seed_wide(a, delta_center, dot_a);
+    const V3 center_b_in_a = add(rotate(r, v3(b.center)), xf_b.p);
+    const V3 center_a_in_b = rotate(inv_r, sub(v3(a.center), xf_b.p));
+    alignas(16) float plane_dot_a[polytope::MAX_FACES + 4];
+    alignas(16) float plane_dot_b[polytope::MAX_FACES + 4];
+    const int seed_index_a = plane_separations_seed_wide(a, center_b_in_a, plane_dot_a);
+    const int seed_index_b = plane_separations_seed_wide(b, center_a_in_b, plane_dot_b);
+    const float bound_slack = radius - radius_bound;
 
     int seed_vertex_b = 0;
     float seed_separation_a;
@@ -1009,14 +1032,18 @@ AxisQuery compute_separating_axis_wide(const Polytope &a, const Polytope &b, con
     const float floor_a = scalar::min(seed_separation_a, speculative_distance);
 
     for (int i = 0; i < face_count_a; ++i) {
-        if (dot_a[i] - radius_bound < scalar::max(floor_a, res.face_a.separation)) continue;
+        if (plane_dot_a[i] - b.inner_radius + bound_slack < scalar::max(floor_a, res.face_a.separation)) continue;
         const PlaneV plane = plane_at(a, i);
         int vertex_index = seed_vertex_b;
         float separation = seed_separation_a;
+        alignas(16) float dots[polytope::MAX_VERTICES];
+        float best_dot = 0.0f;
         if (i != seed_index_a) {
-            separation = face_separation_wide(neg(rotate(inv_r, plane.normal)), dot(plane.normal, xf_b.p) - plane.offset, b, &vertex_index);
+            best_dot = support_dots_wide(neg(rotate(inv_r, plane.normal)), b, dots);
+            separation = dot(plane.normal, xf_b.p) - plane.offset - best_dot;
         }
         if (separation > res.face_a.separation) {
+            if (i != seed_index_a) vertex_index = first_index_equal(dots, b.point_stride, best_dot);
             res.face_a.normal = plane.normal;
             res.face_a.separation = separation;
             res.face_a.index_a = i;
@@ -1029,8 +1056,6 @@ AxisQuery compute_separating_axis_wide(const Polytope &a, const Polytope &b, con
     }
 
     const int face_count_b = (int)b.face_count;
-    alignas(16) float dot_b[polytope::MAX_FACES + 4];
-    const int seed_index_b = face_dots_seed_wide(b, neg(rotate(inv_r, delta_center)), dot_b);
 
     int seed_vertex_a = 0;
     float seed_separation_b;
@@ -1042,13 +1067,19 @@ AxisQuery compute_separating_axis_wide(const Polytope &a, const Polytope &b, con
     const float floor_b = scalar::min(scalar::max(seed_separation_b, res.face_a.separation), speculative_distance);
 
     for (int i = 0; i < face_count_b; ++i) {
-        if (dot_b[i] - radius_bound < scalar::max(floor_b, res.face_b.separation)) continue;
+        if (plane_dot_b[i] - a.inner_radius + bound_slack < scalar::max(floor_b, res.face_b.separation)) continue;
         const PlaneV plane = plane_at(b, i);
         const V3 direction = neg(rotate(r, plane.normal));
         int vertex_index = seed_vertex_a;
         float separation = seed_separation_b;
-        if (i != seed_index_b) separation = face_separation_wide(direction, dot(direction, xf_b.p) - plane.offset, a, &vertex_index);
+        alignas(16) float dots[polytope::MAX_VERTICES];
+        float best_dot = 0.0f;
+        if (i != seed_index_b) {
+            best_dot = support_dots_wide(direction, a, dots);
+            separation = dot(direction, xf_b.p) - plane.offset - best_dot;
+        }
         if (separation > res.face_b.separation) {
+            if (i != seed_index_b) vertex_index = first_index_equal(dots, a.point_stride, best_dot);
             res.face_b.normal = direction;
             res.face_b.separation = separation;
             res.face_b.index_a = vertex_index;
@@ -1065,17 +1096,8 @@ AxisQuery compute_separating_axis_wide(const Polytope &a, const Polytope &b, con
     int na = 0, nb = 0;
 
     const float max_face_separation = scalar::max(res.face_a.separation, res.face_b.separation);
-    const float bound_slack = radius - radius_bound;
     const float threshold_a = max_face_separation + b.inner_radius - bound_slack;
     const float threshold_b = max_face_separation + a.inner_radius - bound_slack;
-
-    const V3 center_b_in_a = add(rotate(r, v3(b.center)), xf_b.p);
-    const V3 center_a_in_b = rotate(inv_r, sub(v3(a.center), xf_b.p));
-
-    alignas(16) float plane_dot_a[polytope::MAX_FACES + 4];
-    alignas(16) float plane_dot_b[polytope::MAX_FACES + 4];
-    face_plane_separations_wide(a, center_b_in_a, plane_dot_a);
-    face_plane_separations_wide(b, center_a_in_b, plane_dot_b);
 
     na = cull_edges_wide(a, plane_dot_a, threshold_a, edge_indices_a);
     nb = cull_edges_wide(b, plane_dot_b, threshold_b, edge_indices_b);
