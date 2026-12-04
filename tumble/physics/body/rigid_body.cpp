@@ -731,7 +731,13 @@ void set_motion_type(World &world, BodyId body_id, MotionType motion_type, bool 
         sleep::wake(world, body);
         islands::remove_body(world, *body);
     }
+    const bool changes_tree = (old_motion_type == MotionType::STATIC) != (motion_type == MotionType::STATIC);
+    if (changes_tree) broadphase::remove_body(world.broadphase, body);
     body->motion_type = motion_type;
+    if (changes_tree) {
+        pairs::mark_moved(world.pairs, *body);
+        broadphase::add_body(world.broadphase, world.bodies, body, world.settings.layers);
+    }
 
     // a static body is in the static set; one that stops being static starts awake
     if (motion_type == MotionType::STATIC) {

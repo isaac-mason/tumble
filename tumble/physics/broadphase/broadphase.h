@@ -17,15 +17,16 @@ TUMBLE_NAMESPACE_BEGIN
 struct RigidBody;
 
 struct Broadphase {
-    /** one per broadphase layer */
+    /** one per broadphase layer for the bodies that move, then one per broadphase layer for the static bodies */
     collections::Array<QuadTree> trees;
+    uint32_t layer_count;
     /** the round-robin cursor of optimize */
     uint32_t next_tree_to_optimize;
 };
 
 namespace broadphase {
 
-/** a tree per broadphase layer */
+/** a tree per broadphase layer for static bodies and one for the others */
 void init(Broadphase &out, const Layers &layers);
 
 void add_body(Broadphase &broadphase, const Bodies &bodies, RigidBody *body, const Layers &layers);
@@ -72,6 +73,10 @@ void intersect_oriented_box(Broadphase &broadphase, const Bodies &bodies, const 
 /** finds bodies with aabbs that intersect the given swept aabb */
 void cast_aabb(Broadphase &broadphase, const Bodies &bodies, const AABox &bounds, Vec3f displacement,
                const Filter &query_filter, BodyVisitor &visitor);
+
+/** the broadphase layer a tree holds */
+inline uint32_t tree_layer(const Broadphase &broadphase, uint32_t tree_index) { return tree_index % broadphase.layer_count; }
+inline uint32_t static_tree_index(const Broadphase &broadphase, uint32_t layer) { return broadphase.layer_count + layer; }
 
 /** the bounds of all the trees in the broadphase */
 AABox bounds(const Broadphase &broadphase);

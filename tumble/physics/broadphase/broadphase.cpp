@@ -10,8 +10,19 @@ namespace broadphase {
 
 void init(Broadphase &out, const Layers &layers) {
     out = {};
-    out.trees.reserve(layers.broadphase_layers);
-    for (uint32_t i = 0; i < layers.broadphase_layers; i++) out.trees.push(quad_tree::create());
+    out.layer_count = layers.broadphase_layers;
+    out.trees.reserve(2 * layers.broadphase_layers);
+    for (uint32_t i = 0; i < 2 * layers.broadphase_layers; i++) out.trees.push(quad_tree::create());
+}
+
+static QuadTree &tree_of(Broadphase &broadphase, const RigidBody &body) {
+    const uint32_t layer = (uint32_t)body.broadphase_layer;
+    return broadphase.trees[body.motion_type == MotionType::STATIC ? static_tree_index(broadphase, layer) : layer];
+}
+
+static const QuadTree &tree_of(const Broadphase &broadphase, const RigidBody &body) {
+    const uint32_t layer = (uint32_t)body.broadphase_layer;
+    return broadphase.trees[body.motion_type == MotionType::STATIC ? static_tree_index(broadphase, layer) : layer];
 }
 
 void add_body(Broadphase &broadphase, const Bodies &bodies, RigidBody *body, const Layers &layers) {
@@ -24,16 +35,16 @@ void add_body(Broadphase &broadphase, const Bodies &bodies, RigidBody *body, con
     const uint32_t broadphase_layer = layers.object_layer_to_broadphase_layer[object_layer];
 
     // sets the body's broadphase_node
-    QuadTree &tree = broadphase.trees[broadphase_layer];
-    quad_tree::add(tree, body, bodies::sim(bodies, *body));
     body->broadphase_layer = (int32_t)broadphase_layer;
+    QuadTree &tree = tree_of(broadphase, *body);
+    quad_tree::add(tree, body, bodies::sim(bodies, *body));
     if (tree.num_bodies > 2 * tree.num_bodies_at_rebuild) quad_tree::rebuild(tree, bodies);
 }
 
 void remove_body(Broadphase &broadphase, RigidBody *body) {
     if (body->broadphase_layer == -1) return;
 
-    if (body->broadphase_node != -1) quad_tree::remove(broadphase.trees[body->broadphase_layer], body);
+    if (body->broadphase_node != -1) quad_tree::remove(tree_of(broadphase, *body), body);
 
     body->broadphase_layer = -1;
     body->broadphase_node = -1;
@@ -56,17 +67,17 @@ bool update_body(Broadphase &broadphase, const RigidBody *body, const BodySim &s
     if (body->broadphase_node == -1 || body->broadphase_layer == -1) return false;
     // an escape is a move event: the caller marks the body moved (pairs::mark_moved) so it
     // rediscovers its overlaps in the next find_colliding_pairs.
-    return quad_tree::update(broadphase.trees[body->broadphase_layer], body, sim);
+    return quad_tree::update(tree_of(broadphase, *body), body, sim);
 }
 
 bool escape_body(Broadphase &broadphase, const RigidBody *body, const BodySim &sim) {
     if (body->broadphase_node == -1 || body->broadphase_layer == -1) return false;
-    return quad_tree::escape(broadphase.trees[body->broadphase_layer], body, sim);
+    return quad_tree::escape(tree_of(broadphase, *body), body, sim);
 }
 
 void mark_body_moved(Broadphase &broadphase, const RigidBody *body) {
     if (body->broadphase_node == -1 || body->broadphase_layer == -1) return;
-    quad_tree::mark_moved(broadphase.trees[body->broadphase_layer], body);
+    quad_tree::mark_moved(tree_of(broadphase, *body), body);
 }
 
 void refit(Broadphase &broadphase) {
@@ -79,15 +90,15 @@ void reinsert_body(Broadphase &broadphase, const Bodies &bodies, RigidBody *body
 }
 
 AABox read_fat_bounds(const Broadphase &broadphase, const RigidBody &body) {
-    return quad_tree::read_body_bounds(broadphase.trees[(uint32_t)body.broadphase_layer], body);
+    return quad_tree::read_body_bounds(tree_of(broadphase, body), body);
 }
 
 void cast_ray(Broadphase &broadphase, const Bodies &bodies, const Rayf &ray, const Filter &query_filter,
               BodyVisitor &visitor) {
-    for (uint32_t broadphase_layer = 0; broadphase_layer < broadphase.trees.length; broadphase_layer++) {
-        if (!filter::filter_broadphase_layer(query_filter, broadphase_layer)) continue;
+    for (uint32_t tree_index = 0; tree_index < broadphase.trees.length; tree_index++) {
+        if (!filter::filter_broadphase_layer(query_filter, tree_layer(broadphase, tree_index))) continue;
 
-        quad_tree::cast_ray(bodies, broadphase.trees[broadphase_layer], ray, query_filter, visitor);
+        quad_tree::cast_ray(bodies, broadphase.trees[tree_index], ray, query_filter, visitor);
 
         if (visitor.should_exit) break;
     }
@@ -95,10 +106,10 @@ void cast_ray(Broadphase &broadphase, const Bodies &bodies, const Rayf &ray, con
 
 void intersect_aabb(Broadphase &broadphase, const Bodies &bodies, const AABox &aabb, const Filter &query_filter,
                     BodyVisitor &visitor) {
-    for (uint32_t broadphase_layer = 0; broadphase_layer < broadphase.trees.length; broadphase_layer++) {
-        if (!filter::filter_broadphase_layer(query_filter, broadphase_layer)) continue;
+    for (uint32_t tree_index = 0; tree_index < broadphase.trees.length; tree_index++) {
+        if (!filter::filter_broadphase_layer(query_filter, tree_layer(broadphase, tree_index))) continue;
 
-        quad_tree::intersect_aabb(bodies, broadphase.trees[broadphase_layer], aabb, query_filter, visitor);
+        quad_tree::intersect_aabb(bodies, broadphase.trees[tree_index], aabb, query_filter, visitor);
 
         if (visitor.should_exit) break;
     }
@@ -106,10 +117,10 @@ void intersect_aabb(Broadphase &broadphase, const Bodies &bodies, const AABox &a
 
 void intersect_sphere(Broadphase &broadphase, const Bodies &bodies, Vec3f center, float radius, const Filter &query_filter,
                       BodyVisitor &visitor) {
-    for (uint32_t broadphase_layer = 0; broadphase_layer < broadphase.trees.length; broadphase_layer++) {
-        if (!filter::filter_broadphase_layer(query_filter, broadphase_layer)) continue;
+    for (uint32_t tree_index = 0; tree_index < broadphase.trees.length; tree_index++) {
+        if (!filter::filter_broadphase_layer(query_filter, tree_layer(broadphase, tree_index))) continue;
 
-        quad_tree::intersect_sphere(bodies, broadphase.trees[broadphase_layer], center, radius, query_filter, visitor);
+        quad_tree::intersect_sphere(bodies, broadphase.trees[tree_index], center, radius, query_filter, visitor);
 
         if (visitor.should_exit) break;
     }
@@ -117,10 +128,10 @@ void intersect_sphere(Broadphase &broadphase, const Bodies &bodies, Vec3f center
 
 void intersect_oriented_box(Broadphase &broadphase, const Bodies &bodies, const OrientedBox &box, const Filter &query_filter,
                             BodyVisitor &visitor) {
-    for (uint32_t broadphase_layer = 0; broadphase_layer < broadphase.trees.length; broadphase_layer++) {
-        if (!filter::filter_broadphase_layer(query_filter, broadphase_layer)) continue;
+    for (uint32_t tree_index = 0; tree_index < broadphase.trees.length; tree_index++) {
+        if (!filter::filter_broadphase_layer(query_filter, tree_layer(broadphase, tree_index))) continue;
 
-        quad_tree::intersect_oriented_box(bodies, broadphase.trees[broadphase_layer], box, query_filter, visitor);
+        quad_tree::intersect_oriented_box(bodies, broadphase.trees[tree_index], box, query_filter, visitor);
 
         if (visitor.should_exit) break;
     }
@@ -128,10 +139,10 @@ void intersect_oriented_box(Broadphase &broadphase, const Bodies &bodies, const 
 
 void intersect_point(Broadphase &broadphase, const Bodies &bodies, Vec3f point, const Filter &query_filter,
                      BodyVisitor &visitor) {
-    for (uint32_t broadphase_layer = 0; broadphase_layer < broadphase.trees.length; broadphase_layer++) {
-        if (!filter::filter_broadphase_layer(query_filter, broadphase_layer)) continue;
+    for (uint32_t tree_index = 0; tree_index < broadphase.trees.length; tree_index++) {
+        if (!filter::filter_broadphase_layer(query_filter, tree_layer(broadphase, tree_index))) continue;
 
-        quad_tree::intersect_point(bodies, broadphase.trees[broadphase_layer], point, query_filter, visitor);
+        quad_tree::intersect_point(bodies, broadphase.trees[tree_index], point, query_filter, visitor);
 
         if (visitor.should_exit) break;
     }
@@ -139,10 +150,10 @@ void intersect_point(Broadphase &broadphase, const Bodies &bodies, Vec3f point, 
 
 void cast_aabb(Broadphase &broadphase, const Bodies &bodies, const AABox &bounds, Vec3f displacement,
                const Filter &query_filter, BodyVisitor &visitor) {
-    for (uint32_t broadphase_layer = 0; broadphase_layer < broadphase.trees.length; broadphase_layer++) {
-        if (!filter::filter_broadphase_layer(query_filter, broadphase_layer)) continue;
+    for (uint32_t tree_index = 0; tree_index < broadphase.trees.length; tree_index++) {
+        if (!filter::filter_broadphase_layer(query_filter, tree_layer(broadphase, tree_index))) continue;
 
-        quad_tree::cast_aabb(bodies, broadphase.trees[broadphase_layer], bounds, displacement, query_filter, visitor);
+        quad_tree::cast_aabb(bodies, broadphase.trees[tree_index], bounds, displacement, query_filter, visitor);
 
         if (visitor.should_exit) break;
     }

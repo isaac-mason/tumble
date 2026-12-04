@@ -122,7 +122,7 @@ AABox everything() { return aabox::make(vec3f::splat(-100.0f), vec3f::splat(100.
 void test_broadphase_add_to_layer_trees(TestCtx &ctx) {
     Scene scene = make_scene();
     World &world = *scene.world;
-    CHECK(ctx, world.broadphase.trees.length == 2 && world.broadphase.next_tree_to_optimize == 0);
+    CHECK(ctx, world.broadphase.trees.length == 4 && world.broadphase.next_tree_to_optimize == 0);
 
     RigidBody *a = make_body(world, 0, 0, 0, 1, 1, 1, scene.moving);
     RigidBody *b = make_body(world, 2, 0, 0, 3, 1, 1, scene.moving);
@@ -155,11 +155,11 @@ void test_broadphase_optimize_round_robin(TestCtx &ctx) {
     broadphase::optimize(world.broadphase, world.bodies);
     CHECK(ctx, !moving_tree.dirty && not_moving_tree.dirty && world.broadphase.next_tree_to_optimize == 1);
     broadphase::optimize(world.broadphase, world.bodies);
-    CHECK(ctx, !moving_tree.dirty && !not_moving_tree.dirty && world.broadphase.next_tree_to_optimize == 0);
+    CHECK(ctx, !moving_tree.dirty && !not_moving_tree.dirty && world.broadphase.next_tree_to_optimize == 2);
 
     // clean trees are left alone
     broadphase::optimize(world.broadphase, world.bodies);
-    CHECK(ctx, world.broadphase.next_tree_to_optimize == 0);
+    CHECK(ctx, world.broadphase.next_tree_to_optimize == 2);
 
     // the cursor goes first: with it at the not-moving tree, a dirty moving tree waits its turn
     world.broadphase.next_tree_to_optimize = 1;
@@ -168,7 +168,7 @@ void test_broadphase_optimize_round_robin(TestCtx &ctx) {
     make_body(world, 8, 0, 0, 9, 1, 1, scene.not_moving);
     make_body(world, 8, 2, 0, 9, 3, 1, scene.not_moving);
     broadphase::optimize(world.broadphase, world.bodies);
-    CHECK(ctx, moving_tree.dirty && !not_moving_tree.dirty && world.broadphase.next_tree_to_optimize == 0);
+    CHECK(ctx, moving_tree.dirty && !not_moving_tree.dirty && world.broadphase.next_tree_to_optimize == 2);
 
     release_scene(scene);
 }

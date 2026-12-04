@@ -29,7 +29,7 @@ void test_world_create_copies_settings_and_destroy_frees(TestCtx &ctx) {
     CHECK(ctx, world->settings.layers.object_layers == 2);
     CHECK(ctx, layers::object_layer_collides_with_object_layer(world->settings.layers, moving, not_moving));
     CHECK(ctx, !layers::object_layer_collides_with_object_layer(world->settings.layers, not_moving, not_moving));
-    CHECK(ctx, world->broadphase.trees.length == 2);
+    CHECK(ctx, world->broadphase.trees.length == 4);
     CHECK(ctx, world->previous_time_step == 0.0f && world->delta_time == 0.0f);
 
     // bodies, contacts, constraints and events in use, then every part freed

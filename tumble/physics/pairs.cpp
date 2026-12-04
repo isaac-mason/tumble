@@ -203,14 +203,19 @@ void find_colliding_pairs(Pairs &pairs, Contacts &contacts, Broadphase &broadpha
     collections::Array<uint32_t> &found = pairs.found_pairs;
     found.length = 0;
     const uint32_t tree_count = broadphase.trees.length;
-    for (uint32_t layer_a = 0; layer_a < tree_count; layer_a++) {
-        for (uint32_t layer_b = layer_a; layer_b < tree_count; layer_b++) {
+    const uint32_t layer_count = broadphase.layer_count;
+    for (uint32_t layer_a = 0; layer_a < layer_count; layer_a++) {
+        for (uint32_t layer_b = layer_a; layer_b < layer_count; layer_b++) {
             if (!layers::broadphase_layer_collides_with_broadphase_layer(layers, layer_a, layer_b)) continue;
             if (layer_a == layer_b) {
                 quad_tree::find_moved_pairs(broadphase.trees[layer_a], speculative_contact_distance, found);
             } else {
                 quad_tree::find_moved_pairs(broadphase.trees[layer_a], broadphase.trees[layer_b], speculative_contact_distance, found);
+                quad_tree::find_moved_pairs(broadphase.trees[layer_b], broadphase.trees[broadphase::static_tree_index(broadphase, layer_a)],
+                                            speculative_contact_distance, found);
             }
+            quad_tree::find_moved_pairs(broadphase.trees[layer_a], broadphase.trees[broadphase::static_tree_index(broadphase, layer_b)],
+                                        speculative_contact_distance, found);
         }
     }
     for (uint32_t i = 0; i < tree_count; i++) quad_tree::clear_moved(broadphase.trees[i]);
