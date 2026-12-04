@@ -35,6 +35,22 @@ constexpr uint32_t MANIFOLD_CLASS_COUNT = 16;
 
 }  // namespace contacts
 
+/** two body indices, the lower in the high half */
+struct BodyPairKey {
+    uint64_t value;
+    bool operator==(const BodyPairKey &other) const { return value == other.value; }
+};
+
+inline uint32_t hash_of(const BodyPairKey &key) {
+    uint64_t h = key.value;
+    h ^= h >> 33;
+    h *= 0xff51afd7ed558ccdull;
+    h ^= h >> 33;
+    h *= 0xc4ceb9fe1a85ec53ull;
+    h ^= h >> 33;
+    return (uint32_t)h;
+}
+
 struct Contacts {
     /** a contact's links through one body's pair list, as edge keys */
     struct Edge {
@@ -92,6 +108,8 @@ struct Contacts {
 
     /** a free list with stable indices */
     collections::Array<Contact> contacts;
+    /** the live contact of each body pair, by contacts::pair_key */
+    collections::Map<BodyPairKey, int32_t> pair_contacts;
     collections::Array<int32_t> free_indices;
     /** live contacts (contacts.length counts live and free) */
     uint32_t contact_count;
@@ -124,6 +142,16 @@ void flush_pending_contact_removed(Contacts &contacts, WorldEvents &events);
 
 /** a new contact for the pair, the bodies in id order, linked into both bodies' lists, its caches invalid and without manifolds */
 int32_t create_contact(Contacts &contacts, RigidBody &body_a, RigidBody &body_b);
+inline BodyPairKey pair_key(uint32_t body_index_a, uint32_t body_index_b) {
+    return {body_index_a < body_index_b ? ((uint64_t)body_index_a << 32) | body_index_b : ((uint64_t)body_index_b << 32) | body_index_a};
+}
+
+/** the contact of the pair, or INVALID_CONTACT_KEY */
+inline int32_t find_contact(const Contacts &contacts, uint32_t body_index_a, uint32_t body_index_b) {
+    const int32_t *index = contacts.pair_contacts.get(pair_key(body_index_a, body_index_b));
+    return index != nullptr ? *index : INVALID_CONTACT_KEY;
+}
+
 /** the contact of the pair, or INVALID_CONTACT_KEY */
 int32_t find_contact(const Contacts &contacts, const RigidBody &body_a, const RigidBody &body_b);
 /**

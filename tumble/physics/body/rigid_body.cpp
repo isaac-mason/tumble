@@ -50,7 +50,6 @@ static void make_rigid_body(RigidBody *body) {
     body->in_move_set = false;
     body->head_pair_key = -1;
     body->pair_count = 0;
-    body->pair_discovery_stamp = 0;
     body->island = {};
     body->set_index = solver_set::NONE;
     body->local_index = 0;
@@ -121,7 +120,6 @@ static void set_rigid_body(RigidBody *body, BodySim &sim, Bodies &bodies, const 
 
     body->head_pair_key = -1;
     body->pair_count = 0;
-    body->pair_discovery_stamp = 0;
     body->island = {};
 
     body->constraint_ids.length = 0;

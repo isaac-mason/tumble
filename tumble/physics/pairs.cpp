@@ -77,33 +77,18 @@ static bool overlaps_for_narrowphase(const Bodies &bodies, const RigidBody &more
                              bodies::sim(bodies, less_active).aabb);
 }
 
-static void stamp_pair_partners(Pairs &pairs, const Contacts &contacts, Bodies &bodies, const RigidBody &body) {
-    if (++pairs.pair_discovery_stamp == 0) {
-        // Clear marks from the previous cycle before reusing stamp 1. New bodies start unmarked at 0.
-        for (uint32_t i = 0; i < bodies.pool.length; ++i) {
-            if (bodies.sequences[i] != bodies::SLOT_FREE) bodies.pool[i]->pair_discovery_stamp = 0;
-        }
-        pairs.pair_discovery_stamp = 1;
-    }
-    int32_t key = body.head_pair_key;
-    while (key != contacts::INVALID_CONTACT_KEY) {
-        const int32_t side = contacts::edge_side(key);
-        const Contacts::Contact &contact = contacts.contacts[(uint32_t)contacts::edge_contact(key)];
-        bodies.pool[(uint32_t)contact.body_index[1 - side]]->pair_discovery_stamp = pairs.pair_discovery_stamp;
-        key = contact.edges[side].next;
-    }
-}
-
 static void add_found_pairs(Pairs &pairs, Contacts &contacts, const Layers &layers, Bodies &bodies, const Constraints &constraints) {
     collections::Array<uint32_t> &found = pairs.found_pairs;
     collections::Array<uint64_t> &keys = pairs.new_pair_keys;
     keys.length = 0;
     for (uint32_t i = 0; i < found.length; i += 2) {
+        const BodyPairKey key = contacts::pair_key(found[i], found[i + 1]);
+        if (contacts.pair_contacts.get(key) != nullptr) continue;
         const RigidBody &body = *bodies.pool[found[i]];
         const RigidBody &other = *bodies.pool[found[i + 1]];
         if (!bodies_can_collide(body, other)) continue;
         if (!layers::object_layer_collides_with_object_layer(layers, body.object_layer, other.object_layer)) continue;
-        keys.push(body.index < other.index ? ((uint64_t)body.index << 32) | other.index : ((uint64_t)other.index << 32) | body.index);
+        keys.push(key.value);
     }
     const uint32_t count = keys.length;
     if (count == 0) return;
@@ -115,22 +100,12 @@ static void add_found_pairs(Pairs &pairs, Contacts &contacts, const Layers &laye
         scratch.reserve(count);
         sorted = sort::radix_sort(keys.data, scratch.data, count);
     }
-    // Sorted keys group each body's candidates and keep new contacts in deterministic order.
-    uint32_t i = 0;
-    while (i < count) {
-        const uint32_t body_index = (uint32_t)(sorted[i] >> 32);
-        RigidBody &body = *bodies.pool[body_index];
-        uint32_t end = i + 1;
-        while (end < count && (sorted[end] >> 32) == body_index) ++end;
-        const bool stamped = end - i > 1;
-        if (stamped) stamp_pair_partners(pairs, contacts, bodies, body);
-        for (; i < end; ++i) {
-            if (i > 0 && sorted[i] == sorted[i - 1]) continue;
-            RigidBody &other = *bodies.pool[(uint32_t)sorted[i]];
-            if (stamped ? other.pair_discovery_stamp == pairs.pair_discovery_stamp
-                        : contacts::find_contact(contacts, body, other) != contacts::INVALID_CONTACT_KEY) continue;
-            if (constraints::should_bodies_collide(constraints, body, other)) contacts::create_contact(contacts, body, other);
-        }
+    // Sorted keys keep new contacts in deterministic order.
+    for (uint32_t i = 0; i < count; ++i) {
+        if (i > 0 && sorted[i] == sorted[i - 1]) continue;
+        RigidBody &body = *bodies.pool[(uint32_t)(sorted[i] >> 32)];
+        RigidBody &other = *bodies.pool[(uint32_t)sorted[i]];
+        if (constraints::should_bodies_collide(constraints, body, other)) contacts::create_contact(contacts, body, other);
     }
 }
 

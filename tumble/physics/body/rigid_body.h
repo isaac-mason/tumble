@@ -182,7 +182,6 @@ struct RigidBody {
     /** the head of its list of persistent pairs, a contacts::edge_key; -1 for none */
     int32_t head_pair_key;
     uint32_t pair_count;
-    uint32_t pair_discovery_stamp;
 
     /** the island of a dynamic body, in the list of bodies of its island; none for any other */
     IslandLinks island;

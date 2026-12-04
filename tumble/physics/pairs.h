@@ -30,7 +30,6 @@ struct Pairs {
     collections::Array<CollidingPair> colliding_pairs;
     /** the current sweep's; a contact it has visited has it as its sweep_stamp */
     uint32_t sweep_stamp;
-    uint32_t pair_discovery_stamp;
     collections::Array<uint32_t> found_pairs;
     collections::Array<uint64_t> new_pair_keys;
     collections::Array<uint64_t> new_pair_scratch;

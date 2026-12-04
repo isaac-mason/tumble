@@ -142,23 +142,13 @@ int32_t create_contact(Contacts &contacts, RigidBody &body_a_in, RigidBody &body
 
     link_edge(contacts, index, 0, body_a);
     link_edge(contacts, index, 1, body_b);
+    contacts.pair_contacts.set(pair_key(body_a.index, body_b.index), index);
     contacts.contact_count++;
     return index;
 }
 
 int32_t find_contact(const Contacts &contacts, const RigidBody &body_a, const RigidBody &body_b) {
-    const bool walk_a = body_a.pair_count <= body_b.pair_count;
-    const RigidBody &walked = walk_a ? body_a : body_b;
-    const int32_t other_index = (int32_t)(walk_a ? body_b : body_a).index;
-    int32_t key = walked.head_pair_key;
-    while (key != INVALID_CONTACT_KEY) {
-        const int32_t index = edge_contact(key);
-        const int32_t side = edge_side(key);
-        const Contacts::Contact &contact = contacts.contacts[(uint32_t)index];
-        if (contact.body_index[1 - side] == other_index) return index;
-        key = contact.edges[side].next;
-    }
-    return INVALID_CONTACT_KEY;
+    return find_contact(contacts, body_a.index, body_b.index);
 }
 
 void destroy_contact(Contacts &contacts, Bodies &bodies, Islands &islands, int32_t contact_index, WorldEvents &events, bool queue_events) {
@@ -175,6 +165,7 @@ void destroy_contact(Contacts &contacts, Bodies &bodies, Islands &islands, int32
         contacts.free_leaf_caches.push(contact.leaf_cache_index);
         contact.leaf_cache_index = -1;
     }
+    contacts.pair_contacts.remove(pair_key((uint32_t)contact.body_index[0], (uint32_t)contact.body_index[1]));
     contact.body_index[0] = INVALID_CONTACT_KEY;
     contacts.free_indices.push(contact_index);
     contacts.contact_count--;
