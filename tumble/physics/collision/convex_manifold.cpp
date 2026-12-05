@@ -406,11 +406,11 @@ int find_incident_face(const Polytope &p, V3 ref_normal, int vertex_index) {
     return dot(plane_at(p, face1).normal, ref_normal) < dot(plane_at(p, face2).normal, ref_normal) ? face1 : face2;
 }
 
-int clip_polygon(ClipVertex *out, const ClipVertex *polygon, int count, PlaneV clip_plane, int edge) {
+int clip_polygon(ClipVertex *out, int capacity, const ClipVertex *polygon, int count, PlaneV clip_plane, int edge) {
     const ClipVertex *vertex1 = &polygon[count - 1];
     float distance1 = plane_separation(clip_plane, vertex1->position);
     int out_count = 0;
-    for (int index = 0; index < count; ++index) {
+    for (int index = 0; index < count && out_count <= capacity - 2; ++index) {
         const ClipVertex *vertex2 = &polygon[index];
         const float distance2 = plane_separation(clip_plane, vertex2->position);
         if (distance2 <= 0.0f) {
@@ -566,7 +566,7 @@ bool build_face_a_contact(LocalManifold &manifold, const Polytope &a, const Poly
         const int next_index = a.edges[edge_index].next;
         const V3 vertex1 = point_at(a, a.edges[edge_index].origin);
         const V3 binormal = cross(edge_tangent(a, edge_index), ref_plane.normal);
-        point_count = clip_polygon(output, input, point_count, plane_from_normal_and_point(binormal, vertex1), edge_index);
+        point_count = clip_polygon(output, (int)MAX_CLIP_POINTS, input, point_count, plane_from_normal_and_point(binormal, vertex1), edge_index);
         ClipVertex *swap = output;
         output = input;
         input = swap;
@@ -1850,7 +1850,7 @@ float collide_polytope_face(LocalManifold &manifold, const TriangleData &t, cons
         const int next_index = p.edges[edge_index].next;
         const V3 vertex1 = point_at(p, p.edges[edge_index].origin);
         const V3 binormal = cross(edge_tangent(p, edge_index), ref_plane.normal);
-        point_count = clip_polygon(output, input, point_count, plane_from_normal_and_point(binormal, vertex1), edge_index);
+        point_count = clip_polygon(output, (int)MAX_CLIP_POINTS, input, point_count, plane_from_normal_and_point(binormal, vertex1), edge_index);
         if (point_count < 3) {
             cache = create_sat_cache();
             return query.separation;
@@ -1909,7 +1909,7 @@ float collide_triangle_face(LocalManifold &manifold, const TriangleData &t, cons
     ClipVertex *output = buffer2;
     for (int i = 0; i < 3 && point_count > 0; ++i) {
         const V3 side_normal = normalize(cross(t.e[i], ref_plane.normal));
-        point_count = clip_polygon(output, input, point_count, plane_from_normal_and_point(side_normal, t.v[i]), i);
+        point_count = clip_polygon(output, 2 * (int)MAX_CLIP_POINTS, input, point_count, plane_from_normal_and_point(side_normal, t.v[i]), i);
         ClipVertex *swap = output;
         output = input;
         input = swap;

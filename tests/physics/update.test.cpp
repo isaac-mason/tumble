@@ -1119,3 +1119,29 @@ void test_update_bodies_drifting_within_fat_bounds_form_contact(TestCtx &ctx) {
     CHECK(ctx, body_contact_count(*scene.world, body_b) > 0);
     release_world_scene(scene);
 }
+
+void test_update_prisms_with_many_sided_caps_rest_cap_to_cap(TestCtx &ctx) {
+    WorldScene scene = make_world_scene(ctx);
+    constexpr uint32_t SIDES = 48;
+    Vec3f lower[2 * SIDES], upper[2 * SIDES];
+    for (uint32_t i = 0; i < SIDES; i++) {
+        const float a = 6.2831853f * (float)i / (float)SIDES;
+        const float b = a + 3.14159265f / (float)SIDES;
+        lower[2 * i] = vec3f::make(scalar::cos(a), -0.25f, scalar::sin(a));
+        lower[2 * i + 1] = vec3f::make(scalar::cos(a), 0.25f, scalar::sin(a));
+        upper[2 * i] = vec3f::make(scalar::cos(b), -0.25f, scalar::sin(b));
+        upper[2 * i + 1] = vec3f::make(scalar::cos(b), 0.25f, scalar::sin(b));
+    }
+    ConvexHullShapeSettings lower_hull;
+    lower_hull.positions = lower;
+    lower_hull.num_positions = 2 * SIDES;
+    ConvexHullShapeSettings upper_hull;
+    upper_hull.positions = upper;
+    upper_hull.num_positions = 2 * SIDES;
+    add_body(scene, convex_hull::create(lower_hull), MotionType::STATIC, {0.0f, 0.0f, 0.0f});
+    BodyId body = add_body(scene, convex_hull::create(upper_hull), MotionType::DYNAMIC, {0.0f, 0.5f, 0.0f});
+
+    for (uint32_t i = 0; i < 60; i++) step_world(*scene.world);
+    CHECK_NEAR(ctx, vec3f::y(rigid_body::get_position(*scene.world, body)), 0.5f, 0.02f);
+    release_world_scene(scene);
+}
