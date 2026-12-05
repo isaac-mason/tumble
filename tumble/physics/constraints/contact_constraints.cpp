@@ -372,51 +372,78 @@ bool add_pair_manifold(ContactOutput &out, const ContactConstraints &contact_con
     return commit_draft(out, contact_constraints, contacts, bodies, contact_index, body_a, body_b, draft, settings, events);
 }
 
-bool add_contact_constraint_from_cache(ContactOutput &out, Contacts &contacts, const Bodies &bodies, RigidBody &body_a, RigidBody &body_b, int32_t contact_index, uint32_t manifold_index, const Float4 &rotation_a,
-                                       const Float4 &rotation_b, WorldEvents &events) {
+struct StagedCached {
+    Vec3f normal;
+    float penetration;
+    Vec3f r_as[manifold::MAX_CONTACT_POINTS];
+    Float3 positions_a[manifold::MAX_CONTACT_POINTS];
+    Float3 positions_b[manifold::MAX_CONTACT_POINTS];
+    int32_t material_id_a;
+    int32_t material_id_b;
+    ContactSettings settings;
+};
+
+static StagedCached stage_cached(Contacts &contacts, const Bodies &bodies, const RigidBody &body_a, const RigidBody &body_b, int32_t contact_index,
+                                 uint32_t manifold_index, const Float4 &rotation_a, const Float4 &rotation_b, bool reports) {
     Manifold &manifold = contacts::manifolds_of(contacts, contacts.contacts[(uint32_t)contact_index])[manifold_index];
     manifold.last_processed_frame = contacts.frame_stamp;
     const uint32_t num_points = manifold.point_count;
 
     const BodySim &sim_a = bodies::sim(bodies, body_a);
     const BodySim &sim_b = bodies::sim(bodies, body_b);
-    const Vec3f normal = vec3f::load(manifold.normal);
+    StagedCached staged;
+    staged.normal = vec3f::load(manifold.normal);
     const Quatf turn_a = quatf::multiply(sim_a.quaternion, quatf::conjugate(quatf::load(rotation_a)));
     const Quatf turn_b = quatf::multiply(sim_b.quaternion, quatf::conjugate(quatf::load(rotation_b)));
-    const float centre_separation = vec3f::dot(vec3f::subtract(sim_b.center_of_mass_position, sim_a.center_of_mass_position), normal);
-    Vec3f r_as[manifold::MAX_CONTACT_POINTS];
-    Float3 positions_a[manifold::MAX_CONTACT_POINTS];
-    Float3 positions_b[manifold::MAX_CONTACT_POINTS];
+    const float centre_separation = vec3f::dot(vec3f::subtract(sim_b.center_of_mass_position, sim_a.center_of_mass_position), staged.normal);
     float max_penetration = -scalar::FLOAT_MAX;
     for (uint32_t i = 0; i < num_points; i++) {
         ContactPoint &point = manifold.points[i];
-        r_as[i] = vec3f::transform_quat(vec3f::load(point.anchor_a), turn_a);
+        staged.r_as[i] = vec3f::transform_quat(vec3f::load(point.anchor_a), turn_a);
         const Vec3f r_b = vec3f::transform_quat(vec3f::load(point.anchor_b), turn_b);
-        point.separation = centre_separation + vec3f::dot(normal, r_b) - vec3f::dot(normal, r_as[i]);
-        vec3f::store(positions_a[i], vec3f::add(sim_a.center_of_mass_position, r_as[i]));
-        vec3f::store(positions_b[i], vec3f::add(sim_b.center_of_mass_position, r_b));
+        point.separation = centre_separation + vec3f::dot(staged.normal, r_b) - vec3f::dot(staged.normal, staged.r_as[i]);
+        vec3f::store(staged.positions_a[i], vec3f::add(sim_a.center_of_mass_position, staged.r_as[i]));
+        vec3f::store(staged.positions_b[i], vec3f::add(sim_b.center_of_mass_position, r_b));
         max_penetration = scalar::max(max_penetration, -point.separation);
     }
-    const float penetration = num_points == 0 ? 0.0f : max_penetration;
+    staged.penetration = num_points == 0 ? 0.0f : max_penetration;
 
-    ContactSettings contact_settings = {};
-    contact_settings.combined_friction = manifold.friction;
-    contact_settings.combined_restitution = manifold.restitution;
-    contact_settings.is_sensor = body_a.sensor || body_b.sensor;
-    const int32_t material_id_a = events::reports_contacts(events) ? shapes::get_shape_material(body_a.shape, manifold.sub_shape_id_a) : -1;
-    const int32_t material_id_b = events::reports_contacts(events) ? shapes::get_shape_material(body_b.shape, manifold.sub_shape_id_b) : -1;
-    const bool kept = report_manifold(out.contact_begins, events, contact_index, manifold_index, true, manifold.began, body_a, body_b, manifold.sub_shape_id_a, manifold.sub_shape_id_b,
-                                      material_id_a, material_id_b, normal, penetration, num_points, positions_a, positions_b, contact_settings);
+    staged.settings = {};
+    staged.settings.combined_friction = manifold.friction;
+    staged.settings.combined_restitution = manifold.restitution;
+    staged.settings.is_sensor = body_a.sensor || body_b.sensor;
+    staged.material_id_a = reports ? shapes::get_shape_material(body_a.shape, manifold.sub_shape_id_a) : -1;
+    staged.material_id_b = reports ? shapes::get_shape_material(body_b.shape, manifold.sub_shape_id_b) : -1;
+    return staged;
+}
 
-    const bool constrained = kept && !contact_settings.is_sensor && has_dynamic_mass(body_a, body_b, contact_settings);
+static bool report_cached(collections::Array<ContactBeginEvent> &contact_begins, WorldEvents &events, Contacts &contacts, int32_t contact_index,
+                          uint32_t manifold_index, const RigidBody &body_a, const RigidBody &body_b, StagedCached &staged) {
+    Manifold &manifold = contacts::manifolds_of(contacts, contacts.contacts[(uint32_t)contact_index])[manifold_index];
+    return report_manifold(contact_begins, events, contact_index, manifold_index, true, manifold.began, body_a, body_b, manifold.sub_shape_id_a,
+                           manifold.sub_shape_id_b, staged.material_id_a, staged.material_id_b, staged.normal, staged.penetration, manifold.point_count,
+                           staged.positions_a, staged.positions_b, staged.settings);
+}
+
+static bool finish_cached(collections::Array<ContactRow> &rows, Contacts &contacts, const Bodies &bodies, int32_t contact_index, uint32_t manifold_index,
+                          const RigidBody &body_a, const RigidBody &body_b, const StagedCached &staged, bool kept) {
+    Manifold &manifold = contacts::manifolds_of(contacts, contacts.contacts[(uint32_t)contact_index])[manifold_index];
+    const bool constrained = kept && !staged.settings.is_sensor && has_dynamic_mass(body_a, body_b, staged.settings);
     if (!constrained) {
         contacts::clear_impulses(manifold);
         return false;
     }
-    ContactRow &row = push_row(out.rows, contact_index, manifold_index);
-    set_row_settings(row, bodies, body_a, body_b, contact_settings);
-    set_friction(manifold, row, contact_settings, r_as, manifold.friction_impulse_1, manifold.friction_impulse_2, manifold.twist_impulse);
+    ContactRow &row = push_row(rows, contact_index, manifold_index);
+    set_row_settings(row, bodies, body_a, body_b, staged.settings);
+    set_friction(manifold, row, staged.settings, staged.r_as, manifold.friction_impulse_1, manifold.friction_impulse_2, manifold.twist_impulse);
     return true;
+}
+
+bool add_contact_constraint_from_cache(ContactOutput &out, Contacts &contacts, const Bodies &bodies, RigidBody &body_a, RigidBody &body_b, int32_t contact_index, uint32_t manifold_index, const Float4 &rotation_a,
+                                       const Float4 &rotation_b, WorldEvents &events) {
+    StagedCached staged = stage_cached(contacts, bodies, body_a, body_b, contact_index, manifold_index, rotation_a, rotation_b, events::reports_contacts(events));
+    const bool kept = report_cached(out.contact_begins, events, contacts, contact_index, manifold_index, body_a, body_b, staged);
+    return finish_cached(out.rows, contacts, bodies, contact_index, manifold_index, body_a, body_b, staged, kept);
 }
 
 void stamp_rows(collections::Array<ContactRow> &rows, const Contacts &contacts, uint32_t first, uint32_t end) {
