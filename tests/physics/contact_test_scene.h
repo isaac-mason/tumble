@@ -101,8 +101,15 @@ inline bool add_contact(ContactScene &scene, BodyId body_id_a, BodyId body_id_b,
         points[i].feature = features != nullptr ? features[i] : 0;
         points[i].primitive = primitives != nullptr ? primitives[i] : 0;
     }
-    return contact_constraints::add_pair_manifold(scene.world->contact_constraints, scene.world->contacts, scene.world->bodies, index, *body_a,
-                                                  *body_b, pair, points, manifold.base_offset, scene.world->settings, scene.world->events);
+    World &world = *scene.world;
+    ContactOutput out;
+    out.rows.swap(world.contact_constraints.rows);
+    out.contact_begins.swap(world.events.contact_begins);
+    const bool created = contact_constraints::add_pair_manifold(out, world.contact_constraints, world.contacts, world.bodies, index, *body_a, *body_b,
+                                                                pair, points, manifold.base_offset, world.settings, world.events);
+    out.rows.swap(world.contact_constraints.rows);
+    out.contact_begins.swap(world.events.contact_begins);
+    return created;
 }
 
 /** the manifold of a contact kept as the cache path keeps it, the bodies not having moved since its narrowphase */
@@ -112,14 +119,20 @@ inline bool add_contact_from_cache(ContactScene &scene, BodyId body_id_a, BodyId
     Float4 rotation_a, rotation_b;
     quatf::store(rotation_a, bodies::sim(scene.world->bodies, *body_a).quaternion);
     quatf::store(rotation_b, bodies::sim(scene.world->bodies, *body_b).quaternion);
-    return contact_constraints::add_contact_constraint_from_cache(scene.world->contact_constraints, scene.world->contacts, scene.world->bodies,
-                                                                  *body_a, *body_b, contact_index, manifold_index, rotation_a, rotation_b,
-                                                                  scene.world->events);
+    World &world = *scene.world;
+    ContactOutput out;
+    out.rows.swap(world.contact_constraints.rows);
+    out.contact_begins.swap(world.events.contact_begins);
+    const bool created = contact_constraints::add_contact_constraint_from_cache(out, world.contacts, world.bodies, *body_a, *body_b, contact_index,
+                                                                                manifold_index, rotation_a, rotation_b, world.events);
+    out.rows.swap(world.contact_constraints.rows);
+    out.contact_begins.swap(world.events.contact_begins);
+    return created;
 }
 
 /** every live constraint batched for the contact solver, with no body moved since the step began */
 inline void begin_contact_solve(ContactScene &scene, Softness softness = softness::rigid()) {
-    contact_constraints::stamp_rows(scene.world->contact_constraints, scene.world->contacts, 0, scene.world->contact_constraints.rows.length);
+    contact_constraints::stamp_rows(scene.world->contact_constraints.rows, scene.world->contacts, 0, scene.world->contact_constraints.rows.length);
     World &world = *scene.world;
     contact_solver::prepare_states(world.bodies);
     contact_solver::begin_colouring(scene.solver, world.temp_allocator, world.bodies);

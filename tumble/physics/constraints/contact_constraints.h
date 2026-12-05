@@ -54,9 +54,19 @@ struct ContactRow {
 // them: the manifolds' impulses are what the solve warm starts from and ends on
 
 struct ContactConstraints {
+    /** the step's, in the order the narrowphase made them */
     collections::Array<ContactRow> rows;
     /** by material id; an id past the end, or -1, takes the body's own */
     collections::Array<WorldMaterial> materials;
+};
+
+/**
+ * what the contacts of one worker made, in the order made. a worker takes a contiguous range of the colliding pairs, so
+ * the workers' outputs in worker order are the whole in pair order
+ */
+struct ContactOutput {
+    collections::Array<ContactRow> rows;
+    collections::Array<ContactBeginEvent> contact_begins;
 };
 
 namespace contact_constraints {
@@ -75,7 +85,7 @@ void combine_materials(ContactSettings &io_settings, const ContactConstraints &c
  * rejects it. a kept manifold of a body observing contacts that has not `began` begins now, in the contact begin events.
  * the points are world space
  */
-bool report_manifold(WorldEvents &events, int32_t contact_index, uint32_t manifold_index, bool persisted, bool &began, const RigidBody &body_a,
+bool report_manifold(collections::Array<ContactBeginEvent> &contact_begins, WorldEvents &events, int32_t contact_index, uint32_t manifold_index, bool persisted, bool &began, const RigidBody &body_a,
                      const RigidBody &body_b, SubShapeId sub_shape_id_a, SubShapeId sub_shape_id_b, int32_t material_id_a,
                      int32_t material_id_b, Vec3f normal, float penetration, uint32_t num_points, const Float3 *points_a,
                      const Float3 *points_b, ContactSettings &contact_settings);
@@ -86,7 +96,7 @@ bool report_manifold(WorldEvents &events, int32_t contact_index, uint32_t manifo
  * change its settings, and makes a row of it unless it is a sensor's. the bodies are in the narrowphase's order; the
  * contact's are by id, and the manifold is turned to them. true when it made a row.
  */
-bool add_pair_manifold(ContactConstraints &contact_constraints, Contacts &contacts, const Bodies &bodies, int32_t contact_index,
+bool add_pair_manifold(ContactOutput &out, const ContactConstraints &contact_constraints, Contacts &contacts, const Bodies &bodies, int32_t contact_index,
                        RigidBody &body_a, RigidBody &body_b, const PairManifold &pair, const PairPoint *points, Vec3f base,
                        const WorldSettings &settings, WorldEvents &events);
 /**
@@ -94,8 +104,7 @@ bool add_pair_manifold(ContactConstraints &contact_constraints, Contacts &contac
  * narrowphase, `rotation_a` and `rotation_b` being the bodies' rotations then, in the contact's order. tells the listener
  * it persisted and makes a row of it unless it is a sensor's
  */
-bool add_contact_constraint_from_cache(ContactConstraints &contact_constraints, Contacts &contacts, const Bodies &bodies, RigidBody &body_a,
-                                       RigidBody &body_b, int32_t contact_index, uint32_t manifold_index, const Float4 &rotation_a,
+bool add_contact_constraint_from_cache(ContactOutput &out, Contacts &contacts, const Bodies &bodies, RigidBody &body_a, RigidBody &body_b, int32_t contact_index, uint32_t manifold_index, const Float4 &rotation_a,
                                        const Float4 &rotation_b, WorldEvents &events);
 
 /** the point on body a, or on b, in world space */
@@ -103,7 +112,7 @@ Vec3f world_point_a(const Contacts::Contact &contact, const ContactPoint &point,
 Vec3f world_point_b(const Contacts::Contact &contact, const ContactPoint &point, const Bodies &bodies);
 
 /** rows [first, end) take what the solve reads of their contacts; once a contact's manifolds are final for the step */
-void stamp_rows(ContactConstraints &contact_constraints, const Contacts &contacts, uint32_t first, uint32_t end);
+void stamp_rows(collections::Array<ContactRow> &rows, const Contacts &contacts, uint32_t first, uint32_t end);
 
 inline Manifold &row_manifold(Contacts &contacts, const ContactRow &row) {
     return contacts.manifold_blocks[row.manifold_class].data[((size_t)row.manifold_block << row.manifold_class) + row.manifold_index];

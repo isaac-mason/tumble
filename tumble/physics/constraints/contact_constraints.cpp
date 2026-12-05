@@ -105,10 +105,10 @@ static void set_friction(Manifold &manifold, ContactRow &row, const ContactSetti
     row.surface_twist = num_points > 1 ? vec3f::dot(settings.relative_angular_surface_velocity, normal) : 0.0f;
 }
 
-static ContactRow &push_row(ContactConstraints &contact_constraints, int32_t contact_index, uint32_t manifold_index) {
+static ContactRow &push_row(collections::Array<ContactRow> &rows, int32_t contact_index, uint32_t manifold_index) {
     const ContactRow empty = {};
-    contact_constraints.rows.push(empty);
-    ContactRow &row = contact_constraints.rows[contact_constraints.rows.length - 1];
+    rows.push(empty);
+    ContactRow &row = rows[rows.length - 1];
     row.contact_index = (uint32_t)contact_index;
     row.manifold_index = manifold_index;
     return row;
@@ -146,7 +146,7 @@ static ContactEvent make_contact_event(int32_t contact_index, uint32_t manifold_
     return event;
 }
 
-bool report_manifold(WorldEvents &events, int32_t contact_index, uint32_t manifold_index, bool persisted, bool &began, const RigidBody &body_a,
+bool report_manifold(collections::Array<ContactBeginEvent> &contact_begins, WorldEvents &events, int32_t contact_index, uint32_t manifold_index, bool persisted, bool &began, const RigidBody &body_a,
                      const RigidBody &body_b, SubShapeId sub_shape_id_a, SubShapeId sub_shape_id_b, int32_t material_id_a,
                      int32_t material_id_b, Vec3f normal, float penetration, uint32_t num_points, const Float3 *points_a,
                      const Float3 *points_b, ContactSettings &contact_settings) {
@@ -157,7 +157,7 @@ bool report_manifold(WorldEvents &events, int32_t contact_index, uint32_t manifo
     }
     if (!began && (body_a.observes_contacts || body_b.observes_contacts)) {
         began = true;
-        events.contact_begins.push({body_a.id, body_b.id, sub_shape_id_a, sub_shape_id_b, contact_index});
+        contact_begins.push({body_a.id, body_b.id, sub_shape_id_a, sub_shape_id_b, contact_index});
     }
     return true;
 }
@@ -215,7 +215,7 @@ static Manifold *match_manifold(Contacts &contacts, Contacts::Contact &contact, 
  * the draft made the contact's manifold of its sub shapes, which takes the impulses of the one it replaces for the points
  * that name the same feature; tells the listener; and makes a row of it unless it is a sensor's. the bodies are the contact's
  */
-static bool commit_draft(ContactConstraints &contact_constraints, Contacts &contacts, const Bodies &bodies, int32_t contact_index,
+static bool commit_draft(ContactOutput &out, const ContactConstraints &contact_constraints, Contacts &contacts, const Bodies &bodies, int32_t contact_index,
                          RigidBody &body_a, RigidBody &body_b, Draft &draft, const WorldSettings &settings, WorldEvents &events) {
     Manifold &fresh = draft.manifold;
     const uint32_t num_points = fresh.point_count;
@@ -238,7 +238,7 @@ static bool commit_draft(ContactConstraints &contact_constraints, Contacts &cont
     fresh.friction = contact_settings.combined_friction;
     fresh.restitution = contact_settings.combined_restitution;
 
-    const bool kept = report_manifold(events, contact_index, manifold_index, persisted, record->began, body_a, body_b, fresh.sub_shape_id_a, fresh.sub_shape_id_b,
+    const bool kept = report_manifold(out.contact_begins, events, contact_index, manifold_index, persisted, record->began, body_a, body_b, fresh.sub_shape_id_a, fresh.sub_shape_id_b,
                                       material_id_a, material_id_b, normal, draft.penetration, num_points, draft.world_a, draft.world_b,
                                       contact_settings);
     fresh.began = record->began;
@@ -274,7 +274,7 @@ static bool commit_draft(ContactConstraints &contact_constraints, Contacts &cont
         twist_impulse = previous.twist_impulse;
     }
 
-    ContactRow &row = push_row(contact_constraints, contact_index, manifold_index);
+    ContactRow &row = push_row(out.rows, contact_index, manifold_index);
     set_row_settings(row, bodies, body_a, body_b, contact_settings);
     Vec3f r_as[manifold::MAX_CONTACT_POINTS];
     for (uint32_t i = 0; i < num_points; i++) r_as[i] = vec3f::load(fresh.points[i].anchor_a);
@@ -294,7 +294,7 @@ static Draft begin_draft(Vec3f normal, uint32_t num_points, SubShapeId sub_shape
     return draft;
 }
 
-bool add_pair_manifold(ContactConstraints &contact_constraints, Contacts &contacts, const Bodies &bodies, int32_t contact_index,
+bool add_pair_manifold(ContactOutput &out, const ContactConstraints &contact_constraints, Contacts &contacts, const Bodies &bodies, int32_t contact_index,
                        RigidBody &body_a_in, RigidBody &body_b_in, const PairManifold &pair, const PairPoint *points, Vec3f base,
                        const WorldSettings &settings, WorldEvents &events) {
     TUMBLE_ASSERT(pair.point_count > 0 && pair.point_count <= manifold::MAX_CONTACT_POINTS);
@@ -318,11 +318,10 @@ bool add_pair_manifold(ContactConstraints &contact_constraints, Contacts &contac
                   point.primitive);
         draft.penetration = scalar::max(draft.penetration, -draft.manifold.points[i].separation);
     }
-    return commit_draft(contact_constraints, contacts, bodies, contact_index, body_a, body_b, draft, settings, events);
+    return commit_draft(out, contact_constraints, contacts, bodies, contact_index, body_a, body_b, draft, settings, events);
 }
 
-bool add_contact_constraint_from_cache(ContactConstraints &contact_constraints, Contacts &contacts, const Bodies &bodies, RigidBody &body_a,
-                                       RigidBody &body_b, int32_t contact_index, uint32_t manifold_index, const Float4 &rotation_a,
+bool add_contact_constraint_from_cache(ContactOutput &out, Contacts &contacts, const Bodies &bodies, RigidBody &body_a, RigidBody &body_b, int32_t contact_index, uint32_t manifold_index, const Float4 &rotation_a,
                                        const Float4 &rotation_b, WorldEvents &events) {
     Manifold &manifold = contacts::manifolds_of(contacts, contacts.contacts[(uint32_t)contact_index])[manifold_index];
     manifold.last_processed_frame = contacts.frame_stamp;
@@ -355,7 +354,7 @@ bool add_contact_constraint_from_cache(ContactConstraints &contact_constraints, 
     contact_settings.is_sensor = body_a.sensor || body_b.sensor;
     const int32_t material_id_a = events::reports_contacts(events) ? shapes::get_shape_material(body_a.shape, manifold.sub_shape_id_a) : -1;
     const int32_t material_id_b = events::reports_contacts(events) ? shapes::get_shape_material(body_b.shape, manifold.sub_shape_id_b) : -1;
-    const bool kept = report_manifold(events, contact_index, manifold_index, true, manifold.began, body_a, body_b, manifold.sub_shape_id_a, manifold.sub_shape_id_b,
+    const bool kept = report_manifold(out.contact_begins, events, contact_index, manifold_index, true, manifold.began, body_a, body_b, manifold.sub_shape_id_a, manifold.sub_shape_id_b,
                                       material_id_a, material_id_b, normal, penetration, num_points, positions_a, positions_b, contact_settings);
 
     const bool constrained = kept && !contact_settings.is_sensor && has_dynamic_mass(body_a, body_b, contact_settings);
@@ -363,15 +362,15 @@ bool add_contact_constraint_from_cache(ContactConstraints &contact_constraints, 
         contacts::clear_impulses(manifold);
         return false;
     }
-    ContactRow &row = push_row(contact_constraints, contact_index, manifold_index);
+    ContactRow &row = push_row(out.rows, contact_index, manifold_index);
     set_row_settings(row, bodies, body_a, body_b, contact_settings);
     set_friction(manifold, row, contact_settings, r_as, manifold.friction_impulse_1, manifold.friction_impulse_2, manifold.twist_impulse);
     return true;
 }
 
-void stamp_rows(ContactConstraints &contact_constraints, const Contacts &contacts, uint32_t first, uint32_t end) {
+void stamp_rows(collections::Array<ContactRow> &rows, const Contacts &contacts, uint32_t first, uint32_t end) {
     for (uint32_t r = first; r < end; r++) {
-        ContactRow &row = contact_constraints.rows[r];
+        ContactRow &row = rows[r];
         const Contacts::Contact &contact = contacts.contacts[row.contact_index];
         row.body_index_a = (uint32_t)contact.body_index[0];
         row.body_index_b = (uint32_t)contact.body_index[1];

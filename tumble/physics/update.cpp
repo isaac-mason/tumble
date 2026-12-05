@@ -171,7 +171,7 @@ static bool narrowphase_pair(World &world, WorkerContext &worker, RigidBody &bod
         const PairManifold &manifold = scratch.pair.manifolds[i];
         if (manifold.point_count == 0) continue;
         const bool created =
-            contact_constraints::add_pair_manifold(world.contact_constraints, world.contacts, world.bodies, contact_index, body_a, body_b, manifold,
+            contact_constraints::add_pair_manifold(worker.output.contacts, world.contact_constraints, world.contacts, world.bodies, contact_index, body_a, body_b, manifold,
                                                    scratch.pair.points.data + manifold.first_point, context.base, world.settings, world.events);
         constraints_created = constraints_created || created;
     }
@@ -182,7 +182,7 @@ static bool narrowphase_pair(World &world, WorkerContext &worker, RigidBody &bod
  * the pair from last step's cached manifolds instead of the narrowphase: true when neither body moved enough relative to
  * the other since the pair's last narrowphase. A handled manifold may produce no constraint (e.g. a sensor).
  */
-static bool get_contacts_from_cache(World &world, const RigidBody &body_a, const RigidBody &body_b, int32_t contact_index,
+static bool get_contacts_from_cache(World &world, WorkerContext &worker, const RigidBody &body_a, const RigidBody &body_b, int32_t contact_index,
                                     bool &any_constraints_created) {
     const Contacts::Contact &contact = world.contacts.contacts[(uint32_t)contact_index];
     // a pair whose last manifold died must not cache-hit into reconstructing none: on wake the contact survives
@@ -200,7 +200,7 @@ static bool get_contacts_from_cache(World &world, const RigidBody &body_a, const
     for (uint32_t i = 0; i < contact.manifold_count; i++) {
         if (contacts::manifolds_of(world.contacts, contact)[i].point_count > 0) {
             any_constraints_created |= contact_constraints::add_contact_constraint_from_cache(
-                world.contact_constraints, world.contacts, world.bodies, ordered_a, ordered_b, contact_index, i,
+                worker.output.contacts, world.contacts, world.bodies, ordered_a, ordered_b, contact_index, i,
                 reversed ? cache.rotation_b : cache.rotation_a, reversed ? cache.rotation_a : cache.rotation_b, world.events);
         }
     }
@@ -232,15 +232,14 @@ static bool reject_pair(World &world, Contacts::Contact &contact, const RigidBod
 }
 
 /** the rows made for the contact since `first_row` take the places its manifolds will have once the ones not processed this step are removed */
-static void reindex_rows(World &world, const Contacts::Contact &contact, uint32_t first_row) {
-    const Manifold *manifolds = contacts::manifolds_of(world.contacts, contact);
+static void reindex_rows(collections::Array<ContactRow> &rows, const Contacts &contacts, const Contacts::Contact &contact, uint32_t first_row) {
+    const Manifold *manifolds = contacts::manifolds_of(contacts, contact);
     uint32_t stale = 0;
-    for (uint32_t i = 0; i < contact.manifold_count; i++) stale += manifolds[i].last_processed_frame != world.contacts.frame_stamp;
+    for (uint32_t i = 0; i < contact.manifold_count; i++) stale += manifolds[i].last_processed_frame != contacts.frame_stamp;
     if (stale == 0) return;
-    collections::Array<ContactRow> &rows = world.contact_constraints.rows;
     for (uint32_t r = first_row; r < rows.length; r++) {
         uint32_t index = 0;
-        for (uint32_t i = 0; i < rows[r].manifold_index; i++) index += manifolds[i].last_processed_frame == world.contacts.frame_stamp;
+        for (uint32_t i = 0; i < rows[r].manifold_index; i++) index += manifolds[i].last_processed_frame == contacts.frame_stamp;
         rows[r].manifold_index = index;
     }
 }
@@ -278,7 +277,8 @@ static bool collide_contact(World &world, WorkerContext &worker, int32_t contact
     // manifolds, skipping the collision (and the per step jitter of the penetration axis that perturbs friction in stacks)
     bool pair_handled = false;
     bool any_constraints_created = false;
-    const uint32_t first_row = world.contact_constraints.rows.length;
+    collections::Array<ContactRow> &rows = worker.output.contacts.rows;
+    const uint32_t first_row = rows.length;
     const bool pair_cacheable = body_a->caches_pairs && body_b->caches_pairs;
     const Contacts::PoseCache &pose_cache = contact.pose_cache;
     const bool has_contacts = contact.manifold_count != 0;
@@ -286,7 +286,7 @@ static bool collide_contact(World &world, WorkerContext &worker, int32_t contact
     const bool reduce = world.settings.narrowphase.use_manifold_reduction && body_a->use_manifold_reduction && body_b->use_manifold_reduction;
     if (pair_cacheable && pose_cache.valid && pose_cache.reduced == reduce) {
         if (has_contacts) {
-            pair_handled = get_contacts_from_cache(world, *body_a, *body_b, contact_index, any_constraints_created);
+            pair_handled = get_contacts_from_cache(world, worker, *body_a, *body_b, contact_index, any_constraints_created);
         } else if (!pose_cache.touching && !senses) {
             // a pair the last narrowphase found apart stays apart while it moves less than the speculative distance
             const float recycle_distance = scalar::min(world.settings.narrowphase.contact_recycle_distance,
@@ -308,7 +308,7 @@ static bool collide_contact(World &world, WorkerContext &worker, int32_t contact
 
     // manifolds not stamped this step (sub shapes no longer colliding); a cache hit stamped every one
     if (!pair_handled) {
-        reindex_rows(world, contact, first_row);
+        reindex_rows(rows, world.contacts, contact, first_row);
         contacts::remove_stale_manifolds(world.contacts, contact, world.events);
     }
 
@@ -317,7 +317,7 @@ static bool collide_contact(World &world, WorkerContext &worker, int32_t contact
         contacts::set_cache(world.contacts, world.bodies, contact_index, *body_a, *body_b, false);
     }
 
-    contact_constraints::stamp_rows(world.contact_constraints, world.contacts, first_row, world.contact_constraints.rows.length);
+    contact_constraints::stamp_rows(rows, world.contacts, first_row, rows.length);
     return any_constraints_created;
 }
 
@@ -327,14 +327,40 @@ static bool changes_touching(const Contacts &contacts, int32_t contact_index, co
            (contacts.contact_islands[(uint32_t)contact_index].island != islands::NONE) != constrained;
 }
 
-/** every pair the sweep emitted collided; a contact that made constraints against a sleeping dynamic body is recorded to wake it */
-[[gnu::noinline]] static void collide(World &world, WorkerContext &worker) {
-    if (world.delta_time <= 0.0f) return;
-    const collections::Array<Pairs::CollidingPair> &colliding_pairs = world.pairs.colliding_pairs;
-    world.pairs.wake_contacts.length = 0;
-    world.pairs.touch_changes.length = 0;
+/** `source`'s elements after `destination`'s, leaving `source` empty */
+template <typename T>
+static void concatenate(collections::Array<T> &destination, collections::Array<T> &source) {
+    if (destination.length == 0) {
+        destination.swap(source);
+    } else {
+        destination.reserve(destination.length + source.length);
+        for (uint32_t i = 0; i < source.length; i++) destination.push(source[i]);
+    }
+    source.length = 0;
+}
 
-    for (uint32_t i = 0; i < colliding_pairs.length; i++) {
+/**
+ * the workers' outputs into the world's, in worker order: the pairs each took are contiguous and in order, so what they
+ * made is in the order one worker making it all would have
+ */
+static void concatenate_outputs(World &world) {
+    for (uint32_t w = 0; w < world.workers.length; w++) {
+        CollideOutput &output = world.workers[w].output;
+        concatenate(world.contact_constraints.rows, output.contacts.rows);
+        concatenate(world.events.contact_begins, output.contacts.contact_begins);
+        concatenate(world.pairs.wake_contacts, output.wake_contacts);
+        concatenate(world.pairs.touch_changes, output.touch_changes);
+    }
+}
+
+/**
+ * the pairs [begin, end) of the sweep's emitted collided on one worker: it writes the pairs' contacts and its own output,
+ * and a listener's callbacks come in pair order
+ */
+static void collide_pairs(World &world, WorkerContext &worker, uint32_t begin, uint32_t end) {
+    const collections::Array<Pairs::CollidingPair> &colliding_pairs = world.pairs.colliding_pairs;
+    CollideOutput &output = worker.output;
+    for (uint32_t i = begin; i < end; i++) {
         if (i + 8 < colliding_pairs.length) {
             const Pairs::CollidingPair &ahead = colliding_pairs[i + 8];
             __builtin_prefetch(world.bodies.pool[ahead.body_index_a]);
@@ -365,11 +391,20 @@ static bool changes_touching(const Contacts &contacts, int32_t contact_index, co
         RigidBody *body_b = world.bodies.pool[colliding_pairs[i].body_index_b];
         if (reject_pair(world, world.contacts.contacts[(uint32_t)contact_index], *body_a, *body_b, contact_index)) continue;
         const bool constrained = collide_contact(world, worker, contact_index, body_a, body_b);
-        if (constrained && wakes_a_body(*body_a, *body_b)) world.pairs.wake_contacts.push(contact_index);
+        if (constrained && wakes_a_body(*body_a, *body_b)) output.wake_contacts.push(contact_index);
         if (changes_touching(world.contacts, contact_index, *body_a, *body_b, constrained)) {
-            world.pairs.touch_changes.push((contact_index << 1) | (constrained ? 1 : 0));
+            output.touch_changes.push((contact_index << 1) | (constrained ? 1 : 0));
         }
     }
+}
+
+/** every pair the sweep emitted collided; a contact that made constraints against a sleeping dynamic body is recorded to wake it */
+[[gnu::noinline]] static void collide(World &world) {
+    if (world.delta_time <= 0.0f) return;
+    world.pairs.wake_contacts.length = 0;
+    world.pairs.touch_changes.length = 0;
+    collide_pairs(world, world.workers[0], 0, world.pairs.colliding_pairs.length);
+    concatenate_outputs(world);
 }
 
 static void wake_dynamic_bodies(World &world, RigidBody &body_a, RigidBody &body_b) {
@@ -409,6 +444,7 @@ static void add_woken_contacts(World &world, WorkerContext &worker, uint32_t &re
             if (changes_touching(world.contacts, contact_index, body_a, body_b, constrained)) set_touching(world, contact_index, constrained);
         }
     }
+    concatenate_outputs(world);
 }
 
 /**
@@ -649,7 +685,7 @@ static bool on_ccd_contact_added(World &world, WorkerContext &worker, RigidBody 
     }
     const uint32_t manifold_index = (uint32_t)(record - contacts::manifolds_of(world.contacts, contact));
     const bool kept = contact_constraints::report_manifold(
-        world.events, contact_index, manifold_index, persisted, record->began, *ordered_a, *ordered_b, ordered_manifold->sub_shape_id_a,
+        world.events.contact_begins, world.events, contact_index, manifold_index, persisted, record->began, *ordered_a, *ordered_b, ordered_manifold->sub_shape_id_a,
         ordered_manifold->sub_shape_id_b, shapes::get_shape_material(ordered_a->shape, ordered_manifold->sub_shape_id_a),
         shapes::get_shape_material(ordered_b->shape, ordered_manifold->sub_shape_id_b), ordered_manifold->world_space_normal,
         ordered_manifold->penetration_depth, num_points, points_a, points_b, contact_settings);
@@ -1026,7 +1062,7 @@ void step(World &world, float delta_time) {
     step_begin(world, delta_time);
     update_pairs(world);
     uint32_t first_woken = bodies::awake_count(world.bodies);
-    collide(world, world.workers[0]);
+    collide(world);
     update_contact_states(world, first_woken);
     solve(world);
 }
