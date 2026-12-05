@@ -184,8 +184,7 @@ static bool out_of_reach(const SweepBody &body_a, const SweepBody &body_b, float
     const bool kept_asleep = overlapping && !active_a && !active_b;
     if (!reported && !kept_asleep) {
         islands::unlink_contact(islands, contacts, contact_index);
-        Contacts::Contact &contact = contacts.contacts[(uint32_t)contact_index];
-        if (contact.manifold_count != 0) contacts::clear_manifolds(contacts, contact, events, false);
+        if (contacts.contact_has_manifolds[(uint32_t)contact_index]) contacts::clear_manifolds(contacts, contacts.contacts[(uint32_t)contact_index], events, false);
     }
 }
 
