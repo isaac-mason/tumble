@@ -75,12 +75,11 @@ inline ContactManifold touching_manifold(const Float3 *points, uint32_t num_poin
     return out;
 }
 
-/** a new step: no constraints, no contact events, the stamps advanced */
+/** a new step: no constraints, no contact events, the stamp advanced */
 inline void begin_contact_step(ContactScene &scene) {
     scene.world->contact_constraints.rows.length = 0;
     scene.world->step_index++;
     scene.world->contacts.frame_stamp++;
-    scene.world->bodies.step_stamp++;
 }
 
 /** the narrowphase's call for one manifold, through the pair's contact (made on first use) */

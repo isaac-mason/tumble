@@ -285,8 +285,8 @@ static void prepare_base(ConstraintBase &base, Bodies &bodies, const JointContex
     base.body_b = joint_solver::prepare_body(bodies, body_b, context.static_slot);
     base.inv_mass_a = joint_solver::inv_mass(bodies, body_a);
     base.inv_mass_b = joint_solver::inv_mass(bodies, body_b);
-    base.inv_inertia_a = joint_solver::inv_inertia(bodies, body_a, context.step_stamp);
-    base.inv_inertia_b = joint_solver::inv_inertia(bodies, body_b, context.step_stamp);
+    base.inv_inertia_a = joint_solver::inv_inertia(bodies, body_a);
+    base.inv_inertia_b = joint_solver::inv_inertia(bodies, body_b);
     base.fixed_rotation = !joint_solver::can_rotate(mat4f::add(base.inv_inertia_a, base.inv_inertia_b));
     base.threshold_reached = false;
 }

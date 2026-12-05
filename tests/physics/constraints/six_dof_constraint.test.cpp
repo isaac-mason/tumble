@@ -381,7 +381,7 @@ static void solve_six_dof_biased(ConstraintScene &scene, SixDOFConstraint &const
     prepare_joint(scene, constraint.base.id);
     constraint.base.softness = softness;
     BodyState *states = contact_solver::prepare_states(bodies);
-    const JointContext context = {states, bodies::awake_count(bodies), bodies.step_stamp, DT, 1.0f / DT, false};
+    const JointContext context = {states, bodies::awake_count(bodies), DT, 1.0f / DT, false};
     six_dof_constraint::solve(constraint, context, true);
 }
 

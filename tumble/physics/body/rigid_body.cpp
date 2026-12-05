@@ -177,6 +177,10 @@ Mat4f get_inverse_inertia(const Bodies &bodies, const RigidBody &body) {
     return motion_properties::get_inverse_inertia_for_rotation(sim.motion, mat4f::from_quat(sim.quaternion));
 }
 
+void refresh_world_inverse_inertia(const RigidBody &body, BodySim &sim) {
+    if (body.motion_type == MotionType::DYNAMIC) motion_properties::set_world_inverse_inertia(sim.motion, sim.quaternion);
+}
+
 void update_center_of_mass_position(const RigidBody &body, BodySim &sim) {
     // the shape-local center of mass, rotated to world space and translated to the body's position
     const Vec3f rotated = vec3f::transform_quat(body.shape->center_of_mass, sim.quaternion);
@@ -266,7 +270,7 @@ void set_transform(World &world, RigidBody &body, Vec3f position, Quatf quaterni
         BodySim &sim = bodies::sim(world.bodies, body);
         sim.position = position;
         sim.quaternion = quaternion;
-        sim.motion.world_inverse_inertia_stamp = motion_properties::STEP_STAMP_NONE;
+        refresh_world_inverse_inertia(body, sim);
         update_center_of_mass_position(body, sim);
         update_aabb(body, sim);
     }
@@ -311,6 +315,7 @@ static void update_body_shape(Bodies &bodies, RigidBody *body) {
     // only initialize motion properties for dynamic/kinematic bodies
     if (body->motion_type != MotionType::STATIC) {
         motion_properties::set_mass_properties(sim.motion, sim.motion.allowed_degrees_of_freedom, body->mass_properties);
+        bodies::refresh_world_inverse_inertia(*body, sim);
     }
 
     // recompute world-space center of mass after shape changes
@@ -571,7 +576,7 @@ void set_mass_properties(World &world, BodyId body_id, const MassProperties &mas
     if (body->motion_type == MotionType::STATIC) return;
     MotionProperties &motion = bodies::sim(world.bodies, *body).motion;
     motion_properties::set_mass_properties(motion, motion.allowed_degrees_of_freedom, body->mass_properties);
-    motion.world_inverse_inertia_stamp = motion_properties::STEP_STAMP_NONE;
+    bodies::refresh_world_inverse_inertia(*body, bodies::sim(world.bodies, *body));
 }
 
 void set_allowed_degrees_of_freedom(World &world, BodyId body_id, uint32_t allowed_degrees_of_freedom) {
@@ -583,7 +588,7 @@ void set_allowed_degrees_of_freedom(World &world, BodyId body_id, uint32_t allow
         return;
     }
     motion_properties::set_mass_properties(motion, allowed_degrees_of_freedom, body->mass_properties);
-    motion.world_inverse_inertia_stamp = motion_properties::STEP_STAMP_NONE;
+    bodies::refresh_world_inverse_inertia(*body, bodies::sim(world.bodies, *body));
 }
 
 void set_collide_kinematic_vs_non_dynamic(World &world, BodyId body_id, bool collide) {
@@ -666,7 +671,7 @@ void set_quaternion(World &world, BodyId body_id, Quatf quaternion, bool wake) {
     if (body == nullptr) return;
     BodySim &sim = bodies::sim(world.bodies, *body);
     sim.quaternion = quaternion;
-    sim.motion.world_inverse_inertia_stamp = motion_properties::STEP_STAMP_NONE;
+    bodies::refresh_world_inverse_inertia(*body, sim);
     bodies::update_center_of_mass_position(*body, sim);
     bodies::update_aabb(*body, sim);
     notify_bounds_changed(world, body);
@@ -761,8 +766,7 @@ void set_motion_type(World &world, BodyId body_id, MotionType motion_type, bool 
         motion_properties::set_mass_properties(motion, motion.allowed_degrees_of_freedom, body->mass_properties);
     }
 
-    // a memoised world inverse inertia from the previous motion type is stale
-    motion.world_inverse_inertia_stamp = motion_properties::STEP_STAMP_NONE;
+    bodies::refresh_world_inverse_inertia(*body, bodies::sim(bodies, *body));
 }
 
 void add_force(World &world, BodyId body_id, Vec3f force, bool wake) {

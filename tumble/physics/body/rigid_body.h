@@ -251,6 +251,9 @@ inline Vec3f angular_velocity(const Bodies &bodies, const RigidBody &body) {
 /** world space; zero for a body that is not dynamic */
 Mat4f get_inverse_inertia(const Bodies &bodies, const RigidBody &body);
 
+/** stores the world space inverse inertia a dynamic body's solver reads, from its quaternion and local inertia; no other body has one */
+void refresh_world_inverse_inertia(const RigidBody &body, BodySim &sim);
+
 /** from the transform and the shape */
 void update_center_of_mass_position(const RigidBody &body, BodySim &sim);
 

@@ -35,11 +35,6 @@ struct Bodies {
     SolverSets sets;
     /** the bodies put to sleep since the pair discovery last looked, by body index */
     collections::Array<uint32_t> deactivated_body_indices;
-    /**
-     * incremented once at the start of every world step. keys the per-step memos on bodies
-     * (MotionProperties::world_inverse_inertia_stamp); never equals STEP_STAMP_NONE.
-     */
-    uint32_t step_stamp = 0;
     /** the empty shape removed bodies hold, so a free slot keeps no reference to a shape it was given. made on first remove */
     Ref<Shape> pooled_body_shape;
     /** told of every body joining or leaving the awake set (sleep::wake and sleep::sleep); null for none. the caller's */

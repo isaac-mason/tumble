@@ -67,14 +67,12 @@ inline void step_constraint_scene(ConstraintScene &scene, float delta_time, Vec3
     const uint32_t substeps = solver.substeps > 0 ? solver.substeps : 1;
     const float substep_time = delta_time / (float)substeps;
 
-    bodies.step_stamp++;
     BodyState *states = contact_solver::prepare_states(bodies);
-    const JointContext context = {states, bodies::awake_count(bodies), bodies.step_stamp, substep_time, 1.0f / substep_time, solver.warm_starting};
+    const JointContext context = {states, bodies::awake_count(bodies), substep_time, 1.0f / substep_time, solver.warm_starting};
     constraints::prepare_joints(constraints, bodies, scene.ids, context);
     const auto velocities_of = [&](RigidBody *body) -> BodyState & { return states[body->local_index]; };
 
     for (uint32_t substep = 0; substep < substeps; substep++) {
-        bodies.step_stamp++;
         for (uint32_t i = 0; i < bodies.pool.length; i++) {
             RigidBody *body = bodies.pool[i];
             if (body == nullptr || body->motion_type != MotionType::DYNAMIC) continue;
@@ -117,8 +115,7 @@ inline void step_constraint_scene(ConstraintScene &scene, float delta_time, Vec3
 inline void prepare_joint(ConstraintScene &scene, ConstraintId id) {
     Bodies &bodies = scene.world->bodies;
     BodyState *states = contact_solver::prepare_states(bodies);
-    bodies.step_stamp++;
-    const JointContext context = {states, bodies::awake_count(bodies), bodies.step_stamp, 1.0f / 60.0f, 60.0f, true};
+    const JointContext context = {states, bodies::awake_count(bodies), 1.0f / 60.0f, 60.0f, true};
     constraints::prepare_joints(scene.world->constraints, bodies, {&id, 1}, context);
 }
 
@@ -126,8 +123,7 @@ inline void prepare_joint(ConstraintScene &scene, ConstraintId id) {
 inline void solve_joint_velocities(ConstraintScene &scene, ConstraintId id, uint32_t iterations) {
     Bodies &bodies = scene.world->bodies;
     BodyState *states = contact_solver::prepare_states(bodies);
-    bodies.step_stamp++;
-    const JointContext context = {states, bodies::awake_count(bodies), bodies.step_stamp, 1.0f / 60.0f, 60.0f, true};
+    const JointContext context = {states, bodies::awake_count(bodies), 1.0f / 60.0f, 60.0f, true};
     constraints::prepare_joints(scene.world->constraints, bodies, {&id, 1}, context);
     constraints::warm_start_joints(scene.world->constraints, {&id, 1}, context);
     for (uint32_t i = 0; i < iterations; i++) constraints::solve_joints(scene.world->constraints, {&id, 1}, context, false);

@@ -120,10 +120,6 @@ static void acceleration_integration_update(uint32_t count, const BodyMotion *mo
     // a contact is fresh this step iff its last_processed_frame matches
     world.contacts.frame_stamp++;
 
-    // keys the per-step world inverse inertia memo, and never equals STEP_STAMP_NONE
-    world.bodies.step_stamp++;
-    if (world.bodies.step_stamp == motion_properties::STEP_STAMP_NONE) world.bodies.step_stamp = 0;
-
     // dirty-gated balanced rebuild, one tree per step (round-robin)
     broadphase::optimize(world.broadphase, world.bodies);
 }
@@ -482,6 +478,7 @@ static void integrate_positions(uint32_t count, const BodyMotion *motions, BodyS
         }
 
         sim.quaternion = rotated;
+        bodies::refresh_world_inverse_inertia(*body, sim);
         rigid_body_step::add_position_step(sim, displacement);
         rigid_body_step::derive_transform(*body, sim);
         islands::finish_body(world.islands, body, sim, world.broadphase, world.pairs, world.settings, world.delta_time, true);
@@ -930,7 +927,7 @@ static void colour_joints(World &world, ContactSolver &contacts, collections::Sp
 
     if (bodies::awake_count(world.bodies) == 0) return;
 
-    JointContext joint_context = {nullptr, bodies::awake_count(world.bodies), world.bodies.step_stamp, substep_time, inv_substep_time,
+    JointContext joint_context = {nullptr, bodies::awake_count(world.bodies), substep_time, inv_substep_time,
                                   solver_settings.warm_starting};
 
     world.ccd.ccd_body_capacity = bodies::awake_count(world.bodies);
@@ -974,9 +971,6 @@ static void colour_joints(World &world, ContactSolver &contacts, collections::Sp
     };
 
     for (uint32_t substep = 0; substep < substeps; substep++) {
-        world.bodies.step_stamp++;
-        if (world.bodies.step_stamp == motion_properties::STEP_STAMP_NONE) world.bodies.step_stamp = 0;
-
         acceleration_integration_update(active_body_count, motions, states, substep_time);
 
         for (uint32_t group = 0; group < contact_solver::GRAPH_GROUP_COUNT; group++) {

@@ -19,7 +19,6 @@ TUMBLE_NAMESPACE_BEGIN
 struct JointContext {
     BodyState *states;
     uint32_t static_slot;
-    uint32_t step_stamp;
     float substep_time;
     float inv_substep_time;
     bool warm_starting;
@@ -49,10 +48,8 @@ inline float inv_mass(const Bodies &bodies, const RigidBody &body) {
     return body.motion_type == MotionType::DYNAMIC ? bodies::sim(bodies, body).motion.inv_mass : 0.0f;
 }
 
-inline Mat4f inv_inertia(Bodies &bodies, const RigidBody &body, uint32_t step_stamp) {
-    if (body.motion_type != MotionType::DYNAMIC) return mat4f::zero();
-    BodySim &sim = bodies::sim(bodies, body);
-    return motion_properties::get_world_inverse_inertia(sim.motion, sim.quaternion, step_stamp);
+inline Mat4f inv_inertia(const Bodies &bodies, const RigidBody &body) {
+    return body.motion_type == MotionType::DYNAMIC ? bodies::sim(bodies, body).motion.world_inverse_inertia : mat4f::zero();
 }
 
 inline JointVelocities load_velocities(const JointContext &context, const JointBody &a, const JointBody &b) {

@@ -33,10 +33,6 @@ static Float4x4 fresh_world_inverse_inertia(const MotionProperties &mp, Quatf q)
     return inverse_inertia_for_rotation(mp, mat4f::from_quat(q));
 }
 
-static Float4x4 world_inverse_inertia(MotionProperties &mp, Quatf q, uint32_t step_stamp) {
-    return elements(motion_properties::get_world_inverse_inertia(mp, q, step_stamp));
-}
-
 static Vec3f multiply_by_vector(const MotionProperties &mp, Quatf q, Vec3f v) {
     return motion_properties::multiply_world_space_inverse_inertia_by_vector(mp, q, v);
 }
@@ -47,7 +43,6 @@ static bool mat_equal(const Float4x4 &a, const Float4x4 &b) {
     return true;
 }
 
-static bool mat_equal(const Float4x4 &a, const Mat4f &b) { return mat_equal(a, elements(b)); }
 
 void test_motion_properties_create(TestCtx &ctx) {
     const MotionProperties mp = motion_properties::create();
@@ -60,7 +55,6 @@ void test_motion_properties_create(TestCtx &ctx) {
     CHECK(ctx, mp.allow_sleeping && mp.sleep_test_timer == 0.0f);
     for (int i = 0; i < 3; i++) CHECK(ctx, mp.sleep_test_spheres[i].radius == 0.0f);
     CHECK(ctx, same_bits(mp.inertia_rotation, quatf::identity()));
-    CHECK(ctx, mp.world_inverse_inertia_stamp == motion_properties::STEP_STAMP_NONE);
     CHECK(ctx, same_bits(mp.world_inverse_inertia, mat4f::zero()));
 }
 
@@ -184,64 +178,25 @@ void test_motion_properties_inverse_inertia_masks_locked_rotation(TestCtx &ctx) 
         for (int j = 0; j < 2; j++) CHECK(ctx, at(masked, i, j) == at(full, i, j));
 }
 
-void test_motion_properties_world_inverse_inertia_memo(TestCtx &ctx) {
-    // computes once per stamp and returns the memo for repeated calls
-    {
-        MotionProperties mp = make_motion_properties();
-        const Quatf q = turn(0.3f, 0.8f, -0.5f, 1.1f);
-        const Float4x4 first = world_inverse_inertia(mp, q, 1);
-        CHECK(ctx, mat_equal(first, mp.world_inverse_inertia));
-        CHECK(ctx, mp.world_inverse_inertia_stamp == 1);
-        CHECK(ctx, mat_equal(first, fresh_world_inverse_inertia(mp, q)));
+void test_motion_properties_set_world_inverse_inertia(TestCtx &ctx) {
+    MotionProperties mp = make_motion_properties();
+    const Quatf q = turn(0.3f, 0.8f, -0.5f, 1.1f);
+    motion_properties::set_world_inverse_inertia(mp, q);
+    CHECK(ctx, mat_equal(elements(mp.world_inverse_inertia), fresh_world_inverse_inertia(mp, q)));
 
-        // same stamp: the rotation is ignored, the memo is returned untouched
-        const Quatf rotated = turn(0.3f, 0.8f, -0.5f, 2.0f);
-        const Float4x4 again = world_inverse_inertia(mp, rotated, 1);
-        CHECK(ctx, mat_equal(again, mp.world_inverse_inertia));
-        CHECK(ctx, mat_equal(again, fresh_world_inverse_inertia(mp, q)));
-        CHECK(ctx, !mat_equal(again, fresh_world_inverse_inertia(mp, rotated)));
+    const Quatf rotated = turn(0.3f, 0.8f, -0.5f, 2.0f);
+    motion_properties::set_world_inverse_inertia(mp, rotated);
+    CHECK(ctx, mat_equal(elements(mp.world_inverse_inertia), fresh_world_inverse_inertia(mp, rotated)));
+    CHECK(ctx, !mat_equal(elements(mp.world_inverse_inertia), fresh_world_inverse_inertia(mp, q)));
 
-        // new stamp: recomputed for the rotation passed now
-        const Float4x4 next = world_inverse_inertia(mp, rotated, 2);
-        CHECK(ctx, mp.world_inverse_inertia_stamp == 2);
-        CHECK(ctx, mat_equal(next, fresh_world_inverse_inertia(mp, rotated)));
-
-    }
-
-    // computes fresh for STEP_STAMP_NONE without touching the memo
-    {
-        MotionProperties mp = make_motion_properties();
-        world_inverse_inertia(mp, turn(0.3f, 0.8f, -0.5f, 1.1f), 5);
-        const Float4x4 memo = elements(mp.world_inverse_inertia);
-
-        const Quatf rotated = turn(0.3f, 0.8f, -0.5f, 2.0f);
-        const Float4x4 result = world_inverse_inertia(mp, rotated, motion_properties::STEP_STAMP_NONE);
-        CHECK(ctx, mat_equal(result, fresh_world_inverse_inertia(mp, rotated)));
-        CHECK(ctx, mp.world_inverse_inertia_stamp == 5);
-        CHECK(ctx, mat_equal(memo, mp.world_inverse_inertia));
-
-        // the stamp after a STEP_STAMP_NONE call still hits the memo
-        const Float4x4 hit = world_inverse_inertia(mp, rotated, 5);
-        CHECK(ctx, mat_equal(hit, memo));
-    }
-
-    // invalidated when the local inertia changes
-    {
-        MotionProperties mp = make_motion_properties();
-        world_inverse_inertia(mp, quatf::identity(), 3);
-        CHECK(ctx, mp.world_inverse_inertia_stamp == 3);
-
-        MassProperties mass = mass_properties::create();
-        mass.mass = 2.0f;
-        motion_properties::set_mass_properties(mp, dof::DOF_ALL, mass);
-        CHECK(ctx, mp.world_inverse_inertia_stamp == motion_properties::STEP_STAMP_NONE);
-
-        // the next call for the same stamp recomputes from the new inertia: unit inertia, so identity
-        const Float4x4 recomputed = world_inverse_inertia(mp, turn(0.3f, 0.8f, -0.5f, 0.4f), 3);
-        CHECK(ctx, mp.world_inverse_inertia_stamp == 3);
-        for (int i = 0; i < 3; i++)
-            for (int j = 0; j < 3; j++) CHECK_NEAR(ctx, at(recomputed, i, j), i == j ? 1.0f : 0.0f, 1e-5f);
-    }
+    MassProperties mass = mass_properties::create();
+    mass.mass = 2.0f;
+    motion_properties::set_mass_properties(mp, dof::DOF_ALL, mass);
+    CHECK(ctx, !mat_equal(elements(mp.world_inverse_inertia), fresh_world_inverse_inertia(mp, rotated)));
+    motion_properties::set_world_inverse_inertia(mp, turn(0.3f, 0.8f, -0.5f, 0.4f));
+    const Float4x4 recomputed = elements(mp.world_inverse_inertia);
+    for (int i = 0; i < 3; i++)
+        for (int j = 0; j < 3; j++) CHECK_NEAR(ctx, at(recomputed, i, j), i == j ? 1.0f : 0.0f, 1e-5f);
 }
 
 void test_motion_properties_decompose_principal_moments(TestCtx &ctx) {

@@ -16,13 +16,6 @@ enum class MotionQuality : uint32_t {
     LINEAR_CAST = 1,
 };
 
-namespace motion_properties {
-
-/** the step stamp that bypasses get_world_inverse_inertia's memo */
-constexpr uint32_t STEP_STAMP_NONE = 0xffffffffu;
-
-}  // namespace motion_properties
-
 /** what the step reads of a body in any set but its velocities, which only an awake body has, in its BodyState */
 struct MotionProperties {
     Vec3f inv_inertia_diagonal;
@@ -49,10 +42,8 @@ struct MotionProperties {
     bool allow_sleeping;
     float sleep_test_timer;
 
-    /** get_world_inverse_inertia's memo, meaningful while world_inverse_inertia_stamp matches the step's stamp */
+    /** a dynamic body's world space inverse inertia for the quaternion it was last set from, see set_world_inverse_inertia */
     Mat4f world_inverse_inertia;
-    /** motion_properties::STEP_STAMP_NONE when the memo holds nothing usable */
-    uint32_t world_inverse_inertia_stamp;
 };
 
 namespace motion_properties {
@@ -84,13 +75,11 @@ void set_mass_properties(MotionProperties &motion_properties, uint32_t allowed_d
 Mat4f get_inverse_inertia_for_rotation(const MotionProperties &motion_properties, const Mat4f &body_rotation);
 
 /**
- * a dynamic body's world space inverse inertia, memoised per step: with a stamp other than STEP_STAMP_NONE it is
- * computed at most once per body per step, which holds for the velocity constraints because nothing rotates a body
- * between force integration and the end of the velocity solve, and every rotation write outside the step resets the
- * stamp. STEP_STAMP_NONE computes it fresh and leaves the memo alone: for where bodies rotate between calls (the
- * position solver, ccd, getters)
+ * stores a body's world space inverse inertia for its quaternion. read by the solver, which never writes it, so it is set
+ * wherever the quaternion or the inertia changes: the end of the position integration, the transform and mass setters,
+ * a change of motion type and of shape
  */
-Mat4f get_world_inverse_inertia(MotionProperties &motion_properties, Quatf body_quaternion, uint32_t step_stamp);
+void set_world_inverse_inertia(MotionProperties &motion_properties, Quatf body_quaternion);
 
 void clamp_linear_velocity(const MotionProperties &motion_properties, BodyState &state);
 /** at most max_length long */

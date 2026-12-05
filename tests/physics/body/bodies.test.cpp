@@ -6,7 +6,7 @@
 
 void test_bodies_slots(TestCtx &ctx) {
     Bodies pool;
-    CHECK(ctx, pool.pool.length == 0 && bodies::awake_count(pool) == 0 && pool.step_stamp == 0);
+    CHECK(ctx, pool.pool.length == 0 && bodies::awake_count(pool) == 0);
 
     // fresh slots come in index order, each with its own first sequence, 1
     const BodyId a = bodies::add_slot(pool);

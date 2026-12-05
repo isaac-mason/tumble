@@ -211,7 +211,7 @@ void test_rigid_body_remove_and_ids(TestCtx &ctx) {
     CHECK(ctx, &record_of(f, ground) == first_record && record_of(f, ground).index == 0);
     CHECK(ctx, rigid_body::get_inverse_mass(*f.world, ground) == 0.0f);
     CHECK(ctx, vec3f::length(rigid_body::get_inverse_inertia_diagonal(*f.world, ground)) == 0.0f);
-    CHECK(ctx, sim_of(f, ground).motion.world_inverse_inertia_stamp == motion_properties::STEP_STAMP_NONE);
+    CHECK(ctx, same_bits(sim_of(f, ground).motion.world_inverse_inertia, mat4f::zero()));
     CHECK(ctx, rigid_body::remove(*f.world, ground));
     BodyId d = rigid_body::create(*f.world, settings);
     CHECK(ctx, &record_of(f, d) == first_record && rigid_body::get_inverse_mass(*f.world, d) > 0.0f);
@@ -403,11 +403,9 @@ void test_rigid_body_set_motion_type(TestCtx &ctx) {
     // dynamic to static: off the list and stopped
     rigid_body::set_linear_velocity(*f.world, body, vec3f::make(1.0f, 2.0f, 3.0f));
     rigid_body::set_angular_velocity(*f.world, body, vec3f::make(1.0f, 0.0f, 0.0f));
-    sim_of(f, body).motion.world_inverse_inertia_stamp = 5;
     rigid_body::set_motion_type(*f.world, body, MotionType::STATIC, true);
     CHECK(ctx, bodies::active_index(record_of(f, body)) == sleep::INACTIVE_BODY_INDEX && bodies::awake_count(f.world->bodies) == 0);
     CHECK(ctx, vec3f::length(rigid_body::get_linear_velocity(*f.world, body)) == 0.0f && vec3f::length(rigid_body::get_angular_velocity(*f.world, body)) == 0.0f);
-    CHECK(ctx, sim_of(f, body).motion.world_inverse_inertia_stamp == motion_properties::STEP_STAMP_NONE);
 
     // a static body made kinematic starts active, woken or not, and stays so made dynamic
     rigid_body::set_motion_type(*f.world, body, MotionType::KINEMATIC, false);
@@ -477,18 +475,23 @@ void test_rigid_body_inverse_inertia_outside_the_step(TestCtx &ctx) {
     // a torque gets no response about the locked world y axis
     const Vec3f response = mat4f::multiply3x3_vec(inverse_inertia, vec3f::make(3.0f, -2.0f, 5.0f));
     CHECK(ctx, vec3f::y(response) == 0.0f && (vec3f::x(response) != 0.0f || vec3f::z(response) != 0.0f));
-    // the public getter does not touch the memo
-    CHECK(ctx, sim_of(f, body).motion.world_inverse_inertia_stamp == motion_properties::STEP_STAMP_NONE);
+    // the solver's stored inertia is the same bits as a fresh computation
+    CHECK(ctx, same_bits(sim_of(f, body).motion.world_inverse_inertia, fresh));
 
-    // a rotation written between steps resets the memo; a position does not need to
-    sim_of(f, body).motion.world_inverse_inertia_stamp = 3;
+    // a rotation written between steps stores the inertia for it; a position leaves it be
     rigid_body::set_position(*f.world, body, vec3f::make(0.0f, 0.0f, 0.0f), false);
-    CHECK(ctx, sim_of(f, body).motion.world_inverse_inertia_stamp == 3);
-    rigid_body::set_quaternion(*f.world, body, axis_angle(vec3f::make(0.0f, 1.0f, 0.0f), scalar::PI * 0.5f), true);
-    CHECK(ctx, sim_of(f, body).motion.world_inverse_inertia_stamp == motion_properties::STEP_STAMP_NONE);
-    sim_of(f, body).motion.world_inverse_inertia_stamp = 4;
+    CHECK(ctx, same_bits(sim_of(f, body).motion.world_inverse_inertia, fresh));
+    const Quatf turned = axis_angle(vec3f::make(0.0f, 1.0f, 0.0f), scalar::PI * 0.5f);
+    rigid_body::set_quaternion(*f.world, body, turned, true);
+    const Mat4f for_turned = motion_properties::get_inverse_inertia_for_rotation(sim_of(f, body).motion, mat4f::from_quat(turned));
+    CHECK(ctx, same_bits(sim_of(f, body).motion.world_inverse_inertia, for_turned));
     rigid_body::set_transform(*f.world, body, vec3f::make(0.0f, 1.0f, 0.0f), rotation, false);
-    CHECK(ctx, sim_of(f, body).motion.world_inverse_inertia_stamp == motion_properties::STEP_STAMP_NONE);
+    CHECK(ctx, same_bits(sim_of(f, body).motion.world_inverse_inertia, fresh));
+
+    // a change of inertia stores it for the current rotation
+    rigid_body::set_allowed_degrees_of_freedom(*f.world, body, dof::DOF_ALL);
+    const Mat4f unlocked = motion_properties::get_inverse_inertia_for_rotation(sim_of(f, body).motion, mat4f::from_quat(rotation));
+    CHECK(ctx, same_bits(sim_of(f, body).motion.world_inverse_inertia, unlocked) && !same_bits(unlocked, fresh));
 
     release_fixture(f);
     shape = nullptr;

@@ -207,10 +207,10 @@ uint32_t slot_of(const RigidBody &body, uint32_t awake_count) {
     return body.motion_type == MotionType::STATIC ? awake_count : awake_count + 1;
 }
 
-SolverBody read_body(Bodies &bodies, const RigidBody &body) {
-    BodySim &sim = bodies::sim(bodies, body);
+SolverBody read_body(const Bodies &bodies, const RigidBody &body) {
+    const BodySim &sim = bodies::sim(bodies, body);
     const bool dynamic = body.motion_type == MotionType::DYNAMIC;
-    const Mat4f inv_inertia = dynamic ? motion_properties::get_world_inverse_inertia(sim.motion, sim.quaternion, bodies.step_stamp) : mat4f::zero();
+    const Mat4f inv_inertia = dynamic ? sim.motion.world_inverse_inertia : mat4f::zero();
     SolverBody out;
     out.inv_inertia_x = {v4f::shuffle2<0, 1, 4, 5>(v4f::shuffle2<0, 4, 0, 4>(inv_inertia.c[0], inv_inertia.c[1]), inv_inertia.c[2])};
     out.inv_inertia_yz = {v4f::shuffle2<1, 5, 6, 6>(inv_inertia.c[1], inv_inertia.c[2])};

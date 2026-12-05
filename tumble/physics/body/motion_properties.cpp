@@ -36,7 +36,6 @@ MotionProperties create() {
     out.sleep_test_timer = 0.0f;
 
     out.world_inverse_inertia = mat4f::zero();
-    out.world_inverse_inertia_stamp = STEP_STAMP_NONE;
 
     return out;
 }
@@ -272,9 +271,6 @@ bool decompose_principal_moments_of_inertia(const Mat4f &inertia, Mat4f &out_rot
 
 void set_mass_properties(MotionProperties &motion_properties, uint32_t allowed_dofs,
                          const MassProperties &mass_properties) {
-    // the local inertia is about to change, so a memoised world inverse inertia is stale
-    motion_properties.world_inverse_inertia_stamp = STEP_STAMP_NONE;
-
     motion_properties.allowed_degrees_of_freedom = allowed_dofs;
 
     // decompose DOFs
@@ -350,17 +346,8 @@ Mat4f get_inverse_inertia_for_rotation(const MotionProperties &motion_properties
     return out;
 }
 
-Mat4f get_world_inverse_inertia(MotionProperties &motion_properties, Quatf body_quaternion, uint32_t step_stamp) {
-    if (step_stamp == STEP_STAMP_NONE) return get_inverse_inertia_for_rotation(motion_properties, mat4f::from_quat(body_quaternion));
-
-    if (motion_properties.world_inverse_inertia_stamp != step_stamp) {
-        const Mat4f inverse_inertia = get_inverse_inertia_for_rotation(motion_properties, mat4f::from_quat(body_quaternion));
-        motion_properties.world_inverse_inertia = inverse_inertia;
-        motion_properties.world_inverse_inertia_stamp = step_stamp;
-        return inverse_inertia;
-    }
-
-    return motion_properties.world_inverse_inertia;
+void set_world_inverse_inertia(MotionProperties &motion_properties, Quatf body_quaternion) {
+    motion_properties.world_inverse_inertia = get_inverse_inertia_for_rotation(motion_properties, mat4f::from_quat(body_quaternion));
 }
 
 Vec3f clamp_length(Vec3f velocity, float max_length) {
