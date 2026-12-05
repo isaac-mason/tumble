@@ -2,6 +2,9 @@
 
 #include <stdint.h>
 #include "tumble/config.h"
+#ifdef TUMBLE_SIMD_NEON
+#include <arm_neon.h>
+#endif
 
 TUMBLE_NAMESPACE_BEGIN
 
@@ -22,6 +25,9 @@ inline float ceil(float x) { return __builtin_ceilf(x); }
 #ifdef __wasm__
 inline float min(float a, float b) { return __builtin_wasm_min_f32(a, b); }
 inline float max(float a, float b) { return __builtin_wasm_max_f32(a, b); }
+#elif defined(TUMBLE_SIMD_NEON)
+inline float min(float a, float b) { return vget_lane_f32(vmin_f32(vdup_n_f32(a), vdup_n_f32(b)), 0); }
+inline float max(float a, float b) { return vget_lane_f32(vmax_f32(vdup_n_f32(a), vdup_n_f32(b)), 0); }
 #else
 inline float min(float a, float b) {
     if (a != a || b != b) return a + b;
