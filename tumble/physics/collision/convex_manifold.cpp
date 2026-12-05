@@ -124,7 +124,6 @@ constexpr uint32_t SINGLE_FEATURE = 0;
 
 struct ClipVertex {
     V3 position;
-    float separation;
     FeaturePair pair;
 };
 
@@ -407,34 +406,32 @@ int find_incident_face(const Polytope &p, V3 ref_normal, int vertex_index) {
     return dot(plane_at(p, face1).normal, ref_normal) < dot(plane_at(p, face2).normal, ref_normal) ? face1 : face2;
 }
 
-int clip_polygon(ClipVertex *out, const ClipVertex *polygon, int count, PlaneV clip_plane, int edge, PlaneV ref_plane) {
-    ClipVertex vertex1 = polygon[count - 1];
-    float distance1 = plane_separation(clip_plane, vertex1.position);
+int clip_polygon(ClipVertex *out, const ClipVertex *polygon, int count, PlaneV clip_plane, int edge) {
+    const ClipVertex *vertex1 = &polygon[count - 1];
+    float distance1 = plane_separation(clip_plane, vertex1->position);
     int out_count = 0;
     for (int index = 0; index < count; ++index) {
-        const ClipVertex vertex2 = polygon[index];
-        const float distance2 = plane_separation(clip_plane, vertex2.position);
-        if (distance1 <= 0.0f && distance2 <= 0.0f) {
-            out[out_count++] = vertex2;
-        } else if (distance1 <= 0.0f && distance2 > 0.0f) {
+        const ClipVertex *vertex2 = &polygon[index];
+        const float distance2 = plane_separation(clip_plane, vertex2->position);
+        if (distance2 <= 0.0f) {
+            if (distance1 > 0.0f) {
+                const float fraction = distance1 / (distance1 - distance2);
+                ClipVertex vertex;
+                vertex.position = mul_add(vertex1->position, fraction, sub(vertex2->position, vertex1->position));
+                vertex.pair = vertex1->pair;
+                vertex.pair.owner1 = OWNER_A;
+                vertex.pair.index1 = (uint16_t)edge;
+                out[out_count++] = vertex;
+            }
+            out[out_count++] = *vertex2;
+        } else if (distance1 <= 0.0f) {
             const float fraction = distance1 / (distance1 - distance2);
             ClipVertex vertex;
-            vertex.position = mul_add(vertex1.position, fraction, sub(vertex2.position, vertex1.position));
-            vertex.separation = plane_separation(ref_plane, vertex.position);
-            vertex.pair = vertex2.pair;
+            vertex.position = mul_add(vertex1->position, fraction, sub(vertex2->position, vertex1->position));
+            vertex.pair = vertex2->pair;
             vertex.pair.owner2 = OWNER_A;
             vertex.pair.index2 = (uint16_t)edge;
             out[out_count++] = vertex;
-        } else if (distance2 <= 0.0f && distance1 > 0.0f) {
-            const float fraction = distance1 / (distance1 - distance2);
-            ClipVertex vertex;
-            vertex.position = mul_add(vertex1.position, fraction, sub(vertex2.position, vertex1.position));
-            vertex.separation = plane_separation(ref_plane, vertex.position);
-            vertex.pair = vertex1.pair;
-            vertex.pair.owner1 = OWNER_A;
-            vertex.pair.index1 = (uint16_t)edge;
-            out[out_count++] = vertex;
-            out[out_count++] = vertex2;
         }
         vertex1 = vertex2;
         distance1 = distance2;
@@ -537,7 +534,7 @@ void reduce_points(LocalManifold &manifold, ClipPoint *points, int count, float 
     manifold.count = (uint32_t)kept_count;
 }
 
-int build_polygon(ClipVertex *out, const Xf &transform, const Polytope &p, int face, PlaneV ref_plane) {
+int build_polygon(ClipVertex *out, const Xf &transform, const Polytope &p, int face) {
     const int first = p.face_edge[face];
     int edge_index = first;
     int count = 0;
@@ -545,7 +542,6 @@ int build_polygon(ClipVertex *out, const Xf &transform, const Polytope &p, int f
         const int next_index = p.edges[edge_index].next;
         ClipVertex vertex;
         vertex.position = transform_point(transform, point_at(p, p.edges[next_index].origin));
-        vertex.separation = plane_separation(ref_plane, vertex.position);
         vertex.pair = make_pair(OWNER_B, edge_index, OWNER_B, next_index);
         out[count++] = vertex;
         edge_index = next_index;
@@ -560,7 +556,7 @@ bool build_face_a_contact(LocalManifold &manifold, const Polytope &a, const Poly
     const int inc_face = find_incident_face(b, inv_rotate(b_to_a.q, ref_plane.normal), query.index_b);
 
     ClipVertex buffer1[MAX_CLIP_POINTS], buffer2[MAX_CLIP_POINTS];
-    int point_count = build_polygon(buffer1, b_to_a, b, inc_face, ref_plane);
+    int point_count = build_polygon(buffer1, b_to_a, b, inc_face);
     ClipVertex *input = buffer1;
     ClipVertex *output = buffer2;
 
@@ -570,7 +566,7 @@ bool build_face_a_contact(LocalManifold &manifold, const Polytope &a, const Poly
         const int next_index = a.edges[edge_index].next;
         const V3 vertex1 = point_at(a, a.edges[edge_index].origin);
         const V3 binormal = cross(edge_tangent(a, edge_index), ref_plane.normal);
-        point_count = clip_polygon(output, input, point_count, plane_from_normal_and_point(binormal, vertex1), edge_index, ref_plane);
+        point_count = clip_polygon(output, input, point_count, plane_from_normal_and_point(binormal, vertex1), edge_index);
         ClipVertex *swap = output;
         output = input;
         input = swap;
@@ -587,10 +583,11 @@ bool build_face_a_contact(LocalManifold &manifold, const Polytope &a, const Poly
     float min_separation = FLT_MAX;
     manifold.normal = f3(ref_plane.normal);
     for (int i = 0; i < point_count; ++i) {
-        points[i].point = mul_sub(input[i].position, 0.5f * input[i].separation, ref_plane.normal);
-        points[i].separation = input[i].separation;
+        const float separation = plane_separation(ref_plane, input[i].position);
+        points[i].point = mul_sub(input[i].position, 0.5f * separation, ref_plane.normal);
+        points[i].separation = separation;
         points[i].pair = input[i].pair;
-        min_separation = scalar::min(min_separation, input[i].separation);
+        min_separation = scalar::min(min_separation, separation);
     }
 
     if (min_separation >= speculative_distance) {
@@ -1447,8 +1444,8 @@ bool build_polytope_face_and_capsule_contact(LocalManifold &manifold, const Poly
                                              SeparatingAxis query, float speculative_distance) {
     const PlaneV ref_plane = plane_at(p, query.index_a);
     ClipVertex segment[2];
-    segment[0] = {capsule_points[0], 0.0f, make_pair(OWNER_A, 0, OWNER_A, 0)};
-    segment[1] = {capsule_points[1], 0.0f, make_pair(OWNER_A, 1, OWNER_A, 1)};
+    segment[0] = {capsule_points[0], make_pair(OWNER_A, 0, OWNER_A, 0)};
+    segment[1] = {capsule_points[1], make_pair(OWNER_A, 1, OWNER_A, 1)};
     if (clip_segment_to_polytope_face(segment, p, query.index_a) < 2) return false;
 
     const float distance1 = plane_separation(ref_plane, segment[0].position);
@@ -1621,8 +1618,8 @@ SeparatingAxis query_triangle_and_capsule_edges(const V3 *vertices, PlaneV plane
 void build_triangle_and_capsule_face_contact(LocalManifold &manifold, const V3 *triangle, PlaneV plane, const V3 capsule_points[2],
                                              float radius, float speculative_distance) {
     ClipVertex segment[2];
-    segment[0] = {capsule_points[0], 0.0f, make_pair(OWNER_A, 0, OWNER_A, 0)};
-    segment[1] = {capsule_points[1], 0.0f, make_pair(OWNER_A, 1, OWNER_A, 1)};
+    segment[0] = {capsule_points[0], make_pair(OWNER_A, 0, OWNER_A, 0)};
+    segment[1] = {capsule_points[1], make_pair(OWNER_A, 1, OWNER_A, 1)};
     if (!clip_segment_to_triangle_face(segment, triangle, plane)) return;
 
     const float distance1 = plane_separation(plane, segment[0].position);
@@ -1840,9 +1837,9 @@ float collide_polytope_face(LocalManifold &manifold, const TriangleData &t, cons
     const PlaneV ref_plane = plane_at(p, query.index_b);
 
     ClipVertex buffer1[MAX_CLIP_POINTS], buffer2[MAX_CLIP_POINTS];
-    buffer1[0] = {t.v[0], plane_separation(ref_plane, t.v[0]), make_pair(OWNER_B, 2, OWNER_B, 0)};
-    buffer1[1] = {t.v[1], plane_separation(ref_plane, t.v[1]), make_pair(OWNER_B, 0, OWNER_B, 1)};
-    buffer1[2] = {t.v[2], plane_separation(ref_plane, t.v[2]), make_pair(OWNER_B, 1, OWNER_B, 2)};
+    buffer1[0] = {t.v[0], make_pair(OWNER_B, 2, OWNER_B, 0)};
+    buffer1[1] = {t.v[1], make_pair(OWNER_B, 0, OWNER_B, 1)};
+    buffer1[2] = {t.v[2], make_pair(OWNER_B, 1, OWNER_B, 2)};
     int point_count = 3;
     ClipVertex *input = buffer1;
     ClipVertex *output = buffer2;
@@ -1853,7 +1850,7 @@ float collide_polytope_face(LocalManifold &manifold, const TriangleData &t, cons
         const int next_index = p.edges[edge_index].next;
         const V3 vertex1 = point_at(p, p.edges[edge_index].origin);
         const V3 binormal = cross(edge_tangent(p, edge_index), ref_plane.normal);
-        point_count = clip_polygon(output, input, point_count, plane_from_normal_and_point(binormal, vertex1), edge_index, ref_plane);
+        point_count = clip_polygon(output, input, point_count, plane_from_normal_and_point(binormal, vertex1), edge_index);
         if (point_count < 3) {
             cache = create_sat_cache();
             return query.separation;
@@ -1867,8 +1864,9 @@ float collide_polytope_face(LocalManifold &manifold, const TriangleData &t, cons
     if (point_count > (int)MAX_TRIANGLE_POINTS) point_count = (int)MAX_TRIANGLE_POINTS;
     float min_separation = FLT_MAX;
     for (int i = 0; i < point_count; ++i) {
-        min_separation = scalar::min(min_separation, input[i].separation);
-        set_point(manifold, (uint32_t)i, mul_sub(input[i].position, input[i].separation, ref_plane.normal), input[i].separation,
+        const float separation = plane_separation(ref_plane, input[i].position);
+        min_separation = scalar::min(min_separation, separation);
+        set_point(manifold, (uint32_t)i, mul_sub(input[i].position, separation, ref_plane.normal), separation,
                   feature_id(flip_pair(input[i].pair)));
     }
 
@@ -1902,7 +1900,7 @@ float collide_triangle_face(LocalManifold &manifold, const TriangleData &t, cons
     do {
         const int next_index = p.edges[edge_index].next;
         const V3 point = point_at(p, p.edges[next_index].origin);
-        buffer1[point_count] = {point, plane_separation(ref_plane, point), make_pair(OWNER_B, edge_index, OWNER_B, next_index)};
+        buffer1[point_count] = {point, make_pair(OWNER_B, edge_index, OWNER_B, next_index)};
         point_count++;
         edge_index = next_index;
     } while (edge_index != first && point_count < 2 * (int)MAX_CLIP_POINTS);
@@ -1911,7 +1909,7 @@ float collide_triangle_face(LocalManifold &manifold, const TriangleData &t, cons
     ClipVertex *output = buffer2;
     for (int i = 0; i < 3 && point_count > 0; ++i) {
         const V3 side_normal = normalize(cross(t.e[i], ref_plane.normal));
-        point_count = clip_polygon(output, input, point_count, plane_from_normal_and_point(side_normal, t.v[i]), i, ref_plane);
+        point_count = clip_polygon(output, input, point_count, plane_from_normal_and_point(side_normal, t.v[i]), i);
         ClipVertex *swap = output;
         output = input;
         input = swap;
@@ -1925,8 +1923,9 @@ float collide_triangle_face(LocalManifold &manifold, const TriangleData &t, cons
     if (point_count > (int)MAX_TRIANGLE_POINTS) point_count = (int)MAX_TRIANGLE_POINTS;
     float min_separation = FLT_MAX;
     for (int i = 0; i < point_count; ++i) {
-        min_separation = scalar::min(min_separation, input[i].separation);
-        set_point(manifold, (uint32_t)i, input[i].position, input[i].separation, feature_id(input[i].pair));
+        const float separation = plane_separation(ref_plane, input[i].position);
+        min_separation = scalar::min(min_separation, separation);
+        set_point(manifold, (uint32_t)i, input[i].position, separation, feature_id(input[i].pair));
     }
 
     if (min_separation >= speculative_distance) {
@@ -2069,8 +2068,8 @@ void collide_capsules(LocalManifold &out, const CapsuleGeometry &a, const Capsul
         const PlaneV plane0 = {neg(edge_a), -dot(edge_a, a1)};
         const PlaneV plane1 = {edge_a, dot(edge_a, a2)};
         ClipVertex vertices[2];
-        vertices[0] = {b1, 0.0f, make_pair(OWNER_A, 0, OWNER_A, 0)};
-        vertices[1] = {b2, 0.0f, make_pair(OWNER_A, 1, OWNER_A, 1)};
+        vertices[0] = {b1, make_pair(OWNER_A, 0, OWNER_A, 0)};
+        vertices[1] = {b2, make_pair(OWNER_A, 1, OWNER_A, 1)};
         int point_count = clip_segment(vertices, plane0);
         if (point_count == 2) point_count = clip_segment(vertices, plane1);
         if (point_count == 2) {
@@ -2191,8 +2190,8 @@ void collide_polytope_and_capsule(LocalManifold &out, const Polytope &a, const C
         const PlaneV ref_plane = plane_at(a, ref_face);
         if (scalar::abs(dot(ref_plane.normal, delta)) > 0.998f) {
             ClipVertex vertices[2];
-            vertices[0] = {points[0], 0.0f, make_pair(OWNER_A, 0, OWNER_A, 0)};
-            vertices[1] = {points[1], 0.0f, make_pair(OWNER_A, 1, OWNER_A, 1)};
+            vertices[0] = {points[0], make_pair(OWNER_A, 0, OWNER_A, 0)};
+            vertices[1] = {points[1], make_pair(OWNER_A, 1, OWNER_A, 1)};
             if (clip_segment_to_polytope_face(vertices, a, ref_face) == 2) {
                 const float distance1 = plane_separation(ref_plane, vertices[0].position);
                 const float distance2 = plane_separation(ref_plane, vertices[1].position);
@@ -2269,8 +2268,8 @@ void collide_triangle_and_capsule(LocalManifold &out, const Float3 *triangle, co
         const V3 delta = normalize(sub(d.point_b, d.point_a));
         if (scalar::abs(dot(plane.normal, delta)) > 0.2f) {
             ClipVertex segment[2];
-            segment[0] = {points[0], 0.0f, make_pair(OWNER_A, 0, OWNER_A, 0)};
-            segment[1] = {points[1], 0.0f, make_pair(OWNER_A, 1, OWNER_A, 1)};
+            segment[0] = {points[0], make_pair(OWNER_A, 0, OWNER_A, 0)};
+            segment[1] = {points[1], make_pair(OWNER_A, 1, OWNER_A, 1)};
             if (clip_segment_to_triangle_face(segment, t, plane)) {
                 const float distance1 = plane_separation(plane, segment[0].position);
                 const float distance2 = plane_separation(plane, segment[1].position);
