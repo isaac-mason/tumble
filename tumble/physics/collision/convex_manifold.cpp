@@ -979,15 +979,31 @@ inline void face_plane_separations_wide(const Polytope &p, V3 other_center, floa
 }
 
 inline int plane_separations_seed_wide(const Polytope &p, V3 other_center, float *separations) {
-    face_plane_separations_wide(p, other_center, separations);
+    const V128 cx = v4f::splat(other_center.x), cy = v4f::splat(other_center.y), cz = v4f::splat(other_center.z);
+    const float *planes = &p.planes[0].x;
     V128 best = v4f::splat(-FLT_MAX);
     uint32_t i = 0;
-    for (; i + 4 <= p.face_count; i += 4) best = v4f::max(best, v4f::load4(separations + i));
-    float best_value = horizontal_max(best);
-    for (; i < p.face_count; ++i) best_value = scalar::max(best_value, separations[i]);
-    for (i = 0; i + 1 < p.face_count && separations[i] != best_value; ++i) {
+    for (; i + 4 <= p.face_count; i += 4) {
+        V128 x, y, z, w;
+        v4f::load4x4(planes + 4 * i, x, y, z, w);
+        const V128 values = v4f::sub(v4f::add(v4f::add(v4f::mul(x, cx), v4f::mul(y, cy)), v4f::mul(z, cz)), w);
+        v4f::store4(separations + i, values);
+        best = v4f::max(best, values);
     }
-    return (int)i;
+    float best_value = horizontal_max(best);
+    for (; i < p.face_count; ++i) {
+        const Float4 &plane = p.planes[i];
+        separations[i] = plane.x * other_center.x + plane.y * other_center.y + plane.z * other_center.z - plane.w;
+        best_value = scalar::max(best_value, separations[i]);
+    }
+    const V128 target = v4f::splat(best_value);
+    const uint32_t last = p.face_count - 1;
+    for (uint32_t j = 0; j < last; j += 4) {
+        uint32_t mask = v4f::bitmask(v4f::eq(v4f::load4(separations + j), target));
+        if (last - j < 4) mask &= (1u << (last - j)) - 1u;
+        if (mask != 0) return (int)(j + (uint32_t)__builtin_ctz(mask));
+    }
+    return (int)last;
 }
 
 AxisQuery compute_separating_axis_wide(const Polytope &a, const Polytope &b, const Xf &xf_b, float speculative_distance) {
