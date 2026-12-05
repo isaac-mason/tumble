@@ -276,10 +276,10 @@ void test_contacts_manifold_blocks_grow_and_keep_manifolds(TestCtx &ctx) {
 
     // destroyed, its blocks wait for the next contact of the size: a contact made after grows into the same ones without new storage
     contacts::destroy_contact(world.contacts, world.bodies, world.islands, first, world.events, false);
-    const uint32_t eight_block_slots = world.contacts.manifold_blocks[3].length;
+    const uint32_t eight_block_slots = world.contacts.manifold_block_count[3];
     const int32_t third = contacts::create_contact(world.contacts, *bodies::get(world.bodies, a), *bodies::get(world.bodies, b));
     for (uint32_t i = 0; i < 5; i++) contacts::add_manifold(world.contacts, world.contacts.contacts[(uint32_t)third], i, i);
-    CHECK(ctx, world.contacts.manifold_blocks[3].length == eight_block_slots && world.contacts.free_manifold_blocks[3].length == 0);
+    CHECK(ctx, world.contacts.manifold_block_count[3] == eight_block_slots && world.contacts.free_manifold_blocks[3].length == 0);
 
     release_scene(scene);
 }

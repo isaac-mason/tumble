@@ -101,11 +101,13 @@ static uint32_t acquire_block(Contacts &contacts, uint32_t manifold_class) {
         free_blocks.length--;
         return block;
     }
-    collections::Array<Manifold> &records = contacts.manifold_blocks[manifold_class];
-    const uint32_t size = (uint32_t)1 << manifold_class;
-    const uint32_t block = records.length >> manifold_class;
-    reserve_doubling(records, records.length + size);
-    records.length += size;
+    collections::Chunks<Manifold> &records = contacts.manifold_blocks[manifold_class];
+    if (records.table == nullptr) {
+        const uint32_t shift = manifold_class > MANIFOLD_CHUNK_SHIFT ? manifold_class : MANIFOLD_CHUNK_SHIFT;
+        records.configure(shift, manifold_class == 0 ? MANIFOLD_CHUNKS_CLASS_0 : MANIFOLD_CHUNKS);
+    }
+    const uint32_t block = contacts.manifold_block_count[manifold_class]++;
+    records.reach(((size_t)(block + 1) << manifold_class) - 1);
     free_blocks.reserve(block + 1);
     return block;
 }
@@ -219,7 +221,7 @@ Manifold *add_manifold(Contacts &contacts, Contacts::Contact &contact, SubShapeI
         const uint32_t manifold_class = contact.manifold_class + 1;
         TUMBLE_ASSERT(manifold_class < MANIFOLD_CLASS_COUNT);
         const uint32_t block = acquire_block(contacts, manifold_class);
-        util::copy(contacts.manifold_blocks[manifold_class].data + ((size_t)block << manifold_class), manifolds_of(contacts, contact),
+        util::copy(manifolds_in_block(contacts, manifold_class, block), manifolds_of(contacts, contact),
                    contact.manifold_count * sizeof(Manifold));
         release_block(contacts, contact.manifold_class, contact.manifold_block);
         contact.manifold_class = manifold_class;
@@ -332,8 +334,9 @@ LeafCache &get_leaf_cache(Contacts &contacts, int32_t contact_index) {
             index = contacts.free_leaf_caches[contacts.free_leaf_caches.length - 1];
             contacts.free_leaf_caches.pop();
         } else {
-            index = (int32_t)contacts.leaf_caches.length;
-            contacts.leaf_caches.push({});
+            if (contacts.leaf_caches.table == nullptr) contacts.leaf_caches.configure(LEAF_CACHE_CHUNK_SHIFT, LEAF_CACHE_CHUNKS);
+            index = (int32_t)contacts.leaf_cache_count++;
+            contacts.leaf_caches.reach((uint32_t)index);
         }
     }
     return contacts.leaf_caches[(uint32_t)index];

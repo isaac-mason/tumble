@@ -34,6 +34,14 @@ constexpr uint64_t FREE_CONTACT_BODIES = ~0ull;
 constexpr uint32_t NO_COLOUR = ~0u;
 /** manifold blocks hold 1 << class records, up to the most a container can give */
 constexpr uint32_t MANIFOLD_CLASS_COUNT = 16;
+/** a manifold chunk holds 1 << this many records, or one block when that is more; a block never spans two */
+constexpr uint32_t MANIFOLD_CHUNK_SHIFT = 8;
+/** the most chunks of class 0's records, and of each other class's */
+constexpr uint32_t MANIFOLD_CHUNKS_CLASS_0 = 8192;
+constexpr uint32_t MANIFOLD_CHUNKS = 4096;
+/** a leaf cache chunk holds 1 << this many caches, and the table the most chunks */
+constexpr uint32_t LEAF_CACHE_CHUNK_SHIFT = 7;
+constexpr uint32_t LEAF_CACHE_CHUNKS = 8192;
 
 }  // namespace contacts
 
@@ -122,11 +130,14 @@ struct Contacts {
     collections::Array<int32_t> free_indices;
     /** live contacts (contacts.length counts live and free) */
     uint32_t contact_count;
-    /** manifolds in blocks of 1 << class, by class; a freed block waits on its class's list */
-    collections::Array<Manifold> manifold_blocks[contacts::MANIFOLD_CLASS_COUNT];
+    /** manifolds in blocks of 1 << class, by class, in chunks that never move; a freed block waits on its class's list */
+    collections::Chunks<Manifold> manifold_blocks[contacts::MANIFOLD_CLASS_COUNT];
     collections::Array<uint32_t> free_manifold_blocks[contacts::MANIFOLD_CLASS_COUNT];
-    /** the leaves of the container pairs; a freed one keeps its storage for the next */
-    collections::Array<LeafCache> leaf_caches;
+    /** the blocks made of each class, free or not */
+    uint32_t manifold_block_count[contacts::MANIFOLD_CLASS_COUNT];
+    /** the leaves of the container pairs, in chunks that never move; a freed one keeps its storage for the next */
+    collections::Chunks<LeafCache> leaf_caches;
+    uint32_t leaf_cache_count;
     collections::Array<int32_t> free_leaf_caches;
     /**
      * a removed body's manifolds, reported at the start of the next step: [body_id_a, body_id_b, sub_shape_id_a,
@@ -173,11 +184,17 @@ void remove_contact(Contacts &contacts, Bodies &bodies, Islands &islands, const 
 /** destroys every contact of the body; the removals are reported with the next step */
 void purge_body_contacts(Contacts &contacts, Bodies &bodies, Islands &islands, RigidBody &body, WorldEvents &events);
 
+inline Manifold *manifolds_in_block(Contacts &contacts, uint32_t manifold_class, uint32_t block) {
+    return &contacts.manifold_blocks[manifold_class][(size_t)block << manifold_class];
+}
+inline const Manifold *manifolds_in_block(const Contacts &contacts, uint32_t manifold_class, uint32_t block) {
+    return &contacts.manifold_blocks[manifold_class][(size_t)block << manifold_class];
+}
 inline Manifold *manifolds_of(Contacts &contacts, const Contacts::Contact &contact) {
-    return contacts.manifold_blocks[contact.manifold_class].data + ((size_t)contact.manifold_block << contact.manifold_class);
+    return manifolds_in_block(contacts, contact.manifold_class, contact.manifold_block);
 }
 inline const Manifold *manifolds_of(const Contacts &contacts, const Contacts::Contact &contact) {
-    return contacts.manifold_blocks[contact.manifold_class].data + ((size_t)contact.manifold_block << contact.manifold_class);
+    return manifolds_in_block(contacts, contact.manifold_class, contact.manifold_block);
 }
 
 /** the manifold's impulses zeroed: its next narrowphase warm starts nothing from it */

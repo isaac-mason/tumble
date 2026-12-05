@@ -46,14 +46,16 @@ size_t allocated_bytes() { return __atomic_load_n(&the_bytes, __ATOMIC_RELAXED);
 size_t allocated_blocks() { return __atomic_load_n(&the_blocks, __ATOMIC_RELAXED); }
 size_t allocation_count() { return __atomic_load_n(&the_allocations, __ATOMIC_RELAXED); }
 
+void out_of_memory() {
+    set_error(Error::OUT_OF_MEMORY);
+    __builtin_trap();
+}
+
 void *alloc_bytes(size_t bytes, size_t alignment) {
     if (bytes == 0) return nullptr;
     void *block = the_allocator.allocate == nullptr ? nullptr : the_allocator.allocate(bytes, alignment, the_allocator.user);
-    if (block == nullptr) {
-        // as emscripten's ABORTING_MALLOC: nothing goes on without the memory, so the error word says why and it stops
-        set_error(Error::OUT_OF_MEMORY);
-        __builtin_trap();
-    }
+    // as emscripten's ABORTING_MALLOC: nothing goes on without the memory, so the error word says why and it stops
+    if (block == nullptr) out_of_memory();
     __atomic_fetch_add(&the_bytes, bytes, __ATOMIC_RELAXED);
     __atomic_fetch_add(&the_blocks, 1, __ATOMIC_RELAXED);
     __atomic_fetch_add(&the_allocations, 1, __ATOMIC_RELAXED);

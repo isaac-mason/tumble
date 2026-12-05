@@ -115,11 +115,11 @@ Vec3f world_point_b(const Contacts::Contact &contact, const ContactPoint &point,
 void stamp_rows(collections::Array<ContactRow> &rows, const Contacts &contacts, uint32_t first, uint32_t end);
 
 inline Manifold &row_manifold(Contacts &contacts, const ContactRow &row) {
-    return contacts.manifold_blocks[row.manifold_class].data[((size_t)row.manifold_block << row.manifold_class) + row.manifold_index];
+    return contacts::manifolds_in_block(contacts, row.manifold_class, row.manifold_block)[row.manifold_index];
 }
 
 inline const Manifold &row_manifold(const Contacts &contacts, const ContactRow &row) {
-    return contacts.manifold_blocks[row.manifold_class].data[((size_t)row.manifold_block << row.manifold_class) + row.manifold_index];
+    return contacts::manifolds_in_block(contacts, row.manifold_class, row.manifold_block)[row.manifold_index];
 }
 
 inline const Contacts::Contact &contact_of(const ContactConstraints &contact_constraints, const Contacts &contacts, uint32_t row) {

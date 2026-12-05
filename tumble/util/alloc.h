@@ -35,6 +35,9 @@ size_t allocation_count();
 /** every block is at least this aligned, for simd */
 constexpr size_t MIN_ALIGNMENT = 16;
 
+/** sets Error::OUT_OF_MEMORY and traps: nothing goes on without memory it was promised */
+[[noreturn]] void out_of_memory();
+
 /** null for zero bytes; when the allocator fails, sets Error::OUT_OF_MEMORY and traps */
 void *alloc_bytes(size_t bytes, size_t alignment = MIN_ALIGNMENT);
 /** the size alloc_bytes was asked for; null is fine */
