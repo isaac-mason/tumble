@@ -5,6 +5,7 @@
 #include "tumble/config.h"
 #include "tumble/physics/collision/pair_manifold.h"
 #include "tumble/physics/constraints/contact_constraints.h"
+#include "tumble/physics/events.h"
 #include "tumble/physics/manifold/manifold.h"
 #include "tumble/physics/shapes/convex.h"
 #include "tumble/util/collections.h"
@@ -30,6 +31,8 @@ struct CollideOutput {
     collections::Array<int32_t> wake_contacts;
     /** the contacts between dynamic bodies that began or stopped making constraints: the index shifted left once, with the new state in bit 0 */
     collections::Array<int32_t> touch_changes;
+    /** the manifolds that began and were removed, as the contact end events */
+    collections::Array<ContactEndEvent> contact_ends;
 };
 
 /** what one worker of the collide and the ccd sweep writes besides the contacts it owns */

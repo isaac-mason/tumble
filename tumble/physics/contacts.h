@@ -202,10 +202,13 @@ Manifold *find_manifold(Contacts &contacts, Contacts::Contact &contact, SubShape
  * contact's next add_manifold
  */
 Manifold *add_manifold(Contacts &contacts, Contacts::Contact &contact, SubShapeId sub_shape_id_a, SubShapeId sub_shape_id_b);
-/** removes every manifold of the contact, reported to `events` now, or queued for the next step's flush when `queue_events` is set */
-void clear_manifolds(Contacts &contacts, Contacts::Contact &contact, WorldEvents &events, bool queue_events);
-/** removes the manifolds the current step did not process, the others keeping their order, each reported removed */
-void remove_stale_manifolds(Contacts &contacts, Contacts::Contact &contact, WorldEvents &events);
+/**
+ * removes every manifold of the contact, its ends pushed to `ends` and its removals told to the listener now, or queued
+ * for the next step's flush when `queue_events` is set
+ */
+void clear_manifolds(collections::Array<ContactEndEvent> &ends, Contacts &contacts, Contacts::Contact &contact, WorldEvents &events, bool queue_events);
+/** removes the manifolds the current step did not process, the others keeping their order, each reported removed as clear_manifolds does */
+void remove_stale_manifolds(collections::Array<ContactEndEvent> &ends, Contacts &contacts, Contacts::Contact &contact, WorldEvents &events);
 
 /** the contact's last narrowphase pose, from the bodies now */
 void set_cache(Contacts &contacts, const Bodies &bodies, int32_t contact_index, const RigidBody &body_a, const RigidBody &body_b, bool touching);

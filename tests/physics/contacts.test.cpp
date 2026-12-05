@@ -299,7 +299,7 @@ void test_contacts_remove_stale_manifolds(TestCtx &ctx) {
     contacts::add_manifold(world.contacts, contact, 3, 3)->last_processed_frame = 4;
     add_stamped_manifold(world, index, 4, 4);
 
-    contacts::remove_stale_manifolds(world.contacts, contact, world.events);
+    contacts::remove_stale_manifolds(world.events.contact_ends, world.contacts, contact, world.events);
 
     // the fresh ones keep their order
     const Manifold *manifolds = contacts::manifolds_of(world.contacts, contact);
@@ -322,14 +322,14 @@ void test_contacts_clear_manifolds_immediate_and_queued(TestCtx &ctx) {
     // reported now
     contacts::add_manifold(world.contacts, contact, 0, 0);
     contacts::add_manifold(world.contacts, contact, 1, 1);
-    contacts::clear_manifolds(world.contacts, contact, world.events, false);
+    contacts::clear_manifolds(world.events.contact_ends, world.contacts, contact, world.events, false);
     CHECK(ctx, contact.manifold_count == 0 && active_contact_count(world.contacts) == 1);
     CHECK(ctx, step_events(world).contacts_removed.length == 2 && world.contacts.pending_contact_removed.length == 0);
 
     // queued: nothing reported, one entry pending, reported by the next flush
     step_events(world).contacts_removed.length = 0;
     contacts::add_manifold(world.contacts, contact, 2, 3);
-    contacts::clear_manifolds(world.contacts, contact, world.events, true);
+    contacts::clear_manifolds(world.events.contact_ends, world.contacts, contact, world.events, true);
     CHECK(ctx, step_events(world).contacts_removed.length == 0 && world.contacts.pending_contact_removed.length == 5);
     contacts::flush_pending_contact_removed(world.contacts, world.events);
     CHECK(ctx, world.contacts.pending_contact_removed.length == 0);
@@ -383,7 +383,7 @@ void test_contacts_lifecycle_under_found_pair(TestCtx &ctx) {
     world.contacts.frame_stamp++;
     add_stamped_manifold(world, index, 0, 0);
     add_stamped_manifold(world, index, 1, 0);
-    contacts::remove_stale_manifolds(world.contacts, contact, world.events);
+    contacts::remove_stale_manifolds(world.events.contact_ends, world.contacts, contact, world.events);
     CHECK(ctx, contact.manifold_count == 2 && step_events(world).contacts_removed.length == 0);
 
     // next step: the pair is found again and only one manifold is touched; the other is swept as stale, reported now
@@ -394,7 +394,7 @@ void test_contacts_lifecycle_under_found_pair(TestCtx &ctx) {
     CHECK(ctx, kept != nullptr);
     kept->last_processed_frame = world.contacts.frame_stamp;
     CHECK(ctx, contacts::find_manifold(world.contacts, contact, 1, 0) != nullptr);
-    contacts::remove_stale_manifolds(world.contacts, contact, world.events);
+    contacts::remove_stale_manifolds(world.events.contact_ends, world.contacts, contact, world.events);
     CHECK(ctx, contact.manifold_count == 1);
     CHECK(ctx, contacts::find_manifold(world.contacts, contact, 1, 0) == nullptr);
     CHECK(ctx, step_events(world).contacts_removed.length == 1 && removed_event_is(step_events(world).contacts_removed[0], a, b, 1, 0));

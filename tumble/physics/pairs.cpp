@@ -213,7 +213,7 @@ static void apply_sweep_action(Pairs &pairs, Contacts &contacts, const Broadphas
             break;
     }
     islands::unlink_contact(islands, contacts, contact_index);
-    if (contacts.contact_has_manifolds[(uint32_t)contact_index]) contacts::clear_manifolds(contacts, contacts.contacts[(uint32_t)contact_index], events, false);
+    if (contacts.contact_has_manifolds[(uint32_t)contact_index]) contacts::clear_manifolds(events.contact_ends, contacts, contacts.contacts[(uint32_t)contact_index], events, false);
 }
 
 static void sweep_contact(Pairs &pairs, Contacts &contacts, const Broadphase &broadphase, const Layers &layers, Bodies &bodies,

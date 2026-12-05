@@ -19,9 +19,9 @@ Contacts create() {
     return contacts;
 }
 
-static void push_removed_event(WorldEvents &events, BodyId body_id_a, BodyId body_id_b,
+static void push_removed_event(collections::Array<ContactEndEvent> &ends, WorldEvents &events, BodyId body_id_a, BodyId body_id_b,
                                SubShapeId sub_shape_id_a, SubShapeId sub_shape_id_b, bool began) {
-    if (began) events.contact_ends.push({body_id_a, body_id_b, sub_shape_id_a, sub_shape_id_b});
+    if (began) ends.push({body_id_a, body_id_b, sub_shape_id_a, sub_shape_id_b});
     ContactListener *listener = events.listener;
     if (listener == nullptr || listener->on_contact_removed == nullptr) return;
     listener->on_contact_removed(*listener, {body_id_a, body_id_b, sub_shape_id_a, sub_shape_id_b});
@@ -42,7 +42,7 @@ void flush_pending_contact_removed(Contacts &contacts, WorldEvents &events) {
     if (pending.length == 0) return;
 
     for (uint32_t i = 0; i < pending.length; i += PENDING_REMOVED_STRIDE) {
-        push_removed_event(events, pending[i], pending[i + 1], pending[i + 2], pending[i + 3], pending[i + 4] != 0);
+        push_removed_event(events.contact_ends, events, pending[i], pending[i + 1], pending[i + 2], pending[i + 3], pending[i + 4] != 0);
     }
     pending.length = 0;
 }
@@ -165,7 +165,7 @@ int32_t find_contact(const Contacts &contacts, const RigidBody &body_a, const Ri
 void destroy_contact(Contacts &contacts, Bodies &bodies, Islands &islands, int32_t contact_index, WorldEvents &events, bool queue_events) {
     Contacts::Contact &contact = contacts.contacts[(uint32_t)contact_index];
     islands::unlink_contact(islands, contacts, contact_index);
-    clear_manifolds(contacts, contact, events, queue_events);
+    clear_manifolds(events.contact_ends, contacts, contact, events, queue_events);
 
     unlink_edge(contacts, bodies, contact_index, 0);
     unlink_edge(contacts, bodies, contact_index, 1);
@@ -235,13 +235,13 @@ Manifold *add_manifold(Contacts &contacts, Contacts::Contact &contact, SubShapeI
     return &manifold;
 }
 
-void clear_manifolds(Contacts &contacts, Contacts::Contact &contact, WorldEvents &events, bool queue_events) {
+void clear_manifolds(collections::Array<ContactEndEvent> &ends, Contacts &contacts, Contacts::Contact &contact, WorldEvents &events, bool queue_events) {
     const Manifold *records = manifolds_of(contacts, contact);
     for (uint32_t i = 0; i < contact.manifold_count; i++) {
         if (queue_events) {
             queue_removed_event(contacts, contact, records[i]);
         } else {
-            push_removed_event(events, contact.body_id_a, contact.body_id_b, records[i].sub_shape_id_a, records[i].sub_shape_id_b, records[i].began);
+            push_removed_event(ends, events, contact.body_id_a, contact.body_id_b, records[i].sub_shape_id_a, records[i].sub_shape_id_b, records[i].began);
         }
     }
     contact.manifold_count = 0;
@@ -249,12 +249,12 @@ void clear_manifolds(Contacts &contacts, Contacts::Contact &contact, WorldEvents
     contact.colour = NO_COLOUR;
 }
 
-void remove_stale_manifolds(Contacts &contacts, Contacts::Contact &contact, WorldEvents &events) {
+void remove_stale_manifolds(collections::Array<ContactEndEvent> &ends, Contacts &contacts, Contacts::Contact &contact, WorldEvents &events) {
     Manifold *records = manifolds_of(contacts, contact);
     uint32_t kept = 0;
     for (uint32_t i = 0; i < contact.manifold_count; i++) {
         if (records[i].last_processed_frame != contacts.frame_stamp) {
-            push_removed_event(events, contact.body_id_a, contact.body_id_b, records[i].sub_shape_id_a, records[i].sub_shape_id_b, records[i].began);
+            push_removed_event(ends, events, contact.body_id_a, contact.body_id_b, records[i].sub_shape_id_a, records[i].sub_shape_id_b, records[i].began);
             continue;
         }
         if (kept != i) records[kept] = records[i];
