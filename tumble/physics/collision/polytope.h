@@ -36,6 +36,12 @@ struct Polytope {
     uint16_t *vertex_edge;
     /** a half edge of each face's ring */
     uint16_t *face_edge;
+    /** per half edge, the unit direction from its origin to its twin's origin, or null when the polytope has none */
+    Float3 *edge_tangents;
+    /** per vertex, where its outgoing half edges start in vertex_fan_edges, with a closing entry */
+    uint16_t *vertex_fan_start;
+    /** the half edges leaving each vertex in the order following twin then next from vertex_edge leads to them */
+    uint16_t *vertex_fan_edges;
     /** per full edge, the cosine between its two faces' normals */
     float *edge_cosines;
     /** x, y and z blocks of point_stride floats each, padded with point 0 */
@@ -69,7 +75,7 @@ constexpr uint32_t round_up_4(uint32_t n) { return (n + 3u) & ~3u; }
 constexpr uint32_t required_bytes(uint32_t vertex_count, uint32_t face_count, uint32_t half_edge_count) {
     return align_16(3 * round_up_4(vertex_count) * 4) + align_16(3 * round_up_4(face_count) * 4) + align_16(face_count * 16) +
            align_16(vertex_count * 12) + align_16(half_edge_count / 2 * 4) + align_16(half_edge_count * 8) + align_16(vertex_count * 2) +
-           align_16(face_count * 2);
+           align_16(face_count * 2) + align_16(half_edge_count * 12) + align_16((vertex_count + 1) * 2) + align_16(half_edge_count * 2);
 }
 
 constexpr uint32_t MAX_BYTES = required_bytes(MAX_VERTICES, MAX_FACES, MAX_HALF_EDGES);

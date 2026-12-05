@@ -7,7 +7,7 @@
 import type { Instance } from '../module.js';
 
 /** fnv-1a of the description the manifest produced; the wasm carries the same and the loader refuses a mismatch. */
-export const SCHEMA_HASH = 0xeb872f04;
+export const SCHEMA_HASH = 0x6c8abde1;
 /** bytes of scratch the loader allocates for value params: the most any one call needs. */
 export const SCRATCH_BYTES = 416;
 
@@ -7883,7 +7883,7 @@ export type ConvexHullData = Handle<'ConvexHullData'>;
 /** ConvexHullData's fields as a plain object, for ConvexHullData.writeTo / readFrom over another realm's buffer. */
 export type ConvexHullDataValue = {  };
 export const ConvexHullData = {
-    size: 320,
+    size: 336,
     align: 16,
     /** byte offset of each field, for hot paths that read the views directly. */
     offset: {

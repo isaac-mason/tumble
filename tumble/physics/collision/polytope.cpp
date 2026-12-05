@@ -42,6 +42,12 @@ static void lay_out(Polytope &out, void *block, uint32_t vertex_count, uint32_t 
     out.vertex_edge = (uint16_t *)cursor;
     cursor += util::align_up(vertex_count * sizeof(uint16_t), ALIGNMENT);
     out.face_edge = (uint16_t *)cursor;
+    cursor += util::align_up(face_count * sizeof(uint16_t), ALIGNMENT);
+    out.edge_tangents = (Float3 *)cursor;
+    cursor += util::align_up(half_edge_count * sizeof(Float3), ALIGNMENT);
+    out.vertex_fan_start = (uint16_t *)cursor;
+    cursor += util::align_up((vertex_count + 1) * sizeof(uint16_t), ALIGNMENT);
+    out.vertex_fan_edges = (uint16_t *)cursor;
     out.block = block;
     out.bytes = 0;
 }
@@ -81,6 +87,35 @@ static void finish(Polytope &out) {
     float inner = FLT_MAX;
     for (uint32_t f = 0; f < out.face_count; f++) inner = scalar::min(inner, out.planes[f].w - dot3(out.planes[f], out.center));
     out.inner_radius = scalar::max(inner, 0.0f);
+}
+
+static void fill_vertex_fans(Polytope &out) {
+    uint32_t cursor = 0;
+    for (uint32_t v = 0; v < out.vertex_count; v++) {
+        out.vertex_fan_start[v] = (uint16_t)cursor;
+        const uint32_t first = out.vertex_edge[v];
+        uint32_t e = first;
+        do {
+            out.vertex_fan_edges[cursor++] = (uint16_t)e;
+            e = out.edges[out.edges[e].twin].next;
+        } while (e != first);
+    }
+    out.vertex_fan_start[out.vertex_count] = (uint16_t)cursor;
+}
+
+static void fill_edge_tangents(Polytope &out) {
+    for (uint32_t e = 0; e < out.half_edge_count; e++) {
+        const Float3 &a = out.points[out.edges[e].origin];
+        const Float3 &b = out.points[out.edges[out.edges[e].twin].origin];
+        const Float3 d = {b.x - a.x, b.y - a.y, b.z - a.z};
+        const float length = scalar::sqrt(dot3(d, d));
+        if (length < FLT_EPSILON) {
+            out.edge_tangents[e] = {0.0f, 0.0f, 0.0f};
+        } else {
+            const float inverse = 1.0f / length;
+            out.edge_tangents[e] = {inverse * d.x, inverse * d.y, inverse * d.z};
+        }
+    }
 }
 
 bool create(Polytope &out, const Float3 *points, uint32_t vertex_count, const uint32_t *face_vertex_counts,
@@ -172,6 +207,8 @@ bool create(Polytope &out, const Float3 *points, uint32_t vertex_count, const ui
 
     out.center = center;
     finish(out);
+    fill_edge_tangents(out);
+    fill_vertex_fans(out);
     return true;
 }
 
@@ -212,6 +249,9 @@ void destroy(Polytope &polytope) {
 
 void scale(Polytope &out, const Polytope &source, Float3 s, void *block) {
     lay_out(out, block, source.vertex_count, source.face_count, source.half_edge_count);
+    out.edge_tangents = nullptr;
+    out.vertex_fan_start = nullptr;
+    out.vertex_fan_edges = nullptr;
     for (uint32_t i = 0; i < source.vertex_count; i++) {
         const Float3 &p = source.points[i];
         out.points[i] = {p.x * s.x, p.y * s.y, p.z * s.z};
@@ -297,6 +337,9 @@ void make_box(Polytope &out, Float3 half_extents, void *block) {
     out.face_edge = const_cast<uint16_t *>(topology.face_edge);
     out.edge_cosines = const_cast<float *>(topology.edge_cosines);
     out.soa_normals = const_cast<float *>(topology.soa_normals);
+    out.edge_tangents = nullptr;
+    out.vertex_fan_start = nullptr;
+    out.vertex_fan_edges = nullptr;
     box_geometry(out.points, out.planes, half_extents);
     for (uint32_t i = 0; i < 8; i++) {
         out.soa_points[i] = out.points[i].x;

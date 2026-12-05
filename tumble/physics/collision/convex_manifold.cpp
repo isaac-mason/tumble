@@ -63,6 +63,11 @@ inline PlaneV plane_at(const Polytope &p, int i) {
     return {{plane.x, plane.y, plane.z}, plane.w};
 }
 inline V3 point_at(const Polytope &p, int i) { return v3(p.points[i]); }
+inline V3 edge_tangent(const Polytope &p, int edge_index) {
+    if (p.edge_tangents != nullptr) return v3(p.edge_tangents[edge_index]);
+    const Polytope::HalfEdge &edge = p.edges[edge_index];
+    return normalize(sub(point_at(p, p.edges[edge.twin].origin), point_at(p, edge.origin)));
+}
 
 struct Rot {
     V3 cx, cy, cz;
@@ -362,9 +367,7 @@ int clip_segment_to_polytope_face(ClipVertex segment[2], const Polytope &p, int 
         const Polytope::HalfEdge &edge = p.edges[edge_index];
         const int next_index = edge.next;
         const V3 vertex1 = point_at(p, edge.origin);
-        const V3 vertex2 = point_at(p, p.edges[next_index].origin);
-        const V3 tangent = normalize(sub(vertex2, vertex1));
-        const V3 binormal = cross(tangent, ref_plane.normal);
+        const V3 binormal = cross(edge_tangent(p, edge_index), ref_plane.normal);
         if (clip_segment(segment, plane_from_normal_and_point(binormal, vertex1)) < 2) return 0;
         edge_index = next_index;
     } while (edge_index != first);
@@ -374,20 +377,29 @@ int clip_segment_to_polytope_face(ClipVertex segment[2], const Polytope &p, int 
 int find_incident_face(const Polytope &p, V3 ref_normal, int vertex_index) {
     int min_edge_index = -1;
     float min_edge_projection = FLT_MAX;
-    int edge_index = p.vertex_edge[vertex_index];
-    const V3 origin = point_at(p, p.edges[edge_index].origin);
-    const int first = edge_index;
-    do {
-        const Polytope::HalfEdge &edge = p.edges[edge_index];
-        const Polytope::HalfEdge &twin = p.edges[edge.twin];
-        const V3 axis = normalize(sub(point_at(p, twin.origin), origin));
-        const float projection = scalar::abs(dot(axis, ref_normal));
-        if (projection < min_edge_projection) {
-            min_edge_index = edge_index;
-            min_edge_projection = projection;
+    if (p.vertex_fan_start != nullptr) {
+        const uint16_t *fan = p.vertex_fan_edges + p.vertex_fan_start[vertex_index];
+        const uint16_t *end = p.vertex_fan_edges + p.vertex_fan_start[vertex_index + 1];
+        for (; fan != end; ++fan) {
+            const float projection = scalar::abs(dot(v3(p.edge_tangents[*fan]), ref_normal));
+            if (projection < min_edge_projection) {
+                min_edge_index = *fan;
+                min_edge_projection = projection;
+            }
         }
-        edge_index = twin.next;
-    } while (edge_index != first);
+    } else {
+        int edge_index = p.vertex_edge[vertex_index];
+        const int first = edge_index;
+        do {
+            const Polytope::HalfEdge &twin = p.edges[p.edges[edge_index].twin];
+            const float projection = scalar::abs(dot(edge_tangent(p, edge_index), ref_normal));
+            if (projection < min_edge_projection) {
+                min_edge_index = edge_index;
+                min_edge_projection = projection;
+            }
+            edge_index = twin.next;
+        } while (edge_index != first);
+    }
 
     const Polytope::HalfEdge &min_edge = p.edges[min_edge_index];
     const int face1 = min_edge.face;
@@ -557,8 +569,7 @@ bool build_face_a_contact(LocalManifold &manifold, const Polytope &a, const Poly
     do {
         const int next_index = a.edges[edge_index].next;
         const V3 vertex1 = point_at(a, a.edges[edge_index].origin);
-        const V3 vertex2 = point_at(a, a.edges[next_index].origin);
-        const V3 binormal = cross(normalize(sub(vertex2, vertex1)), ref_plane.normal);
+        const V3 binormal = cross(edge_tangent(a, edge_index), ref_plane.normal);
         point_count = clip_polygon(output, input, point_count, plane_from_normal_and_point(binormal, vertex1), edge_index, ref_plane);
         ClipVertex *swap = output;
         output = input;
@@ -1841,8 +1852,7 @@ float collide_polytope_face(LocalManifold &manifold, const TriangleData &t, cons
     do {
         const int next_index = p.edges[edge_index].next;
         const V3 vertex1 = point_at(p, p.edges[edge_index].origin);
-        const V3 vertex2 = point_at(p, p.edges[next_index].origin);
-        const V3 binormal = cross(normalize(sub(vertex2, vertex1)), ref_plane.normal);
+        const V3 binormal = cross(edge_tangent(p, edge_index), ref_plane.normal);
         point_count = clip_polygon(output, input, point_count, plane_from_normal_and_point(binormal, vertex1), edge_index, ref_plane);
         if (point_count < 3) {
             cache = create_sat_cache();
