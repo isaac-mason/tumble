@@ -320,6 +320,8 @@ static bool collide_contact(World &world, int32_t contact_index, RigidBody *body
         contact.manifold_count == 0) {
         contacts::set_cache(world.contacts, world.bodies, contact_index, *body_a, *body_b, false);
     }
+
+    contact_constraints::stamp_rows(world.contact_constraints, world.contacts, first_row, world.contact_constraints.rows.length);
     return any_constraints_created;
 }
 
@@ -1002,7 +1004,7 @@ static void colour_joints(World &world, ContactSolver &contacts, collections::Sp
     for (uint32_t i = 0; i < solver_settings.restitution_passes; i++) {
         contact_solver::apply_restitution(contacts, inv_substep_time, solver_settings.min_velocity_for_restitution);
     }
-    contact_solver::store_impulses(contacts, world.contacts);
+    contact_solver::store_impulses(contacts, world.contact_constraints, world.contacts);
     constraints::append_joint_events(world.constraints, joint_ids, world.events.joints);
 
     contact_solver::release(contacts, world.temp_allocator);

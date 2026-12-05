@@ -369,6 +369,19 @@ bool add_contact_constraint_from_cache(ContactConstraints &contact_constraints, 
     return true;
 }
 
+void stamp_rows(ContactConstraints &contact_constraints, const Contacts &contacts, uint32_t first, uint32_t end) {
+    for (uint32_t r = first; r < end; r++) {
+        ContactRow &row = contact_constraints.rows[r];
+        const Contacts::Contact &contact = contacts.contacts[row.contact_index];
+        row.body_index_a = (uint32_t)contact.body_index[0];
+        row.body_index_b = (uint32_t)contact.body_index[1];
+        row.colour = contact.colour;
+        row.manifold_class = contact.manifold_class;
+        row.manifold_block = contact.manifold_block;
+        row.scalar = contact.multi_manifold || contact.manifold_count > 1;
+    }
+}
+
 Vec3f world_point_a(const Contacts::Contact &contact, const ContactPoint &point, const Bodies &bodies) {
     return vec3f::add(bodies::sim(bodies, *bodies.pool[contact.body_index[0]]).center_of_mass_position, vec3f::load(point.anchor_a));
 }

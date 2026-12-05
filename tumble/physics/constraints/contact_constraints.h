@@ -40,6 +40,14 @@ struct ContactRow {
     float surface_velocity_1;
     float surface_velocity_2;
     float surface_twist;
+    /** the contact's, as its collide left them, so the solve reaches the bodies and the manifold without the contact */
+    uint32_t body_index_a;
+    uint32_t body_index_b;
+    uint32_t colour;
+    uint32_t manifold_class;
+    uint32_t manifold_block;
+    /** the contact is solved a manifold at a time */
+    bool scalar;
 };
 
 // the solver's rows, one per manifold that is solved this step, a contact's together in the order the narrowphase made
@@ -94,18 +102,27 @@ bool add_contact_constraint_from_cache(ContactConstraints &contact_constraints, 
 Vec3f world_point_a(const Contacts::Contact &contact, const ContactPoint &point, const Bodies &bodies);
 Vec3f world_point_b(const Contacts::Contact &contact, const ContactPoint &point, const Bodies &bodies);
 
+/** rows [first, end) take what the solve reads of their contacts; once a contact's manifolds are final for the step */
+void stamp_rows(ContactConstraints &contact_constraints, const Contacts &contacts, uint32_t first, uint32_t end);
+
+inline Manifold &row_manifold(Contacts &contacts, const ContactRow &row) {
+    return contacts.manifold_blocks[row.manifold_class].data[((size_t)row.manifold_block << row.manifold_class) + row.manifold_index];
+}
+
+inline const Manifold &row_manifold(const Contacts &contacts, const ContactRow &row) {
+    return contacts.manifold_blocks[row.manifold_class].data[((size_t)row.manifold_block << row.manifold_class) + row.manifold_index];
+}
+
 inline const Contacts::Contact &contact_of(const ContactConstraints &contact_constraints, const Contacts &contacts, uint32_t row) {
     return contacts.contacts[contact_constraints.rows[row].contact_index];
 }
 
 inline Manifold &manifold_of(const ContactConstraints &contact_constraints, Contacts &contacts, uint32_t row) {
-    const ContactRow &r = contact_constraints.rows[row];
-    return contacts::manifolds_of(contacts, contacts.contacts[r.contact_index])[r.manifold_index];
+    return row_manifold(contacts, contact_constraints.rows[row]);
 }
 
 inline const Manifold &manifold_of(const ContactConstraints &contact_constraints, const Contacts &contacts, uint32_t row) {
-    const ContactRow &r = contact_constraints.rows[row];
-    return contacts::manifolds_of(contacts, contacts.contacts[r.contact_index])[r.manifold_index];
+    return row_manifold(contacts, contact_constraints.rows[row]);
 }
 
 }  // namespace contact_constraints

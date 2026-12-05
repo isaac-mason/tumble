@@ -120,6 +120,7 @@ inline bool add_contact_from_cache(ContactScene &scene, BodyId body_id_a, BodyId
 
 /** every live constraint batched for the contact solver, with no body moved since the step began */
 inline void begin_contact_solve(ContactScene &scene, Softness softness = softness::rigid()) {
+    contact_constraints::stamp_rows(scene.world->contact_constraints, scene.world->contacts, 0, scene.world->contact_constraints.rows.length);
     World &world = *scene.world;
     contact_solver::prepare_states(world.bodies);
     contact_solver::begin_colouring(scene.solver, world.temp_allocator, world.bodies);
@@ -147,7 +148,7 @@ inline void solve_contacts(ContactScene &scene, uint32_t iterations) {
 
 /** the solver's impulses back into the constraints */
 inline void end_contact_solve(ContactScene &scene) {
-    contact_solver::store_impulses(scene.solver, scene.world->contacts);
+    contact_solver::store_impulses(scene.solver, scene.world->contact_constraints, scene.world->contacts);
     contact_solver::release(scene.solver, scene.world->temp_allocator);
 }
 

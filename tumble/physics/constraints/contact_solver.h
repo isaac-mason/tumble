@@ -121,7 +121,7 @@ void push(ContactSolver &solver, uint32_t group, float inv_substep_time, float c
 void relax(ContactSolver &solver, uint32_t group, float inv_substep_time);
 void apply_restitution(ContactSolver &solver, float inv_substep_time, float threshold);
 /** the batches' impulses back into the manifolds they were built from */
-void store_impulses(const ContactSolver &solver, Contacts &contacts);
+void store_impulses(const ContactSolver &solver, const ContactConstraints &contact_constraints, Contacts &contacts);
 void release(ContactSolver &solver, TempAllocator &temp);
 
 }  // namespace contact_solver
