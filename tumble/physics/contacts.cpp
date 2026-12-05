@@ -129,6 +129,8 @@ int32_t create_contact(Contacts &contacts, RigidBody &body_a_in, RigidBody &body
         contacts.contacts.push({});
         contacts.contact_bodies.reserve(contacts.contacts.capacity);
         contacts.contact_bodies.push(FREE_CONTACT_BODIES);
+        contacts.contact_has_manifolds.reserve(contacts.contacts.capacity);
+        contacts.contact_has_manifolds.push(0);
     }
     Contacts::Contact &contact = contacts.contacts[(uint32_t)index];
     contact = {};
@@ -146,6 +148,7 @@ int32_t create_contact(Contacts &contacts, RigidBody &body_a_in, RigidBody &body
     link_edge(contacts, index, 1, body_b);
     contacts.pair_contacts.set(pair_key(body_a.index, body_b.index), index);
     contacts.contact_bodies[(uint32_t)index] = (uint64_t)body_a.index | ((uint64_t)body_b.index << 32);
+    contacts.contact_has_manifolds[(uint32_t)index] = 0;
     contacts.contact_count++;
     return index;
 }
@@ -219,6 +222,7 @@ Manifold *add_manifold(Contacts &contacts, Contacts::Contact &contact, SubShapeI
         contact.manifold_class = manifold_class;
         contact.manifold_block = block;
     }
+    contacts.contact_has_manifolds[(uint32_t)(&contact - contacts.contacts.data)] = 1;
     Manifold &manifold = manifolds_of(contacts, contact)[contact.manifold_count++];
     manifold = {};
     manifold.sub_shape_id_a = sub_shape_id_a;
@@ -236,6 +240,7 @@ void clear_manifolds(Contacts &contacts, Contacts::Contact &contact, WorldEvents
         }
     }
     contact.manifold_count = 0;
+    contacts.contact_has_manifolds[(uint32_t)(&contact - contacts.contacts.data)] = 0;
     contact.colour = NO_COLOUR;
 }
 
@@ -251,6 +256,7 @@ void remove_stale_manifolds(Contacts &contacts, Contacts::Contact &contact, Worl
         kept++;
     }
     contact.manifold_count = kept;
+    contacts.contact_has_manifolds[(uint32_t)(&contact - contacts.contacts.data)] = kept != 0;
     if (kept == 0) contact.colour = NO_COLOUR;
 }
 

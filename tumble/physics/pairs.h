@@ -21,13 +21,17 @@ struct Islands;
 
 /** what the sweep reads of a body, packed apart from the body */
 struct SweepBody {
-    AABox aabb;
+    Float3 aabb_min;
+    Float3 aabb_max;
+    Float3 position;
+    float convex_reach;
     uint32_t active_index;
     /** pairs::SweepBodyFlags */
     uint32_t flags;
     uint32_t collision_groups;
     uint32_t collision_mask;
     uint32_t object_layer;
+    uint32_t shape_type_index;
 };
 
 struct Pairs {

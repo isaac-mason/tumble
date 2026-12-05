@@ -112,6 +112,8 @@ struct Contacts {
     collections::Array<Contact> contacts;
     /** each contact's body_index[0] in the low half and body_index[1] in the high, contacts::FREE_CONTACT_BODIES on a free contact */
     collections::Array<uint64_t> contact_bodies;
+    /** each contact's manifold_count != 0, apart from the contact */
+    collections::Array<uint8_t> contact_has_manifolds;
     /** the live contact of each body pair, by contacts::pair_key */
     collections::Map<BodyPairKey, int32_t> pair_contacts;
     collections::Array<int32_t> free_indices;
