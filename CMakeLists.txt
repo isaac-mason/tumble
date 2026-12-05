@@ -23,6 +23,18 @@ add_library(tumble::tumble ALIAS tumble)
 
 include(GNUInstallDirs)
 
+if(NOT EMSCRIPTEN)
+    find_package(Threads REQUIRED)
+    add_library(tumble_thread_pool tumble_thread_pool/thread_pool.cpp)
+    add_library(tumble::thread_pool ALIAS tumble_thread_pool)
+    target_include_directories(tumble_thread_pool PUBLIC
+        $<BUILD_INTERFACE:${PROJECT_SOURCE_DIR}>
+        $<INSTALL_INTERFACE:${CMAKE_INSTALL_INCLUDEDIR}>)
+    target_link_libraries(tumble_thread_pool PUBLIC tumble Threads::Threads)
+    target_compile_features(tumble_thread_pool PUBLIC cxx_std_20)
+    set_target_properties(tumble_thread_pool PROPERTIES EXPORT_NAME thread_pool)
+endif()
+
 target_include_directories(tumble PUBLIC
     $<BUILD_INTERFACE:${PROJECT_SOURCE_DIR}>
     $<INSTALL_INTERFACE:${CMAKE_INSTALL_INCLUDEDIR}>)
@@ -37,11 +49,17 @@ endif()
 
 if(MSVC)
     target_compile_options(tumble PRIVATE /W4)
+    if(TARGET tumble_thread_pool)
+        target_compile_options(tumble_thread_pool PRIVATE /W4)
+    endif()
     if(TUMBLE_DETERMINISM_FLAGS)
         target_compile_options(tumble PUBLIC /fp:precise)
     endif()
 else()
     target_compile_options(tumble PRIVATE -Wall -Wextra)
+    if(TARGET tumble_thread_pool)
+        target_compile_options(tumble_thread_pool PRIVATE -Wall -Wextra)
+    endif()
     if(TUMBLE_DETERMINISM_FLAGS)
         target_compile_options(tumble PUBLIC -ffp-contract=off -fno-fast-math)
     endif()
@@ -51,6 +69,13 @@ if(TUMBLE_INSTALL)
     include(CMakePackageConfigHelpers)
     set(TUMBLE_CMAKE_PACKAGE_DIR "${CMAKE_INSTALL_LIBDIR}/cmake/tumble")
 
+    if(TARGET tumble_thread_pool)
+        install(TARGETS tumble_thread_pool EXPORT tumbleTargets
+                ARCHIVE DESTINATION ${CMAKE_INSTALL_LIBDIR}
+                LIBRARY DESTINATION ${CMAKE_INSTALL_LIBDIR}
+                RUNTIME DESTINATION ${CMAKE_INSTALL_BINDIR})
+        install(DIRECTORY tumble_thread_pool DESTINATION ${CMAKE_INSTALL_INCLUDEDIR} FILES_MATCHING PATTERN "*.h")
+    endif()
     install(TARGETS tumble EXPORT tumbleTargets
             ARCHIVE DESTINATION ${CMAKE_INSTALL_LIBDIR}
             LIBRARY DESTINATION ${CMAKE_INSTALL_LIBDIR}
