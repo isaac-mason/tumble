@@ -22,7 +22,7 @@ file(CONFIGURE OUTPUT "${TEST_LIST_DIR}/test_list.inc" CONTENT "${TEST_LIST}")
 
 add_executable(tumble_tests ${TEST_FILES} harness.cpp native/main.cpp util/out_of_memory.cpp)
 find_package(Threads REQUIRED)
-target_link_libraries(tumble_tests PRIVATE tumble::tumble Threads::Threads)
+target_link_libraries(tumble_tests PRIVATE tumble::thread_pool Threads::Threads)
 target_include_directories(tumble_tests PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}" "${TEST_LIST_DIR}")
 if(MSVC)
     target_compile_options(tumble_tests PRIVATE /fp:precise)
