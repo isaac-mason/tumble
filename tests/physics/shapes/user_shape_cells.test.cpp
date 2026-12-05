@@ -613,8 +613,8 @@ void test_user_shape_exact_contacts_reuse_pair_scratch(TestCtx &ctx) {
         if (frame != 1) {
             for (bool found : seen) CHECK(ctx, found);
         }
-        if (frame == 1) storage = world.narrowphase_scratch.pair.points.data;
-        CHECK(ctx, frame < 1 || (storage != nullptr && world.narrowphase_scratch.pair.points.data == storage));
+        if (frame == 1) storage = world.workers[0].narrowphase.pair.points.data;
+        CHECK(ctx, frame < 1 || (storage != nullptr && world.workers[0].narrowphase.pair.points.data == storage));
     }
     release_world_scene(scene);
 }

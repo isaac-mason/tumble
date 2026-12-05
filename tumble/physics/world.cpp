@@ -24,6 +24,7 @@ World *create(const WorldSettings &settings) {
     world->contacts = contacts::create();
     world->islands = islands::create();
     world->ccd = ccd::create();
+    world->workers.resize(1);
     world->events = events::create_events();
     world->step_index = 0;
     world->delta_time = 0.0f;

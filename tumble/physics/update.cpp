@@ -137,12 +137,12 @@ static void acceleration_integration_update(uint32_t count, const BodyMotion *mo
  * the shapes' pair functions work in world space and move into a shape's local space, so the manifolds keep their
  * precision; the points are relative to body a's position.
  */
-static bool narrowphase_pair(World &world, RigidBody &body_a, RigidBody &body_b, int32_t contact_index) {
+static bool narrowphase_pair(World &world, WorkerContext &worker, RigidBody &body_a, RigidBody &body_b, int32_t contact_index) {
     const WorldSettings::Narrowphase &narrowphase_settings = world.settings.narrowphase;
     const CollidePairFn fn = shapes::pair_fn(body_a.shape->type, body_b.shape->type);
     if (fn == nullptr) return false;
 
-    NarrowphaseScratch &scratch = world.narrowphase_scratch;
+    NarrowphaseScratch &scratch = worker.narrowphase;
     pair::clear(scratch.pair);
     const Transform transform_a = body_transform(world.bodies, body_a);
     const Transform transform_b = body_transform(world.bodies, body_b);
@@ -249,7 +249,7 @@ static void reindex_rows(World &world, const Contacts::Contact &contact, uint32_
  * the contact's manifolds for this step, from its pose cache when the pair barely moved since its last narrowphase, else
  * from a narrowphase, built into constraints; whether any constraint was created
  */
-static bool collide_contact(World &world, int32_t contact_index, RigidBody *body_a, RigidBody *body_b) {
+static bool collide_contact(World &world, WorkerContext &worker, int32_t contact_index, RigidBody *body_a, RigidBody *body_b) {
     Contacts::Contact &contact = world.contacts.contacts[(uint32_t)contact_index];
     contact.collided_frame = world.contacts.frame_stamp;
 
@@ -299,7 +299,7 @@ static bool collide_contact(World &world, int32_t contact_index, RigidBody *body
         // Fresh manifolds replace the geometry associated with the old pose, even if a listener makes them sensors.
         contact.pose_cache.valid = false;
         contact.pose_cache.reduced = reduce;
-        any_constraints_created = narrowphase_pair(world, *body_a, *body_b, contact_index);
+        any_constraints_created = narrowphase_pair(world, worker, *body_a, *body_b, contact_index);
     }
 
     // the cache keeps the relative pose of the last fresh narrowphase, refreshed only when the narrowphase ran: a hit
@@ -328,7 +328,7 @@ static bool changes_touching(const Contacts &contacts, int32_t contact_index, co
 }
 
 /** every pair the sweep emitted collided; a contact that made constraints against a sleeping dynamic body is recorded to wake it */
-[[gnu::noinline]] static void collide(World &world) {
+[[gnu::noinline]] static void collide(World &world, WorkerContext &worker) {
     if (world.delta_time <= 0.0f) return;
     const collections::Array<Pairs::CollidingPair> &colliding_pairs = world.pairs.colliding_pairs;
     world.pairs.wake_contacts.length = 0;
@@ -364,7 +364,7 @@ static bool changes_touching(const Contacts &contacts, int32_t contact_index, co
         RigidBody *body_a = world.bodies.pool[colliding_pairs[i].body_index_a];
         RigidBody *body_b = world.bodies.pool[colliding_pairs[i].body_index_b];
         if (reject_pair(world, world.contacts.contacts[(uint32_t)contact_index], *body_a, *body_b, contact_index)) continue;
-        const bool constrained = collide_contact(world, contact_index, body_a, body_b);
+        const bool constrained = collide_contact(world, worker, contact_index, body_a, body_b);
         if (constrained && wakes_a_body(*body_a, *body_b)) world.pairs.wake_contacts.push(contact_index);
         if (changes_touching(world.contacts, contact_index, *body_a, *body_b, constrained)) {
             world.pairs.touch_changes.push((contact_index << 1) | (constrained ? 1 : 0));
@@ -391,7 +391,7 @@ static void set_touching(World &world, int32_t contact_index, bool touching) {
  * collide this step is built into constraints from them, which wakes the sleeping dynamic body on its other side in turn.
  * `read` ends past the last body woken
  */
-static void add_woken_contacts(World &world, uint32_t &read) {
+static void add_woken_contacts(World &world, WorkerContext &worker, uint32_t &read) {
     while (read < bodies::awake_count(world.bodies)) {
         const RigidBody &woken = bodies::awake_body(world.bodies, read++);
         int32_t key = woken.head_pair_key;
@@ -404,7 +404,7 @@ static void add_woken_contacts(World &world, uint32_t &read) {
             RigidBody &body_a = *world.bodies.pool[(uint32_t)contact.body_index[0]];
             RigidBody &body_b = *world.bodies.pool[(uint32_t)contact.body_index[1]];
             if (reject_pair(world, contact, body_a, body_b, contact_index)) continue;
-            const bool constrained = collide_contact(world, contact_index, &body_a, &body_b);
+            const bool constrained = collide_contact(world, worker, contact_index, &body_a, &body_b);
             if (constrained) wake_dynamic_bodies(world, body_a, body_b);
             if (changes_touching(world.contacts, contact_index, body_a, body_b, constrained)) set_touching(world, contact_index, constrained);
         }
@@ -425,7 +425,7 @@ static void add_woken_contacts(World &world, uint32_t &read) {
     }
     const collections::Array<int32_t> &touch_changes = world.pairs.touch_changes;
     for (uint32_t i = 0; i < touch_changes.length; i++) set_touching(world, touch_changes[i] >> 1, (touch_changes[i] & 1) != 0);
-    add_woken_contacts(world, first_woken);
+    add_woken_contacts(world, world.workers[0], first_woken);
 }
 
 /** integrates velocities into each body's motion this step, which finish_positions moves it by */
@@ -609,7 +609,7 @@ static void visit_ccd_body(BodyVisitor *visitor, RigidBody *body_b) {
  * the contact of a ccd hit: the combined material, and the contact under the pair (made when the broadphase never found
  * it), told to the contact listener. false when the listener rejects it
  */
-static bool on_ccd_contact_added(World &world, RigidBody &body_a, RigidBody &body_b, const ContactManifold &contact_manifold,
+static bool on_ccd_contact_added(World &world, WorkerContext &worker, RigidBody &body_a, RigidBody &body_b, const ContactManifold &contact_manifold,
                                  ContactSettings &contact_settings) {
     contact_constraints::combine_materials(contact_settings, world.contact_constraints, body_a,
                                            shapes::get_shape_material(body_a.shape, contact_manifold.sub_shape_id_a), body_b,
@@ -620,7 +620,7 @@ static bool on_ccd_contact_added(World &world, RigidBody &body_a, RigidBody &bod
     RigidBody *ordered_a = &body_a;
     RigidBody *ordered_b = &body_b;
     const ContactManifold *ordered_manifold = &contact_manifold;
-    ContactManifold &swapped = world.narrowphase_scratch.ccd_swapped;
+    ContactManifold &swapped = worker.narrowphase.ccd_swapped;
     if (body_a.id > body_b.id) {
         ordered_a = &body_b;
         ordered_b = &body_a;
@@ -666,7 +666,7 @@ static bool on_ccd_contact_added(World &world, RigidBody &body_a, RigidBody &bod
 }
 
 /** each ccd body's earliest hit along its displacement, after velocity integration */
-[[gnu::noinline]] static void find_ccd_contacts(World &world, float delta_time) {
+[[gnu::noinline]] static void find_ccd_contacts(World &world, WorkerContext &worker, float delta_time) {
     Filter &body_filter = world.ccd.body_filter;
 
     CCDSweep sweep;
@@ -698,7 +698,7 @@ static bool on_ccd_contact_added(World &world, RigidBody &body_a, RigidBody &bod
 
             // points by clipping, keeping face points within the manifold tolerance of the hit; relative to a's centre
             // of mass at the start of the sweep
-            ContactManifold &contact_manifold = world.narrowphase_scratch.ccd_manifold;
+            ContactManifold &contact_manifold = worker.narrowphase.ccd_manifold;
             manifold::reset(contact_manifold);
             contact_manifold.base_offset = bodies::sim(world.bodies, body_a).center_of_mass_position;
             manifold::manifold_between_two_faces(contact_manifold, hit.point_a, hit.point_b, hit.penetration_axis,
@@ -709,7 +709,7 @@ static bool on_ccd_contact_added(World &world, RigidBody &body_a, RigidBody &bod
             contact_manifold.world_space_normal = ccd_body.contact_normal;
 
             // not pruned: every clipped point counts towards the mean below
-            const bool kept = on_ccd_contact_added(world, body_a, body_b, contact_manifold, ccd_body.contact_settings);
+            const bool kept = on_ccd_contact_added(world, worker, body_a, body_b, contact_manifold, ccd_body.contact_settings);
 
             if (!kept || ccd_body.contact_settings.is_sensor) {
                 ccd_body.fraction_plus_slop = 1.0f;
@@ -1009,7 +1009,7 @@ static void colour_joints(World &world, ContactSolver &contacts, collections::Sp
     finish_positions(world, states);
     temp_allocator::free(world.temp_allocator, motions, active_body_count);
 
-    find_ccd_contacts(world, delta_time);
+    find_ccd_contacts(world, world.workers[0], delta_time);
     sort_ccd_bodies(world.ccd, world.temp_allocator);
     resolve_ccd_contacts(world);
 
@@ -1026,7 +1026,7 @@ void step(World &world, float delta_time) {
     step_begin(world, delta_time);
     update_pairs(world);
     uint32_t first_woken = bodies::awake_count(world.bodies);
-    collide(world);
+    collide(world, world.workers[0]);
     update_contact_states(world, first_woken);
     solve(world);
 }

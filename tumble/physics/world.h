@@ -15,19 +15,11 @@
 #include "tumble/physics/manifold/manifold.h"
 #include "tumble/physics/pairs.h"
 #include "tumble/physics/shapes/convex.h"
+#include "tumble/physics/worker.h"
 #include "tumble/physics/world_settings.h"
 #include "tumble/util/temp_allocator.h"
 
 TUMBLE_NAMESPACE_BEGIN
-
-struct NarrowphaseScratch {
-    PairScratch pair;
-    /** room for a convex pair's scaled polytopes */
-    PolytopeScratch polytopes[2];
-    /** a ccd hit's manifold, and the same turned to the order of its contact's bodies */
-    ContactManifold ccd_manifold;
-    ContactManifold ccd_swapped;
-};
 
 struct World {
     /** owned: the layers are released with the world */
@@ -40,7 +32,8 @@ struct World {
     Contacts contacts;
     Islands islands;
     CCD ccd;
-    NarrowphaseScratch narrowphase_scratch;
+    /** the workers the collide and ccd run on; one for now */
+    collections::Array<WorkerContext> workers;
     TempAllocator temp_allocator;
     WorldEvents events;
     /** steps begun, this one included */
