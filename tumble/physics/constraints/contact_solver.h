@@ -113,6 +113,8 @@ constexpr uint32_t DYNAMIC_COLOUR_COUNT = GRAPH_COLOUR_COUNT - 4;
  * one in no awake set the padding slot. the pointer is valid until a body joins the awake set
  */
 BodyState *prepare_states(Bodies &bodies);
+/** the states as prepare_states leaves them but for those of the awake bodies, whose motion the caller clears */
+BodyState *reserve_states(Bodies &bodies);
 void begin_colouring(ContactSolver &solver, TempAllocator &temp, const Bodies &bodies);
 uint32_t colour_group(ContactSolver &solver, const RigidBody &body_a, const RigidBody &body_b);
 /** as above, from the bodies a joint's prepare found, a slot at or past the active bodies being no active body */

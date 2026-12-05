@@ -549,17 +549,23 @@ void for_each_batch(ContactSolver &solver, uint32_t first, uint32_t end, Solve s
 
 }  // namespace
 
-BodyState *prepare_states(Bodies &bodies) {
+BodyState *reserve_states(Bodies &bodies) {
     SolverSet &awake = bodies.sets.sets[solver_set::AWAKE];
     const uint32_t count = awake.sims.length;
     awake.states.reserve(count + 2);
     BodyState *states = awake.states.data;
+    states[count] = body_state::at_rest();
+    states[count + 1] = body_state::at_rest();
+    return states;
+}
+
+BodyState *prepare_states(Bodies &bodies) {
+    BodyState *states = reserve_states(bodies);
+    const uint32_t count = bodies.sets.sets[solver_set::AWAKE].sims.length;
     for (uint32_t i = 0; i < count; i++) {
         states[i].position = vec3f::zero();
         states[i].rotation = quatf::identity();
     }
-    states[count] = body_state::at_rest();
-    states[count + 1] = body_state::at_rest();
     return states;
 }
 

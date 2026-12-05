@@ -15,6 +15,7 @@
 #include "tumble/physics/constraints/contact_solver.h"
 #include "tumble/physics/manifold/manifold.h"
 #include "tumble/physics/parallel_for.h"
+#include "tumble/physics/stage_runner.h"
 #include "tumble/physics/shapes/container.h"
 #include "tumble/physics/shapes/convex.h"
 #include "tumble/physics/shapes/shapes.h"
@@ -44,7 +45,7 @@ struct BodyMotion {
     bool torqued;
 };
 
-/** the awake bodies' stage of the solve over a range of them, a body at a time on whichever worker holds it */
+/** the awake bodies' stages of the solve over a range of them, a body at a time on whichever worker holds it */
 struct BodyStage {
     World *world;
     BodyMotion *motions;
@@ -52,8 +53,6 @@ struct BodyStage {
     float substep_time;
 };
 
-/** fewest bodies a worker takes of a stage, below which a call's hand-off costs more than the work */
-constexpr uint32_t BODY_STAGE_MIN_RANGE = 256;
 constexpr uint32_t COLLIDE_MIN_RANGE = 64;
 
 static void read_motion_range(uint32_t begin, uint32_t end, uint32_t, void *context) {
@@ -65,6 +64,8 @@ static void read_motion_range(uint32_t begin, uint32_t end, uint32_t, void *cont
     const Vec3f gravity = world.settings.gravity;
     const collections::Array<BodySim> &sims = bodies::awake_sims(world.bodies);
     for (uint32_t i = begin; i < end; i++) {
+        stage.states[i].position = vec3f::zero();
+        stage.states[i].rotation = quatf::identity();
         const BodySim &sim = sims[i];
         const RigidBody *body = world.bodies.pool[sim.body_index];
         const MotionProperties &mp = sim.motion;
@@ -1000,6 +1001,185 @@ static void colour_joints(World &world, ContactSolver &contacts, collections::Sp
     }
 }
 
+enum SolveStageKind : uint32_t {
+    STAGE_READ_MOTIONS,
+    STAGE_PREPARE_JOINT_ROWS,
+    STAGE_FILL_BATCHES,
+    STAGE_INTEGRATE_VELOCITIES,
+    STAGE_WARM_START,
+    STAGE_PUSH,
+    STAGE_INTEGRATE_POSITIONS,
+    STAGE_RELAX,
+    STAGE_RESTITUTION,
+    STAGE_STORE_IMPULSES,
+};
+
+constexpr uint32_t BLOCKS_PER_WORKER = 4;
+constexpr uint32_t MIN_WORK_PER_WORKER = 128;
+constexpr uint32_t MIN_BODIES_PER_BLOCK = 64;
+constexpr uint32_t MIN_JOINTS_PER_BLOCK = 8;
+constexpr uint32_t MIN_BATCHES_PER_BLOCK = 4;
+constexpr uint32_t MIN_PREPARE_BATCHES_PER_BLOCK = 8;
+constexpr uint32_t GROUP_COUNT = contact_solver::GRAPH_GROUP_COUNT;
+constexpr uint32_t STAGE_CAPACITY = 4 * GROUP_COUNT + 8;
+
+/** a solve's stages and what its blocks read, which the workers share */
+struct SolveContext {
+    World *world;
+    ContactSolver *contacts;
+    BodyStage body_stage;
+    const JointContext *joint_context;
+    const Constraints::JointRef *joints;
+    const uint32_t *group_joint_start;
+    float inv_substep_time;
+    bool warm_start_contacts;
+
+    uint32_t substeps;
+    uint32_t push_passes;
+    uint32_t relax_passes;
+    uint32_t restitution_passes;
+    bool warm_starting;
+
+    uint32_t read_motions;
+    uint32_t prepare_joint_rows;
+    uint32_t fill_batches;
+    uint32_t integrate_velocities;
+    uint32_t integrate_positions;
+    uint32_t store_impulses;
+    uint32_t group_count;
+    uint32_t warm_start[GROUP_COUNT];
+    uint32_t push[GROUP_COUNT];
+    uint32_t relax[GROUP_COUNT];
+    uint32_t restitution_count;
+    uint32_t restitution[GROUP_COUNT];
+};
+
+/** the blocks of a solve's stages, in an array the temp allocator gave */
+struct BlockPool {
+    stage_runner::Block *blocks;
+    uint32_t count;
+    stage_runner::Stage stages[STAGE_CAPACITY];
+    uint32_t stage_count;
+    uint32_t max_blocks;
+    uint32_t largest_stage;
+
+    stage_runner::Block *add_block(uint32_t first, uint32_t end, uint32_t joint_first, uint32_t joint_end) {
+        stage_runner::Block &block = blocks[count++];
+        block = {first, end, joint_first, joint_end, 0};
+        return &block;
+    }
+
+    uint32_t add_stage(uint32_t kind, stage_runner::Block *first_block, uint32_t block_count) {
+        stages[stage_count] = {kind, first_block, block_count};
+        if (block_count > largest_stage) largest_stage = block_count;
+        return stage_count++;
+    }
+
+    uint32_t block_size(uint32_t items, uint32_t min_items) const {
+        return items <= min_items * max_blocks ? min_items : (items + max_blocks - 1) / max_blocks;
+    }
+
+    uint32_t add_even_blocks(uint32_t items, uint32_t min_items) {
+        const uint32_t size = block_size(items, min_items);
+        for (uint32_t first = 0; first < items; first += size) add_block(first, first + size < items ? first + size : items, 0, 0);
+        return (items + size - 1) / size;
+    }
+};
+
+static void execute_solve_block(void *context, uint32_t kind, const stage_runner::Block &block) {
+    SolveContext &solve = *static_cast<SolveContext *>(context);
+    ContactSolver &contacts = *solve.contacts;
+    World &world = *solve.world;
+    const WorldSettings::Solver &settings = world.settings.solver;
+    const collections::Span<const Constraints::JointRef> joints = {solve.joints + block.joint_first, block.joint_end - block.joint_first};
+    switch (kind) {
+        case STAGE_READ_MOTIONS: read_motion_range(block.first, block.end, 0, &solve.body_stage); break;
+        case STAGE_PREPARE_JOINT_ROWS:
+            for (uint32_t i = block.first; i < block.end; i++) {
+                constraints::prepare_joint_rows(world.bodies, *solve.joints[i].base, solve.joints[i].type, *solve.joint_context);
+            }
+            break;
+        case STAGE_FILL_BATCHES: contact_solver::fill_batches(contacts, block.first, block.end); break;
+        case STAGE_INTEGRATE_VELOCITIES: acceleration_integration_range(block.first, block.end, 0, &solve.body_stage); break;
+        case STAGE_WARM_START:
+            constraints::warm_start_joints(joints, *solve.joint_context);
+            if (solve.warm_start_contacts) contact_solver::warm_start(contacts, block.first, block.end);
+            break;
+        case STAGE_PUSH:
+            constraints::solve_joints(joints, *solve.joint_context, true);
+            contact_solver::push(contacts, block.first, block.end, solve.inv_substep_time, settings.contact_push_max_velocity);
+            break;
+        case STAGE_INTEGRATE_POSITIONS: integrate_positions_range(block.first, block.end, 0, &solve.body_stage); break;
+        case STAGE_RELAX:
+            constraints::solve_joints(joints, *solve.joint_context, false);
+            contact_solver::relax(contacts, block.first, block.end, solve.inv_substep_time);
+            break;
+        case STAGE_RESTITUTION:
+            contact_solver::apply_restitution(contacts, block.first, block.end, solve.inv_substep_time, settings.min_velocity_for_restitution);
+            break;
+        case STAGE_STORE_IMPULSES: contact_solver::store_impulses(contacts, world.contact_constraints, world.contacts, block.first, block.end); break;
+        default: break;
+    }
+}
+
+static void run_solve_stages(void *context, stage_runner::Runner &runner) {
+    SolveContext &solve = *static_cast<SolveContext *>(context);
+    stage_runner::run(runner, solve.read_motions);
+    stage_runner::run(runner, solve.prepare_joint_rows);
+    stage_runner::run(runner, solve.fill_batches);
+    for (uint32_t substep = 0; substep < solve.substeps; substep++) {
+        stage_runner::run(runner, solve.integrate_velocities);
+        solve.warm_start_contacts = substep > 0 || solve.warm_starting;
+        for (uint32_t i = 0; i < solve.group_count; i++) stage_runner::run(runner, solve.warm_start[i]);
+        for (uint32_t pass = 0; pass < solve.push_passes; pass++) {
+            for (uint32_t i = 0; i < solve.group_count; i++) stage_runner::run(runner, solve.push[i]);
+        }
+        stage_runner::run(runner, solve.integrate_positions);
+        for (uint32_t pass = 0; pass < solve.relax_passes; pass++) {
+            for (uint32_t i = 0; i < solve.group_count; i++) stage_runner::run(runner, solve.relax[i]);
+        }
+    }
+    for (uint32_t pass = 0; pass < solve.restitution_passes; pass++) {
+        for (uint32_t i = 0; i < solve.restitution_count; i++) stage_runner::run(runner, solve.restitution[i]);
+    }
+    stage_runner::run(runner, solve.store_impulses);
+}
+
+/** a group's blocks: its batches and joints as one block when it is the overflow group or small, else the batches in blocks that keep a contact's batches together, then the joints in blocks */
+static void add_group_stages(BlockPool &pool, SolveContext &solve, const ContactSolver &contacts, uint32_t group, uint32_t joint_first, uint32_t joint_end) {
+    const uint32_t batch_first = contacts.group_batch_start[group];
+    const uint32_t batch_end = contacts.group_batch_start[group + 1];
+    const uint32_t batch_count = batch_end - batch_first;
+    const uint32_t joint_count = joint_end - joint_first;
+    if (batch_count + joint_count == 0) return;
+
+    stage_runner::Block *first_block = pool.blocks + pool.count;
+    uint32_t contact_blocks = 0;
+    if (group == 0 || pool.max_blocks == 1 || (batch_count <= MIN_BATCHES_PER_BLOCK && joint_count <= MIN_JOINTS_PER_BLOCK)) {
+        pool.add_block(batch_first, batch_end, joint_first, joint_end);
+        contact_blocks = batch_count > 0 ? 1 : 0;
+    } else {
+        const uint32_t batch_size = pool.block_size(batch_count, MIN_BATCHES_PER_BLOCK);
+        for (uint32_t first = batch_first; first < batch_end;) {
+            uint32_t end = first + batch_size < batch_end ? first + batch_size : batch_end;
+            while (end < batch_end && contacts.batches[end].contact_index[0] == contacts.batches[end - 1].contact_index[0]) end++;
+            pool.add_block(first, end, 0, 0);
+            contact_blocks++;
+            first = end;
+        }
+        const uint32_t joint_size = pool.block_size(joint_count, MIN_JOINTS_PER_BLOCK);
+        for (uint32_t first = joint_first; first < joint_end; first += joint_size) {
+            pool.add_block(batch_end, batch_end, first, first + joint_size < joint_end ? first + joint_size : joint_end);
+        }
+    }
+    const uint32_t block_count = (uint32_t)(pool.blocks + pool.count - first_block);
+    const uint32_t index = solve.group_count++;
+    solve.warm_start[index] = pool.add_stage(STAGE_WARM_START, first_block, block_count);
+    solve.push[index] = pool.add_stage(STAGE_PUSH, first_block, block_count);
+    solve.relax[index] = pool.add_stage(STAGE_RELAX, first_block, block_count);
+    if (contact_blocks > 0) solve.restitution[solve.restitution_count++] = pool.add_stage(STAGE_RESTITUTION, first_block, contact_blocks);
+}
+
 [[gnu::noinline]] static void solve(World &world) {
     const float delta_time = world.delta_time;
     if (delta_time <= 0.0f) return;
@@ -1022,10 +1202,8 @@ static void colour_joints(World &world, ContactSolver &contacts, collections::Sp
     world.ccd.ccd_bodies = {temp_allocator::allocate<CCD::Body>(world.temp_allocator, world.ccd.ccd_body_capacity), 0};
 
     const uint32_t active_body_count = bodies::awake_count(world.bodies);
-    BodyState *states = contact_solver::prepare_states(world.bodies);
+    BodyState *states = contact_solver::reserve_states(world.bodies);
     BodyMotion *motions = temp_allocator::allocate<BodyMotion>(world.temp_allocator, active_body_count);
-    BodyStage body_stage = {&world, motions, states, substep_time};
-    parallel_for(world, read_motion_range, active_body_count, BODY_STAGE_MIN_RANGE, &body_stage);
 
     const collections::Array<ConstraintId> &awake_joints = world.bodies.sets.sets[solver_set::AWAKE].joints;
     const uint32_t total_joints = awake_joints.length;
@@ -1036,7 +1214,7 @@ static void colour_joints(World &world, ContactSolver &contacts, collections::Sp
         ConstraintBase &joint = *constraints::get(world.constraints, awake_joints[i]);
         if (!joint.enabled) continue;
         joint_ids[enabled_joints++] = joint.id;
-        constraints::prepare_joint(world.bodies, joint, joint_context);
+        constraints::prepare_joint_bodies(world.bodies, joint, joint_context);
     }
     joint_ids.length = enabled_joints;
 
@@ -1054,42 +1232,64 @@ static void colour_joints(World &world, ContactSolver &contacts, collections::Sp
     colour_joints(world, contacts, joint_ids, joint_groups, joints_by_group, group_joint_start);
     contact_solver::prepare(contacts, world.temp_allocator, world.contact_constraints, world.contacts, world.bodies, warm_start_ratio, contact_softness,
                             static_softness, world.settings.narrowphase.speculative_contact_distance);
-    contact_solver::fill_batches(contacts, 0, contacts.batches.length);
-    const auto batches_of = [&](uint32_t group) { return contacts.group_batch_start[group]; };
-    const auto joints_in_group = [&](uint32_t group) {
-        return collections::Span<const Constraints::JointRef>{joints_by_group.data + group_joint_start[group],
-                                                              group_joint_start[group + 1] - group_joint_start[group]};
-    };
 
-    for (uint32_t substep = 0; substep < substeps; substep++) {
-        parallel_for(world, acceleration_integration_range, active_body_count, BODY_STAGE_MIN_RANGE, &body_stage);
+    const WorldSettings::Tasks &tasks = world.settings.tasks;
+    const bool threaded = world.workers.length > 1 && tasks.enqueue_task != nullptr && tasks.finish_task != nullptr;
+    const uint32_t batch_count = contacts.batches.length;
+    const uint32_t work = batch_count + 2 * enabled_joints + active_body_count / 16;
+    const uint32_t workers_with_work = work / MIN_WORK_PER_WORKER > 0 ? work / MIN_WORK_PER_WORKER : 1;
+    const uint32_t worker_count = threaded ? (world.workers.length < workers_with_work ? world.workers.length : workers_with_work) : 1;
+    const uint32_t max_blocks = worker_count > 1 ? BLOCKS_PER_WORKER * worker_count : 1;
+    const uint32_t block_capacity = (3 + 2 * GROUP_COUNT) * max_blocks + GROUP_COUNT + 4;
+    collections::Span<stage_runner::Block> blocks = temp_allocator::allocate_span<stage_runner::Block>(world.temp_allocator, block_capacity);
 
-        for (uint32_t group = 0; group < contact_solver::GRAPH_GROUP_COUNT; group++) {
-            constraints::warm_start_joints(joints_in_group(group), joint_context);
-            if (substep > 0 || warm_start_ratio > 0.0f) contact_solver::warm_start(contacts, batches_of(group), batches_of(group + 1));
-        }
+    BlockPool pool = {};
+    pool.blocks = blocks.data;
+    pool.max_blocks = max_blocks;
 
-        for (uint32_t pass = 0; pass < solver_settings.push_passes; pass++) {
-            for (uint32_t group = 0; group < contact_solver::GRAPH_GROUP_COUNT; group++) {
-                constraints::solve_joints(joints_in_group(group), joint_context, true);
-                contact_solver::push(contacts, batches_of(group), batches_of(group + 1), inv_substep_time, solver_settings.contact_push_max_velocity);
-            }
-        }
+    SolveContext solve_context = {};
+    solve_context.world = &world;
+    solve_context.contacts = &contacts;
+    solve_context.body_stage = {&world, motions, states, substep_time};
+    solve_context.joint_context = &joint_context;
+    solve_context.joints = joints_by_group.data;
+    solve_context.group_joint_start = group_joint_start;
+    solve_context.inv_substep_time = inv_substep_time;
+    solve_context.substeps = substeps;
+    solve_context.push_passes = solver_settings.push_passes;
+    solve_context.relax_passes = solver_settings.relax_passes;
+    solve_context.restitution_passes = solver_settings.restitution_passes;
+    solve_context.warm_starting = warm_start_ratio > 0.0f;
 
-        parallel_for(world, integrate_positions_range, active_body_count, BODY_STAGE_MIN_RANGE, &body_stage);
+    stage_runner::Block *body_blocks = pool.blocks + pool.count;
+    const uint32_t body_block_count = pool.add_even_blocks(active_body_count, MIN_BODIES_PER_BLOCK);
+    solve_context.read_motions = pool.add_stage(STAGE_READ_MOTIONS, body_blocks, body_block_count);
+    solve_context.integrate_velocities = pool.add_stage(STAGE_INTEGRATE_VELOCITIES, body_blocks, body_block_count);
+    solve_context.integrate_positions = pool.add_stage(STAGE_INTEGRATE_POSITIONS, body_blocks, body_block_count);
 
-        for (uint32_t pass = 0; pass < solver_settings.relax_passes; pass++) {
-            for (uint32_t group = 0; group < contact_solver::GRAPH_GROUP_COUNT; group++) {
-                constraints::solve_joints(joints_in_group(group), joint_context, false);
-                contact_solver::relax(contacts, batches_of(group), batches_of(group + 1), inv_substep_time);
-            }
-        }
+    stage_runner::Block *joint_blocks = pool.blocks + pool.count;
+    const uint32_t joint_block_count = pool.add_even_blocks(enabled_joints, MIN_JOINTS_PER_BLOCK);
+    solve_context.prepare_joint_rows = pool.add_stage(STAGE_PREPARE_JOINT_ROWS, joint_blocks, joint_block_count);
+
+    stage_runner::Block *batch_blocks = pool.blocks + pool.count;
+    const uint32_t batch_block_count = pool.add_even_blocks(batch_count, MIN_PREPARE_BATCHES_PER_BLOCK);
+    solve_context.fill_batches = pool.add_stage(STAGE_FILL_BATCHES, batch_blocks, batch_block_count);
+    solve_context.store_impulses = pool.add_stage(STAGE_STORE_IMPULSES, batch_blocks, batch_block_count);
+
+    for (uint32_t group = 0; group < GROUP_COUNT; group++) {
+        add_group_stages(pool, solve_context, contacts, group, group_joint_start[group], group_joint_start[group + 1]);
     }
 
-    for (uint32_t i = 0; i < solver_settings.restitution_passes; i++) {
-        contact_solver::apply_restitution(contacts, 0, contacts.batches.length, inv_substep_time, solver_settings.min_velocity_for_restitution);
+    stage_runner::Runner runner;
+    stage_runner::init(runner, pool.stages, execute_solve_block, run_solve_stages, &solve_context, worker_count);
+    const uint32_t helpers = (pool.largest_stage < worker_count ? pool.largest_stage : worker_count) - 1;
+    if (helpers == 0) {
+        run_solve_stages(&solve_context, runner);
+    } else {
+        stage_runner::execute(runner, helpers, tasks.enqueue_task, tasks.finish_task, tasks.user_task_context);
     }
-    contact_solver::store_impulses(contacts, world.contact_constraints, world.contacts, 0, contacts.batches.length);
+    temp_allocator::free_span(world.temp_allocator, blocks);
+
     constraints::append_joint_events(world.constraints, joint_ids, world.events.joints);
 
     contact_solver::release(contacts, world.temp_allocator);

@@ -302,8 +302,9 @@ static void each_joint(Constraints &constraints, collections::Span<const Constra
     }
 }
 
-static void prepare_joint(ConstraintType type, ConstraintBase &base, Bodies &bodies, const JointContext &context) {
-    prepare_base(base, bodies, context);
+void prepare_joint_bodies(Bodies &bodies, ConstraintBase &base, const JointContext &context) { prepare_base(base, bodies, context); }
+
+void prepare_joint_rows(Bodies &bodies, ConstraintBase &base, ConstraintType type, const JointContext &context) {
     switch (type) {
         case ConstraintType::HINGE:
             hinge_constraint::prepare(record_of<HingeConstraint>(base), bodies, context);
@@ -334,10 +335,13 @@ static void prepare_joint(ConstraintType type, ConstraintBase &base, Bodies &bod
     }
 }
 
-void prepare_joint(Bodies &bodies, ConstraintBase &base, const JointContext &context) { prepare_joint(constraint_id::type(base.id), base, bodies, context); }
+void prepare_joint(Bodies &bodies, ConstraintBase &base, const JointContext &context) {
+    prepare_joint_bodies(bodies, base, context);
+    prepare_joint_rows(bodies, base, constraint_id::type(base.id), context);
+}
 
 void prepare_joints(Constraints &constraints, Bodies &bodies, collections::Span<const ConstraintId> ids, const JointContext &context) {
-    each_joint(constraints, ids, [&](ConstraintType type, Constraints::Pool &pool, uint32_t index) { prepare_joint(type, *base_at(pool, index), bodies, context); });
+    each_joint(constraints, ids, [&](ConstraintType, Constraints::Pool &pool, uint32_t index) { prepare_joint(bodies, *base_at(pool, index), context); });
 }
 
 static void warm_start_joint(ConstraintType type, ConstraintBase &base, const JointContext &context) {

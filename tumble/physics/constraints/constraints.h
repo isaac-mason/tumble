@@ -178,6 +178,9 @@ void sort_constraint_ids(const Constraints &constraints, collections::Span<Const
 
 void prepare_joints(Constraints &constraints, Bodies &bodies, collections::Span<const ConstraintId> ids, const JointContext &context);
 void prepare_joint(Bodies &bodies, ConstraintBase &base, const JointContext &context);
+/** prepare_joint in two parts: the bodies the joint's rows are between, which colouring needs, then the rows, which read nothing of other joints */
+void prepare_joint_bodies(Bodies &bodies, ConstraintBase &base, const JointContext &context);
+void prepare_joint_rows(Bodies &bodies, ConstraintBase &base, ConstraintType type, const JointContext &context);
 void warm_start_joints(Constraints &constraints, collections::Span<const ConstraintId> ids, const JointContext &context);
 void warm_start_joints(collections::Span<const Constraints::JointRef> joints, const JointContext &context);
 /** with use_bias, marks threshold_reached on each joint whose reaction reaches its force or torque threshold */
