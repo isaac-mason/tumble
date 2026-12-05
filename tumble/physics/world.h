@@ -32,7 +32,7 @@ struct World {
     Contacts contacts;
     Islands islands;
     CCD ccd;
-    /** the workers the collide and ccd run on; one for now */
+    /** the workers the collide runs on, its pairs in a contiguous range each; the ccd and the woken contacts run on the first */
     collections::Array<WorkerContext> workers;
     TempAllocator temp_allocator;
     WorldEvents events;
@@ -56,6 +56,12 @@ void destroy(World *world);
  * in place of the body's friction and restitution; an id past the end, or -1, takes the body's. replaces the table
  */
 void set_materials(World &world, const WorldMaterial *materials, uint32_t count);
+
+/**
+ * the collide takes `count` workers' ranges of the pairs, run one after the other on this thread: the results are those of
+ * one worker. a world with a contact listener callback the collide makes collides as one range whatever the count
+ */
+void set_worker_count(World &world, uint32_t count);
 
 /** one step: the contact listener, if any, hears its pairs and contacts as it runs */
 void step(World &world, float delta_time);

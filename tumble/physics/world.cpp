@@ -46,6 +46,11 @@ void set_materials(World &world, const WorldMaterial *materials, uint32_t count)
     contacts::invalidate_all_recycling(world.contacts);
 }
 
+void set_worker_count(World &world, uint32_t count) {
+    TUMBLE_ASSERT(count >= 1);
+    world.workers.resize(count);
+}
+
 void step(World &world, float delta_time) { update::step(world, delta_time); }
 
 }  // namespace world

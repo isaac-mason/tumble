@@ -127,6 +127,14 @@ inline bool reports_contacts(const WorldEvents &events) {
                                    listener->on_contact_persisted != nullptr);
 }
 
+/** whether the listener has a callback the collide makes, each of which runs on the calling thread in pair order */
+inline bool has_collide_hooks(const WorldEvents &events) {
+    const ContactListener *listener = events.listener;
+    return listener != nullptr && (listener->on_body_pair_validate != nullptr || listener->on_contact_validate != nullptr ||
+                                   listener->on_contact_added != nullptr || listener->on_contact_persisted != nullptr ||
+                                   listener->on_contact_removed != nullptr);
+}
+
 /** false when the listener rejects the contact; the settings as its added or persisted hook left them */
 inline bool report_contact(WorldEvents &events, bool persisted, const ContactEvent &contact, ContactSettings &settings) {
     ContactListener &listener = *events.listener;

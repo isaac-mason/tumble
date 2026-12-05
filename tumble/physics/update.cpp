@@ -399,12 +399,21 @@ static void collide_pairs(World &world, WorkerContext &worker, uint32_t begin, u
     }
 }
 
+/** how many contiguous ranges of the emitted pairs the collide may take: one while a callback needs the pairs in order and on the calling thread, else one per worker */
+static uint32_t collide_range_count(const World &world) {
+    return events::has_collide_hooks(world.events) ? 1 : world.workers.length;
+}
+
 /** every pair the sweep emitted collided; a contact that made constraints against a sleeping dynamic body is recorded to wake it */
 [[gnu::noinline]] static void collide(World &world) {
     if (world.delta_time <= 0.0f) return;
     world.pairs.wake_contacts.length = 0;
     world.pairs.touch_changes.length = 0;
-    collide_pairs(world, world.workers[0], 0, world.pairs.colliding_pairs.length);
+    const uint64_t pair_count = world.pairs.colliding_pairs.length;
+    const uint64_t range_count = collide_range_count(world);
+    for (uint64_t range = 0; range < range_count; range++) {
+        collide_pairs(world, world.workers[(uint32_t)range], (uint32_t)(pair_count * range / range_count), (uint32_t)(pair_count * (range + 1) / range_count));
+    }
     concatenate_outputs(world);
 }
 
