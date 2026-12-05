@@ -21,6 +21,8 @@ namespace contact_solver {
 constexpr uint32_t GRAPH_COLOUR_COUNT = 24;
 constexpr uint32_t GRAPH_GROUP_COUNT = GRAPH_COLOUR_COUNT;
 
+struct SolverBody;
+
 }  // namespace contact_solver
 
 enum class StaticBody : uint32_t { NONE, A, B };
@@ -82,6 +84,8 @@ struct ContactSolver {
     collections::Span<uint32_t> order;
     collections::Span<uint32_t> buckets;
     collections::Span<uint32_t> body_colours;
+    /** by body index, the bodies of this step's contacts as prepare reads them */
+    collections::Span<contact_solver::SolverBody> bodies;
     /** the awake set's states, then the still slot and the padding slot */
     BodyState *states;
     /** the awake set's sims, by the same slots */

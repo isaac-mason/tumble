@@ -16,6 +16,19 @@ TUMBLE_NAMESPACE_BEGIN
 
 namespace contact_solver {
 
+/** a body as contact prepare reads it */
+struct SolverBody {
+    /** the world inverse inertia, zero unless dynamic: its xx, xy and xz, then its yy, yz and zz */
+    Vec3f inv_inertia_x;
+    Vec3f inv_inertia_yz;
+    MotionType motion_type;
+    /** sleep::INACTIVE_BODY_INDEX when not in the awake set */
+    uint32_t active_index;
+    bool translation_locked;
+    /** the body's place in the solver's states */
+    uint32_t slot;
+};
+
 namespace {
 
 struct W3 {
@@ -187,18 +200,6 @@ inline W3 inverse_rotate(const WQuat &q, const W3 &a) {
 
 inline V128 inverse_or_zero(V128 k) { return v4f::select(v4f::div(v4f::splat(1.0f), k), v4f::zero(), v4f::gt(k, v4f::zero())); }
 
-/** a body as contact prepare reads it */
-struct SolverBody {
-    /** the world inverse inertia, zero unless dynamic: its xx, xy and xz, then its yy, yz and zz */
-    Vec3f inv_inertia_x;
-    Vec3f inv_inertia_yz;
-    MotionType motion_type;
-    /** sleep::INACTIVE_BODY_INDEX when not in the awake set */
-    uint32_t active_index;
-    bool translation_locked;
-    /** the body's place in the solver's states */
-    uint32_t slot;
-};
 
 /** the still slot for a static body, the padding slot for a body in no awake set, else the body's place in the awake set */
 uint32_t slot_of(const RigidBody &body, uint32_t awake_count) {
@@ -626,6 +627,8 @@ static void make_constraint(ContactConstraint &c, const Manifold &manifold, cons
         return end;
     };
 
+    solver.bodies = temp_allocator::allocate_span<SolverBody>(temp, bodies.pool.length);
+    SolverBody *const table = solver.bodies.data;
     solver.buckets = temp_allocator::allocate_span<uint32_t>(temp, item_count);
     solver.order = temp_allocator::allocate_span<uint32_t>(temp, item_count);
     SolverSet &awake = bodies.sets.sets[solver_set::AWAKE];
@@ -648,9 +651,21 @@ static void make_constraint(ContactConstraint &c, const Manifold &manifold, cons
     collections::Span<uint32_t> uncoloured_contacts = temp_allocator::allocate_span<uint32_t>(temp, 2 * item_count);
     for (uint32_t first = 0, end; first < item_count; first = end) {
         end = group_end(first);
+        if (first + 8 < item_count) __builtin_prefetch(&contacts.contacts[rows[first + 8].contact_index]);
+        if (first + 4 < item_count) {
+            const Contacts::Contact &ahead = contacts.contacts[rows[first + 4].contact_index];
+            __builtin_prefetch(bodies.pool[ahead.body_index[0]]);
+            __builtin_prefetch(bodies.pool[ahead.body_index[1]]);
+        }
+        if (first + 2 < item_count) {
+            const Contacts::Contact &ahead = contacts.contacts[rows[first + 2].contact_index];
+            __builtin_prefetch(&bodies::sim(bodies, *bodies.pool[ahead.body_index[0]]));
+            __builtin_prefetch(&bodies::sim(bodies, *bodies.pool[ahead.body_index[1]]));
+            __builtin_prefetch(&contacts::manifolds_of(contacts, ahead)[rows[first + 2].manifold_index]);
+        }
         const Contacts::Contact &contact = contacts.contacts[rows[first].contact_index];
-        const SolverBody body_a = solver_body(bodies, contact.body_index[0]);
-        const SolverBody body_b = solver_body(bodies, contact.body_index[1]);
+        const SolverBody &body_a = table[contact.body_index[0]] = solver_body(bodies, contact.body_index[0]);
+        const SolverBody &body_b = table[contact.body_index[1]] = solver_body(bodies, contact.body_index[1]);
         const uint32_t kept = keep_colour(solver.body_colours.data, body_a, body_b, contact.colour);
         if (kept == contacts::NO_COLOUR) {
             uncoloured_contacts[2 * uncoloured] = first;
@@ -662,8 +677,8 @@ static void make_constraint(ContactConstraint &c, const Manifold &manifold, cons
     }
     for (uint32_t i = 0; i < uncoloured; i++) {
         Contacts::Contact &contact = contacts.contacts[rows[uncoloured_contacts[2 * i]].contact_index];
-        const SolverBody body_a = solver_body(bodies, contact.body_index[0]);
-        const SolverBody body_b = solver_body(bodies, contact.body_index[1]);
+        const SolverBody &body_a = table[contact.body_index[0]];
+        const SolverBody &body_b = table[contact.body_index[1]];
         const uint32_t colour = assign_colour(solver.body_colours.data, body_a, body_b);
         contact.colour = colour == OVERFLOW_COLOUR ? contacts::NO_COLOUR : colour;
         bucket_items(contact, uncoloured_contacts[2 * i], uncoloured_contacts[2 * i + 1], colour, body_a, body_b);
@@ -718,8 +733,8 @@ static void make_constraint(ContactConstraint &c, const Manifold &manifold, cons
     for (uint32_t item = 0; item < item_count; item++) {
         const uint32_t contact_index = rows[item].contact_index;
         const Contacts::Contact &contact = contacts.contacts[contact_index];
-        const SolverBody body_a = solver_body(bodies, contact.body_index[0]);
-        const SolverBody body_b = solver_body(bodies, contact.body_index[1]);
+        const SolverBody &body_a = table[contact.body_index[0]];
+        const SolverBody &body_b = table[contact.body_index[1]];
         const uint32_t slot = solver.buckets[solver.order[item]];
         ContactBatch &batch = solver.batches[slot / 4];
         const uint32_t lane = slot % 4;
@@ -735,6 +750,23 @@ static void make_constraint(ContactConstraint &c, const Manifold &manifold, cons
     static const ContactConstraint empty_constraint = {};
     static const SolverBody still_body = {};
     for (uint32_t b = 0; b < num_batches; b++) {
+        if (b + 4 < num_batches) {
+            const ContactBatch &ahead = solver.batches[b + 4];
+            for (uint32_t lane = 0; lane < 4; lane++) {
+                if (ahead.contact_index[lane] != ~0u) __builtin_prefetch(&contacts.contacts[ahead.contact_index[lane]]);
+            }
+        }
+        if (b + 2 < num_batches) {
+            const ContactBatch &ahead = solver.batches[b + 2];
+            for (uint32_t lane = 0; lane < 4; lane++) {
+                if (ahead.contact_index[lane] == ~0u) continue;
+                const char *manifold = (const char *)&contacts::manifolds_of(contacts, contacts.contacts[ahead.contact_index[lane]])[ahead.manifold_index[lane]];
+                __builtin_prefetch(manifold);
+                __builtin_prefetch(manifold + 64);
+                __builtin_prefetch(manifold + 128);
+                __builtin_prefetch(manifold + 192);
+            }
+        }
         ContactBatch &batch = solver.batches[b];
         LaneInput inputs[4];
         ContactConstraint lane_constraints[4];
@@ -748,8 +780,8 @@ static void make_constraint(ContactConstraint &c, const Manifold &manifold, cons
             }
             valid_lanes |= 1u << lane;
             const Contacts::Contact &contact = contacts.contacts[batch.contact_index[lane]];
-            lane_bodies_a[lane] = solver_body(bodies, contact.body_index[0]);
-            lane_bodies_b[lane] = solver_body(bodies, contact.body_index[1]);
+            lane_bodies_a[lane] = table[contact.body_index[0]];
+            lane_bodies_b[lane] = table[contact.body_index[1]];
             make_constraint(lane_constraints[lane], contacts::manifolds_of(contacts, contact)[batch.manifold_index[lane]], rows[batch.row_index[lane]]);
             inputs[lane] = {&lane_constraints[lane], &lane_bodies_a[lane], &lane_bodies_b[lane]};
         }
@@ -997,6 +1029,7 @@ void release(ContactSolver &solver, TempAllocator &temp) {
     temp_allocator::free_span(temp, solver.batches);
     temp_allocator::free_span(temp, solver.order);
     temp_allocator::free_span(temp, solver.buckets);
+    temp_allocator::free_span(temp, solver.bodies);
     temp_allocator::free_span(temp, solver.body_colours);
     solver = {};
 }
