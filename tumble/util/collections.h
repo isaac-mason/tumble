@@ -238,12 +238,18 @@ struct Chunks {
     }
 
     T &operator[](size_t i) const {
-        TUMBLE_ASSERT((i >> chunk_shift) < chunk_count);
+        TUMBLE_ASSERT((i >> chunk_shift) < __atomic_load_n(&chunk_count, __ATOMIC_RELAXED));
         return table[i >> chunk_shift][i & chunk_mask];
     }
 
     /** elements in the chunks made so far */
     size_t capacity() const { return (size_t)chunk_count << chunk_shift; }
+
+    /** room in the table for element `i`'s chunk, so a later reach up to it moves nothing a reader holds */
+    void reserve_table(size_t i) {
+        const size_t wanted = (i >> chunk_shift) + 1;
+        if (wanted > table_capacity) grow_table(wanted);
+    }
 
     /** chunks until element `i` has one */
     void reach(size_t i) {
@@ -255,7 +261,8 @@ struct Chunks {
             if constexpr (!TRIVIAL) {
                 for (uint32_t e = 0; e < size; e++) util::construct<T>(&chunk[e]);
             }
-            table[chunk_count++] = chunk;
+            table[chunk_count] = chunk;
+            __atomic_store_n(&chunk_count, chunk_count + 1, __ATOMIC_RELAXED);
         }
     }
 

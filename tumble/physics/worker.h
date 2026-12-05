@@ -33,6 +33,8 @@ struct CollideOutput {
     collections::Array<int32_t> touch_changes;
     /** the manifolds that began and were removed, as the contact end events */
     collections::Array<ContactEndEvent> contact_ends;
+    /** the contacts whose body pair the listener rejected: removed once every worker is done */
+    collections::Array<int32_t> rejected_contacts;
 };
 
 /** what one worker of the collide and the ccd sweep writes besides the contacts it owns */

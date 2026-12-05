@@ -54,6 +54,7 @@ struct BodyStage {
 
 /** fewest bodies a worker takes of a stage, below which a call's hand-off costs more than the work */
 constexpr uint32_t BODY_STAGE_MIN_RANGE = 256;
+constexpr uint32_t COLLIDE_MIN_RANGE = 64;
 
 static void read_motion_range(uint32_t begin, uint32_t end, uint32_t, void *context) {
     const BodyStage &stage = *static_cast<const BodyStage *>(context);
@@ -241,14 +242,17 @@ static bool wakes_a_body(const RigidBody &body_a, const RigidBody &body_b) {
            (body_b.motion_type == MotionType::DYNAMIC && bodies::is_sleeping(body_b));
 }
 
-/** whether the listener rejects the pair; its manifolds are then removed */
-static bool reject_pair(World &world, WorkerContext &worker, Contacts::Contact &contact, const RigidBody &body_a, const RigidBody &body_b, int32_t contact_index) {
+static bool rejects_pair(const World &world, const RigidBody &body_a, const RigidBody &body_b, int32_t contact_index) {
     ContactListener *listener = world.events.listener;
     if (listener == nullptr || listener->on_body_pair_validate == nullptr) return false;
-    if (listener->on_body_pair_validate(*listener, make_pair_event(body_a, body_b, contact_index))) return false;
+    return !listener->on_body_pair_validate(*listener, make_pair_event(body_a, body_b, contact_index));
+}
+
+/** the pair a listener rejected has no contacts this step: its island link and manifolds are removed, the ends pushed to `ends` */
+static void remove_rejected_pair(World &world, collections::Array<ContactEndEvent> &ends, int32_t contact_index) {
+    Contacts::Contact &contact = world.contacts.contacts[(uint32_t)contact_index];
     islands::unlink_contact(world.islands, world.contacts, contact_index);
-    if (contact.manifold_count != 0) contacts::clear_manifolds(worker.output.contact_ends, world.contacts, contact, world.events, false);
-    return true;
+    if (contact.manifold_count != 0) contacts::clear_manifolds(ends, world.contacts, contact, world.events, false);
 }
 
 /** the rows made for the contact since `first_row` take the places its manifolds will have once the ones not processed this step are removed */
@@ -376,7 +380,7 @@ static void concatenate_outputs(World &world) {
 
 /**
  * the pairs [begin, end) of the sweep's emitted collided on one worker: it writes the pairs' contacts and its own output,
- * and a listener's callbacks come in pair order
+ * and its listener callbacks come in pair order within the range, ranges running at once
  */
 static void collide_pairs(World &world, WorkerContext &worker, uint32_t begin, uint32_t end) {
     const collections::Array<Pairs::CollidingPair> &colliding_pairs = world.pairs.colliding_pairs;
@@ -410,7 +414,10 @@ static void collide_pairs(World &world, WorkerContext &worker, uint32_t begin, u
         const int32_t contact_index = colliding_pairs[i].contact_index;
         RigidBody *body_a = world.bodies.pool[colliding_pairs[i].body_index_a];
         RigidBody *body_b = world.bodies.pool[colliding_pairs[i].body_index_b];
-        if (reject_pair(world, worker, world.contacts.contacts[(uint32_t)contact_index], *body_a, *body_b, contact_index)) continue;
+        if (rejects_pair(world, *body_a, *body_b, contact_index)) {
+            output.rejected_contacts.push(contact_index);
+            continue;
+        }
         const bool constrained = collide_contact(world, worker, contact_index, body_a, body_b);
         if (constrained && wakes_a_body(*body_a, *body_b)) output.wake_contacts.push(contact_index);
         if (changes_touching(world.contacts, contact_index, *body_a, *body_b, constrained)) {
@@ -419,9 +426,18 @@ static void collide_pairs(World &world, WorkerContext &worker, uint32_t begin, u
     }
 }
 
-/** how many contiguous ranges of the emitted pairs the collide may take: one while a callback needs the pairs in order and on the calling thread, else one per worker */
-static uint32_t collide_range_count(const World &world) {
-    return events::has_collide_hooks(world.events) ? 1 : world.workers.length;
+static void collide_range(uint32_t begin, uint32_t end, uint32_t worker_index, void *context) {
+    World &world = *static_cast<World *>(context);
+    collide_pairs(world, world.workers[worker_index], begin, end);
+}
+
+/** the rejected pairs' removals, in the order their pairs were emitted */
+static void remove_rejected_pairs(World &world) {
+    for (uint32_t w = 0; w < world.workers.length; w++) {
+        collections::Array<int32_t> &rejected = world.workers[w].output.rejected_contacts;
+        for (uint32_t i = 0; i < rejected.length; i++) remove_rejected_pair(world, world.events.contact_ends, rejected[i]);
+        rejected.length = 0;
+    }
 }
 
 /** every pair the sweep emitted collided; a contact that made constraints against a sleeping dynamic body is recorded to wake it */
@@ -429,12 +445,11 @@ static uint32_t collide_range_count(const World &world) {
     if (world.delta_time <= 0.0f) return;
     world.pairs.wake_contacts.length = 0;
     world.pairs.touch_changes.length = 0;
-    const uint64_t pair_count = world.pairs.colliding_pairs.length;
-    const uint64_t range_count = collide_range_count(world);
-    for (uint64_t range = 0; range < range_count; range++) {
-        collide_pairs(world, world.workers[(uint32_t)range], (uint32_t)(pair_count * range / range_count), (uint32_t)(pair_count * (range + 1) / range_count));
-    }
+    const uint32_t pair_count = world.pairs.colliding_pairs.length;
+    if (world.workers.length > 1) contacts::reserve_for_pairs(world.contacts, pair_count);
+    parallel_for(world, collide_range, pair_count, COLLIDE_MIN_RANGE, &world);
     concatenate_outputs(world);
+    remove_rejected_pairs(world);
 }
 
 static void wake_dynamic_bodies(World &world, RigidBody &body_a, RigidBody &body_b) {
@@ -468,7 +483,10 @@ static void add_woken_contacts(World &world, WorkerContext &worker, uint32_t &re
 
             RigidBody &body_a = *world.bodies.pool[(uint32_t)contact.body_index[0]];
             RigidBody &body_b = *world.bodies.pool[(uint32_t)contact.body_index[1]];
-            if (reject_pair(world, worker, contact, body_a, body_b, contact_index)) continue;
+            if (rejects_pair(world, body_a, body_b, contact_index)) {
+                remove_rejected_pair(world, worker.output.contact_ends, contact_index);
+                continue;
+            }
             const bool constrained = collide_contact(world, worker, contact_index, &body_a, &body_b);
             if (constrained) wake_dynamic_bodies(world, body_a, body_b);
             if (changes_touching(world.contacts, contact_index, body_a, body_b, constrained)) set_touching(world, contact_index, constrained);

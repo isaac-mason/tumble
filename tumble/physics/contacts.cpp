@@ -94,7 +94,26 @@ static void reserve_doubling(collections::Array<T> &vec, uint32_t needed) {
     vec.reserve(needed > vec.capacity * 2 ? needed : vec.capacity * 2);
 }
 
+struct AllocatorLock {
+    uint32_t &word;
+
+    explicit AllocatorLock(uint32_t &word) : word(word) {
+        while (__atomic_exchange_n(&word, 1u, __ATOMIC_ACQUIRE) != 0) {
+            while (__atomic_load_n(&word, __ATOMIC_RELAXED) != 0) {
+            }
+        }
+    }
+    ~AllocatorLock() { __atomic_store_n(&word, 0u, __ATOMIC_RELEASE); }
+    AllocatorLock(const AllocatorLock &) = delete;
+    AllocatorLock &operator=(const AllocatorLock &) = delete;
+};
+
+static uint32_t manifold_chunk_shift(uint32_t manifold_class) {
+    return manifold_class > MANIFOLD_CHUNK_SHIFT ? manifold_class : MANIFOLD_CHUNK_SHIFT;
+}
+
 static uint32_t acquire_block(Contacts &contacts, uint32_t manifold_class) {
+    const AllocatorLock lock(contacts.allocator_lock);
     collections::Array<uint32_t> &free_blocks = contacts.free_manifold_blocks[manifold_class];
     if (free_blocks.length > 0) {
         const uint32_t block = free_blocks[free_blocks.length - 1];
@@ -102,10 +121,7 @@ static uint32_t acquire_block(Contacts &contacts, uint32_t manifold_class) {
         return block;
     }
     collections::Chunks<Manifold> &records = contacts.manifold_blocks[manifold_class];
-    if (records.chunk_shift == 0) {
-        const uint32_t shift = manifold_class > MANIFOLD_CHUNK_SHIFT ? manifold_class : MANIFOLD_CHUNK_SHIFT;
-        records.configure(shift);
-    }
+    if (records.chunk_shift == 0) records.configure(manifold_chunk_shift(manifold_class));
     const uint32_t block = contacts.manifold_block_count[manifold_class]++;
     records.reach(((size_t)(block + 1) << manifold_class) - 1);
     free_blocks.reserve(block + 1);
@@ -113,6 +129,7 @@ static uint32_t acquire_block(Contacts &contacts, uint32_t manifold_class) {
 }
 
 static void release_block(Contacts &contacts, uint32_t manifold_class, uint32_t block) {
+    const AllocatorLock lock(contacts.allocator_lock);
     contacts.free_manifold_blocks[manifold_class].push(block);
 }
 
@@ -330,6 +347,7 @@ ConvexPairCache &get_convex_cache(Contacts &contacts, int32_t contact_index, con
 LeafCache &get_leaf_cache(Contacts &contacts, int32_t contact_index) {
     int32_t &index = contacts.contacts[(uint32_t)contact_index].leaf_cache_index;
     if (index == -1) {
+        const AllocatorLock lock(contacts.allocator_lock);
         if (contacts.free_leaf_caches.length > 0) {
             index = contacts.free_leaf_caches[contacts.free_leaf_caches.length - 1];
             contacts.free_leaf_caches.pop();
@@ -340,6 +358,18 @@ LeafCache &get_leaf_cache(Contacts &contacts, int32_t contact_index) {
         }
     }
     return contacts.leaf_caches[(uint32_t)index];
+}
+
+void reserve_for_pairs(Contacts &contacts, uint32_t pair_count) {
+    if (pair_count == 0) return;
+    for (uint32_t manifold_class = 1; manifold_class < MANIFOLD_CLASS_COUNT; manifold_class++) {
+        collections::Chunks<Manifold> &records = contacts.manifold_blocks[manifold_class];
+        if (records.chunk_shift == 0) records.configure(manifold_chunk_shift(manifold_class));
+        const size_t blocks = (size_t)contacts.manifold_block_count[manifold_class] + pair_count;
+        records.reserve_table((blocks << manifold_class) - 1);
+    }
+    if (contacts.leaf_caches.chunk_shift == 0) contacts.leaf_caches.configure(LEAF_CACHE_CHUNK_SHIFT);
+    contacts.leaf_caches.reserve_table((size_t)contacts.leaf_cache_count + pair_count - 1);
 }
 
 void invalidate_body_cache(Contacts &contacts, const RigidBody &body) {

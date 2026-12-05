@@ -1,4 +1,5 @@
 #include "physics/world_test_scene.h"
+#include "physics/recording_listener.h"
 #include "tumble/math/scalar.h"
 #include "tumble/physics/islands.h"
 #include "tumble/physics/shapes/compound.h"
@@ -104,12 +105,21 @@ BodyId add_dynamic(Scene &scene, Shape *shape, const Float3 &position, bool obse
     return rigid_body::create(*scene.world_scene.world, settings);
 }
 
+void *run_task_now(Task task, void *task_context, void *) {
+    task(task_context);
+    return nullptr;
+}
+
+void finish_task_that_ran(void *, void *) {}
+
 Scene make_scene(uint32_t worker_count) {
     dispatch::init();
     Scene scene = {};
     WorldSettings settings = make_world_test_settings(scene.world_scene.moving, scene.world_scene.not_moving);
     scene.world_scene.world = world::create(settings);
     world::set_worker_count(*scene.world_scene.world, worker_count);
+    scene.world_scene.world->settings.tasks.enqueue_task = run_task_now;
+    scene.world_scene.world->settings.tasks.finish_task = finish_task_that_ran;
     WorldScene &w = scene.world_scene;
     add_body(w, make_grid_floor(), MotionType::STATIC, {0.0f, 0.0f, 0.0f});
     add_body(w, make_pen(), MotionType::STATIC, {0.0f, 0.0f, 0.0f});
@@ -131,6 +141,15 @@ Scene make_scene(uint32_t worker_count) {
     }
     for (uint32_t i = 0; i < 6; i++) {
         add_dynamic(scene, box::create({.half_extents = vec3f::splat(0.45f)}), {5.0f + 0.04f * (float)i, 0.5f + 0.95f * (float)i, 5.0f}, true);
+    }
+    for (uint32_t i = 0; i < 2 * 14 * 14; i++) {
+        const uint32_t layer = i / (14 * 14);
+        const float x = -6.5f + (float)(i % 14) + 0.3f * (float)layer;
+        const float z = -6.5f + (float)((i / 14) % 14) + 0.2f * (float)layer;
+        if (x > -3.7f && x < 3.7f && z > -3.7f && z < 3.7f) continue;
+        const Float3 position = {x + 0.02f * (float)(i % 4), 0.5f + 0.05f * (float)(i % 3) + (i % 7 == 0 ? 1.0f : 0.0f) + 1.0f * (float)layer, z};
+        Shape *shape = i % 3 == 0 ? (Shape *)sphere::create({.radius = 0.42f}) : (Shape *)box::create({.half_extents = vec3f::make(0.45f, 0.35f, 0.4f)});
+        add_dynamic(scene, shape, position, i % 4 != 0);
     }
     return scene;
 }
@@ -193,32 +212,6 @@ void hash_events(Hash &hash, const World &world) {
     }
 }
 
-void hash_log(Hash &hash, const EventLog &log) {
-    hash.word(log.pairs.length);
-    for (uint32_t i = 0; i < log.pairs.length; i++) {
-        hash.word(log.pairs[i].body_id_a);
-        hash.word(log.pairs[i].body_id_b);
-        hash.word((uint32_t)log.pairs[i].contact_index);
-    }
-    hash.word(log.contacts_added.length);
-    for (uint32_t i = 0; i < log.contacts_added.length; i++) {
-        hash.word(log.contacts_added[i].manifold_index);
-        hash.word((uint32_t)log.contacts_added[i].contact_index);
-        hash.real(log.contacts_added[i].penetration);
-    }
-    hash.word(log.contacts_persisted.length);
-    for (uint32_t i = 0; i < log.contacts_persisted.length; i++) {
-        hash.word(log.contacts_persisted[i].manifold_index);
-        hash.word((uint32_t)log.contacts_persisted[i].contact_index);
-        hash.real(log.contacts_persisted[i].penetration);
-    }
-    hash.word(log.contacts_removed.length);
-    for (uint32_t i = 0; i < log.contacts_removed.length; i++) {
-        hash.word(log.contacts_removed[i].body_id_a);
-        hash.word(log.contacts_removed[i].body_id_b);
-    }
-}
-
 constexpr uint32_t STEP_COUNT = 360;
 
 struct Trace {
@@ -240,7 +233,8 @@ void act(Scene &scene, uint32_t step) {
 Trace run(uint32_t worker_count, bool listening) {
     Scene scene = make_scene(worker_count);
     World &world = *scene.world_scene.world;
-    if (listening) step_events(world);
+    RecordingListener recorder = {};
+    if (listening) start_recording(recorder, world, 6, 9, true);
     Trace trace = {};
     for (uint32_t step = 0; step < STEP_COUNT; step++) {
         act(scene, step);
@@ -248,7 +242,11 @@ Trace run(uint32_t worker_count, bool listening) {
         Hash hash;
         hash_world(hash, world);
         hash_events(hash, world);
-        if (listening) hash_log(hash, step_events(world));
+        if (listening) {
+            const uint64_t calls = take_recorded_calls(recorder);
+            hash.word((uint32_t)calls);
+            hash.word((uint32_t)(calls >> 32));
+        }
         trace.step_hashes.push(hash.value);
         trace.begins_seen += world::contact_begin_events(world).length;
         trace.ends_seen += world::contact_end_events(world).length;
@@ -260,6 +258,7 @@ Trace run(uint32_t worker_count, bool listening) {
         trace.used_every_worker = trace.used_every_worker && used;
         if (w != 0) trace.used_a_later_worker = trace.used_a_later_worker || used;
     }
+    if (listening) stop_recording(recorder);
     release_world_scene(scene.world_scene);
     return trace;
 }
@@ -273,8 +272,8 @@ void check_same_as_one_worker(TestCtx &ctx, uint32_t worker_count, bool listenin
     CHECK(ctx, differing == 0);
     CHECK(ctx, one.begins_seen > 0 && one.ends_seen > 0);
     CHECK(ctx, one.begins_seen == many.begins_seen && one.ends_seen == many.ends_seen);
-    CHECK(ctx, many.used_a_later_worker == !listening);
-    CHECK(ctx, many.used_every_worker == !listening);
+    CHECK(ctx, many.used_a_later_worker);
+    CHECK(ctx, many.used_every_worker);
 }
 
 }  // namespace
@@ -283,9 +282,24 @@ void test_collide_workers_three_ranges_match_one_worker(TestCtx &ctx) { check_sa
 
 void test_collide_workers_seven_ranges_match_one_worker(TestCtx &ctx) { check_same_as_one_worker(ctx, 7, false); }
 
-void test_collide_workers_a_listener_collides_as_one_range(TestCtx &ctx) { check_same_as_one_worker(ctx, 3, true); }
+void test_collide_workers_a_listener_that_rejects_and_edits_collides_the_same_on_three_ranges(TestCtx &ctx) {
+    check_same_as_one_worker(ctx, 3, true);
+}
 
-void test_collide_workers_a_removed_hook_alone_collides_as_one_range(TestCtx &ctx) {
+void test_collide_workers_a_listener_that_rejects_and_edits_collides_the_same_on_seven_ranges(TestCtx &ctx) {
+    check_same_as_one_worker(ctx, 7, true);
+}
+
+void test_collide_workers_the_listener_changes_what_the_world_does(TestCtx &ctx) {
+    const Trace plain = run(1, false);
+    const Trace listened = run(1, true);
+    uint32_t differing = 0;
+    for (uint32_t i = 0; i < STEP_COUNT; i++) differing += plain.step_hashes[i] != listened.step_hashes[i];
+    CHECK(ctx, differing > 0);
+    CHECK(ctx, plain.begins_seen != listened.begins_seen || plain.ends_seen != listened.ends_seen);
+}
+
+void test_collide_workers_a_removed_hook_alone_hears_every_removal_on_four_ranges(TestCtx &ctx) {
     static uint32_t removals;
     const auto count_removals = [](ContactListener &, const ContactRemovedEvent &) { removals++; };
     uint32_t totals[2];
@@ -302,7 +316,7 @@ void test_collide_workers_a_removed_hook_alone_collides_as_one_range(TestCtx &ct
             step_world(world);
         }
         totals[k] = removals;
-        CHECK(ctx, (world.workers[workers - 1].narrowphase.pair.points.capacity != 0) == (workers == 1));
+        CHECK(ctx, world.workers[workers - 1].narrowphase.pair.points.capacity != 0);
         world::destroy(&world);
     }
     CHECK(ctx, totals[0] > 0 && totals[0] == totals[1]);

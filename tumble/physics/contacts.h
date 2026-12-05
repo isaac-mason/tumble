@@ -135,6 +135,8 @@ struct Contacts {
     collections::Chunks<LeafCache> leaf_caches;
     uint32_t leaf_cache_count;
     collections::Array<int32_t> free_leaf_caches;
+    /** held while a block or leaf cache is made or taken, which the pairs of a collide on several workers do */
+    uint32_t allocator_lock;
     /**
      * a removed body's manifolds, reported at the start of the next step: [body_id_a, body_id_b, sub_shape_id_a,
      * sub_shape_id_b, began] each
@@ -227,6 +229,8 @@ void invalidate_all_recycling(Contacts &contacts);
 ConvexPairCache &get_convex_cache(Contacts &contacts, int32_t contact_index, const RigidBody &body_a, const RigidBody &body_b);
 /** the contact's leaf cache, made on first use */
 LeafCache &get_leaf_cache(Contacts &contacts, int32_t contact_index);
+/** room in the chunk tables for `pair_count` pairs to each take a new block of every class and a new leaf cache, so workers colliding them never grow a table */
+void reserve_for_pairs(Contacts &contacts, uint32_t pair_count);
 
 }  // namespace contacts
 
