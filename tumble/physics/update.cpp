@@ -1054,6 +1054,8 @@ static void colour_joints(World &world, ContactSolver &contacts, collections::Sp
     colour_joints(world, contacts, joint_ids, joint_groups, joints_by_group, group_joint_start);
     contact_solver::prepare(contacts, world.temp_allocator, world.contact_constraints, world.contacts, world.bodies, warm_start_ratio, contact_softness,
                             static_softness, world.settings.narrowphase.speculative_contact_distance);
+    contact_solver::fill_batches(contacts, 0, contacts.batches.length);
+    const auto batches_of = [&](uint32_t group) { return contacts.group_batch_start[group]; };
     const auto joints_in_group = [&](uint32_t group) {
         return collections::Span<const Constraints::JointRef>{joints_by_group.data + group_joint_start[group],
                                                               group_joint_start[group + 1] - group_joint_start[group]};
@@ -1064,13 +1066,13 @@ static void colour_joints(World &world, ContactSolver &contacts, collections::Sp
 
         for (uint32_t group = 0; group < contact_solver::GRAPH_GROUP_COUNT; group++) {
             constraints::warm_start_joints(joints_in_group(group), joint_context);
-            if (substep > 0 || warm_start_ratio > 0.0f) contact_solver::warm_start(contacts, group);
+            if (substep > 0 || warm_start_ratio > 0.0f) contact_solver::warm_start(contacts, batches_of(group), batches_of(group + 1));
         }
 
         for (uint32_t pass = 0; pass < solver_settings.push_passes; pass++) {
             for (uint32_t group = 0; group < contact_solver::GRAPH_GROUP_COUNT; group++) {
                 constraints::solve_joints(joints_in_group(group), joint_context, true);
-                contact_solver::push(contacts, group, inv_substep_time, solver_settings.contact_push_max_velocity);
+                contact_solver::push(contacts, batches_of(group), batches_of(group + 1), inv_substep_time, solver_settings.contact_push_max_velocity);
             }
         }
 
@@ -1079,15 +1081,15 @@ static void colour_joints(World &world, ContactSolver &contacts, collections::Sp
         for (uint32_t pass = 0; pass < solver_settings.relax_passes; pass++) {
             for (uint32_t group = 0; group < contact_solver::GRAPH_GROUP_COUNT; group++) {
                 constraints::solve_joints(joints_in_group(group), joint_context, false);
-                contact_solver::relax(contacts, group, inv_substep_time);
+                contact_solver::relax(contacts, batches_of(group), batches_of(group + 1), inv_substep_time);
             }
         }
     }
 
     for (uint32_t i = 0; i < solver_settings.restitution_passes; i++) {
-        contact_solver::apply_restitution(contacts, inv_substep_time, solver_settings.min_velocity_for_restitution);
+        contact_solver::apply_restitution(contacts, 0, contacts.batches.length, inv_substep_time, solver_settings.min_velocity_for_restitution);
     }
-    contact_solver::store_impulses(contacts, world.contact_constraints, world.contacts);
+    contact_solver::store_impulses(contacts, world.contact_constraints, world.contacts, 0, contacts.batches.length);
     constraints::append_joint_events(world.constraints, joint_ids, world.events.joints);
 
     contact_solver::release(contacts, world.temp_allocator);

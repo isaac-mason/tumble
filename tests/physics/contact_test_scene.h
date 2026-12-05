@@ -138,15 +138,17 @@ inline void begin_contact_solve(ContactScene &scene, Softness softness = softnes
     contact_solver::begin_colouring(scene.solver, world.temp_allocator, world.bodies);
     contact_solver::prepare(scene.solver, world.temp_allocator, world.contact_constraints, world.contacts, world.bodies,
                             1.0f, softness, softness, world.settings.narrowphase.speculative_contact_distance);
+    contact_solver::fill_batches(scene.solver, 0, scene.solver.batches.length);
 }
 
 inline void warm_start_contacts(ContactScene &scene) {
-    for (uint32_t group = 0; group < contact_solver::GRAPH_GROUP_COUNT; group++) contact_solver::warm_start(scene.solver, group);
+    for (uint32_t group = 0; group < contact_solver::GRAPH_GROUP_COUNT; group++) contact_solver::warm_start(scene.solver, scene.solver.group_batch_start[group], scene.solver.group_batch_start[group + 1]);
 }
 
 inline void push_contacts(ContactScene &scene, float inv_substep_time) {
     for (uint32_t group = 0; group < contact_solver::GRAPH_GROUP_COUNT; group++) {
-        contact_solver::push(scene.solver, group, inv_substep_time, scene.world->settings.solver.contact_push_max_velocity);
+        contact_solver::push(scene.solver, scene.solver.group_batch_start[group], scene.solver.group_batch_start[group + 1], inv_substep_time,
+                             scene.world->settings.solver.contact_push_max_velocity);
     }
 }
 
@@ -154,13 +156,13 @@ inline void solve_contacts(ContactScene &scene, uint32_t iterations) {
     for (uint32_t i = 0; i < iterations; i++) {
         const float inv_h = 1.0f / CONTACT_SCENE_DELTA_TIME;
         push_contacts(scene, inv_h);
-        for (uint32_t group = 0; group < contact_solver::GRAPH_GROUP_COUNT; group++) contact_solver::relax(scene.solver, group, inv_h);
+        for (uint32_t group = 0; group < contact_solver::GRAPH_GROUP_COUNT; group++) contact_solver::relax(scene.solver, scene.solver.group_batch_start[group], scene.solver.group_batch_start[group + 1], inv_h);
     }
 }
 
 /** the solver's impulses back into the constraints */
 inline void end_contact_solve(ContactScene &scene) {
-    contact_solver::store_impulses(scene.solver, scene.world->contact_constraints, scene.world->contacts);
+    contact_solver::store_impulses(scene.solver, scene.world->contact_constraints, scene.world->contacts, 0, scene.solver.batches.length);
     contact_solver::release(scene.solver, scene.world->temp_allocator);
 }
 
@@ -170,7 +172,7 @@ inline void solve_contact_velocities(ContactScene &scene, uint32_t iterations) {
     warm_start_contacts(scene);
     solve_contacts(scene, iterations);
     for (uint32_t i = 0; i < scene.world->settings.solver.restitution_passes; i++) {
-        contact_solver::apply_restitution(scene.solver, 1.0f / CONTACT_SCENE_DELTA_TIME,
+        contact_solver::apply_restitution(scene.solver, 0, scene.solver.batches.length, 1.0f / CONTACT_SCENE_DELTA_TIME,
                                           scene.world->settings.solver.min_velocity_for_restitution);
     }
     end_contact_solve(scene);

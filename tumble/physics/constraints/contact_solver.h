@@ -36,7 +36,9 @@ struct ContactBatch {
     uint32_t row_index[4];
     uint32_t first_point;
     uint32_t num_points;
-    uint32_t translation_locked_lanes;
+    uint16_t translation_locked_lanes;
+    /** the lanes whose bodies the batch writes back, a bit each for a's lanes then b's: those that are dynamic and in the awake set */
+    uint16_t write_lanes;
     StaticBody static_body;
     V128 inv_mass_a;
     V128 inv_mass_b;
@@ -91,6 +93,13 @@ struct ContactSolver {
     /** the awake set's sims, by the same slots */
     const BodySim *sims;
     uint32_t group_batch_start[contact_solver::GRAPH_GROUP_COUNT + 1];
+    /** what the fill of the batches reads, set by prepare */
+    const ContactRow *rows;
+    Contacts *contacts;
+    float warm_start_ratio;
+    Softness contact_softness;
+    Softness static_softness;
+    float inv_speculative_distance;
 };
 
 namespace contact_solver {
@@ -112,16 +121,20 @@ uint32_t colour_group(ContactSolver &solver, const JointBody &body_a, const Join
  * the batches for the step's rows, built from their manifolds: the manifolds' points and impulses are what the batches
  * warm start from. a contact keeps last step's colour while it is still free for both bodies, the rest are coloured after in
  * order, and the colours are stored back on the contacts. a contact of one manifold goes in a batch of four with others of
- * its colour; a contact flagged multi_manifold has each of its manifolds in a batch of its own, in the contact's colour
+ * its colour; a contact flagged multi_manifold has each of its manifolds in a batch of its own, in the contact's colour, the batches of one contact together
+ * in a colour. it places the rows and leaves the batches to fill_batches
  */
 void prepare(ContactSolver &solver, TempAllocator &temp, ContactConstraints &contact_constraints, Contacts &contacts, Bodies &bodies,
              float warm_start_ratio, Softness contact_softness, Softness static_softness, float speculative_distance);
-void warm_start(ContactSolver &solver, uint32_t group);
-void push(ContactSolver &solver, uint32_t group, float inv_substep_time, float contact_speed);
-void relax(ContactSolver &solver, uint32_t group, float inv_substep_time);
-void apply_restitution(ContactSolver &solver, float inv_substep_time, float threshold);
+/** the fill of the batches [first, end) from the rows prepare placed in them: each batch is written alone, so ranges of it may be filled at once */
+void fill_batches(ContactSolver &solver, uint32_t first, uint32_t end);
+/** the passes over the batches [first, end): a group's, or a block of one */
+void warm_start(ContactSolver &solver, uint32_t first, uint32_t end);
+void push(ContactSolver &solver, uint32_t first, uint32_t end, float inv_substep_time, float contact_speed);
+void relax(ContactSolver &solver, uint32_t first, uint32_t end, float inv_substep_time);
+void apply_restitution(ContactSolver &solver, uint32_t first, uint32_t end, float inv_substep_time, float threshold);
 /** the batches' impulses back into the manifolds they were built from */
-void store_impulses(const ContactSolver &solver, const ContactConstraints &contact_constraints, Contacts &contacts);
+void store_impulses(const ContactSolver &solver, const ContactConstraints &contact_constraints, Contacts &contacts, uint32_t first, uint32_t end);
 void release(ContactSolver &solver, TempAllocator &temp);
 
 }  // namespace contact_solver
