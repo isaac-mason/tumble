@@ -74,7 +74,7 @@ void test_islands_touching_contacts_merge_and_list_in_order(TestCtx &ctx) {
     // a contact leaving counts against the island and is no longer in it
     untouch(scene, ab);
     CHECK(ctx, island_of(scene, a).constraint_remove_count == 1 && island_of(scene, a).contacts.count == 1);
-    CHECK(ctx, scene.world->contacts.contacts[(uint32_t)ab].island.island == islands::NONE);
+    CHECK(ctx, scene.world->contacts.contact_islands[(uint32_t)ab].island == islands::NONE);
     untouch(scene, ab);
     CHECK(ctx, island_of(scene, a).constraint_remove_count == 1);
     release_contact_scene(scene);
@@ -101,7 +101,7 @@ void test_islands_forced_sleep_splits_an_island_that_came_apart(TestCtx &ctx) {
     CHECK(ctx, same_island(scene, c, d) && !same_island(scene, a, c));
     CHECK(ctx, island_of(scene, a).bodies.count == 2 && island_of(scene, a).contacts.count == 1 && island_of(scene, a).constraint_remove_count == 0);
     CHECK(ctx, island_of(scene, c).bodies.count == 2 && island_of(scene, c).contacts.count == 1 && island_of(scene, c).set_index == solver_set::AWAKE);
-    CHECK(ctx, scene.world->contacts.contacts[(uint32_t)cd].island.island == record_of(scene, c).island.island);
+    CHECK(ctx, scene.world->contacts.contact_islands[(uint32_t)cd].island == record_of(scene, c).island.island);
     CHECK(ctx, record_of(scene, a).set_index == record_of(scene, b).set_index && record_of(scene, a).set_index >= solver_set::FIRST_SLEEPING);
     CHECK(ctx, scene.world->bodies.sets.sets[record_of(scene, a).set_index].island == record_of(scene, a).island.island);
     release_contact_scene(scene);

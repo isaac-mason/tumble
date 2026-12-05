@@ -94,8 +94,6 @@ struct Contacts {
         uint32_t collided_frame;
         /** the graph colour it was solved in, kept while still free for both bodies and while it has manifolds; contacts::NO_COLOUR for none */
         uint32_t colour;
-        /** the island of the two dynamic bodies it makes constraints between, in its list of contacts; none when it makes none, or a body is not dynamic */
-        IslandLinks island;
         /** a shape of the pair can give more than one manifold: it is solved a manifold at a time, not in the wide batches */
         bool multi_manifold;
         /** its entry in Contacts::leaf_caches, -1 for none */
@@ -112,6 +110,11 @@ struct Contacts {
     collections::Array<Contact> contacts;
     /** each contact's body_index[0] in the low half and body_index[1] in the high, contacts::FREE_CONTACT_BODIES on a free contact */
     collections::Array<uint64_t> contact_bodies;
+    /**
+     * each contact's island of the two dynamic bodies it makes constraints between, in its list of contacts; none when it makes
+     * none, or a body is not dynamic
+     */
+    collections::Array<IslandLinks> contact_islands;
     /** each contact's manifold_count != 0, apart from the contact */
     collections::Array<uint8_t> contact_has_manifolds;
     /** the live contact of each body pair, by contacts::pair_key */

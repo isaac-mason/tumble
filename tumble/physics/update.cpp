@@ -324,8 +324,9 @@ static bool collide_contact(World &world, int32_t contact_index, RigidBody *body
 }
 
 /** whether the contact between two dynamic bodies made constraints this step when it made none last step, or none when it did */
-static bool changes_touching(const Contacts::Contact &contact, const RigidBody &body_a, const RigidBody &body_b, bool constrained) {
-    return body_a.island.island != islands::NONE && body_b.island.island != islands::NONE && (contact.island.island != islands::NONE) != constrained;
+static bool changes_touching(const Contacts &contacts, int32_t contact_index, const RigidBody &body_a, const RigidBody &body_b, bool constrained) {
+    return body_a.island.island != islands::NONE && body_b.island.island != islands::NONE &&
+           (contacts.contact_islands[(uint32_t)contact_index].island != islands::NONE) != constrained;
 }
 
 /** every pair the sweep emitted collided; a contact that made constraints against a sleeping dynamic body is recorded to wake it */
@@ -367,7 +368,7 @@ static bool changes_touching(const Contacts::Contact &contact, const RigidBody &
         if (reject_pair(world, world.contacts.contacts[(uint32_t)contact_index], *body_a, *body_b, contact_index)) continue;
         const bool constrained = collide_contact(world, contact_index, body_a, body_b);
         if (constrained && wakes_a_body(*body_a, *body_b)) world.pairs.wake_contacts.push(contact_index);
-        if (changes_touching(world.contacts.contacts[(uint32_t)contact_index], *body_a, *body_b, constrained)) {
+        if (changes_touching(world.contacts, contact_index, *body_a, *body_b, constrained)) {
             world.pairs.touch_changes.push((contact_index << 1) | (constrained ? 1 : 0));
         }
     }
@@ -407,7 +408,7 @@ static void add_woken_contacts(World &world, uint32_t &read) {
             if (reject_pair(world, contact, body_a, body_b, contact_index)) continue;
             const bool constrained = collide_contact(world, contact_index, &body_a, &body_b);
             if (constrained) wake_dynamic_bodies(world, body_a, body_b);
-            if (changes_touching(contact, body_a, body_b, constrained)) set_touching(world, contact_index, constrained);
+            if (changes_touching(world.contacts, contact_index, body_a, body_b, constrained)) set_touching(world, contact_index, constrained);
         }
     }
 }

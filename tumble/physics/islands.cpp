@@ -17,7 +17,7 @@ Islands create() {
 }
 
 static IslandLinks &body_links(Bodies &bodies, uint32_t body_index) { return bodies.pool[body_index]->island; }
-static IslandLinks &contact_links(Contacts &contacts, uint32_t contact_index) { return contacts.contacts[contact_index].island; }
+static IslandLinks &contact_links(Contacts &contacts, uint32_t contact_index) { return contacts.contact_islands[contact_index]; }
 
 static ConstraintBase &joint_at(Constraints &constraints, ConstraintId id) {
     return *constraints::base_at(constraints.pools[(uint32_t)constraint_id::type(id)], constraint_id::index(id));
@@ -184,7 +184,7 @@ void remove_body(World &world, RigidBody &body) {
 
 void link_contact(World &world, int32_t contact_index) {
     Contacts::Contact &contact = world.contacts.contacts[(uint32_t)contact_index];
-    TUMBLE_ASSERT(contact.island.island == NONE);
+    TUMBLE_ASSERT(world.contacts.contact_islands[(uint32_t)contact_index].island == NONE);
     RigidBody &body_a = *world.bodies.pool[(uint32_t)contact.body_index[0]];
     RigidBody &body_b = *world.bodies.pool[(uint32_t)contact.body_index[1]];
     TUMBLE_ASSERT(body_a.island.island != NONE && body_b.island.island != NONE);
@@ -197,9 +197,9 @@ void link_contact(World &world, int32_t contact_index) {
 }
 
 void unlink_contact(Islands &islands, Contacts &contacts, int32_t contact_index) {
-    Contacts::Contact &contact = contacts.contacts[(uint32_t)contact_index];
-    if (contact.island.island == NONE) return;
-    Island &island = islands.list[contact.island.island];
+    const uint32_t island_id = contacts.contact_islands[(uint32_t)contact_index].island;
+    if (island_id == NONE) return;
+    Island &island = islands.list[island_id];
     remove(island.contacts, (uint32_t)contact_index, [&](uint32_t i) -> IslandLinks & { return contact_links(contacts, i); });
     island.constraint_remove_count++;
 }
@@ -375,8 +375,8 @@ static void split(World &world, uint32_t island_id) {
     }
 
     for (uint32_t id = world.islands.list[island_id].contacts.head; id != NONE; id = contact_of(id).next) {
-        const Contacts::Contact &contact = contacts.contacts[id];
-        unite(parents, bodies.pool[(uint32_t)contact.body_index[0]]->island_scratch, bodies.pool[(uint32_t)contact.body_index[1]]->island_scratch);
+        const uint64_t pair = contacts.contact_bodies[id];
+        unite(parents, bodies.pool[(uint32_t)pair]->island_scratch, bodies.pool[(uint32_t)(pair >> 32)]->island_scratch);
     }
     for (uint32_t id = world.islands.list[island_id].joints.head; id != NONE; id = joint_of(id).next) {
         const ConstraintBase &joint = joint_at(constraints, id);
@@ -419,7 +419,7 @@ static void split(World &world, uint32_t island_id) {
     }
     for (uint32_t id = base_contacts.head; id != NONE; id = next) {
         next = contact_of(id).next;
-        const uint32_t target = bodies.pool[(uint32_t)contacts.contacts[id].body_index[0]]->island.island;
+        const uint32_t target = bodies.pool[(uint32_t)contacts.contact_bodies[id]]->island.island;
         append(islands.list[target].contacts, target, id, contact_of);
     }
     for (uint32_t id = base_joints.head; id != NONE; id = next) {
@@ -582,8 +582,9 @@ bool validate(World &world) {
     }
     for (uint32_t i = 0; i < contacts.contacts.length; i++) {
         const Contacts::Contact &contact = contacts.contacts[i];
-        if (contact.body_index[0] == contacts::INVALID_CONTACT_KEY || contact.island.island == NONE) continue;
-        if (islands.list[contact.island.island].set_index == solver_set::NONE) return false;
+        const uint32_t island_id = contacts.contact_islands[i].island;
+        if (contact.body_index[0] == contacts::INVALID_CONTACT_KEY || island_id == NONE) continue;
+        if (islands.list[island_id].set_index == solver_set::NONE) return false;
     }
     return true;
 }
