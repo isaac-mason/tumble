@@ -36,12 +36,8 @@ constexpr uint32_t NO_COLOUR = ~0u;
 constexpr uint32_t MANIFOLD_CLASS_COUNT = 16;
 /** a manifold chunk holds 1 << this many records, or one block when that is more; a block never spans two */
 constexpr uint32_t MANIFOLD_CHUNK_SHIFT = 8;
-/** the most chunks of class 0's records, and of each other class's */
-constexpr uint32_t MANIFOLD_CHUNKS_CLASS_0 = 8192;
-constexpr uint32_t MANIFOLD_CHUNKS = 4096;
-/** a leaf cache chunk holds 1 << this many caches, and the table the most chunks */
+/** a leaf cache chunk holds 1 << this many caches */
 constexpr uint32_t LEAF_CACHE_CHUNK_SHIFT = 7;
-constexpr uint32_t LEAF_CACHE_CHUNKS = 8192;
 
 }  // namespace contacts
 

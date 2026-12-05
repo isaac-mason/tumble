@@ -230,11 +230,9 @@ struct Chunks {
     }
     ~Chunks() { release(); }
 
-    /** chunks of 1 << shift elements, up to `capacity` of them; before anything is added */
-    void configure(uint32_t shift, uint32_t capacity) {
-        TUMBLE_ASSERT(table == nullptr);
-        table = util::alloc<T *>(capacity);
-        table_capacity = capacity;
+    /** chunks of 1 << shift elements; before anything is added */
+    void configure(uint32_t shift) {
+        TUMBLE_ASSERT(chunk_count == 0);
         chunk_shift = shift;
         chunk_mask = ((uint32_t)1 << shift) - 1;
     }
@@ -250,7 +248,7 @@ struct Chunks {
     /** chunks until element `i` has one */
     void reach(size_t i) {
         const size_t wanted = (i >> chunk_shift) + 1;
-        if (wanted > table_capacity) util::out_of_memory();
+        if (wanted > table_capacity) grow_table(wanted);
         while (chunk_count < wanted) {
             const uint32_t size = chunk_mask + 1;
             T *chunk = util::alloc<T>(size);
@@ -275,6 +273,15 @@ struct Chunks {
     }
 
 private:
+    void grow_table(size_t wanted) {
+        const uint32_t capacity = (uint32_t)(wanted > (size_t)table_capacity * 2 ? wanted : (size_t)table_capacity * 2);
+        T **grown = util::alloc<T *>(capacity);
+        for (uint32_t c = 0; c < chunk_count; c++) grown[c] = table[c];
+        util::free(table, table_capacity);
+        table = grown;
+        table_capacity = capacity;
+    }
+
     void forget() {
         table = nullptr;
         chunk_count = 0;

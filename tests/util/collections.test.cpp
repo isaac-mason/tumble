@@ -170,4 +170,13 @@ void test_collections_local_array(TestCtx &ctx) {
     self.push(8);
     self.push(self[0]);
     CHECK(ctx, self.length == 3 && self[2] == 7);
+
+    collections::Chunks<uint32_t> chunks;
+    chunks.configure(2);
+    chunks.reach(0);
+    chunks[0] = 5;
+    uint32_t *first = &chunks[0];
+    chunks.reach(1000);
+    for (uint32_t i = 1; i <= 1000; i++) chunks[i] = i;
+    CHECK(ctx, &chunks[0] == first && chunks[0] == 5 && chunks[1000] == 1000 && chunks.capacity() == 1004);
 }

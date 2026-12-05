@@ -102,9 +102,9 @@ static uint32_t acquire_block(Contacts &contacts, uint32_t manifold_class) {
         return block;
     }
     collections::Chunks<Manifold> &records = contacts.manifold_blocks[manifold_class];
-    if (records.table == nullptr) {
+    if (records.chunk_shift == 0) {
         const uint32_t shift = manifold_class > MANIFOLD_CHUNK_SHIFT ? manifold_class : MANIFOLD_CHUNK_SHIFT;
-        records.configure(shift, manifold_class == 0 ? MANIFOLD_CHUNKS_CLASS_0 : MANIFOLD_CHUNKS);
+        records.configure(shift);
     }
     const uint32_t block = contacts.manifold_block_count[manifold_class]++;
     records.reach(((size_t)(block + 1) << manifold_class) - 1);
@@ -334,7 +334,7 @@ LeafCache &get_leaf_cache(Contacts &contacts, int32_t contact_index) {
             index = contacts.free_leaf_caches[contacts.free_leaf_caches.length - 1];
             contacts.free_leaf_caches.pop();
         } else {
-            if (contacts.leaf_caches.table == nullptr) contacts.leaf_caches.configure(LEAF_CACHE_CHUNK_SHIFT, LEAF_CACHE_CHUNKS);
+            if (contacts.leaf_caches.chunk_shift == 0) contacts.leaf_caches.configure(LEAF_CACHE_CHUNK_SHIFT);
             index = (int32_t)contacts.leaf_cache_count++;
             contacts.leaf_caches.reach((uint32_t)index);
         }
