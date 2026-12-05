@@ -211,76 +211,127 @@ static Manifold *match_manifold(Contacts &contacts, Contacts::Contact &contact, 
     return best;
 }
 
+/** where a draft joined its contact, what it takes from the manifold it replaced, and the settings it is reported and built with */
+struct StagedDraft {
+    uint32_t manifold_index;
+    bool persisted;
+    int32_t material_id_a;
+    int32_t material_id_b;
+    ContactSettings settings;
+    float normal_impulses[manifold::MAX_CONTACT_POINTS];
+    float friction_impulse_1;
+    float friction_impulse_2;
+    float twist_impulse;
+};
+
+/** the impulses of the manifold a persisting draft replaces: its points' for the draft's points of the same feature, and its friction in the draft's tangents, when the normals are close enough to continue them */
+static void carry_impulses(StagedDraft &staged, const Draft &draft, const Manifold &previous, float min_cos) {
+    const Manifold &fresh = draft.manifold;
+    const Vec3f normal = vec3f::load(fresh.normal);
+    const Vec3f previous_normal = vec3f::load(previous.normal);
+    for (uint32_t i = 0; i < manifold::MAX_CONTACT_POINTS; i++) staged.normal_impulses[i] = 0.0f;
+    staged.friction_impulse_1 = staged.friction_impulse_2 = staged.twist_impulse = 0.0f;
+    if (!staged.persisted || vec3f::dot(previous_normal, normal) < min_cos) return;
+
+    uint32_t claimed = 0;
+    for (uint32_t i = 0; i < fresh.point_count; i++) {
+        const ContactPoint &point = fresh.points[i];
+        for (uint32_t j = 0; j < previous.point_count; j++) {
+            if ((claimed & (1u << j)) || previous.points[j].feature_id != point.feature_id || previous.points[j].primitive != point.primitive) continue;
+            staged.normal_impulses[i] = previous.points[j].normal_impulse;
+            claimed |= 1u << j;
+            break;
+        }
+    }
+    const Vec3f previous_tangent_1 = tangent_1_of(previous_normal);
+    const Vec3f previous_friction = vec3f::scale_and_add(vec3f::scale(previous_tangent_1, previous.friction_impulse_1),
+                                                         vec3f::cross(previous_normal, previous_tangent_1), previous.friction_impulse_2);
+    const Vec3f tangent_1 = tangent_1_of(normal);
+    staged.friction_impulse_1 = vec3f::dot(previous_friction, tangent_1);
+    staged.friction_impulse_2 = vec3f::dot(previous_friction, vec3f::cross(normal, tangent_1));
+    staged.twist_impulse = previous.twist_impulse;
+}
+
 /**
- * the draft made the contact's manifold of its sub shapes, which takes the impulses of the one it replaces for the points
- * that name the same feature; tells the listener; and makes a row of it unless it is a sensor's. the bodies are the contact's
+ * the first part of a draft's commit, which writes only its contact's manifolds: the draft made the contact's manifold of
+ * its sub shapes, new or continuing one, which the impulses of the one it replaces are carried from; and the settings the
+ * draft is reported with, from the materials, which are only read
  */
-static bool commit_draft(ContactOutput &out, const ContactConstraints &contact_constraints, Contacts &contacts, const Bodies &bodies, int32_t contact_index,
-                         RigidBody &body_a, RigidBody &body_b, Draft &draft, const WorldSettings &settings, WorldEvents &events) {
+static StagedDraft stage_draft(const ContactConstraints &contact_constraints, Contacts &contacts, int32_t contact_index, const RigidBody &body_a,
+                               const RigidBody &body_b, Draft &draft, const WorldSettings &settings) {
     Manifold &fresh = draft.manifold;
-    const uint32_t num_points = fresh.point_count;
     Contacts::Contact &contact = contacts.contacts[(uint32_t)contact_index];
-    Manifold *existing = match_manifold(contacts, contact, fresh, settings.narrowphase.normal_cos_max_delta_rotation);
+    const float min_cos = settings.narrowphase.normal_cos_max_delta_rotation;
+    Manifold *existing = match_manifold(contacts, contact, fresh, min_cos);
     Manifold *record = existing;
     if (record == nullptr) record = contacts::add_manifold(contacts, contact, fresh.sub_shape_id_a, fresh.sub_shape_id_b);
-    const bool persisted = existing != nullptr;
-    const uint32_t manifold_index = (uint32_t)(record - contacts::manifolds_of(contacts, contact));
     record->last_processed_frame = contacts.frame_stamp;
     fresh.last_processed_frame = contacts.frame_stamp;
 
-    const Manifold previous = *record;
-    const Vec3f normal = vec3f::load(fresh.normal);
-    const bool reuse_impulses = persisted && vec3f::dot(vec3f::load(previous.normal), normal) >= settings.narrowphase.normal_cos_max_delta_rotation;
+    StagedDraft staged;
+    staged.manifold_index = (uint32_t)(record - contacts::manifolds_of(contacts, contact));
+    staged.persisted = existing != nullptr;
+    carry_impulses(staged, draft, *record, min_cos);
 
-    const int32_t material_id_a = shapes::get_shape_material(body_a.shape, fresh.sub_shape_id_a);
-    const int32_t material_id_b = shapes::get_shape_material(body_b.shape, fresh.sub_shape_id_b);
-    ContactSettings contact_settings = make_contact_settings(contact_constraints, body_a, material_id_a, body_b, material_id_b);
-    fresh.friction = contact_settings.combined_friction;
-    fresh.restitution = contact_settings.combined_restitution;
+    staged.material_id_a = shapes::get_shape_material(body_a.shape, fresh.sub_shape_id_a);
+    staged.material_id_b = shapes::get_shape_material(body_b.shape, fresh.sub_shape_id_b);
+    staged.settings = make_contact_settings(contact_constraints, body_a, staged.material_id_a, body_b, staged.material_id_b);
+    fresh.friction = staged.settings.combined_friction;
+    fresh.restitution = staged.settings.combined_restitution;
+    return staged;
+}
 
-    const bool kept = report_manifold(out.contact_begins, events, contact_index, manifold_index, persisted, record->began, body_a, body_b, fresh.sub_shape_id_a, fresh.sub_shape_id_b,
-                                      material_id_a, material_id_b, normal, draft.penetration, num_points, draft.world_a, draft.world_b,
-                                      contact_settings);
-    fresh.began = record->began;
+/**
+ * the middle part, which runs in pair order: the contact listener hears the draft and may change its settings or reject
+ * it, and a kept draft of a body observing contacts that has not begun begins. false when rejected
+ */
+static bool report_draft(collections::Array<ContactBeginEvent> &contact_begins, WorldEvents &events, Contacts &contacts, int32_t contact_index,
+                         StagedDraft &staged, const RigidBody &body_a, const RigidBody &body_b, Draft &draft) {
+    Manifold &fresh = draft.manifold;
+    Manifold &record = contacts::manifolds_of(contacts, contacts.contacts[(uint32_t)contact_index])[staged.manifold_index];
+    const bool kept = report_manifold(contact_begins, events, contact_index, staged.manifold_index, staged.persisted, record.began, body_a, body_b,
+                                      fresh.sub_shape_id_a, fresh.sub_shape_id_b, staged.material_id_a, staged.material_id_b,
+                                      vec3f::load(fresh.normal), draft.penetration, fresh.point_count, draft.world_a, draft.world_b, staged.settings);
+    fresh.began = record.began;
+    return kept;
+}
 
-    const bool constrained = kept && !contact_settings.is_sensor && has_dynamic_mass(body_a, body_b, contact_settings);
+/**
+ * the last part: the draft stored as its contact's manifold, and for a kept one that is not a sensor's and has a dynamic
+ * body to move, a row made of it from the staged settings and the impulses carried. true when it made a row
+ */
+static bool finish_draft(collections::Array<ContactRow> &rows, Contacts &contacts, const Bodies &bodies, int32_t contact_index, const RigidBody &body_a,
+                         const RigidBody &body_b, Draft &draft, const StagedDraft &staged, bool kept) {
+    Manifold &fresh = draft.manifold;
+    Manifold &record = contacts::manifolds_of(contacts, contacts.contacts[(uint32_t)contact_index])[staged.manifold_index];
+    const bool constrained = kept && !staged.settings.is_sensor && has_dynamic_mass(body_a, body_b, staged.settings);
     if (!constrained) {
         fresh.friction_impulse_1 = fresh.friction_impulse_2 = fresh.twist_impulse = 0.0f;
-        *record = fresh;
+        record = fresh;
         return false;
     }
 
-    float friction_impulse_1 = 0.0f;
-    float friction_impulse_2 = 0.0f;
-    float twist_impulse = 0.0f;
-    if (reuse_impulses) {
-        uint32_t claimed = 0;
-        for (uint32_t i = 0; i < num_points; i++) {
-            ContactPoint &point = fresh.points[i];
-            for (uint32_t j = 0; j < previous.point_count; j++) {
-                if ((claimed & (1u << j)) || previous.points[j].feature_id != point.feature_id || previous.points[j].primitive != point.primitive) continue;
-                point.normal_impulse = previous.points[j].normal_impulse;
-                claimed |= 1u << j;
-                break;
-            }
-        }
-        const Vec3f previous_normal = vec3f::load(previous.normal);
-        const Vec3f previous_tangent_1 = tangent_1_of(previous_normal);
-        const Vec3f previous_friction = vec3f::scale_and_add(vec3f::scale(previous_tangent_1, previous.friction_impulse_1),
-                                                             vec3f::cross(previous_normal, previous_tangent_1), previous.friction_impulse_2);
-        const Vec3f tangent_1 = tangent_1_of(normal);
-        friction_impulse_1 = vec3f::dot(previous_friction, tangent_1);
-        friction_impulse_2 = vec3f::dot(previous_friction, vec3f::cross(normal, tangent_1));
-        twist_impulse = previous.twist_impulse;
-    }
-
-    ContactRow &row = push_row(out.rows, contact_index, manifold_index);
-    set_row_settings(row, bodies, body_a, body_b, contact_settings);
+    const uint32_t num_points = fresh.point_count;
+    for (uint32_t i = 0; i < num_points; i++) fresh.points[i].normal_impulse = staged.normal_impulses[i];
+    ContactRow &row = push_row(rows, contact_index, staged.manifold_index);
+    set_row_settings(row, bodies, body_a, body_b, staged.settings);
     Vec3f r_as[manifold::MAX_CONTACT_POINTS];
     for (uint32_t i = 0; i < num_points; i++) r_as[i] = vec3f::load(fresh.points[i].anchor_a);
-    set_friction(fresh, row, contact_settings, r_as, friction_impulse_1, friction_impulse_2, twist_impulse);
-    *record = fresh;
+    set_friction(fresh, row, staged.settings, r_as, staged.friction_impulse_1, staged.friction_impulse_2, staged.twist_impulse);
+    record = fresh;
     return true;
+}
+
+/**
+ * the draft made the contact's manifold of its sub shapes, which takes the impulses of the one it replaces for the points
+ * that name the same feature; tells the listener; and makes a row of it unless it is a sensor's. the bodies are the contact's.
+ * the staging writes only the contact, so it can run apart from the reporting, which a listener needs in pair order
+ */
+static bool commit_draft(ContactOutput &out, const ContactConstraints &contact_constraints, Contacts &contacts, const Bodies &bodies, int32_t contact_index,
+                         RigidBody &body_a, RigidBody &body_b, Draft &draft, const WorldSettings &settings, WorldEvents &events) {
+    StagedDraft staged = stage_draft(contact_constraints, contacts, contact_index, body_a, body_b, draft, settings);
+    const bool kept = report_draft(out.contact_begins, events, contacts, contact_index, staged, body_a, body_b, draft);
+    return finish_draft(out.rows, contacts, bodies, contact_index, body_a, body_b, draft, staged, kept);
 }
 
 static Draft begin_draft(Vec3f normal, uint32_t num_points, SubShapeId sub_shape_id_a, SubShapeId sub_shape_id_b, float penetration) {
