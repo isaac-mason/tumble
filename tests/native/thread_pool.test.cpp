@@ -2,6 +2,7 @@
 #include <thread>
 
 #include "physics/collide_scene.h"
+#include "physics/solver_scene.h"
 #include "physics/world_test_scene.h"
 #include "test.h"
 #include "tumble/physics/parallel_for.h"
@@ -242,5 +243,56 @@ void test_thread_pool_collide_scene_with_a_listener_matches_over_threads_of_thei
     }
     for (std::thread &thread : threads) thread.join();
     for (const collide_scene::Trace &trace : traces) CHECK(ctx, same_trace(reference, trace));
+    thread_pool::destroy(pool);
+}
+
+namespace {
+
+bool same_solver_trace(const solver_scene::Trace &a, const solver_scene::Trace &b) {
+    if (a.step_hashes.length != b.step_hashes.length) return false;
+    for (uint32_t i = 0; i < a.step_hashes.length; i++) {
+        if (a.step_hashes[i] != b.step_hashes[i]) return false;
+    }
+    return a.joint_events == b.joint_events && a.sleeping_peak == b.sleeping_peak;
+}
+
+}  // namespace
+
+void test_thread_pool_solver_scene_is_identical_on_every_thread_count(TestCtx &ctx) {
+    dispatch::init();
+    const solver_scene::Trace reference = solver_scene::run(WorldSettings::Tasks());
+    CHECK(ctx, reference.joint_events > 0 && reference.sleeping_peak > 0);
+    const uint32_t counts[4] = {2, 3, 4, 8};
+    for (uint32_t worker_count : counts) {
+        ThreadPool *pool = thread_pool::create(worker_count);
+        CHECK(ctx, same_solver_trace(reference, solver_scene::run(pool_tasks(*pool, worker_count))));
+        thread_pool::destroy(pool);
+    }
+}
+
+void test_thread_pool_solver_scene_is_identical_with_more_workers_than_threads(TestCtx &ctx) {
+    dispatch::init();
+    const solver_scene::Trace reference = solver_scene::run(WorldSettings::Tasks());
+    ThreadPool *small = thread_pool::create(2);
+    CHECK(ctx, same_solver_trace(reference, solver_scene::run(pool_tasks(*small, 8))));
+    thread_pool::destroy(small);
+    ThreadPool *single = thread_pool::create(1);
+    CHECK(ctx, same_solver_trace(reference, solver_scene::run(pool_tasks(*single, 5))));
+    thread_pool::destroy(single);
+}
+
+void test_thread_pool_solver_scene_matches_over_threads_of_their_own_worlds(TestCtx &ctx) {
+    constexpr uint32_t STEPPERS = 3;
+    dispatch::init();
+    const solver_scene::Trace reference = solver_scene::run(WorldSettings::Tasks());
+    ThreadPool *pool = thread_pool::create(4);
+    const WorldSettings::Tasks tasks = pool_tasks(*pool, 4);
+    solver_scene::Trace traces[STEPPERS];
+    std::thread threads[STEPPERS];
+    for (uint32_t i = 0; i < STEPPERS; i++) {
+        threads[i] = std::thread([&traces, tasks, i] { traces[i] = solver_scene::run(tasks); });
+    }
+    for (std::thread &thread : threads) thread.join();
+    for (const solver_scene::Trace &trace : traces) CHECK(ctx, same_solver_trace(reference, trace));
     thread_pool::destroy(pool);
 }
