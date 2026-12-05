@@ -58,8 +58,9 @@ void destroy(World *world);
 void set_materials(World &world, const WorldMaterial *materials, uint32_t count);
 
 /**
- * the collide takes `count` workers' ranges of the pairs, run one after the other on this thread: the results are those of
- * one worker. a world with a contact listener callback the collide makes collides as one range whatever the count
+ * the workers the step spreads its work over, in place of the settings' worker_count. the collide takes `count` workers' ranges
+ * of the pairs, run one after the other on this thread when the settings have no task system: the results are those of one
+ * worker. a world with a contact listener callback the collide makes collides as one range whatever the count
  */
 void set_worker_count(World &world, uint32_t count);
 

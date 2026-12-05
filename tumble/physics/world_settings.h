@@ -6,6 +6,7 @@
 #include "tumble/math/types.h"
 #include "tumble/math/vec3f.h"
 #include "tumble/physics/layers.h"
+#include "tumble/physics/tasks.h"
 
 TUMBLE_NAMESPACE_BEGIN
 
@@ -71,6 +72,19 @@ struct WorldSettings {
         float manifold_tolerance = 1e-3f;
     };
 
+    struct Tasks {
+        /**
+         * the threads a step spreads its work over, the one that calls it included, at most MAX_WORKER_COUNT. 1 runs all of it
+         * on the calling thread. the results and their order are the same for every count
+         */
+        uint32_t worker_count = 1;
+        /** with finish_task, how a step hands work to other threads: with either missing the step runs it all on the calling thread */
+        EnqueueTask enqueue_task = nullptr;
+        FinishTask finish_task = nullptr;
+        /** passed to both callbacks, for the task system's own state */
+        void *user_task_context = nullptr;
+    };
+
     Layers layers;
     /** m/s2 */
     Vec3f gravity = vec3f::make(0.0f, -9.81f, 0.0f);
@@ -79,6 +93,7 @@ struct WorldSettings {
     Solver solver;
     Sleeping sleeping;
     Ccd ccd;
+    Tasks tasks;
 };
 
 namespace world_settings {

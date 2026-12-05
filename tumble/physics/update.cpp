@@ -14,6 +14,7 @@
 #include "tumble/physics/constraints/constraint_part/contact_constraint_part.h"
 #include "tumble/physics/constraints/contact_solver.h"
 #include "tumble/physics/manifold/manifold.h"
+#include "tumble/physics/parallel_for.h"
 #include "tumble/physics/shapes/container.h"
 #include "tumble/physics/shapes/convex.h"
 #include "tumble/physics/shapes/shapes.h"
@@ -43,11 +44,26 @@ struct BodyMotion {
     bool torqued;
 };
 
-static void read_motions(World &world, BodyMotion *motions, float substep_time) {
+/** the awake bodies' stage of the solve over a range of them, a body at a time on whichever worker holds it */
+struct BodyStage {
+    World *world;
+    BodyMotion *motions;
+    BodyState *states;
+    float substep_time;
+};
+
+/** fewest bodies a worker takes of a stage, below which a call's hand-off costs more than the work */
+constexpr uint32_t BODY_STAGE_MIN_RANGE = 256;
+
+static void read_motion_range(uint32_t begin, uint32_t end, uint32_t, void *context) {
+    const BodyStage &stage = *static_cast<const BodyStage *>(context);
+    const World &world = *stage.world;
+    BodyMotion *motions = stage.motions;
+    const float substep_time = stage.substep_time;
     const float gravity_enabled = world.settings.gravity_enabled ? 1.0f : 0.0f;
     const Vec3f gravity = world.settings.gravity;
     const collections::Array<BodySim> &sims = bodies::awake_sims(world.bodies);
-    for (uint32_t i = 0; i < sims.length; i++) {
+    for (uint32_t i = begin; i < end; i++) {
         const BodySim &sim = sims[i];
         const RigidBody *body = world.bodies.pool[sim.body_index];
         const MotionProperties &mp = sim.motion;
@@ -73,8 +89,12 @@ static void read_motions(World &world, BodyMotion *motions, float substep_time) 
 }
 
 /** integrates forces into velocities (a = F/m + g, v += a dt), applies damping and the velocity clamps and the dof masks */
-static void acceleration_integration_update(uint32_t count, const BodyMotion *motions, BodyState *states, float delta_time) {
-    for (uint32_t i = 0; i < count; i++) {
+static void acceleration_integration_range(uint32_t begin, uint32_t end, uint32_t, void *context) {
+    const BodyStage &stage = *static_cast<const BodyStage *>(context);
+    const BodyMotion *motions = stage.motions;
+    BodyState *states = stage.states;
+    const float delta_time = stage.substep_time;
+    for (uint32_t i = begin; i < end; i++) {
         const BodyMotion &motion = motions[i];
         if (!motion.accelerates) continue;
         BodyState &state = states[i];
@@ -475,8 +495,12 @@ static void add_woken_contacts(World &world, WorkerContext &worker, uint32_t &re
 }
 
 /** integrates velocities into each body's motion this step, which finish_positions moves it by */
-static void integrate_positions(uint32_t count, const BodyMotion *motions, BodyState *states, float substep_time) {
-    for (uint32_t i = 0; i < count; i++) {
+static void integrate_positions_range(uint32_t begin, uint32_t end, uint32_t, void *context) {
+    const BodyStage &stage = *static_cast<const BodyStage *>(context);
+    const BodyMotion *motions = stage.motions;
+    BodyState *states = stage.states;
+    const float substep_time = stage.substep_time;
+    for (uint32_t i = begin; i < end; i++) {
         const BodyMotion &motion = motions[i];
         BodyState &state = states[i];
         state.linear_velocity = motion_properties::clamp_length(state.linear_velocity, motion.max_linear_velocity);
@@ -982,7 +1006,8 @@ static void colour_joints(World &world, ContactSolver &contacts, collections::Sp
     const uint32_t active_body_count = bodies::awake_count(world.bodies);
     BodyState *states = contact_solver::prepare_states(world.bodies);
     BodyMotion *motions = temp_allocator::allocate<BodyMotion>(world.temp_allocator, active_body_count);
-    read_motions(world, motions, substep_time);
+    BodyStage body_stage = {&world, motions, states, substep_time};
+    parallel_for(world, read_motion_range, active_body_count, BODY_STAGE_MIN_RANGE, &body_stage);
 
     const collections::Array<ConstraintId> &awake_joints = world.bodies.sets.sets[solver_set::AWAKE].joints;
     const uint32_t total_joints = awake_joints.length;
@@ -1017,7 +1042,7 @@ static void colour_joints(World &world, ContactSolver &contacts, collections::Sp
     };
 
     for (uint32_t substep = 0; substep < substeps; substep++) {
-        acceleration_integration_update(active_body_count, motions, states, substep_time);
+        parallel_for(world, acceleration_integration_range, active_body_count, BODY_STAGE_MIN_RANGE, &body_stage);
 
         for (uint32_t group = 0; group < contact_solver::GRAPH_GROUP_COUNT; group++) {
             constraints::warm_start_joints(joints_in_group(group), joint_context);
@@ -1031,7 +1056,7 @@ static void colour_joints(World &world, ContactSolver &contacts, collections::Sp
             }
         }
 
-        integrate_positions(active_body_count, motions, states, substep_time);
+        parallel_for(world, integrate_positions_range, active_body_count, BODY_STAGE_MIN_RANGE, &body_stage);
 
         for (uint32_t pass = 0; pass < solver_settings.relax_passes; pass++) {
             for (uint32_t group = 0; group < contact_solver::GRAPH_GROUP_COUNT; group++) {

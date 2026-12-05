@@ -7,7 +7,7 @@
 import type { Instance } from '../module.js';
 
 /** fnv-1a of the description the manifest produced; the wasm carries the same and the loader refuses a mismatch. */
-export const SCHEMA_HASH = 0x6c8abde1;
+export const SCHEMA_HASH = 0xfd70e9a4;
 /** bytes of scratch the loader allocates for value params: the most any one call needs. */
 export const SCRATCH_BYTES = 416;
 
@@ -6599,7 +6599,7 @@ export type WorldSettingsValue = {
     ccd: CcdSettings;
 };
 export const WorldSettings = {
-    size: 176,
+    size: 192,
     align: 16,
     /** byte offset of each field, for hot paths that read the views directly. */
     offset: {
@@ -6958,8 +6958,8 @@ export const RigidBody = {
     get(world: World, id: number): RigidBody | null {
         const mem = wasm.mem;
         const index = id & 0x7fffff;
-        if (index >= mem.u32[(world + 312) >> 2]!) return null;
-        const rigidBody = mem.u32[(mem.u32[(world + 308) >> 2]! >> 2) + index]!;
+        if (index >= mem.u32[(world + 328) >> 2]!) return null;
+        const rigidBody = mem.u32[(mem.u32[(world + 324) >> 2]! >> 2) + index]!;
         return mem.u32[rigidBody >> 2] === id ? (rigidBody as RigidBody) : null;
     },
 

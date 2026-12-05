@@ -24,7 +24,10 @@ World *create(const WorldSettings &settings) {
     world->contacts = contacts::create();
     world->islands = islands::create();
     world->ccd = ccd::create();
-    world->workers.resize(1);
+    uint32_t &worker_count = world->settings.tasks.worker_count;
+    if (worker_count < 1) worker_count = 1;
+    if (worker_count > MAX_WORKER_COUNT) worker_count = MAX_WORKER_COUNT;
+    world->workers.resize(worker_count);
     world->events = events::create_events();
     world->step_index = 0;
     world->delta_time = 0.0f;
@@ -47,8 +50,9 @@ void set_materials(World &world, const WorldMaterial *materials, uint32_t count)
 }
 
 void set_worker_count(World &world, uint32_t count) {
-    TUMBLE_ASSERT(count >= 1);
+    TUMBLE_ASSERT(count >= 1 && count <= MAX_WORKER_COUNT);
     world.workers.resize(count);
+    world.settings.tasks.worker_count = count;
 }
 
 void step(World &world, float delta_time) { update::step(world, delta_time); }
