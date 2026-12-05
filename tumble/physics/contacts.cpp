@@ -127,6 +127,8 @@ int32_t create_contact(Contacts &contacts, RigidBody &body_a_in, RigidBody &body
         reserve_doubling(contacts.contacts, contacts.contacts.length + 1);
         contacts.free_indices.reserve(contacts.contacts.capacity);
         contacts.contacts.push({});
+        contacts.contact_bodies.reserve(contacts.contacts.capacity);
+        contacts.contact_bodies.push(FREE_CONTACT_BODIES);
     }
     Contacts::Contact &contact = contacts.contacts[(uint32_t)index];
     contact = {};
@@ -143,6 +145,7 @@ int32_t create_contact(Contacts &contacts, RigidBody &body_a_in, RigidBody &body
     link_edge(contacts, index, 0, body_a);
     link_edge(contacts, index, 1, body_b);
     contacts.pair_contacts.set(pair_key(body_a.index, body_b.index), index);
+    contacts.contact_bodies[(uint32_t)index] = (uint64_t)body_a.index | ((uint64_t)body_b.index << 32);
     contacts.contact_count++;
     return index;
 }
@@ -167,6 +170,7 @@ void destroy_contact(Contacts &contacts, Bodies &bodies, Islands &islands, int32
     }
     contacts.pair_contacts.remove(pair_key((uint32_t)contact.body_index[0], (uint32_t)contact.body_index[1]));
     contact.body_index[0] = INVALID_CONTACT_KEY;
+    contacts.contact_bodies[(uint32_t)contact_index] = FREE_CONTACT_BODIES;
     contacts.free_indices.push(contact_index);
     contacts.contact_count--;
 }

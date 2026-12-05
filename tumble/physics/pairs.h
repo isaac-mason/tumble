@@ -19,6 +19,17 @@ struct Islands;
 
 // the persistent overlapping pairs: the move set's discovery of them and the sweep that keeps them, over the world's contacts
 
+/** what the sweep reads of a body, packed apart from the body */
+struct SweepBody {
+    AABox aabb;
+    uint32_t active_index;
+    /** pairs::SweepBodyFlags */
+    uint32_t flags;
+    uint32_t collision_groups;
+    uint32_t collision_mask;
+    uint32_t object_layer;
+};
+
 struct Pairs {
     /** this step's narrowphase input: the more active body first, and the contact */
     struct CollidingPair {
@@ -35,6 +46,8 @@ struct Pairs {
     collections::Array<uint64_t> new_pair_scratch;
     /** the move set: bodies whose fat leaf changed, awaiting pair discovery; deduped by the body's in_move_set */
     collections::Array<uint32_t> moved;
+    /** each body's SweepBody, by body index, for a sweep over every contact */
+    collections::Array<SweepBody> sweep_bodies;
     /** the contacts this step's narrowphase made constraints in against a sleeping dynamic body, in narrowphase order */
     collections::Array<int32_t> wake_contacts;
     /** the contacts between dynamic bodies that began or stopped making constraints this step, in narrowphase order */
@@ -42,6 +55,15 @@ struct Pairs {
 };
 
 namespace pairs {
+
+enum SweepBodyFlags : uint32_t {
+    SWEEP_BODY_MOVED = 1u << 0,
+    SWEEP_BODY_OUT_OF_BROADPHASE = 1u << 1,
+    SWEEP_BODY_DYNAMIC = 1u << 2,
+    SWEEP_BODY_KINEMATIC = 1u << 3,
+    SWEEP_BODY_SENSOR = 1u << 4,
+    SWEEP_BODY_COLLIDES_KINEMATIC_VS_NON_DYNAMIC = 1u << 5,
+};
 
 Pairs create();
 

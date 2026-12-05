@@ -28,6 +28,8 @@ namespace contacts {
 
 /** the end of a body's pair list, and a free contact's body_index[0] */
 constexpr int32_t INVALID_CONTACT_KEY = -1;
+/** a free contact's Contacts::contact_bodies */
+constexpr uint64_t FREE_CONTACT_BODIES = ~0ull;
 /** a contact not yet given a graph colour */
 constexpr uint32_t NO_COLOUR = ~0u;
 /** manifold blocks hold 1 << class records, up to the most a container can give */
@@ -108,6 +110,8 @@ struct Contacts {
 
     /** a free list with stable indices */
     collections::Array<Contact> contacts;
+    /** each contact's body_index[0] in the low half and body_index[1] in the high, contacts::FREE_CONTACT_BODIES on a free contact */
+    collections::Array<uint64_t> contact_bodies;
     /** the live contact of each body pair, by contacts::pair_key */
     collections::Map<BodyPairKey, int32_t> pair_contacts;
     collections::Array<int32_t> free_indices;
