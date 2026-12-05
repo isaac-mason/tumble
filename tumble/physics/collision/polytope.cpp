@@ -3,6 +3,7 @@
 #include <float.h>
 
 #include "tumble/math/scalar.h"
+#include "tumble/math/simd.h"
 #include "tumble/util/alloc.h"
 #include "tumble/util/assert.h"
 #include "tumble/util/mem.h"
@@ -314,16 +315,26 @@ void make_box(Polytope &out, Float3 half_extents, void *block) {
 bool is_box(const Polytope &polytope) { return polytope.edges == box_topology().edges; }
 
 uint32_t find_support_vertex(const Polytope &polytope, Float3 direction) {
-    uint32_t best = 0;
-    float best_dot = -FLT_MAX;
-    for (uint32_t i = 0; i < polytope.vertex_count; i++) {
-        const float d = dot3(polytope.points[i], direction);
-        if (d > best_dot) {
-            best_dot = d;
-            best = i;
-        }
+    const uint32_t stride = polytope.point_stride;
+    const float *x = polytope.soa_points;
+    const float *y = x + stride;
+    const float *z = y + stride;
+    const V128 dx = v4f::splat(direction.x), dy = v4f::splat(direction.y), dz = v4f::splat(direction.z);
+    alignas(16) float dots[MAX_VERTICES];
+    V128 best = v4f::splat(-FLT_MAX);
+    for (uint32_t i = 0; i < stride; i += 4) {
+        const V128 values = v4f::add(v4f::add(v4f::mul(dx, v4f::load4(x + i)), v4f::mul(dy, v4f::load4(y + i))), v4f::mul(dz, v4f::load4(z + i)));
+        v4f::store4(dots + i, values);
+        best = v4f::max(best, values);
     }
-    return best;
+    best = v4f::max(best, v4f::shuffle<2, 3, 0, 1>(best));
+    best = v4f::max(best, v4f::shuffle<1, 0, 3, 2>(best));
+    const V128 target = v4f::splat(v4f::lane<0>(best));
+    for (uint32_t i = 0; i < stride; i += 4) {
+        const uint32_t mask = v4f::bitmask(v4f::eq(v4f::load4(dots + i), target));
+        if (mask != 0) return i + (uint32_t)__builtin_ctz(mask);
+    }
+    return 0;
 }
 
 uint32_t find_support_face(const Polytope &polytope, Float3 direction) {
