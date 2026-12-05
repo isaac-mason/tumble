@@ -401,7 +401,7 @@ static void collide_pairs(World &world, WorkerContext &worker, uint32_t begin, u
             __builtin_prefetch(contact + 128);
             __builtin_prefetch(contact + 192);
         }
-        if (i + 2 < colliding_pairs.length) {
+        if (i + 2 < end) {
             const Contacts::Contact &ahead = world.contacts.contacts[(uint32_t)colliding_pairs[i + 2].contact_index];
             if (ahead.manifold_count != 0) {
                 const char *manifolds = (const char *)contacts::manifolds_of(world.contacts, ahead);
