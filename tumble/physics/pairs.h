@@ -21,11 +21,11 @@ struct Islands;
 
 /** what the sweep reads of a body, packed apart from the body */
 struct SweepBody {
-    Float3 aabb_min;
-    Float3 aabb_max;
-    Float3 position;
+    alignas(16) Float3 aabb_min;
     float convex_reach;
+    alignas(16) Float3 aabb_max;
     uint32_t active_index;
+    alignas(16) Float3 position;
     /** pairs::SweepBodyFlags */
     uint32_t flags;
     uint32_t collision_groups;
@@ -52,6 +52,8 @@ struct Pairs {
     collections::Array<uint32_t> moved;
     /** each body's SweepBody, by body index, for a sweep over every contact */
     collections::Array<SweepBody> sweep_bodies;
+    /** the sweep's queued actions for one chunk of contact slots: the slot with the action above bit 29 */
+    collections::Array<uint32_t> sweep_actions;
     /** the contacts this step's narrowphase made constraints in against a sleeping dynamic body, in narrowphase order */
     collections::Array<int32_t> wake_contacts;
     /** the contacts between dynamic bodies that began or stopped making constraints this step, in narrowphase order */

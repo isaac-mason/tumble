@@ -80,9 +80,8 @@ inline bool contains(const AABox &container, const AABox &contained) {
 
 /** closed overlap: touching faces count. */
 inline bool intersects(const AABox &a, const AABox &b) {
-    const V128 lo = v4f::le(a.min.v, b.max.v);
-    const V128 hi = v4f::ge(a.max.v, b.min.v);
-    return (v4f::bitmask(lo) & v4f::bitmask(hi) & 7u) == 7u;
+    const V128 overlap = v4f::bit_and(v4f::le(a.min.v, b.max.v), v4f::ge(a.max.v, b.min.v));
+    return (v4f::bitmask(overlap) & 7u) == 7u;
 }
 
 }  // namespace aabox
