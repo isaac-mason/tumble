@@ -13,7 +13,7 @@
 
 TUMBLE_NAMESPACE_BEGIN
 
-/** two bodies whose bounds overlap, before the narrowphase: a lower motion type first, then a lower id */
+/** two bodies whose bounds overlap and whose shapes can reach each other, before the narrowphase: a lower motion type first, then a lower id */
 struct PairEvent {
     uint32_t body_index_a;
     uint32_t body_index_b;
@@ -93,7 +93,12 @@ typedef void (*OnContactRemoved)(ContactListener &listener, const ContactRemoved
 
 /**
  * hears a step's pairs and contacts as it finds them, inside the step: read the world, do not change it. any callback
- * may be null, and a step with none set builds no events
+ * may be null, and a step with none set builds no events.
+ *
+ * with more than one worker the callbacks may be called from several threads at once, so they must be thread-safe. the
+ * calls for one pair come in their order, but calls for different pairs come in none. what a callback returns and the
+ * settings it sets must depend only on its arguments, and then the step's results, and the begin and end events, which
+ * are buffered and kept in pair order, are the same for every worker count
  */
 struct ContactListener {
     OnBodyPairValidate on_body_pair_validate;

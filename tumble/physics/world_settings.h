@@ -75,7 +75,8 @@ struct WorldSettings {
     struct Tasks {
         /**
          * the threads a step spreads its work over, the one that calls it included, at most MAX_WORKER_COUNT. 1 runs all of it
-         * on the calling thread. the results and their order are the same for every count
+         * on the calling thread. the results and their order are the same for every count, provided a contact listener's callbacks
+         * are functions of their arguments alone: with more than one worker they may be called from several threads at once
          */
         uint32_t worker_count = 1;
         /** with finish_task, how a step hands work to other threads: with either missing the step runs it all on the calling thread */

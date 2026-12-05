@@ -680,7 +680,7 @@ back.
 ```ts
 // the listener hears the step's events, and can reject or change them, while it runs
 const listener: Listener = {
-    // called for two bodies whose bounds overlap, before the narrowphase. return false and they do not collide this step.
+    // called for two bodies whose bounds overlap and whose shapes can reach each other, before the narrowphase. return false and they do not collide this step.
     // this is the cheapest place to filter a pair. here a player's parts pass through each other
     onBodyPairValidate(bodyA, bodyB) {
         return !(rigidBody.getUserData(world, bodyA) === PLAYER && rigidBody.getUserData(world, bodyB) === PLAYER);

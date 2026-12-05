@@ -29,7 +29,7 @@ export type ContactEndEvent = Low.ContactEndEvent;
  * then throws it
  */
 export type Listener = {
-    /** two bodies whose bounds overlap, before the narrowphase: false and they do not collide this step. the cheapest place to filter a pair */
+    /** two bodies whose bounds overlap and whose shapes can reach each other, before the narrowphase: false and they do not collide this step. the cheapest place to filter a pair */
     onBodyPairValidate?: (bodyA: BodyId, bodyB: BodyId) => boolean;
     /** every contact, new or kept, each step before onContactAdded or onContactPersisted: false drops it from this step's solve */
     onContactValidate?: (contact: ContactEvent) => boolean;

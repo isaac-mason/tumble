@@ -806,16 +806,19 @@ ContactListener no_ghost_no_bounce = {
 };
 ```
 
-- `on_body_pair_validate` hears each pair of bodies whose bounds overlap, before the narrowphase. Return false to drop
-  the pair this step: it gets no contacts, and the ones it had are removed.
+- `on_body_pair_validate` hears each pair of bodies whose bounds overlap and whose shapes can reach each other, before
+  the narrowphase. Return false to drop the pair this step: it gets no contacts, and the ones it had are removed.
 - `on_contact_validate` hears each contact the narrowphase makes or keeps, with its manifold. Return false to drop it
   from this step's solve.
 - `on_contact_added` and `on_contact_persisted` hear the contacts that pass, new or kept from the last step, with the
   settings their constraint is built from: change them to solve the contact differently.
 - `on_contact_removed` hears each contact gone since the last step.
 
-The callbacks run inside the step: read the world, but do not change it. The conveyor belt sample changes its contacts'
-surface velocities:
+The callbacks run inside the step: read the world, but do not change it. A step with more than one worker may call them
+from several threads at once, so make them thread-safe. The calls for one pair come in their order, but calls for
+different pairs come in no fixed order. If what a callback returns and the settings it sets depend only on its arguments,
+a step gives the same results, and the same begin and end events, whatever the worker count. The conveyor belt sample
+changes its contacts' surface velocities:
 
 <table>
   <tr>
