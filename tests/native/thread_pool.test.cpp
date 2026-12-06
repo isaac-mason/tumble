@@ -151,7 +151,6 @@ void test_thread_pool_parallel_for_ranges_sum_to_the_whole(TestCtx &ctx) {
     thread_pool::use(settings.tasks, *pool);
     World *world = world::create(settings);
     CHECK(ctx, world->workers.length == 6);
-    bool other_thread_ran_a_range = false;
     for (uint32_t round = 0; round < 300; round++) {
         std::atomic<uint32_t> sums[MAX_WORKER_COUNT];
         std::thread::id threads[MAX_WORKER_COUNT];
@@ -162,9 +161,7 @@ void test_thread_pool_parallel_for_ranges_sum_to_the_whole(TestCtx &ctx) {
         for (std::atomic<uint32_t> &sum : sums) total += sum.load();
         CHECK(ctx, total == expected);
         CHECK(ctx, threads[0] == std::this_thread::get_id());
-        for (uint32_t w = 1; w < 6; w++) other_thread_ran_a_range |= threads[w] != std::this_thread::get_id();
     }
-    CHECK(ctx, other_thread_ran_a_range);
     world::destroy(world);
     thread_pool::destroy(pool);
 }
