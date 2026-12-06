@@ -14,8 +14,8 @@
 
 TUMBLE_NAMESPACE_BEGIN
 
+struct World;
 struct Constraints;
-struct Islands;
 
 // the persistent overlapping pairs: the move set's discovery of them and the sweep that keeps them, over the world's contacts
 
@@ -45,7 +45,8 @@ struct Pairs {
     collections::Array<CollidingPair> colliding_pairs;
     /** the current sweep's; a contact it has visited has it as its sweep_stamp */
     uint32_t sweep_stamp;
-    collections::Array<uint32_t> found_pairs;
+    /** the walks of this step's discovery, each finding the pairs of a part of the trees */
+    collections::Array<PairWalk> walks;
     collections::Array<uint64_t> new_pair_keys;
     collections::Array<uint64_t> new_pair_scratch;
     /** the move set: bodies whose fat leaf changed, awaiting pair discovery; deduped by the body's in_move_set */
@@ -76,8 +77,12 @@ Pairs create();
 /** adds a body to the move set once, so the next find_colliding_pairs discovers its pairs */
 void mark_moved(Pairs &pairs, RigidBody &body);
 
-void discover_pairs(Pairs &pairs, Broadphase &broadphase, const Layers &layers, float speculative_contact_distance);
-void add_found_pairs(Pairs &pairs, Contacts &contacts, const Layers &layers, Bodies &bodies, const Constraints &constraints);
+/** the moved bodies' overlaps found in the trees, the colliding pairs emptied */
+void discover_pairs(World &world, float speculative_contact_distance);
+/** a contact for each found pair that has none, may collide and is not kept apart by a constraint, in key order */
+void add_found_pairs(Pairs &pairs, Contacts &contacts, Bodies &bodies, const Constraints &constraints);
+/** every live contact whose bodies still overlap emitted to colliding_pairs, the rest dropped or kept as find_colliding_pairs says */
+void sweep_pairs(World &world, float speculative_contact_distance);
 void sweep_pairs(Pairs &pairs, Contacts &contacts, Broadphase &broadphase, const Layers &layers, Bodies &bodies, Islands &islands,
                  float speculative_contact_distance, WorldEvents &events);
 
@@ -87,9 +92,7 @@ void sweep_pairs(Pairs &pairs, Contacts &contacts, Broadphase &broadphase, const
  * keeps but does not emit, lose their manifolds,
  * except those between overlapping bodies that neither run, which keep them for the wake
  */
-void find_colliding_pairs(Pairs &pairs, Contacts &contacts, Broadphase &broadphase, const Layers &layers,
-                          Bodies &bodies, Islands &islands, const Constraints &constraints, float speculative_contact_distance,
-                          WorldEvents &events);
+void find_colliding_pairs(World &world, float speculative_contact_distance);
 
 }  // namespace pairs
 

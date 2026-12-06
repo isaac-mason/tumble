@@ -9,6 +9,7 @@
 #include "tumble/physics/islands.h"
 #include "tumble/physics/shapes/convex.h"
 #include "tumble/physics/shapes/shapes.h"
+#include "tumble/physics/world.h"
 #include "tumble/util/sort.h"
 
 TUMBLE_NAMESPACE_BEGIN
@@ -99,10 +100,8 @@ static bool fat_leaves_overlap(const Broadphase &broadphase, const RigidBody &bo
     return aabox::intersects(aabox::expand_by_margin(fat_a, speculative_contact_distance), fat_b);
 }
 
-void add_found_pairs(Pairs &pairs, Contacts &contacts, const Layers &layers, Bodies &bodies, const Constraints &constraints) {
-    collections::Array<uint32_t> &found = pairs.found_pairs;
-    collections::Array<uint64_t> &keys = pairs.new_pair_keys;
-    keys.length = 0;
+static void keys_of_new_pairs(collections::Array<uint64_t> &keys, const collections::Array<uint32_t> &found, const Contacts &contacts,
+                              const Layers &layers, const Bodies &bodies) {
     for (uint32_t i = 0; i < found.length; i += 2) {
         const BodyPairKey key = contacts::pair_key(found[i], found[i + 1]);
         if (contacts.pair_contacts.get(key) != nullptr) continue;
@@ -112,6 +111,43 @@ void add_found_pairs(Pairs &pairs, Contacts &contacts, const Layers &layers, Bod
         if (!layers::object_layer_collides_with_object_layer(layers, body.object_layer, other.object_layer)) continue;
         keys.push(key.value);
     }
+}
+
+static void plan_discovery(Pairs &pairs, const Broadphase &broadphase, const Layers &layers, float margin) {
+    collections::Array<PairWalk> &walks = pairs.walks;
+    walks.length = 0;
+    const uint32_t layer_count = broadphase.layer_count;
+    for (uint32_t layer_a = 0; layer_a < layer_count; layer_a++) {
+        for (uint32_t layer_b = layer_a; layer_b < layer_count; layer_b++) {
+            if (!layers::broadphase_layer_collides_with_broadphase_layer(layers, layer_a, layer_b)) continue;
+            if (layer_a == layer_b) {
+                quad_tree::plan_moved_pairs(walks, broadphase.trees[layer_a]);
+            } else {
+                quad_tree::plan_moved_pairs(walks, broadphase.trees[layer_a], broadphase.trees[layer_b], margin);
+                quad_tree::plan_moved_pairs(walks, broadphase.trees[layer_b], broadphase.trees[broadphase::static_tree_index(broadphase, layer_a)], margin);
+            }
+            quad_tree::plan_moved_pairs(walks, broadphase.trees[layer_a], broadphase.trees[broadphase::static_tree_index(broadphase, layer_b)], margin);
+        }
+    }
+}
+
+void discover_pairs(World &world, float margin) {
+    world.pairs.colliding_pairs.length = 0;
+    Pairs &pairs = world.pairs;
+    plan_discovery(pairs, world.broadphase, world.settings.layers, margin);
+    PairsOutput &out = world.workers[0].pairs;
+    out.new_keys.length = 0;
+    for (uint32_t i = 0; i < pairs.walks.length; i++) {
+        out.found.length = 0;
+        quad_tree::run_pair_walk(out.found, pairs.walks[i], margin);
+        keys_of_new_pairs(out.new_keys, out.found, world.contacts, world.settings.layers, world.bodies);
+    }
+    pairs.new_pair_keys = out.new_keys;
+    for (uint32_t i = 0; i < world.broadphase.trees.length; i++) quad_tree::clear_moved(world.broadphase.trees[i]);
+}
+
+void add_found_pairs(Pairs &pairs, Contacts &contacts, Bodies &bodies, const Constraints &constraints) {
+    collections::Array<uint64_t> &keys = pairs.new_pair_keys;
     const uint32_t count = keys.length;
     if (count == 0) return;
     uint64_t *sorted = keys.data;
@@ -122,8 +158,7 @@ void add_found_pairs(Pairs &pairs, Contacts &contacts, const Layers &layers, Bod
         scratch.reserve(count);
         sorted = sort::radix_sort(keys.data, scratch.data, count);
     }
-    // Sorted keys keep new contacts in deterministic order.
-    for (uint32_t i = 0; i < count; ++i) {
+    for (uint32_t i = 0; i < count; i++) {
         if (i > 0 && sorted[i] == sorted[i - 1]) continue;
         RigidBody &body = *bodies.pool[(uint32_t)(sorted[i] >> 32)];
         RigidBody &other = *bodies.pool[(uint32_t)sorted[i]];
@@ -282,32 +317,15 @@ static void sweep_body_contacts(Pairs &pairs, Contacts &contacts, const Broadpha
     }
 }
 
-void discover_pairs(Pairs &pairs, Broadphase &broadphase, const Layers &layers, float speculative_contact_distance) {
-    pairs.colliding_pairs.length = 0;
+void sweep_pairs(World &world, float speculative_contact_distance) {
+    Pairs &pairs = world.pairs;
+    Contacts &contacts = world.contacts;
+    const Broadphase &broadphase = world.broadphase;
+    const Layers &layers = world.settings.layers;
+    Bodies &bodies = world.bodies;
+    Islands &islands = world.islands;
+    WorldEvents &events = world.events;
 
-    collections::Array<uint32_t> &found = pairs.found_pairs;
-    found.length = 0;
-    const uint32_t tree_count = broadphase.trees.length;
-    const uint32_t layer_count = broadphase.layer_count;
-    for (uint32_t layer_a = 0; layer_a < layer_count; layer_a++) {
-        for (uint32_t layer_b = layer_a; layer_b < layer_count; layer_b++) {
-            if (!layers::broadphase_layer_collides_with_broadphase_layer(layers, layer_a, layer_b)) continue;
-            if (layer_a == layer_b) {
-                quad_tree::find_moved_pairs(broadphase.trees[layer_a], speculative_contact_distance, found);
-            } else {
-                quad_tree::find_moved_pairs(broadphase.trees[layer_a], broadphase.trees[layer_b], speculative_contact_distance, found);
-                quad_tree::find_moved_pairs(broadphase.trees[layer_b], broadphase.trees[broadphase::static_tree_index(broadphase, layer_a)],
-                                            speculative_contact_distance, found);
-            }
-            quad_tree::find_moved_pairs(broadphase.trees[layer_a], broadphase.trees[broadphase::static_tree_index(broadphase, layer_b)],
-                                        speculative_contact_distance, found);
-        }
-    }
-    for (uint32_t i = 0; i < tree_count; i++) quad_tree::clear_moved(broadphase.trees[i]);
-}
-
-void sweep_pairs(Pairs &pairs, Contacts &contacts, Broadphase &broadphase, const Layers &layers, Bodies &bodies, Islands &islands,
-                 float speculative_contact_distance, WorldEvents &events) {
     collections::Array<uint32_t> &moved = pairs.moved;
 
     // moved flags stay set through the sweep: the step-invariant skip below reads them. the discovery batch is consumed
@@ -364,12 +382,10 @@ void sweep_pairs(Pairs &pairs, Contacts &contacts, Broadphase &broadphase, const
     moved.length = 0;
 }
 
-void find_colliding_pairs(Pairs &pairs, Contacts &contacts, Broadphase &broadphase, const Layers &layers,
-                          Bodies &bodies, Islands &islands, const Constraints &constraints, float speculative_contact_distance,
-                          WorldEvents &events) {
-    discover_pairs(pairs, broadphase, layers, speculative_contact_distance);
-    add_found_pairs(pairs, contacts, layers, bodies, constraints);
-    sweep_pairs(pairs, contacts, broadphase, layers, bodies, islands, speculative_contact_distance, events);
+void find_colliding_pairs(World &world, float speculative_contact_distance) {
+    discover_pairs(world, speculative_contact_distance);
+    add_found_pairs(world.pairs, world.contacts, world.bodies, world.constraints);
+    sweep_pairs(world, speculative_contact_distance);
 }
 
 }  // namespace pairs

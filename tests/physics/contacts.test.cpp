@@ -99,7 +99,7 @@ Manifold *add_stamped_manifold(World &world, int32_t contact_index, SubShapeId s
 /** the pair phase alone */
 void find_pairs(World &world) {
     world.pairs.colliding_pairs.length = 0;
-    pairs::find_colliding_pairs(world.pairs, world.contacts, world.broadphase, world.settings.layers, world.bodies, world.islands, world.constraints, 0.02f, world.events);
+    pairs::find_colliding_pairs(world, 0.02f);
 }
 
 }  // namespace

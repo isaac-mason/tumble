@@ -162,11 +162,11 @@ struct StepTimer {
 [[gnu::noinline]] static void update_pairs(World &world, StepTimer &timer) {
     if (world.delta_time <= 0.0f) return;
     const float distance = world.settings.narrowphase.speculative_contact_distance;
-    pairs::discover_pairs(world.pairs, world.broadphase, world.settings.layers, distance);
+    pairs::discover_pairs(world, distance);
     timer.finish(world.profile.pair_discovery);
-    pairs::add_found_pairs(world.pairs, world.contacts, world.settings.layers, world.bodies, world.constraints);
+    pairs::add_found_pairs(world.pairs, world.contacts, world.bodies, world.constraints);
     timer.finish(world.profile.add_found_pairs);
-    pairs::sweep_pairs(world.pairs, world.contacts, world.broadphase, world.settings.layers, world.bodies, world.islands, distance, world.events);
+    pairs::sweep_pairs(world, distance);
     timer.finish(world.profile.pair_sweep);
 }
 

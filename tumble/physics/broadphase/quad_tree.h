@@ -80,6 +80,24 @@ struct QuadTree {
     collections::Array<uint32_t> refit_order;
 };
 
+/**
+ * a part of a pair discovery that is independent of the others: a walk over the moved nodes of one tree, over a pair of subtrees
+ * of two trees, or over a moved subtree against the box of a still one. what the parts of a split find, and what the split
+ * finds itself, is what the walk finds
+ */
+struct PairWalk {
+    enum Kind : uint32_t { SELF, SUBTREES, MOVED_AGAINST_STILL };
+    Kind kind;
+    /** the tree of the walk, or of the moved subtree */
+    const QuadTree *tree_a;
+    /** the other tree, or the still one */
+    const QuadTree *tree_b;
+    uint32_t node_a;
+    uint32_t node_b;
+    /** the still subtree's box grown by the margin, for a moved subtree against a still one */
+    AABox box;
+};
+
 namespace quad_tree {
 
 constexpr QuadTree::NodeId IS_NODE = 0x80000000u;
@@ -152,9 +170,17 @@ void intersect_oriented_box(const Bodies &bodies, QuadTree &tree, const Oriented
 
 void clear_moved(QuadTree &tree);
 
-void find_moved_pairs(const QuadTree &tree, float margin, collections::Array<uint32_t> &out);
+/** appends the walks that find the pairs among the tree's moved bodies and between them and the rest */
+void plan_moved_pairs(collections::Array<PairWalk> &walks, const QuadTree &tree);
 
-void find_moved_pairs(const QuadTree &tree_a, const QuadTree &tree_b, float margin, collections::Array<uint32_t> &out);
+/** appends the walks that find the pairs between the two trees' bodies where either moved, the bodies' boxes within margin of each other */
+void plan_moved_pairs(collections::Array<PairWalk> &walks, const QuadTree &tree_a, const QuadTree &tree_b, float margin);
+
+/** appends to parts the walks one step down a walk, and pairs to out that the step finds itself: the same as the walk finds, in more parts */
+void split_pair_walk(collections::Array<PairWalk> &parts, collections::Array<uint32_t> &out, const PairWalk &walk, float margin);
+
+/** appends to out the body pairs a walk finds, as two indices each, a pair possibly more than once */
+void run_pair_walk(collections::Array<uint32_t> &out, const PairWalk &walk, float margin);
 
 /** visit every body in the tree: no filtering, no aabb tests */
 void walk(const Bodies &bodies, QuadTree &tree, BodyVisitor &visitor);

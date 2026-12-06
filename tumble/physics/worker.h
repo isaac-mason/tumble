@@ -70,11 +70,18 @@ struct CCDHit {
     ContactManifold manifold;
 };
 
-/** what one worker of the collide, the finish and the ccd sweep writes besides the bodies and contacts it owns */
+/** what one worker of the pair finding makes: the pairs the walk it ran last found, until the keys of those that need a contact are made, and those keys in the order made */
+struct PairsOutput {
+    collections::Array<uint32_t> found;
+    collections::Array<uint64_t> new_keys;
+};
+
+/** what one worker of the collide, the finish, the ccd sweep and the pair finding writes besides the bodies and contacts it owns */
 struct WorkerContext {
     NarrowphaseScratch narrowphase;
     CollideOutput output;
     FinishOutput finish;
+    PairsOutput pairs;
     collections::Array<CCDHit> ccd_hits;
     Filter ccd_filter;
 };
