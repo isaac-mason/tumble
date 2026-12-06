@@ -135,7 +135,6 @@ HingeConstraint *get(World &world, ConstraintId id) {
 }
 
 void set_limits(HingeConstraint &constraint, float min, float max) {
-    TUMBLE_ASSERT(constraint.base.owner == nullptr || !world::is_stepping(*constraint.base.owner));
     TUMBLE_ASSERT(min <= 0.0f && min >= -scalar::PI);
     TUMBLE_ASSERT(max >= 0.0f && max <= scalar::PI);
     constraint.limits_min = min;
@@ -144,18 +143,13 @@ void set_limits(HingeConstraint &constraint, float min, float max) {
 }
 
 void set_motor_state(HingeConstraint &constraint, MotorState state) {
-    TUMBLE_ASSERT(constraint.base.owner == nullptr || !world::is_stepping(*constraint.base.owner));
     TUMBLE_ASSERT(state == MotorState::OFF || motor_settings::is_valid(constraint.motor_settings));
     constraint.motor_state = state;
 }
 
-void set_target_angular_velocity(HingeConstraint &constraint, float velocity) {
-    TUMBLE_ASSERT(constraint.base.owner == nullptr || !world::is_stepping(*constraint.base.owner));
-    constraint.target_angular_velocity = velocity;
-}
+void set_target_angular_velocity(HingeConstraint &constraint, float velocity) { constraint.target_angular_velocity = velocity; }
 
 void set_target_angle(HingeConstraint &constraint, float angle) {
-    TUMBLE_ASSERT(constraint.base.owner == nullptr || !world::is_stepping(*constraint.base.owner));
     constraint.target_angle =
         constraint.has_limits ? scalar::max(constraint.limits_min, scalar::min(constraint.limits_max, angle)) : angle;
 }

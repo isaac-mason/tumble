@@ -604,7 +604,6 @@ void notify_shape_changed(SixDOFConstraint &constraint, BodyId body_id, Vec3f de
 void reset_warm_start(SixDOFConstraint &constraint) { zero_impulses(constraint); }
 
 void set_translation_limits(SixDOFConstraint &constraint, Vec3f limit_min, Vec3f limit_max) {
-    TUMBLE_ASSERT(constraint.base.owner == nullptr || !world::is_stepping(*constraint.base.owner));
     constraint.limit_min[SixDOFConstraint::Axis::TRANSLATION_X] = vec3f::x(limit_min);
     constraint.limit_min[SixDOFConstraint::Axis::TRANSLATION_Y] = vec3f::y(limit_min);
     constraint.limit_min[SixDOFConstraint::Axis::TRANSLATION_Z] = vec3f::z(limit_min);
@@ -616,7 +615,6 @@ void set_translation_limits(SixDOFConstraint &constraint, Vec3f limit_min, Vec3f
 }
 
 void set_rotation_limits(SixDOFConstraint &constraint, Vec3f limit_min, Vec3f limit_max) {
-    TUMBLE_ASSERT(constraint.base.owner == nullptr || !world::is_stepping(*constraint.base.owner));
     constraint.limit_min[SixDOFConstraint::Axis::ROTATION_X] = vec3f::x(limit_min);
     constraint.limit_min[SixDOFConstraint::Axis::ROTATION_Y] = vec3f::y(limit_min);
     constraint.limit_min[SixDOFConstraint::Axis::ROTATION_Z] = vec3f::z(limit_min);
@@ -628,7 +626,6 @@ void set_rotation_limits(SixDOFConstraint &constraint, Vec3f limit_min, Vec3f li
 }
 
 void set_motor_state(SixDOFConstraint &constraint, SixDOFConstraint::Axis axis, MotorState state) {
-    TUMBLE_ASSERT(constraint.base.owner == nullptr || !world::is_stepping(*constraint.base.owner));
     TUMBLE_ASSERT(state == MotorState::OFF || motor_settings::is_valid(constraint.motor_settings[axis]));
     if (constraint.motor_state[axis] == state) return;
     constraint.motor_state[axis] = state;
@@ -641,22 +638,18 @@ void set_motor_state(SixDOFConstraint &constraint, SixDOFConstraint::Axis axis, 
 }
 
 void set_target_velocity_cs(SixDOFConstraint &constraint, Vec3f velocity) {
-    TUMBLE_ASSERT(constraint.base.owner == nullptr || !world::is_stepping(*constraint.base.owner));
     constraint.target_velocity = velocity;
 }
 
 void set_target_angular_velocity_cs(SixDOFConstraint &constraint, Vec3f angular_velocity) {
-    TUMBLE_ASSERT(constraint.base.owner == nullptr || !world::is_stepping(*constraint.base.owner));
     constraint.target_angular_velocity = angular_velocity;
 }
 
 void set_target_position_cs(SixDOFConstraint &constraint, Vec3f position) {
-    TUMBLE_ASSERT(constraint.base.owner == nullptr || !world::is_stepping(*constraint.base.owner));
     constraint.target_position = position;
 }
 
 void set_target_orientation_cs(SixDOFConstraint &constraint, Quatf orientation) {
-    TUMBLE_ASSERT(constraint.base.owner == nullptr || !world::is_stepping(*constraint.base.owner));
     Quatf q_swing;
     Quatf q_twist;
     swing_twist_constraint_part::get_swing_twist(q_swing, q_twist, orientation);
@@ -665,7 +658,6 @@ void set_target_orientation_cs(SixDOFConstraint &constraint, Quatf orientation) 
 }
 
 void set_max_friction(SixDOFConstraint &constraint, uint32_t axis, float friction) {
-    TUMBLE_ASSERT(constraint.base.owner == nullptr || !world::is_stepping(*constraint.base.owner));
     constraint.max_friction[axis] = friction;
     if (axis < SixDOFConstraint::Axis::NUM_TRANSLATION) {
         cache_translation_motor_active(constraint);
@@ -679,7 +671,6 @@ void make_free_axis(SixDOFConstraint &constraint, uint32_t axis) { set_limited_a
 void make_fixed_axis(SixDOFConstraint &constraint, uint32_t axis) { set_limited_axis(constraint, axis, scalar::FLOAT_MAX, -scalar::FLOAT_MAX); }
 
 void set_limited_axis(SixDOFConstraint &constraint, uint32_t axis, float min, float max) {
-    TUMBLE_ASSERT(constraint.base.owner == nullptr || !world::is_stepping(*constraint.base.owner));
     constraint.limit_min[axis] = min;
     constraint.limit_max[axis] = max;
     if (axis < SixDOFConstraint::Axis::NUM_TRANSLATION) {

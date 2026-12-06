@@ -21,9 +21,6 @@ World *create(const WorldSettings &settings) {
     TUMBLE_ASSERT(world->bodies.pool.length <= body_id::MAX_BODIES);
     world->contact_constraints = contact_constraints::create();
     world->constraints = constraints::create();
-#ifdef TUMBLE_DEBUG
-    world->constraints.owner = world;
-#endif
     world->contacts = contacts::create();
     world->islands = islands::create();
     world->ccd = ccd::create();

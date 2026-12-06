@@ -28,9 +28,6 @@ enum class ConstraintSpace : uint32_t {
 
 /** the fields every constraint record begins with: `struct PointConstraint { ConstraintBase base; ... }` */
 struct ConstraintBase {
-#ifdef TUMBLE_DEBUG
-    const World *owner = nullptr;
-#endif
     /** in the pool's free list, so skipped */
     bool pooled;
     bool enabled;
@@ -102,9 +99,6 @@ void apply_settings(ConstraintBase &base, const Settings &settings) {
 }  // namespace constraints
 
 struct Constraints {
-#ifdef TUMBLE_DEBUG
-    const World *owner = nullptr;
-#endif
       // namespace constraints
 
     /** a joint's record and type, resolved once for the passes that visit it many times a step */

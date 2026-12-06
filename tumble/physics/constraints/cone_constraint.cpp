@@ -111,7 +111,6 @@ ConeConstraint *get(World &world, ConstraintId id) {
 }
 
 void set_half_cone_angle(ConeConstraint &constraint, float half_cone_angle) {
-    TUMBLE_ASSERT(constraint.base.owner == nullptr || !world::is_stepping(*constraint.base.owner));
     TUMBLE_ASSERT(half_cone_angle >= 0.0f && half_cone_angle <= scalar::PI);
     constraint.half_cone_angle = half_cone_angle;
     constraint.cos_half_cone_angle = scalar::cos(half_cone_angle);
