@@ -95,6 +95,7 @@ struct WorldSettings {
     Sleeping sleeping;
     Ccd ccd;
     Tasks tasks;
+    uint64_t (*clock_ns)() = nullptr;
 };
 
 namespace world_settings {

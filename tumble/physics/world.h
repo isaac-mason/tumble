@@ -21,6 +21,24 @@
 
 TUMBLE_NAMESPACE_BEGIN
 
+struct StepProfile {
+    uint64_t begin;
+    uint64_t pair_discovery;
+    uint64_t add_found_pairs;
+    uint64_t pair_sweep;
+    uint64_t collide;
+    uint64_t contact_states_islands;
+    uint64_t solve_prepare;
+    uint64_t solve_substeps;
+    uint64_t restitution_store;
+    uint64_t finish_positions;
+    uint64_t ccd_find;
+    uint64_t ccd_sort_resolve;
+    uint64_t ccd_finish;
+    uint64_t sleep_islands;
+    uint64_t total;
+};
+
 struct World {
     /** owned: the layers are released with the world */
     WorldSettings settings;
@@ -42,9 +60,12 @@ struct World {
     float delta_time;
     /** the step before's, for the warm start ratio */
     float previous_time_step;
+    StepProfile profile = {};
 };
 
 namespace world {
+
+inline const StepProfile &get_profile(const World &world) { return world.profile; }
 
 /** a world over a copy of the settings, which stay the caller's */
 World *create(const WorldSettings &settings);

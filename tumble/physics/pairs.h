@@ -76,6 +76,11 @@ Pairs create();
 /** adds a body to the move set once, so the next find_colliding_pairs discovers its pairs */
 void mark_moved(Pairs &pairs, RigidBody &body);
 
+void discover_pairs(Pairs &pairs, Broadphase &broadphase, const Layers &layers, float speculative_contact_distance);
+void add_found_pairs(Pairs &pairs, Contacts &contacts, const Layers &layers, Bodies &bodies, const Constraints &constraints);
+void sweep_pairs(Pairs &pairs, Contacts &contacts, Broadphase &broadphase, const Layers &layers, Bodies &bodies, Islands &islands,
+                 float speculative_contact_distance, WorldEvents &events);
+
 /**
  * the move set queries the trees with its fat leaves expanded by the speculative distance and makes contacts for the new pairs,
  * none for bodies a constraint keeps apart; then every live contact whose bodies still overlap is emitted to colliding_pairs. the contacts it drops, and the ones it

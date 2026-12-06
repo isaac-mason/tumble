@@ -208,6 +208,9 @@ most games. `world::create` copies the settings, so you can free them right afte
 
 <Snippet source="./cpp/world.cpp" select="settings" />
 
+Set the optional `WorldSettings::clock_ns` callback to a monotonic nanosecond clock readable from any worker.
+After each step, `world::get_profile(world)` reports stage durations and total elapsed nanoseconds.
+
 ### Stepping
 
 `world::step(world, delta_time)` advances the world by one step. Step by a fixed time, and catch up a few steps when a

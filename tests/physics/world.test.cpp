@@ -176,3 +176,25 @@ void test_world_materials_stand_in_for_the_body_on_their_side(TestCtx &ctx) {
     CHECK_NEAR(ctx, first_contact_friction(ctx, &rough, 1), 0.45f, 1e-6f);
     CHECK_NEAR(ctx, first_contact_friction(ctx, nullptr, 0), scalar::sqrt(0.25f * 0.2f), 1e-6f);
 }
+
+void test_world_step_profile(TestCtx &ctx) {
+    WorldScene scene = make_world_scene(ctx);
+    add_body(scene, sphere::create({.radius = 0.5f}), MotionType::DYNAMIC, {0, 0, 0});
+    auto clock = []() -> uint64_t {
+        static uint64_t ticks = 0;
+        return ++ticks;
+    };
+    const bool modes[] = {false, true, false};
+    for (bool enabled : modes) {
+        scene.world->settings.clock_ns = enabled ? +clock : nullptr;
+        step_world(*scene.world);
+        const StepProfile &p = world::get_profile(*scene.world);
+        const uint64_t sum = p.begin + p.pair_discovery + p.add_found_pairs + p.pair_sweep + p.collide + p.contact_states_islands +
+                             p.solve_prepare + p.solve_substeps + p.restitution_store + p.finish_positions + p.ccd_find +
+                             p.ccd_sort_resolve + p.ccd_finish + p.sleep_islands;
+        CHECK(ctx, sum <= p.total);
+        CHECK(ctx, sum == (enabled ? 14u : 0u));
+        CHECK(ctx, (p.total > 0) == enabled);
+    }
+    release_world_scene(scene);
+}

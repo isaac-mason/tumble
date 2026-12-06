@@ -99,7 +99,7 @@ static bool fat_leaves_overlap(const Broadphase &broadphase, const RigidBody &bo
     return aabox::intersects(aabox::expand_by_margin(fat_a, speculative_contact_distance), fat_b);
 }
 
-static void add_found_pairs(Pairs &pairs, Contacts &contacts, const Layers &layers, Bodies &bodies, const Constraints &constraints) {
+void add_found_pairs(Pairs &pairs, Contacts &contacts, const Layers &layers, Bodies &bodies, const Constraints &constraints) {
     collections::Array<uint32_t> &found = pairs.found_pairs;
     collections::Array<uint64_t> &keys = pairs.new_pair_keys;
     keys.length = 0;
@@ -282,12 +282,9 @@ static void sweep_body_contacts(Pairs &pairs, Contacts &contacts, const Broadpha
     }
 }
 
-void find_colliding_pairs(Pairs &pairs, Contacts &contacts, Broadphase &broadphase, const Layers &layers,
-                          Bodies &bodies, Islands &islands, const Constraints &constraints, float speculative_contact_distance,
-                          WorldEvents &events) {
+void discover_pairs(Pairs &pairs, Broadphase &broadphase, const Layers &layers, float speculative_contact_distance) {
     pairs.colliding_pairs.length = 0;
 
-    collections::Array<uint32_t> &moved = pairs.moved;
     collections::Array<uint32_t> &found = pairs.found_pairs;
     found.length = 0;
     const uint32_t tree_count = broadphase.trees.length;
@@ -307,7 +304,11 @@ void find_colliding_pairs(Pairs &pairs, Contacts &contacts, Broadphase &broadpha
         }
     }
     for (uint32_t i = 0; i < tree_count; i++) quad_tree::clear_moved(broadphase.trees[i]);
-    add_found_pairs(pairs, contacts, layers, bodies, constraints);
+}
+
+void sweep_pairs(Pairs &pairs, Contacts &contacts, Broadphase &broadphase, const Layers &layers, Bodies &bodies, Islands &islands,
+                 float speculative_contact_distance, WorldEvents &events) {
+    collections::Array<uint32_t> &moved = pairs.moved;
 
     // moved flags stay set through the sweep: the step-invariant skip below reads them. the discovery batch is consumed
     // (flags cleared, entries dequeued) after the sweep.
@@ -361,6 +362,14 @@ void find_colliding_pairs(Pairs &pairs, Contacts &contacts, Broadphase &broadpha
     // consume the move set: clear the discovery batch's flags and dequeue it
     for (uint32_t i = 0; i < discovered_count; i++) bodies.pool[moved[i]]->in_move_set = false;
     moved.length = 0;
+}
+
+void find_colliding_pairs(Pairs &pairs, Contacts &contacts, Broadphase &broadphase, const Layers &layers,
+                          Bodies &bodies, Islands &islands, const Constraints &constraints, float speculative_contact_distance,
+                          WorldEvents &events) {
+    discover_pairs(pairs, broadphase, layers, speculative_contact_distance);
+    add_found_pairs(pairs, contacts, layers, bodies, constraints);
+    sweep_pairs(pairs, contacts, broadphase, layers, bodies, islands, speculative_contact_distance, events);
 }
 
 }  // namespace pairs

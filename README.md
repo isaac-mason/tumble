@@ -755,6 +755,9 @@ World *world = world::create(settings);
 World *preview = world::create(settings);
 ```
 
+Set the optional `WorldSettings::clock_ns` callback to a monotonic nanosecond clock readable from any worker.
+After each step, `world::get_profile(world)` reports stage durations and total elapsed nanoseconds.
+
 ### Stepping
 
 `world::step(world, delta_time)` advances the world by one step. Step by a fixed time, and catch up a few steps when a

@@ -146,10 +146,28 @@ static void acceleration_integration_range(uint32_t begin, uint32_t end, uint32_
     broadphase::optimize(world.broadphase, world.bodies);
 }
 
-[[gnu::noinline]] static void update_pairs(World &world) {
+struct StepTimer {
+    uint64_t (*clock_ns)();
+    uint64_t previous;
+
+    void finish(uint64_t &duration) {
+        if (clock_ns) {
+            const uint64_t now = clock_ns();
+            duration = now - previous;
+            previous = now;
+        }
+    }
+};
+
+[[gnu::noinline]] static void update_pairs(World &world, StepTimer &timer) {
     if (world.delta_time <= 0.0f) return;
-    pairs::find_colliding_pairs(world.pairs, world.contacts, world.broadphase, world.settings.layers, world.bodies, world.islands, world.constraints,
-                                world.settings.narrowphase.speculative_contact_distance, world.events);
+    const float distance = world.settings.narrowphase.speculative_contact_distance;
+    pairs::discover_pairs(world.pairs, world.broadphase, world.settings.layers, distance);
+    timer.finish(world.profile.pair_discovery);
+    pairs::add_found_pairs(world.pairs, world.contacts, world.settings.layers, world.bodies, world.constraints);
+    timer.finish(world.profile.add_found_pairs);
+    pairs::sweep_pairs(world.pairs, world.contacts, world.broadphase, world.settings.layers, world.bodies, world.islands, distance, world.events);
+    timer.finish(world.profile.pair_sweep);
 }
 
 /**
@@ -1098,6 +1116,7 @@ constexpr uint32_t STAGE_CAPACITY = 4 * GROUP_COUNT + 8;
 
 /** a solve's stages and what its blocks read, which the workers share */
 struct SolveContext {
+    StepTimer *timer;
     World *world;
     ContactSolver *contacts;
     BodyStage body_stage;
@@ -1200,6 +1219,7 @@ static void run_solve_stages(void *context, stage_runner::Runner &runner) {
     stage_runner::run(runner, solve.read_motions);
     stage_runner::run(runner, solve.prepare_joint_rows);
     stage_runner::run(runner, solve.fill_batches);
+    solve.timer->finish(solve.world->profile.solve_prepare);
     for (uint32_t substep = 0; substep < solve.substeps; substep++) {
         stage_runner::run(runner, solve.integrate_velocities);
         solve.warm_start_contacts = substep > 0 || solve.warm_starting;
@@ -1212,6 +1232,7 @@ static void run_solve_stages(void *context, stage_runner::Runner &runner) {
             for (uint32_t i = 0; i < solve.group_count; i++) stage_runner::run(runner, solve.relax[i]);
         }
     }
+    solve.timer->finish(solve.world->profile.solve_substeps);
     for (uint32_t pass = 0; pass < solve.restitution_passes; pass++) {
         for (uint32_t i = 0; i < solve.restitution_count; i++) stage_runner::run(runner, solve.restitution[i]);
     }
@@ -1253,7 +1274,7 @@ static void add_group_stages(BlockPool &pool, SolveContext &solve, const Contact
     if (contact_blocks > 0) solve.restitution[solve.restitution_count++] = pool.add_stage(STAGE_RESTITUTION, first_block, contact_blocks);
 }
 
-[[gnu::noinline]] static void solve(World &world) {
+[[gnu::noinline]] static void solve(World &world, StepTimer &timer) {
     const float delta_time = world.delta_time;
     if (delta_time <= 0.0f) return;
 
@@ -1321,6 +1342,7 @@ static void add_group_stages(BlockPool &pool, SolveContext &solve, const Contact
     pool.max_blocks = max_blocks;
 
     SolveContext solve_context = {};
+    solve_context.timer = &timer;
     solve_context.world = &world;
     solve_context.contacts = &contacts;
     solve_context.body_stage = {&world, motions, states, substep_time};
@@ -1369,13 +1391,17 @@ static void add_group_stages(BlockPool &pool, SolveContext &solve, const Contact
     temp_allocator::free_span(world.temp_allocator, joints_by_group);
     temp_allocator::free_span(world.temp_allocator, joint_groups);
     temp_allocator::free(world.temp_allocator, joint_ids.data, total_joints);
+    timer.finish(world.profile.restitution_store);
     islands::begin_finish(world.islands);
     finish_positions(world, states);
     temp_allocator::free(world.temp_allocator, motions, active_body_count);
+    timer.finish(world.profile.finish_positions);
 
     find_ccd_contacts(world, delta_time);
+    timer.finish(world.profile.ccd_find);
     sort_ccd_bodies(world.ccd, world.temp_allocator);
     resolve_ccd_contacts(world);
+    timer.finish(world.profile.ccd_sort_resolve);
 
     FinishOutput &tail = world.workers[0].finish;
     for (uint32_t i = 0; i < world.ccd.ccd_bodies.length; i++) {
@@ -1386,16 +1412,26 @@ static void add_group_stages(BlockPool &pool, SolveContext &solve, const Contact
         islands::finish_body(tail, world.islands, body, sim, world.settings, delta_time);
     }
     islands::merge_finish(world.islands, tail);
+    timer.finish(world.profile.ccd_finish);
     islands::sleep_islands(world);
+    timer.finish(world.profile.sleep_islands);
 }
 
 void step(World &world, float delta_time) {
+    auto clock_ns = world.settings.clock_ns;
+    const uint64_t start = clock_ns ? clock_ns() : 0;
+    StepTimer timer{clock_ns, start};
+    if (clock_ns || world.profile.total) world.profile = {};
     step_begin(world, delta_time);
-    update_pairs(world);
+    timer.finish(world.profile.begin);
+    update_pairs(world, timer);
     uint32_t first_woken = bodies::awake_count(world.bodies);
     collide(world);
+    timer.finish(world.profile.collide);
     update_contact_states(world, first_woken);
-    solve(world);
+    timer.finish(world.profile.contact_states_islands);
+    solve(world, timer);
+    if (clock_ns) world.profile.total = clock_ns() - start;
 }
 
 }  // namespace update
