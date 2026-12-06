@@ -2,6 +2,7 @@
 #include <thread>
 
 #include "physics/collide_scene.h"
+#include "physics/finish_scene.h"
 #include "physics/solver_scene.h"
 #include "physics/world_test_scene.h"
 #include "test.h"
@@ -294,5 +295,53 @@ void test_thread_pool_solver_scene_matches_over_threads_of_their_own_worlds(Test
     }
     for (std::thread &thread : threads) thread.join();
     for (const solver_scene::Trace &trace : traces) CHECK(ctx, same_solver_trace(reference, trace));
+    thread_pool::destroy(pool);
+}
+
+namespace {
+
+bool same_finish_trace(const finish_scene::Trace &a, const finish_scene::Trace &b) {
+    if (a.step_hashes.length != b.step_hashes.length) return false;
+    for (uint32_t i = 0; i < a.step_hashes.length; i++) {
+        if (a.step_hashes[i] != b.step_hashes[i]) return false;
+    }
+    return a.ccd_bodies == b.ccd_bodies && a.sleeping_peak == b.sleeping_peak && a.wakes == b.wakes && a.islands_at_end == b.islands_at_end && b.valid;
+}
+
+}  // namespace
+
+void test_thread_pool_finish_scene_is_identical_on_every_thread_count(TestCtx &ctx) {
+    dispatch::init();
+    const finish_scene::Trace reference = finish_scene::run(WorldSettings::Tasks());
+    CHECK(ctx, reference.ccd_bodies > 0 && reference.sleeping_peak > 0 && reference.wakes > 0 && reference.valid);
+    const uint32_t counts[3] = {2, 4, 8};
+    for (uint32_t worker_count : counts) {
+        ThreadPool *pool = thread_pool::create(worker_count);
+        CHECK(ctx, same_finish_trace(reference, finish_scene::run(pool_tasks(*pool, worker_count))));
+        thread_pool::destroy(pool);
+    }
+}
+
+void test_thread_pool_finish_scene_is_identical_with_more_workers_than_threads(TestCtx &ctx) {
+    dispatch::init();
+    const finish_scene::Trace reference = finish_scene::run(WorldSettings::Tasks());
+    ThreadPool *small = thread_pool::create(2);
+    CHECK(ctx, same_finish_trace(reference, finish_scene::run(pool_tasks(*small, 8))));
+    thread_pool::destroy(small);
+}
+
+void test_thread_pool_finish_scene_matches_over_threads_of_their_own_worlds(TestCtx &ctx) {
+    constexpr uint32_t STEPPERS = 3;
+    dispatch::init();
+    const finish_scene::Trace reference = finish_scene::run(WorldSettings::Tasks());
+    ThreadPool *pool = thread_pool::create(4);
+    const WorldSettings::Tasks tasks = pool_tasks(*pool, 4);
+    finish_scene::Trace traces[STEPPERS];
+    std::thread threads[STEPPERS];
+    for (uint32_t i = 0; i < STEPPERS; i++) {
+        threads[i] = std::thread([&traces, tasks, i] { traces[i] = finish_scene::run(tasks); });
+    }
+    for (std::thread &thread : threads) thread.join();
+    for (const finish_scene::Trace &trace : traces) CHECK(ctx, same_finish_trace(reference, trace));
     thread_pool::destroy(pool);
 }
