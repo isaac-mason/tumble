@@ -8,7 +8,17 @@
 
 // ctest runs each test in a process of its own: `tumble_tests <name>`. `--list` prints the names, `--digest` the digest,
 // `--out-of-memory` traps (ctest expects it to)
+#ifdef TUMBLE_DEBUG
+void query_during_contact();
+#endif
+
 int main(int argc, char **argv) {
+#ifdef TUMBLE_DEBUG
+    if (argc == 2 && strcmp(argv[1], "--query-during-contact") == 0) {
+        query_during_contact();
+        return 0;
+    }
+#endif
     if (argc == 2 && strcmp(argv[1], "--out-of-memory") == 0) {
         out_of_memory_traps();
         return 0;
