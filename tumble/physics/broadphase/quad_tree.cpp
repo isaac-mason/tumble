@@ -251,27 +251,32 @@ void remove(QuadTree &tree, RigidBody *body) {
     tree.num_bodies--;
 }
 
-static bool replace_escaped_leaf(QuadTree &tree, const RigidBody *body, const BodySim &sim, bool widening) {
-    if (body->broadphase_node == -1) return false;
+static void replace_leaf(QuadTree &tree, const RigidBody *body, const BodySim &sim, bool widening) {
     uint32_t node_index, child_index;
     get_body_location(*body, node_index, child_index);
     QuadTree::Node &node = tree.nodes[node_index];
 
-    // still inside its fat box
-    const AABox aabb = sim.aabb;
-    if (aabox::contains(get_child_bounds(node, child_index), aabb)) return false;
-
     // the fat box is replaced, so the persistent pairs see where the body is now, then the ancestors widen to fit
-    const AABox new_bounds = aabox::expand_by_margin(aabb, leaf_margin(tree, sim));
+    const AABox new_bounds = aabox::expand_by_margin(sim.aabb, leaf_margin(tree, sim));
     set_child_bounds(node, child_index, new_bounds);
     widen_and_mark_moved(tree, node_index, child_index, new_bounds, widening);
     tree.dirty = true;
+}
+
+bool escapes(const QuadTree &tree, const RigidBody *body, const BodySim &sim) {
+    if (body->broadphase_node == -1) return false;
+    uint32_t node_index, child_index;
+    get_body_location(*body, node_index, child_index);
+    return !aabox::contains(get_child_bounds(tree.nodes[node_index], child_index), sim.aabb);
+}
+
+bool update(QuadTree &tree, const RigidBody *body, const BodySim &sim) {
+    if (!escapes(tree, body, sim)) return false;
+    replace_leaf(tree, body, sim, true);
     return true;
 }
 
-bool update(QuadTree &tree, const RigidBody *body, const BodySim &sim) { return replace_escaped_leaf(tree, body, sim, true); }
-
-bool escape(QuadTree &tree, const RigidBody *body, const BodySim &sim) { return replace_escaped_leaf(tree, body, sim, false); }
+void move_escaped(QuadTree &tree, const RigidBody *body, const BodySim &sim) { replace_leaf(tree, body, sim, false); }
 
 void mark_moved(QuadTree &tree, const RigidBody *body) {
     if (body->broadphase_node == -1) return;

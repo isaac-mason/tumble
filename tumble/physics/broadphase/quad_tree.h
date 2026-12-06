@@ -117,8 +117,10 @@ void remove(QuadTree &tree, RigidBody *body);
  * and the ancestors widened to fit and marked changed. false when the fat box still holds the body.
  */
 bool update(QuadTree &tree, const RigidBody *body, const BodySim &sim);
-/** as update, but the ancestors are only marked: refit fits them before the tree is next read */
-bool escape(QuadTree &tree, const RigidBody *body, const BodySim &sim);
+/** whether the body has left its fat box; reads the tree only */
+bool escapes(const QuadTree &tree, const RigidBody *body, const BodySim &sim);
+/** the fat box of a body that escapes it replaced by the body's, the ancestors only marked: refit fits them before the tree is next read */
+void move_escaped(QuadTree &tree, const RigidBody *body, const BodySim &sim);
 /** the body's leaf and its ancestors marked moved, its fat box kept, so the next pair finding queries it again */
 void mark_moved(QuadTree &tree, const RigidBody *body);
 /** each node on a moved path fitted to its children, deepest first */

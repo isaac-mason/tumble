@@ -36,7 +36,6 @@ struct CCD {
 
     collections::Span<Body> ccd_bodies;
     uint32_t ccd_body_capacity;
-    Filter body_filter;
     /** indices into ccd_bodies in time of impact order, so the records and every body's ccd_body_index stay put */
     collections::Span<uint32_t> order;
 };

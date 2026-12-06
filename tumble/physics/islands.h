@@ -9,6 +9,7 @@
 #include "tumble/physics/contacts.h"
 #include "tumble/physics/island_links.h"
 #include "tumble/physics/pairs.h"
+#include "tumble/physics/worker.h"
 #include "tumble/physics/world_settings.h"
 #include "tumble/util/collections.h"
 
@@ -96,11 +97,13 @@ bool sleep_body(World &world, RigidBody &body);
 /** the end of a step begins: no body found ready to sleep yet, no island to split */
 void begin_finish(Islands &islands);
 /**
- * a moved awake body into the broadphase, its forces cleared and its sleep test advanced, which keeps its island awake or
- * not. with `refit_after`, an escape only marks the tree and the caller refits the broadphase once its bodies are finished
+ * a moved awake body's forces cleared and its sleep test advanced, which keeps its island awake or not, and the ready
+ * body counted and its island listed in the output when it may have come apart. only the island's awake stamp is written
+ * to the world, the same value by every body of it, so workers may finish their own bodies at once
  */
-void finish_body(Islands &islands, RigidBody *body, BodySim &sim, Broadphase &broadphase, Pairs &pairs, const WorldSettings &settings,
-                 float delta_time, bool refit_after);
+void finish_body(FinishOutput &out, Islands &islands, RigidBody *body, BodySim &sim, const WorldSettings &settings, float delta_time);
+/** the output's ready bodies and islands to split taken into the islands, then emptied of them */
+void merge_finish(Islands &islands, FinishOutput &out);
 /** splits each island listed that has come apart, in id order, then puts to sleep each awake island no body kept awake */
 void sleep_islands(World &world);
 

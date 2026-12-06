@@ -531,13 +531,21 @@ static void integrate_positions_range(uint32_t begin, uint32_t end, uint32_t, vo
     }
 }
 
-/**
- * moves each active body by its motion this step. a dynamic linear cast body moving further than its threshold only
- * rotates here and becomes a ccd body; the ccd resolution moves it
- */
-[[gnu::noinline]] static void finish_positions(World &world, const BodyState *states) {
-    for (uint32_t i = 0; i < bodies::awake_count(world.bodies); i++) {
-        BodySim &sim = bodies::awake_sims(world.bodies)[i];
+struct FinishContext {
+    World *world;
+    const BodyState *states;
+};
+
+static constexpr uint32_t FINISH_MIN_RANGE = 256;
+
+static void finish_range(uint32_t begin, uint32_t end, uint32_t worker_index, void *context) {
+    const FinishContext &finish = *static_cast<const FinishContext *>(context);
+    World &world = *finish.world;
+    const BodyState *states = finish.states;
+    FinishOutput &out = world.workers[worker_index].finish;
+    collections::Array<BodySim> &sims = bodies::awake_sims(world.bodies);
+    for (uint32_t i = begin; i < end; i++) {
+        BodySim &sim = sims[i];
         RigidBody *body = world.bodies.pool[sim.body_index];
         const Vec3f displacement = states[i].position;
         const Quatf rotated = quatf::normalize(quatf::multiply(states[i].rotation, sim.quaternion));
@@ -546,22 +554,19 @@ static void integrate_positions_range(uint32_t begin, uint32_t end, uint32_t, vo
             const float inner_radius = shapes::get_shape_inner_radius(body->shape);
             const float threshold = world.settings.ccd.linear_cast_threshold * inner_radius;
             if (vec3f::squared_length(displacement) > threshold * threshold) {
-                CCD::Body ccd_body;
-                ccd::reset_ccd_body(ccd_body);
-                ccd_body.body_index = body->index;
-                ccd_body.hit_body_index = ~0u;
-                ccd_body.delta_position = displacement;
-                ccd_body.fraction = 1.0f;
-                ccd_body.fraction_plus_slop = 1.0f;
-                ccd_body.linear_cast_threshold_sq = threshold * threshold;
-                ccd_body.max_penetration =
+                CCDMove move;
+                ccd::reset_ccd_body(move.body);
+                move.body.body_index = body->index;
+                move.body.hit_body_index = ~0u;
+                move.body.delta_position = displacement;
+                move.body.fraction = 1.0f;
+                move.body.fraction_plus_slop = 1.0f;
+                move.body.linear_cast_threshold_sq = threshold * threshold;
+                move.body.max_penetration =
                     scalar::min(world.settings.ccd.max_penetration, world.settings.ccd.linear_cast_max_penetration * inner_radius);
-                world.ccd.ccd_bodies.data[world.ccd.ccd_bodies.length++] = ccd_body;
-                sim.ccd_body_index = (int32_t)(world.ccd.ccd_bodies.length - 1);
-
-                // Rotate around the centre of mass before casting its pending translation.
-                const Vec3f offset = vec3f::transform_quat(body->shape->center_of_mass, rotated);
-                bodies::set_transform(world, *body, vec3f::subtract(sim.center_of_mass_position, offset), rotated, false);
+                move.rotated = rotated;
+                out.ccd_moves.push(move);
+                out.moves.push({body->index, true});
                 continue;
             }
         }
@@ -570,8 +575,45 @@ static void integrate_positions_range(uint32_t begin, uint32_t end, uint32_t, vo
         bodies::refresh_world_inverse_inertia(*body, sim);
         rigid_body_step::add_position_step(sim, displacement);
         rigid_body_step::derive_transform(*body, sim);
-        islands::finish_body(world.islands, body, sim, world.broadphase, world.pairs, world.settings, world.delta_time, true);
+        if (broadphase::escapes(world.broadphase, body, sim)) out.moves.push({body->index, false});
+        islands::finish_body(out, world.islands, body, sim, world.settings, world.delta_time);
     }
+}
+
+/** the broadphase, pairs and ccd bodies of each worker's finished bodies, worker by worker, so in body order */
+static void apply_finish(World &world) {
+    for (uint32_t w = 0; w < world.workers.length; w++) {
+        FinishOutput &out = world.workers[w].finish;
+        uint32_t next_ccd_move = 0;
+        for (uint32_t i = 0; i < out.moves.length; i++) {
+            RigidBody *body = world.bodies.pool[out.moves[i].body_index];
+            BodySim &sim = bodies::sim(world.bodies, *body);
+            if (!out.moves[i].ccd) {
+                broadphase::move_escaped(world.broadphase, body, sim);
+                pairs::mark_moved(world.pairs, *body);
+                continue;
+            }
+            const CCDMove &move = out.ccd_moves[next_ccd_move++];
+            world.ccd.ccd_bodies.data[world.ccd.ccd_bodies.length++] = move.body;
+            sim.ccd_body_index = (int32_t)(world.ccd.ccd_bodies.length - 1);
+
+            const Vec3f offset = vec3f::transform_quat(body->shape->center_of_mass, move.rotated);
+            bodies::set_transform(world, *body, vec3f::subtract(sim.center_of_mass_position, offset), move.rotated, false);
+        }
+        out.moves.length = 0;
+        out.ccd_moves.length = 0;
+        islands::merge_finish(world.islands, out);
+    }
+}
+
+/**
+ * moves each active body by its motion this step. a dynamic linear cast body moving further than its threshold only
+ * rotates here and becomes a ccd body; the ccd resolution moves it
+ */
+[[gnu::noinline]] static void finish_positions(World &world, const BodyState *states) {
+    FinishContext finish = {&world, states};
+    parallel_for(world, finish_range, bodies::awake_count(world.bodies), FINISH_MIN_RANGE, &finish);
+    apply_finish(world);
     broadphase::refit(world.broadphase);
 }
 
@@ -754,19 +796,28 @@ static bool on_ccd_contact_added(World &world, WorkerContext &worker, RigidBody 
     return kept;
 }
 
-/** each ccd body's earliest hit along its displacement, after velocity integration */
-[[gnu::noinline]] static void find_ccd_contacts(World &world, WorkerContext &worker, float delta_time) {
-    Filter &body_filter = world.ccd.body_filter;
+struct CCDFindContext {
+    World *world;
+    float delta_time;
+};
+
+static constexpr uint32_t CCD_FIND_MIN_RANGE = 4;
+
+static void find_ccd_range(uint32_t begin, uint32_t end, uint32_t worker_index, void *context) {
+    const CCDFindContext &find = *static_cast<const CCDFindContext *>(context);
+    World &world = *find.world;
+    WorkerContext &worker = world.workers[worker_index];
+    Filter &body_filter = worker.ccd_filter;
 
     CCDSweep sweep;
     sweep.world = &world;
-    sweep.delta_time = delta_time;
+    sweep.delta_time = find.delta_time;
     sweep.cast_settings = cast_shape::default_settings();
     sweep.cast_settings.collect_faces = true;
     sweep.cast_settings.return_deepest_point = true;
     sweep.cast_settings.collide_with_backfaces_convex = false;
 
-    for (uint32_t i = 0; i < world.ccd.ccd_bodies.length; i++) {
+    for (uint32_t i = begin; i < end; i++) {
         CCD::Body &ccd_body = world.ccd.ccd_bodies[i];
         RigidBody &body_a = *world.bodies.pool[ccd_body.body_index];
 
@@ -781,42 +832,64 @@ static bool on_ccd_contact_added(World &world, WorkerContext &worker, RigidBody 
         filter::set_from_layer(body_filter, world.settings.layers, body_a.object_layer, body_a.collision_groups, body_a.collision_mask);
         broadphase::cast_aabb(world.broadphase, world.bodies, swept_aabb, ccd_body.delta_position, body_filter, visitor);
 
-        if (ccd_body.fraction_plus_slop < 1.0f) {
+        if (ccd_body.fraction_plus_slop >= 1.0f) continue;
+
+        const CastShapeHit &hit = sweep.hit;
+        CCDHit ccd_hit;
+        ccd_hit.ccd_index = i;
+
+        ContactManifold &contact_manifold = ccd_hit.manifold;
+        manifold::reset(contact_manifold);
+        contact_manifold.base_offset = bodies::sim(world.bodies, body_a).center_of_mass_position;
+        manifold::manifold_between_two_faces(contact_manifold, hit.point_a, hit.point_b, hit.penetration_axis,
+                                             world.settings.ccd.manifold_tolerance, hit.face_a, hit.face_b);
+        contact_manifold.sub_shape_id_a = hit.sub_shape_id_a;
+        contact_manifold.sub_shape_id_b = hit.sub_shape_id_b;
+        contact_manifold.penetration_depth = hit.penetration_depth;
+        contact_manifold.world_space_normal = ccd_body.contact_normal;
+
+        if (contact_manifold.num_contact_points > 1) {
+            Vec3f average = vec3f::make(0.0f, 0.0f, 0.0f);
+            for (uint32_t j = 0; j < contact_manifold.num_contact_points; j++) {
+                average = vec3f::add(average, contact_manifold.relative_contact_points_on_b[j]);
+            }
+            average = vec3f::scale(average, 1.0f / (float)contact_manifold.num_contact_points);
+            ccd_hit.contact_point = vec3f::add(contact_manifold.base_offset, average);
+        } else {
+            ccd_hit.contact_point = hit.point_b;
+        }
+        worker.ccd_hits.push(ccd_hit);
+    }
+}
+
+/**
+ * each ccd body's earliest hit along its displacement, after velocity integration. the sweeps only read the world, so they
+ * run over the workers; the contacts of the hits are made and told to the listener after them, in ccd body order
+ */
+[[gnu::noinline]] static void find_ccd_contacts(World &world, float delta_time) {
+    CCDFindContext find = {&world, delta_time};
+    parallel_for(world, find_ccd_range, world.ccd.ccd_bodies.length, CCD_FIND_MIN_RANGE, &find);
+
+    WorkerContext &first_worker = world.workers[0];
+    for (uint32_t w = 0; w < world.workers.length; w++) {
+        collections::Array<CCDHit> &hits = world.workers[w].ccd_hits;
+        for (uint32_t i = 0; i < hits.length; i++) {
+            CCDHit &ccd_hit = hits[i];
+            CCD::Body &ccd_body = world.ccd.ccd_bodies[ccd_hit.ccd_index];
+            RigidBody &body_a = *world.bodies.pool[ccd_body.body_index];
             RigidBody &body_b = *world.bodies.pool[ccd_body.hit_body_index];
-            const CastShapeHit &hit = sweep.hit;
 
-            // points by clipping, keeping face points within the manifold tolerance of the hit; relative to a's centre
-            // of mass at the start of the sweep
-            ContactManifold &contact_manifold = worker.narrowphase.ccd_manifold;
-            manifold::reset(contact_manifold);
-            contact_manifold.base_offset = bodies::sim(world.bodies, body_a).center_of_mass_position;
-            manifold::manifold_between_two_faces(contact_manifold, hit.point_a, hit.point_b, hit.penetration_axis,
-                                                 world.settings.ccd.manifold_tolerance, hit.face_a, hit.face_b);
-            contact_manifold.sub_shape_id_a = hit.sub_shape_id_a;
-            contact_manifold.sub_shape_id_b = hit.sub_shape_id_b;
-            contact_manifold.penetration_depth = hit.penetration_depth;
-            contact_manifold.world_space_normal = ccd_body.contact_normal;
-
-            // not pruned: every clipped point counts towards the mean below
-            const bool kept = on_ccd_contact_added(world, worker, body_a, body_b, contact_manifold, ccd_body.contact_settings);
+            const bool kept = on_ccd_contact_added(world, first_worker, body_a, body_b, ccd_hit.manifold, ccd_body.contact_settings);
 
             if (!kept || ccd_body.contact_settings.is_sensor) {
                 ccd_body.fraction_plus_slop = 1.0f;
                 ccd_body.hit_body_index = ~0u;
-            } else if (contact_manifold.num_contact_points > 1) {
-                // the mean of the points gives the same impulse as applying it at every point
-                Vec3f average = vec3f::make(0.0f, 0.0f, 0.0f);
-                for (uint32_t j = 0; j < contact_manifold.num_contact_points; j++) {
-                    average = vec3f::add(average, contact_manifold.relative_contact_points_on_b[j]);
-                }
-                average = vec3f::scale(average, 1.0f / (float)contact_manifold.num_contact_points);
-                ccd_body.contact_point = vec3f::add(contact_manifold.base_offset, average);
             } else {
-                ccd_body.contact_point = hit.point_b;
+                ccd_body.contact_point = ccd_hit.contact_point;
             }
         }
+        hits.length = 0;
     }
-
 }
 
 /** the world inverse inertia of a dynamic body at its rotation, scaled by a contact's inverse inertia scale */
@@ -1300,16 +1373,19 @@ static void add_group_stages(BlockPool &pool, SolveContext &solve, const Contact
     finish_positions(world, states);
     temp_allocator::free(world.temp_allocator, motions, active_body_count);
 
-    find_ccd_contacts(world, world.workers[0], delta_time);
+    find_ccd_contacts(world, delta_time);
     sort_ccd_bodies(world.ccd, world.temp_allocator);
     resolve_ccd_contacts(world);
 
+    FinishOutput &tail = world.workers[0].finish;
     for (uint32_t i = 0; i < world.ccd.ccd_bodies.length; i++) {
         RigidBody *body = world.bodies.pool[world.ccd.ccd_bodies[i].body_index];
         BodySim &sim = bodies::sim(world.bodies, *body);
         rigid_body_step::derive_transform(*body, sim);
-        islands::finish_body(world.islands, body, sim, world.broadphase, world.pairs, world.settings, delta_time, false);
+        if (broadphase::update_body(world.broadphase, body, sim)) pairs::mark_moved(world.pairs, *body);
+        islands::finish_body(tail, world.islands, body, sim, world.settings, delta_time);
     }
+    islands::merge_finish(world.islands, tail);
     islands::sleep_islands(world);
 }
 

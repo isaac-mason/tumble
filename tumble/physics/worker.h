@@ -3,9 +3,11 @@
 #include <stdint.h>
 
 #include "tumble/config.h"
+#include "tumble/physics/ccd.h"
 #include "tumble/physics/collision/pair_manifold.h"
 #include "tumble/physics/constraints/contact_constraints.h"
 #include "tumble/physics/events.h"
+#include "tumble/physics/filter.h"
 #include "tumble/physics/manifold/manifold.h"
 #include "tumble/physics/shapes/convex.h"
 #include "tumble/util/collections.h"
@@ -37,10 +39,44 @@ struct CollideOutput {
     collections::Array<int32_t> rejected_contacts;
 };
 
-/** what one worker of the collide and the ccd sweep writes besides the contacts it owns */
+/** a body whose finish touches the broadphase: one that left its fat box, or one that became a ccd body and takes the next of the ccd_moves */
+struct FinishMove {
+    uint32_t body_index;
+    bool ccd;
+};
+
+/** a ccd body found while finishing the positions, and the rotation it takes now, its translation left to the ccd */
+struct CCDMove {
+    CCD::Body body;
+    Quatf rotated;
+};
+
+/**
+ * what one worker's bodies of the finish made besides their own state, each in the order made. the workers' outputs
+ * applied in worker order are what a single worker would have done
+ */
+struct FinishOutput {
+    collections::Array<FinishMove> moves;
+    collections::Array<CCDMove> ccd_moves;
+    /** the islands of bodies ready to sleep that may have come apart, listed once per body */
+    collections::Array<uint32_t> split_candidates;
+    uint32_t num_sleepy = 0;
+};
+
+/** a ccd body's earliest hit, its manifold clipped, to become a contact once every body is swept */
+struct CCDHit {
+    uint32_t ccd_index;
+    Vec3f contact_point;
+    ContactManifold manifold;
+};
+
+/** what one worker of the collide, the finish and the ccd sweep writes besides the bodies and contacts it owns */
 struct WorkerContext {
     NarrowphaseScratch narrowphase;
     CollideOutput output;
+    FinishOutput finish;
+    collections::Array<CCDHit> ccd_hits;
+    Filter ccd_filter;
 };
 
 TUMBLE_NAMESPACE_END

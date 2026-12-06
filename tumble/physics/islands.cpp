@@ -454,9 +454,7 @@ void begin_finish(Islands &islands) {
     islands.split_candidates.clear();
 }
 
-void finish_body(Islands &islands, RigidBody *body, BodySim &sim, Broadphase &broadphase, Pairs &pairs, const WorldSettings &settings,
-                 float delta_time, bool refit_after) {
-    if (refit_after ? broadphase::escape_body(broadphase, body, sim) : broadphase::update_body(broadphase, body, sim)) pairs::mark_moved(pairs, *body);
+void finish_body(FinishOutput &out, Islands &islands, RigidBody *body, BodySim &sim, const WorldSettings &settings, float delta_time) {
     bodies::clear_forces(sim);
 
     if (settings.sleeping.allow_sleeping && body->motion_type == MotionType::DYNAMIC) {
@@ -465,15 +463,25 @@ void finish_body(Islands &islands, RigidBody *body, BodySim &sim, Broadphase &br
         const bool sleepy = sleep::update_sleep_state(*body, sim, delta_time, max_movement, time_before_sleep);
         Island &island = islands.list[body->island.island];
         if (!sleepy) {
-            island.awake_stamp = islands.stamp;
+            __atomic_store_n(&island.awake_stamp, islands.stamp, __ATOMIC_RELAXED);
             return;
         }
-        islands.num_sleepy++;
-        if (island.constraint_remove_count > 0 && island.split_stamp != islands.stamp) {
-            island.split_stamp = islands.stamp;
-            islands.split_candidates.push(body->island.island);
-        }
+        out.num_sleepy++;
+        if (island.constraint_remove_count > 0) out.split_candidates.push(body->island.island);
     }
+}
+
+void merge_finish(Islands &islands, FinishOutput &out) {
+    islands.num_sleepy += out.num_sleepy;
+    for (uint32_t i = 0; i < out.split_candidates.length; i++) {
+        const uint32_t id = out.split_candidates[i];
+        Island &island = islands.list[id];
+        if (island.split_stamp == islands.stamp) continue;
+        island.split_stamp = islands.stamp;
+        islands.split_candidates.push(id);
+    }
+    out.num_sleepy = 0;
+    out.split_candidates.length = 0;
 }
 
 static void split_candidates(World &world) {
