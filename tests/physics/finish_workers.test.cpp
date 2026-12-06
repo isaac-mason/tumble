@@ -1,5 +1,3 @@
-#include <initializer_list>
-
 #include "physics/finish_scene.h"
 #include "test.h"
 
@@ -65,7 +63,8 @@ void test_finish_workers_ccd_listener_hears_hits_in_sweep_order(TestCtx &ctx) {
     struct Listener : ContactListener {
         collections::Array<uint32_t> bullets;
     };
-    for (uint32_t workers : {1u, 3u, 7u}) {
+    const uint32_t worker_counts[] = {1u, 3u, 7u};
+    for (uint32_t workers : worker_counts) {
         dispatch::init();
         Scene scene = {};
         WorldScene &w = scene.world_scene;

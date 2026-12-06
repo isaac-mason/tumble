@@ -1,5 +1,3 @@
-#include <initializer_list>
-
 #include "physics/world_test_scene.h"
 #include "test.h"
 #include "tumble/physics/parallel_for.h"
@@ -208,7 +206,8 @@ void test_parallel_for_the_worker_count_is_the_worlds_and_clamped(TestCtx &ctx) 
 }
 
 void test_parallel_for_blocks_first_available_worker_claims_remaining_blocks(TestCtx &ctx) {
-    for (bool inline_tasks : {false, true}) {
+    const bool inline_task_modes[] = {false, true};
+    for (bool inline_tasks : inline_task_modes) {
         Recorder recorder = {};
         recorder.null_handles = inline_tasks;
         DeferredSystem system = {&recorder, {}};
