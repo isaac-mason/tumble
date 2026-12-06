@@ -21,7 +21,7 @@ tumble is a 3D physics engine in C++, built for games and simulations. It comes 
 
 **Threads**
 
-A world is stepped on one thread. tumble does not use threads inside a step yet. It mainly targets WebAssembly, for deployment to game portals, where threads need SharedArrayBuffer and many portals do not support it. See [Threads](#threads).
+A step can spread its work over threads through your task system, or through the optional native pool, with the same results for any thread count. The WebAssembly build steps on one thread: threads there need SharedArrayBuffer, which many game portals do not support. See [Threads](#threads).
 
 **Samples**
 
@@ -82,20 +82,31 @@ flush-to-zero or denormals-are-zero in the thread that steps. Results then diffe
 
 ### Threads
 
-A world is stepped on one thread.
+A step runs on the thread that calls `world::step`, and on as many others as `WorldSettings::tasks` gives it. Hand it
+your engine's task system through `enqueue_task` and `finish_task`, or link `tumble::thread_pool` for a ready-made one:
 
-Safe:
+<Snippet source="./cpp/threads.cpp" select="pool" />
 
-- one world per thread
-- ray casts, shape casts and other queries on one world from several threads, between steps
+<Snippet source="./cpp/threads.cpp" select="pool-free" />
 
-Not safe:
+The results, and the order of the begin and end events, are the same for every thread count. A step blocks in
+`finish_task` until the work it handed out is done, so call it from a thread that your task system does not need, or
+from one whose `finish_task` runs other tasks while it waits, as the pool's does.
 
-- writing to a world from several threads
-- reading or writing a world while it steps
-- creating or destroying worlds from several threads at once, without a lock
+tumble takes no locks. While a world steps, nothing else may read or write it: no queries, no body getters or setters,
+no adding or removing. Debug builds assert on queries and changes made during a step. Between steps:
 
-An allocator you set must be thread-safe.
+- any number of threads may query one world at once
+- a change to a world needs every other thread out of it
+- each world is separate: different worlds may step at once, on one pool or several
+
+<Snippet source="./cpp/threads.cpp" select="readers" />
+
+If other threads must use a world that may be stepping, put one lock around the step and around their use of it:
+
+<Snippet source="./cpp/threads.cpp" select="mutex" />
+
+Callbacks during a step run under these rules too: see [Events](#events). An allocator you set must be thread-safe.
 
 ## Quick start
 
@@ -237,7 +248,7 @@ Every callback is optional, and a step with none set builds no events:
   settings their constraint is built from: change them to solve the contact differently.
 - `on_contact_removed` hears each contact gone since the last step.
 
-The callbacks run inside the step: read the world, but do not change it. A step with more than one worker may call them
+The callbacks run inside the step: read what they are given, but do not query or change the world. A step with more than one worker may call them
 from several threads at once, so make them thread-safe. The calls for one pair come in their order, but calls for
 different pairs come in no fixed order. If what a callback returns and the settings it sets depend only on its arguments,
 a step gives the same results, and the same begin and end events, whatever the worker count. The conveyor belt sample

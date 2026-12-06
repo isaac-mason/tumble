@@ -23,7 +23,7 @@ tumble is a 3D physics engine in C++, built for games and simulations. It comes 
 
 **Threads**
 
-A world is stepped on one thread. tumble does not use threads inside a step yet. It mainly targets WebAssembly, for deployment to game portals, where threads need SharedArrayBuffer and many portals do not support it. See [Threads](#threads).
+A step can spread its work over threads through your task system, or through the optional native pool, with the same results for any thread count. The WebAssembly build steps on one thread: threads there need SharedArrayBuffer, which many game portals do not support. See [Threads](#threads).
 
 **Samples**
 
@@ -490,20 +490,79 @@ flush-to-zero or denormals-are-zero in the thread that steps. Results then diffe
 
 ### Threads
 
-A world is stepped on one thread.
+A step runs on the thread that calls `world::step`, and on as many others as `WorldSettings::tasks` gives it. Hand it
+your engine's task system through `enqueue_task` and `finish_task`, or link `tumble::thread_pool` for a ready-made one:
 
-Safe:
+```cpp
+// four threads per step: the one that calls world::step and three of the pool's
+ThreadPool *pool = thread_pool::create(4);
+WorldSettings settings = world_settings::create();
+thread_pool::use(settings.tasks, *pool);
+BodyId ids[CRATES];
+World *world = make_crates(ids, settings, ground_shape, crate_shape);
+for (int i = 0; i < 120; i++) world::step(*world, 1.0f / 60.0f);
+```
 
-- one world per thread
-- ray casts, shape casts and other queries on one world from several threads, between steps
+```cpp
+// the pool outlives every world stepped over it
+world::destroy(world);
+thread_pool::destroy(pool);
+```
 
-Not safe:
+The results, and the order of the begin and end events, are the same for every thread count. A step blocks in
+`finish_task` until the work it handed out is done, so call it from a thread that your task system does not need, or
+from one whose `finish_task` runs other tasks while it waits, as the pool's does.
 
-- writing to a world from several threads
-- reading or writing a world while it steps
-- creating or destroying worlds from several threads at once, without a lock
+tumble takes no locks. While a world steps, nothing else may read or write it: no queries, no body getters or setters,
+no adding or removing. Debug builds assert on queries and changes made during a step. Between steps:
 
-An allocator you set must be thread-safe.
+- any number of threads may query one world at once
+- a change to a world needs every other thread out of it
+- each world is separate: different worlds may step at once, on one pool or several
+
+```cpp
+// between steps, any number of threads may query the world at once
+int hits[READERS] = {};
+std::thread readers[READERS];
+for (int r = 0; r < READERS; r++) {
+    readers[r] = std::thread([world, r, &hits] {
+        Filter filter = filter::create(world->settings.layers);
+        for (int i = 0; i < 16; i++) {
+            const Vec3f origin = vec3f::make((float)i * 0.5f - 4.0f, 20.0f, (float)r * 0.1f);
+        const Rayf ray = {origin, vec3f::make(0.0f, -1.0f, 0.0f), 40.0f};
+            CastRayCollector collector = cast_ray::create_collector(CollectorKind::CLOSEST);
+            query::cast_ray(*world, collector, cast_ray::default_settings(), ray, filter);
+            hits[r] += collector.has_hit;
+        }
+    });
+}
+for (std::thread &reader : readers) reader.join();
+```
+
+If other threads must use a world that may be stepping, put one lock around the step and around their use of it:
+
+```cpp
+/** one lock: the step takes it, and so does every thread that reads or writes the world */
+struct SharedWorld {
+    World *world;
+    std::mutex lock;
+};
+
+void step_shared(SharedWorld &shared, float delta_time) {
+    std::lock_guard<std::mutex> guard(shared.lock);
+    world::step(*shared.world, delta_time);
+}
+
+bool ray_hits_shared(SharedWorld &shared, const Rayf &ray) {
+    std::lock_guard<std::mutex> guard(shared.lock);
+    Filter filter = filter::create(shared.world->settings.layers);
+    CastRayCollector collector = cast_ray::create_collector(CollectorKind::ANY);
+    query::cast_ray(*shared.world, collector, cast_ray::default_settings(), ray, filter);
+    return collector.has_hit;
+}
+```
+
+Callbacks during a step run under these rules too: see [Events](#events). An allocator you set must be thread-safe.
 
 ## Quick start
 
@@ -817,7 +876,7 @@ ContactListener no_ghost_no_bounce = {
   settings their constraint is built from: change them to solve the contact differently.
 - `on_contact_removed` hears each contact gone since the last step.
 
-The callbacks run inside the step: read the world, but do not change it. A step with more than one worker may call them
+The callbacks run inside the step: read what they are given, but do not query or change the world. A step with more than one worker may call them
 from several threads at once, so make them thread-safe. The calls for one pair come in their order, but calls for
 different pairs come in no fixed order. If what a callback returns and the settings it sets depend only on its arguments,
 a step gives the same results, and the same begin and end events, whatever the worker count. The conveyor belt sample
