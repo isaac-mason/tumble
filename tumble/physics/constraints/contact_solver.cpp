@@ -460,7 +460,7 @@ uint32_t group_of(uint32_t colour) { return colour == OVERFLOW_COLOUR ? 0 : colo
 
 constexpr uint32_t STATIC_BODY_KINDS = 3;
 constexpr uint32_t WIDE_BUCKETS_PER_GROUP = manifold::MAX_CONTACT_POINTS * STATIC_BODY_KINDS;
-constexpr uint32_t BUCKETS_PER_GROUP = 2 * WIDE_BUCKETS_PER_GROUP;
+constexpr uint32_t BUCKETS_PER_GROUP = WIDE_BUCKETS_PER_GROUP + 1;
 
 template <typename Body>
 StaticBody static_body_of(const Body &body_a, const Body &body_b) {
@@ -478,9 +478,9 @@ uint32_t bucket_of(uint32_t colour, uint32_t num_points, StaticBody static_body,
 
 uint32_t bucket_group(uint32_t bucket) { return bucket / BUCKETS_PER_GROUP; }
 
-uint32_t bucket_points_per_lane(uint32_t bucket) { return bucket % WIDE_BUCKETS_PER_GROUP / STATIC_BODY_KINDS + 1; }
+uint32_t bucket_points_per_lane(uint32_t bucket) { return bucket % BUCKETS_PER_GROUP / STATIC_BODY_KINDS + 1; }
 
-StaticBody bucket_static_body(uint32_t bucket) { return (StaticBody)(bucket % STATIC_BODY_KINDS); }
+StaticBody bucket_static_body(uint32_t bucket) { return (StaticBody)(bucket % BUCKETS_PER_GROUP % STATIC_BODY_KINDS); }
 
 bool bucket_is_merged(uint32_t bucket) { return bucket_group(bucket) != 0 && bucket % BUCKETS_PER_GROUP == WIDE_BUCKETS_PER_GROUP; }
 
@@ -760,7 +760,8 @@ static void gather_bodies(uint32_t first, uint32_t end, uint32_t, void *context)
         num_points += batches * points_per_lane;
     }
     constexpr uint32_t RUN_SLOTS = 8;
-    ManifoldRun runs[GRAPH_GROUP_COUNT][RUN_SLOTS] = {};
+    ManifoldRun runs[GRAPH_GROUP_COUNT][RUN_SLOTS];
+    uint32_t occupied[GRAPH_GROUP_COUNT] = {};
     for (uint32_t item = 0; item < item_count; item++) {
         const uint32_t bucket = solver.buckets[item];
         if (!bucket_is_merged(bucket)) {
@@ -774,8 +775,12 @@ static void gather_bodies(uint32_t first, uint32_t end, uint32_t, void *context)
         for (uint32_t row = item; row < end; row++) layout.point_counts[rows[row].point_count]++;
         uint32_t hash = (uint32_t)layout.side;
         for (uint32_t points = 1; points <= manifold::MAX_CONTACT_POINTS; points++) hash = 3 * hash + layout.point_counts[points];
-        ManifoldRun &run = runs[bucket_group(bucket)][hash % RUN_SLOTS];
-        const bool new_run = run.lanes == 0 || run.lanes == 4 || run.layout != layout;
+        const uint32_t group = bucket_group(bucket);
+        const uint32_t slot = hash % RUN_SLOTS;
+        ManifoldRun &run = runs[group][slot];
+        const uint32_t bit = 1u << slot;
+        const bool new_run = (occupied[group] & bit) == 0 || run.lanes == 4 || run.layout != layout;
+        occupied[group] |= bit;
         uint32_t running = 0;
         for (uint32_t points = 1; points <= manifold::MAX_CONTACT_POINTS; points++) {
             const uint32_t count = layout.point_counts[points];
