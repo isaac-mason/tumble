@@ -314,6 +314,7 @@ static bool finish_draft(collections::Array<ContactRow> &rows, Contacts &contact
     const uint32_t num_points = fresh.point_count;
     for (uint32_t i = 0; i < num_points; i++) fresh.points[i].normal_impulse = staged.normal_impulses[i];
     ContactRow &row = push_row(rows, contact_index, staged.manifold_index);
+    row.point_count = (uint8_t)num_points;
     set_row_settings(row, bodies, body_a, body_b, staged.settings);
     Vec3f r_as[manifold::MAX_CONTACT_POINTS];
     for (uint32_t i = 0; i < num_points; i++) r_as[i] = vec3f::load(fresh.points[i].anchor_a);
@@ -434,6 +435,7 @@ static bool finish_cached(collections::Array<ContactRow> &rows, Contacts &contac
         return false;
     }
     ContactRow &row = push_row(rows, contact_index, manifold_index);
+    row.point_count = (uint8_t)manifold.point_count;
     set_row_settings(row, bodies, body_a, body_b, staged.settings);
     set_friction(manifold, row, staged.settings, staged.r_as, manifold.friction_impulse_1, manifold.friction_impulse_2, manifold.twist_impulse);
     return true;
