@@ -41,3 +41,9 @@ void test_solver_workers_three_workers_run_inline_and_match_one(TestCtx &ctx) { 
 void test_solver_workers_seven_workers_run_inline_and_match_one(TestCtx &ctx) { check_same_as_one_worker(ctx, 7); }
 
 void test_solver_workers_sixty_four_workers_run_inline_and_match_one(TestCtx &ctx) { check_same_as_one_worker(ctx, 64); }
+
+void test_solver_workers_dense_pile_with_a_free_body_slot(TestCtx &ctx) {
+    dispatch::init();
+    const uint32_t reference = dense_pile_hash(ctx, inline_tasks(1));
+    CHECK(ctx, dense_pile_hash(ctx, inline_tasks(3)) == reference);
+}

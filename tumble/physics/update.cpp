@@ -1361,8 +1361,7 @@ static void add_group_stages(BlockPool &pool, SolveContext &solve, const Contact
     uint32_t group_joint_start[contact_solver::GRAPH_GROUP_COUNT + 1] = {};
     contact_solver::begin_colouring(contacts, world.temp_allocator, world.bodies);
     colour_joints(world, contacts, joint_ids, joint_groups, joints_by_group, group_joint_start);
-    contact_solver::prepare(contacts, world.temp_allocator, world.contact_constraints, world.contacts, world.bodies, warm_start_ratio, contact_softness,
-                            static_softness, world.settings.narrowphase.speculative_contact_distance);
+    contact_solver::prepare(contacts, world, warm_start_ratio, contact_softness, static_softness, world.settings.narrowphase.speculative_contact_distance);
 
     const WorldSettings::Tasks &tasks = world.settings.tasks;
     const bool threaded = world.workers.length > 1 && tasks.enqueue_task != nullptr && tasks.finish_task != nullptr;

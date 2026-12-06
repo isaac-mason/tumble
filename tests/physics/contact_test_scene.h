@@ -136,8 +136,7 @@ inline void begin_contact_solve(ContactScene &scene, Softness softness = softnes
     World &world = *scene.world;
     contact_solver::prepare_states(world.bodies);
     contact_solver::begin_colouring(scene.solver, world.temp_allocator, world.bodies);
-    contact_solver::prepare(scene.solver, world.temp_allocator, world.contact_constraints, world.contacts, world.bodies,
-                            1.0f, softness, softness, world.settings.narrowphase.speculative_contact_distance);
+    contact_solver::prepare(scene.solver, world, 1.0f, softness, softness, world.settings.narrowphase.speculative_contact_distance);
     contact_solver::fill_batches(scene.solver, 0, scene.solver.batches.length);
 }
 

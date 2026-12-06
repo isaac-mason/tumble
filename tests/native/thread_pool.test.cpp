@@ -396,3 +396,11 @@ void test_thread_pool_pairs_scene_matches_over_threads_of_their_own_worlds(TestC
     for (const pairs_scene::Trace &trace : traces) CHECK(ctx, same_pairs_trace(reference, trace));
     thread_pool::destroy(pool);
 }
+
+void test_thread_pool_dense_pile_with_a_free_body_slot(TestCtx &ctx) {
+    dispatch::init();
+    const uint32_t reference = solver_scene::dense_pile_hash(ctx, WorldSettings::Tasks());
+    ThreadPool *pool = thread_pool::create(4);
+    CHECK(ctx, solver_scene::dense_pile_hash(ctx, pool_tasks(*pool, 7)) == reference);
+    thread_pool::destroy(pool);
+}

@@ -114,6 +114,29 @@ inline void act(Scene &scene, uint32_t step) {
     if (step == 170) rigid_body::set_linear_velocity(world, scene.heavy_ball, vec3f::make(0.0f, -8.0f, -2.0f));
 }
 
+inline uint32_t dense_pile_hash(TestCtx &ctx, const WorldSettings::Tasks &tasks) {
+    WorldScene scene = {};
+    WorldSettings settings = make_world_test_settings(scene.moving, scene.not_moving);
+    settings.tasks = tasks;
+    scene.world = world::create(settings);
+    Shape *ball = sphere::create({.radius = 0.5f});
+    BodyId removed = add_body(scene, ball, MotionType::DYNAMIC, {-5.0f, 0.0f, 0.0f});
+    for (uint32_t z = 0; z < 8; z++) {
+        for (uint32_t y = 0; y < 8; y++) {
+            for (uint32_t x = 0; x < 8; x++) {
+                add_body(scene, ball, MotionType::DYNAMIC, {0.95f * (float)x, 0.95f * (float)y, 0.95f * (float)z});
+            }
+        }
+    }
+    rigid_body::remove(*scene.world, removed);
+    step_world(*scene.world);
+    CHECK(ctx, scene.world->contact_constraints.rows.length >= scene.world->bodies.pool.length);
+    Hash hash;
+    collide_scene::hash_world(hash, *scene.world);
+    release_world_scene(scene);
+    return hash.value;
+}
+
 struct Trace {
     collections::Array<uint32_t> step_hashes;
     uint32_t sleeping_peak;

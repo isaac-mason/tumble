@@ -15,6 +15,7 @@
 TUMBLE_NAMESPACE_BEGIN
 
 struct JointBody;
+struct World;
 
 namespace contact_solver {
 
@@ -126,8 +127,8 @@ uint32_t colour_group(ContactSolver &solver, const JointBody &body_a, const Join
  * its colour; a contact flagged multi_manifold has each of its manifolds in a batch of its own, in the contact's colour, the batches of one contact together
  * in a colour. it places the rows and leaves the batches to fill_batches
  */
-void prepare(ContactSolver &solver, TempAllocator &temp, ContactConstraints &contact_constraints, Contacts &contacts, Bodies &bodies,
-             float warm_start_ratio, Softness contact_softness, Softness static_softness, float speculative_distance);
+void prepare(ContactSolver &solver, World &world, float warm_start_ratio, Softness contact_softness, Softness static_softness,
+             float speculative_distance);
 /** the fill of the batches [first, end) from the rows prepare placed in them: each batch is written alone, so ranges of it may be filled at once */
 void fill_batches(ContactSolver &solver, uint32_t first, uint32_t end);
 /** the passes over the batches [first, end): a group's, or a block of one */
