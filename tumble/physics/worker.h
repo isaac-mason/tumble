@@ -9,6 +9,7 @@
 #include "tumble/physics/events.h"
 #include "tumble/physics/filter.h"
 #include "tumble/physics/manifold/manifold.h"
+#include "tumble/physics/pairs.h"
 #include "tumble/physics/shapes/convex.h"
 #include "tumble/util/collections.h"
 
@@ -70,10 +71,16 @@ struct CCDHit {
     ContactManifold manifold;
 };
 
-/** what one worker of the pair finding makes: the pairs the walk it ran last found, until the keys of those that need a contact are made, and those keys in the order made */
+/** what one worker of the pair finding makes, in the order made. the workers' outputs in worker order are the world's, as a single worker would have made them */
 struct PairsOutput {
+    /** the pairs found by the walk it ran last, until the keys of those that need a contact are made */
     collections::Array<uint32_t> found;
+    /** the keys of the found pairs that need a contact */
     collections::Array<uint64_t> new_keys;
+    /** the pairs its range of the sweep emits */
+    collections::Array<Pairs::CollidingPair> emitted;
+    /** the contact slots of its range that the sweep acts on, with the action above bit 29 */
+    collections::Array<uint32_t> actions;
 };
 
 /** what one worker of the collide, the finish, the ccd sweep and the pair finding writes besides the bodies and contacts it owns */
