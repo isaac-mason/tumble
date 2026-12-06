@@ -350,6 +350,54 @@ static void unite(uint32_t *parents, uint32_t a, uint32_t b) {
     }
 }
 
+template <bool dense>
+static uint32_t find_components(World &world, uint32_t island_id) {
+    Bodies &bodies = world.bodies;
+    Contacts &contacts = world.contacts;
+    const Island &island = world.islands.list[island_id];
+    TempAllocator &temp = world.temp_allocator;
+    const uint32_t count = dense ? bodies.pool.length : island.bodies.count;
+    uint32_t *parents = temp_allocator::allocate<uint32_t>(temp, count);
+    for (uint32_t i = 0; i < count; i++) parents[i] = i;
+
+    if constexpr (!dense) {
+        uint32_t local = 0;
+        for (uint32_t id = island.bodies.head; id != NONE; id = body_links(bodies, id).next) bodies.pool[id]->island_scratch = local++;
+    }
+    const auto node = [&](uint32_t id) {
+        if constexpr (dense) return id;
+        return bodies.pool[id]->island_scratch;
+    };
+    const auto join_contact = [&](uint32_t id) {
+        const uint64_t pair = contacts.contact_bodies[id];
+        unite(parents, node((uint32_t)pair), node((uint32_t)(pair >> 32)));
+    };
+    if constexpr (dense) {
+        for (uint32_t id = 0; id < contacts.contact_islands.length; id++) {
+            if (contacts.contact_islands[id].island == island_id) join_contact(id);
+        }
+    } else {
+        for (uint32_t id = island.contacts.head; id != NONE; id = contact_links(contacts, id).next) join_contact(id);
+    }
+    for (uint32_t id = island.joints.head; id != NONE; id = joint_links(world.constraints, id).next) {
+        const ConstraintBase &joint = joint_at(world.constraints, id);
+        if (body_links(bodies, joint.body_index_a).island == island_id && body_links(bodies, joint.body_index_b).island == island_id)
+            unite(parents, node(joint.body_index_a), node(joint.body_index_b));
+    }
+
+    uint32_t *component_of_root = temp_allocator::allocate<uint32_t>(temp, count);
+    for (uint32_t i = 0; i < count; i++) component_of_root[i] = NONE;
+    uint32_t component_count = 0;
+    for (uint32_t id = island.bodies.head; id != NONE; id = body_links(bodies, id).next) {
+        const uint32_t root = find_root(parents, node(id));
+        if (component_of_root[root] == NONE) component_of_root[root] = component_count++;
+        bodies.pool[id]->island_scratch = component_of_root[root];
+    }
+    temp_allocator::free(temp, component_of_root, count);
+    temp_allocator::free(temp, parents, count);
+    return component_count;
+}
+
 /**
  * the awake island as one island per connected set of its bodies, each holding the contacts and joints of its bodies in
  * the order the island had them, the islands made in the order of their first bodies
@@ -363,37 +411,12 @@ static void split(World &world, uint32_t island_id) {
     const auto contact_of = [&](uint32_t i) -> IslandLinks & { return contact_links(contacts, i); };
     const auto joint_of = [&](uint32_t i) -> IslandLinks & { return joint_links(constraints, i); };
 
-    const uint32_t body_count = world.islands.list[island_id].bodies.count;
-    uint32_t *parents = temp_allocator::allocate<uint32_t>(temp, body_count);
-    uint32_t *component_of_root = temp_allocator::allocate<uint32_t>(temp, body_count);
-    uint32_t next_scratch = 0;
-    for (uint32_t id = world.islands.list[island_id].bodies.head; id != NONE; id = body_of(id).next) {
-        bodies.pool[id]->island_scratch = next_scratch;
-        parents[next_scratch] = next_scratch;
-        component_of_root[next_scratch] = NONE;
-        next_scratch++;
-    }
-
-    for (uint32_t id = world.islands.list[island_id].contacts.head; id != NONE; id = contact_of(id).next) {
-        const uint64_t pair = contacts.contact_bodies[id];
-        unite(parents, bodies.pool[(uint32_t)pair]->island_scratch, bodies.pool[(uint32_t)(pair >> 32)]->island_scratch);
-    }
-    for (uint32_t id = world.islands.list[island_id].joints.head; id != NONE; id = joint_of(id).next) {
-        const ConstraintBase &joint = joint_at(constraints, id);
-        const RigidBody &body_a = *bodies.pool[joint.body_index_a];
-        const RigidBody &body_b = *bodies.pool[joint.body_index_b];
-        if (body_a.island.island == island_id && body_b.island.island == island_id) unite(parents, body_a.island_scratch, body_b.island_scratch);
-    }
-
-    uint32_t component_count = 0;
-    for (uint32_t i = 0; i < body_count; i++) {
-        const uint32_t root = find_root(parents, i);
-        if (component_of_root[root] == NONE) component_of_root[root] = component_count++;
-    }
+    const Island &island = world.islands.list[island_id];
+    const bool dense = island.bodies.count >= 64 && bodies.pool.length / 4 <= island.bodies.count &&
+                       contacts.contact_islands.length / 8 <= island.contacts.count;
+    const uint32_t component_count = dense ? find_components<true>(world, island_id) : find_components<false>(world, island_id);
     if (component_count == 1) {
         world.islands.list[island_id].constraint_remove_count = 0;
-        temp_allocator::free(temp, component_of_root, body_count);
-        temp_allocator::free(temp, parents, body_count);
         return;
     }
 
@@ -413,7 +436,7 @@ static void split(World &world, uint32_t island_id) {
     for (uint32_t id = base_bodies.head; id != NONE; id = next) {
         RigidBody &body = *bodies.pool[id];
         next = body.island.next;
-        const uint32_t target = island_ids[component_of_root[find_root(parents, body.island_scratch)]];
+        const uint32_t target = island_ids[body.island_scratch];
         append(islands.list[target].bodies, target, id, body_of);
         if (bodies::sim(bodies, body).motion.sleep_test_timer < world.settings.sleeping.time_before_sleep) islands.list[target].awake_stamp = islands.stamp;
     }
@@ -433,8 +456,6 @@ static void split(World &world, uint32_t island_id) {
     islands.list[island_id].constraint_remove_count = 0;
     destroy_island(world, island_id);
     temp_allocator::free(temp, island_ids, component_count);
-    temp_allocator::free(temp, component_of_root, body_count);
-    temp_allocator::free(temp, parents, body_count);
 }
 
 bool sleep_body(World &world, RigidBody &body) {
