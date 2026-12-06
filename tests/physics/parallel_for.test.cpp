@@ -218,7 +218,7 @@ void test_parallel_for_blocks_first_available_worker_claims_remaining_blocks(Tes
             for (uint32_t i = begin; i < end; i++) owners[i] += 1 + worker;
         }, 11, owners);
         for (uint32_t i = 0; i < 11; i++) {
-            const uint32_t expected = i < 3 ? i : inline_tasks ? 1 : 0;
+            const uint32_t expected = inline_tasks ? 1 : 0;
             CHECK(ctx, owners[i] == expected + 1);
         }
         world::destroy(world);
@@ -231,4 +231,28 @@ void test_parallel_for_blocks_without_tasks_runs_one_range(TestCtx &ctx) {
     parallel_for_blocks(*world, record_range, 37, &recorder);
     CHECK(ctx, recorder.count == 1 && recorder.records[0].begin == 0 && recorder.records[0].end == 37);
     world::destroy(world);
+}
+
+void test_parallel_for_outputs_orders_blocks_and_uses_one_serial_output_without_tasks(TestCtx &ctx) {
+    const bool modes[] = {false, true};
+    for (bool tasks : modes) {
+        Recorder recorder = {};
+        recorder.null_handles = true;
+        DeferredSystem system = {&recorder, {}};
+        World *world = make_world(3, &system, tasks);
+        BlockOutputs<Record> buffers;
+        auto outputs = parallel_for_outputs(buffers, *world, 101, 4, [](Record &out, uint32_t begin, uint32_t end, uint32_t worker) {
+            out = {begin, end, worker};
+        });
+        CHECK(ctx, outputs.length == (tasks ? 12u : 1u));
+        CHECK(ctx, tasks || (buffers.blocks.capacity == 0 && outputs.data == &buffers.serial));
+        uint32_t next = 0;
+        for (uint32_t i = 0; i < outputs.length; i++) {
+            CHECK(ctx, outputs[i].begin == next && outputs[i].end > next);
+            CHECK(ctx, outputs[i].worker_index == (tasks ? 1u : 0u));
+            next = outputs[i].end;
+        }
+        CHECK(ctx, next == 101);
+        world::destroy(world);
+    }
 }

@@ -129,33 +129,32 @@ struct DiscoverContext {
     World *world;
     const PairWalk *walks;
     uint32_t walk_count;
-    uint32_t next_walk;
+    uint32_t walk_blocks;
     float margin;
     uint32_t record_count;
     uint32_t record_block;
-    uint32_t next_record_block;
 };
 
 constexpr uint32_t DISCOVER_WALKS_PER_WORKER = 64;
 constexpr uint32_t DISCOVER_MAX_SPLITS = 8;
+constexpr uint32_t WALKS_PER_BLOCK = 4;
 
-static void discover_walks(uint32_t, uint32_t, uint32_t worker_index, void *context) {
-    DiscoverContext &discover = *static_cast<DiscoverContext *>(context);
+static void discover_walks(uint32_t begin, uint32_t end, uint32_t worker_index, void *context) {
+    auto &discover = *static_cast<DiscoverContext *>(context);
     World &world = *discover.world;
     PairsOutput &out = world.workers[worker_index].pairs;
-    for (;;) {
-        const uint32_t walk = __atomic_fetch_add(&discover.next_walk, 1u, __ATOMIC_RELAXED);
-        if (walk >= discover.walk_count) break;
-        out.found.length = 0;
-        quad_tree::run_pair_walk(out.found, discover.walks[walk], discover.margin);
-        keys_of_new_pairs(out.new_keys, out.found, world.contacts, world.settings.layers, world.bodies);
+    const uint32_t walk_end = end < discover.walk_blocks ? end * WALKS_PER_BLOCK : discover.walk_count;
+    if (begin < discover.walk_blocks) {
+        for (uint32_t walk = begin * WALKS_PER_BLOCK; walk < walk_end; walk++) {
+            out.found.length = 0;
+            quad_tree::run_pair_walk(out.found, discover.walks[walk], discover.margin);
+            keys_of_new_pairs(out.new_keys, out.found, world.contacts, world.settings.layers, world.bodies);
+        }
     }
-    for (;;) {
-        const uint32_t block = __atomic_fetch_add(&discover.next_record_block, 1u, __ATOMIC_RELAXED);
-        const uint32_t first = block * discover.record_block;
-        if (first >= discover.record_count) return;
-        const uint32_t end = first + discover.record_block;
-        build_sweep_bodies(world, first, end < discover.record_count ? end : discover.record_count);
+    if (end > discover.walk_blocks) {
+        const uint32_t first = begin > discover.walk_blocks ? (begin - discover.walk_blocks) * discover.record_block : 0;
+        const uint32_t last = (end - discover.walk_blocks) * discover.record_block;
+        build_sweep_bodies(world, first, last < discover.record_count ? last : discover.record_count);
     }
 }
 
@@ -194,7 +193,8 @@ void discover_pairs(World &world, float margin) {
     plan_discovery(pairs, world.broadphase, world.settings.layers, margin);
 
     pairs.found_pairs.length = 0;
-    const bool split = world.workers.length > 1 && pairs.moved.length >= pairs.discover_min_moved;
+    const bool threaded = world.workers.length > 1 && world.settings.tasks.enqueue_task && world.settings.tasks.finish_task;
+    const bool split = threaded && pairs.moved.length >= pairs.discover_min_moved;
     if (split) split_discovery(pairs, world.workers.length, margin);
     keys_of_new_pairs(world.workers[0].pairs.new_keys, pairs.found_pairs, world.contacts, world.settings.layers, world.bodies);
 
@@ -205,9 +205,13 @@ void discover_pairs(World &world, float margin) {
         pairs.sweep_bodies.reserve(record_count);
         pairs.sweep_bodies.length = record_count;
     }
-    const bool build_in_parallel = world.workers.length > 1 && record_count >= 2 * pairs.records_min_range;
-    DiscoverContext discover = {&world, pairs.walks.data, pairs.walks.length, 0, margin, record_count, pairs.records_min_range, 0};
-    parallel_for(world, discover_walks, split || build_in_parallel ? world.workers.length : 1, 1, &discover);
+    const bool build_in_parallel = threaded && record_count / 2 >= pairs.records_min_range;
+    const uint32_t walk_blocks = (pairs.walks.length + WALKS_PER_BLOCK - 1) / WALKS_PER_BLOCK;
+    const uint32_t record_size = pairs.records_min_range > 0 ? pairs.records_min_range : 1;
+    const uint32_t blocks = walk_blocks + (record_count == 0 ? 0 : 1 + (record_count - 1) / record_size);
+    DiscoverContext discover = {&world, pairs.walks.data, pairs.walks.length, walk_blocks, margin, record_count, record_size};
+    if (split || build_in_parallel) parallel_for_blocks(world, discover_walks, blocks, &discover);
+    else discover_walks(0, blocks, 0, &discover);
 
     collections::Array<uint64_t> &keys = pairs.new_pair_keys;
     keys.length = 0;
@@ -345,15 +349,13 @@ static void build_sweep_bodies_range(uint32_t begin, uint32_t end, uint32_t, voi
     build_sweep_bodies(*static_cast<SweepContext *>(context)->world, begin, end);
 }
 
-static void classify_slots(uint32_t begin, uint32_t end, uint32_t worker_index, void *context) {
-    const SweepContext &sweep = *static_cast<const SweepContext *>(context);
+static void classify_slots(SweepOutput &out, const SweepContext &sweep, uint32_t begin, uint32_t end) {
     World &world = *sweep.world;
     const Contacts &contacts = world.contacts;
     const uint32_t num_slots = contacts.contacts.length;
     const uint64_t *contact_bodies = contacts.contact_bodies.data;
     const uint8_t *has_manifolds = contacts.contact_has_manifolds.data;
     const SweepBody *records = sweep.records;
-    PairsOutput &out = world.workers[worker_index].pairs;
     out.emitted.reserve(end - begin);
     out.actions.reserve(end - begin);
     Pairs::CollidingPair *emitted = out.emitted.data;
@@ -407,21 +409,16 @@ static void sweep_slots(World &world, float speculative_contact_distance) {
         parallel_for(world, build_sweep_bodies_range, world.bodies.pool.length, pairs.records_min_range, &sweep);
     }
 
-    for (uint32_t w = 0; w < world.workers.length; w++) {
-        PairsOutput &out = world.workers[w].pairs;
-        out.emitted.length = 0;
-        out.actions.length = 0;
-    }
-    parallel_for(world, classify_slots, world.contacts.contacts.length, pairs.sweep_min_range, &sweep);
-
-    pairs.colliding_pairs.swap(world.workers[0].pairs.emitted);
-    for (uint32_t w = 1; w < world.workers.length; w++) {
-        const collections::Array<Pairs::CollidingPair> &emitted = world.workers[w].pairs.emitted;
+    auto outputs = parallel_for_outputs(world.sweep_outputs, world, world.contacts.contacts.length, pairs.sweep_min_range,
+        [&](SweepOutput &out, uint32_t begin, uint32_t end, uint32_t) { classify_slots(out, sweep, begin, end); });
+    pairs.colliding_pairs.swap(outputs[0].emitted);
+    for (uint32_t b = 1; b < outputs.length; b++) {
+        const auto &emitted = outputs[b].emitted;
         pairs.colliding_pairs.reserve(pairs.colliding_pairs.length + emitted.length);
         for (uint32_t i = 0; i < emitted.length; i++) pairs.colliding_pairs.data[pairs.colliding_pairs.length++] = emitted.data[i];
     }
-    for (uint32_t w = 0; w < world.workers.length; w++) {
-        const collections::Array<uint32_t> &queued = world.workers[w].pairs.actions;
+    for (uint32_t b = 0; b < outputs.length; b++) {
+        const auto &queued = outputs[b].actions;
         for (uint32_t i = 0; i < queued.length; i++) {
             apply_sweep_action(pairs, world.contacts, world.broadphase, world.bodies, world.islands, speculative_contact_distance, world.events,
                                (int32_t)(queued[i] & ((1u << SWEEP_ACTION_SHIFT) - 1)), queued[i] >> SWEEP_ACTION_SHIFT);

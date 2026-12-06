@@ -41,21 +41,21 @@ void test_finish_workers_seven_workers_run_inline_and_match_one(TestCtx &ctx) { 
 
 void test_finish_workers_sixty_four_workers_run_inline_and_match_one(TestCtx &ctx) { check_same_as_one_worker(ctx, 64); }
 
-void test_finish_workers_the_scene_uses_a_later_worker_for_the_finish_and_the_ccd(TestCtx &ctx) {
+void test_finish_workers_the_scene_uses_finish_blocks_and_runs_ccd_on_a_later_worker(TestCtx &ctx) {
     dispatch::init();
     Scene scene = make_scene(inline_tasks(4));
     World &world = *scene.world_scene.world;
-    bool finished_on_a_later_worker = false;
+    bool used_finish_blocks = false;
     bool swept_on_a_later_worker = false;
     for (uint32_t step = 0; step < 30; step++) {
         act(scene, step);
         step_world(world);
+        used_finish_blocks = used_finish_blocks || world.finish_outputs.blocks.length > 1;
         for (uint32_t w = 1; w < world.workers.length; w++) {
-            finished_on_a_later_worker = finished_on_a_later_worker || world.workers[w].finish.ccd_moves.capacity != 0;
             swept_on_a_later_worker = swept_on_a_later_worker || world.workers[w].ccd_filter.enabled_object_layers.capacity != 0;
         }
     }
-    CHECK(ctx, finished_on_a_later_worker);
+    CHECK(ctx, used_finish_blocks);
     CHECK(ctx, swept_on_a_later_worker);
     release_world_scene(scene.world_scene);
 }

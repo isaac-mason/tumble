@@ -216,8 +216,8 @@ struct Trace {
     collections::Array<uint32_t> step_hashes;
     uint32_t begins_seen;
     uint32_t ends_seen;
-    bool used_every_worker;
     bool used_a_later_worker;
+    bool used_multiple_blocks;
 };
 
 inline void act(Scene &scene, uint32_t step) {
@@ -249,11 +249,10 @@ inline Trace run(const WorldSettings::Tasks &tasks, bool listening) {
         trace.begins_seen += world::contact_begin_events(world).length;
         trace.ends_seen += world::contact_end_events(world).length;
     }
-    trace.used_every_worker = true;
+    trace.used_multiple_blocks = world.collide_outputs.blocks.length > 1;
     trace.used_a_later_worker = false;
     for (uint32_t w = 0; w < world.workers.length; w++) {
         const bool used = world.workers[w].narrowphase.pair.points.capacity != 0;
-        trace.used_every_worker = trace.used_every_worker && used;
         if (w != 0) trace.used_a_later_worker = trace.used_a_later_worker || used;
     }
     if (listening) stop_recording(recorder);

@@ -38,4 +38,33 @@ inline void parallel_for(World &world, ParallelForCallback callback, uint32_t co
  */
 void parallel_for_blocks(World &world, ParallelForCallback callback, uint32_t block_count, void *context);
 
+template <typename Output, typename Run>
+inline collections::Span<Output> parallel_for_outputs(BlockOutputs<Output> &outputs, World &world, uint32_t count, uint32_t min_range, Run run) {
+    const uint32_t workers = world.workers.length;
+    if (workers <= 1 || count <= min_range || !world.settings.tasks.enqueue_task || !world.settings.tasks.finish_task) {
+        run(outputs.serial, 0, count, 0);
+        return {&outputs.serial, 1};
+    }
+    const uint32_t target = 4 * workers;
+    const uint32_t per_block = 1 + (count - 1) / target;
+    const uint32_t size = per_block < min_range ? min_range : per_block;
+    const uint32_t blocks = 1 + (count - 1) / size;
+    if (outputs.blocks.length < blocks) outputs.blocks.resize(blocks);
+    struct Context {
+        Output *outputs;
+        Run &run;
+        uint32_t size;
+        uint32_t count;
+    } context = {outputs.blocks.data, run, size, count};
+    parallel_for_blocks(world, [](uint32_t begin, uint32_t end, uint32_t worker, void *context) {
+        auto &work = *static_cast<Context *>(context);
+        for (uint32_t block = begin; block < end; block++) {
+            const uint32_t first = block * work.size;
+            const uint32_t last = work.count - first < work.size ? work.count : first + work.size;
+            work.run(work.outputs[block], first, last, worker);
+        }
+    }, blocks, &context);
+    return {outputs.blocks.data, blocks};
+}
+
 TUMBLE_NAMESPACE_END

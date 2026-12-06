@@ -126,7 +126,7 @@ struct Trace {
     uint32_t wakes;
     uint32_t moved_peak;
     bool found_on_a_later_worker;
-    bool swept_on_a_later_worker;
+    bool used_sweep_blocks;
     bool valid;
 };
 
@@ -158,9 +158,9 @@ inline Trace run(const WorldSettings::Tasks &tasks) {
         previous_sleeping = sleeping;
         trace.valid = trace.valid && islands::validate(world);
     }
+    trace.used_sweep_blocks = world.sweep_outputs.blocks.length > 1;
     for (uint32_t w = 1; w < world.workers.length; w++) {
         trace.found_on_a_later_worker = trace.found_on_a_later_worker || world.workers[w].pairs.found.capacity != 0;
-        trace.swept_on_a_later_worker = trace.swept_on_a_later_worker || world.workers[w].pairs.emitted.capacity != 0;
     }
     world::destroy(scene.world);
     return trace;

@@ -50,7 +50,6 @@ struct World {
     Contacts contacts;
     Islands islands;
     CCD ccd;
-    /** the workers the collide runs on, its pairs in a contiguous range each; the ccd and the woken contacts run on the first */
     collections::Array<WorkerContext> workers;
     TempAllocator temp_allocator;
     WorldEvents events;
@@ -63,6 +62,9 @@ struct World {
     bool stepping = false;
     StepProfile profile = {};
     TempAllocator split_allocator;
+    BlockOutputs<CollideOutput> collide_outputs;
+    BlockOutputs<FinishOutput> finish_outputs;
+    BlockOutputs<SweepOutput> sweep_outputs;
 };
 
 namespace world {
@@ -85,11 +87,6 @@ void destroy(World *world);
  */
 void set_materials(World &world, const WorldMaterial *materials, uint32_t count);
 
-/**
- * the workers the step spreads its work over, in place of the settings' worker_count. the collide takes `count` workers' ranges
- * of the pairs, run one after the other on this thread when the settings have no task system: the results are those of one
- * worker
- */
 void set_worker_count(World &world, uint32_t count);
 
 /** one step: the contact listener, if any, hears its pairs and contacts as it runs */

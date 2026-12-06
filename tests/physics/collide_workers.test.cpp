@@ -25,8 +25,7 @@ void check_same_as_one_worker(TestCtx &ctx, uint32_t worker_count, bool listenin
     CHECK(ctx, differing == 0);
     CHECK(ctx, one.begins_seen > 0 && one.ends_seen > 0);
     CHECK(ctx, one.begins_seen == many.begins_seen && one.ends_seen == many.ends_seen);
-    CHECK(ctx, many.used_a_later_worker);
-    CHECK(ctx, many.used_every_worker);
+    CHECK(ctx, many.used_a_later_worker && many.used_multiple_blocks);
 }
 
 }  // namespace
@@ -71,7 +70,7 @@ void test_collide_workers_a_removed_hook_alone_hears_every_removal_on_four_range
             step_world(world);
         }
         totals[k] = removals;
-        CHECK(ctx, world.workers[workers - 1].narrowphase.pair.points.capacity != 0);
+        CHECK(ctx, world.workers[workers == 1 ? 0 : 1].narrowphase.pair.points.capacity != 0);
         world::destroy(&world);
     }
     CHECK(ctx, totals[0] > 0 && totals[0] == totals[1]);

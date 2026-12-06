@@ -24,10 +24,6 @@ struct NarrowphaseScratch {
     ContactManifold ccd_swapped;
 };
 
-/**
- * what one worker's pairs of the collide made besides the contacts' own manifolds, each in the order made. the workers'
- * outputs concatenated in worker order are the world's, as a single worker would have made them
- */
 struct CollideOutput {
     ContactOutput contacts;
     /** the contacts that made constraints against a sleeping dynamic body */
@@ -52,10 +48,6 @@ struct CCDMove {
     Quatf rotated;
 };
 
-/**
- * what one worker's bodies of the finish made besides their own state, each in the order made. the workers' outputs
- * applied in worker order are what a single worker would have done
- */
 struct FinishOutput {
     collections::Array<FinishMove> moves;
     collections::Array<CCDMove> ccd_moves;
@@ -71,12 +63,14 @@ struct CCDHit {
     ContactManifold manifold;
 };
 
-/** what one worker of the pair finding makes, in the order made. the workers' outputs in worker order are the world's, as a single worker would have made them */
 struct PairsOutput {
     /** the pairs found by the walk it ran last, until the keys of those that need a contact are made */
     collections::Array<uint32_t> found;
     /** the keys of the found pairs that need a contact */
     collections::Array<uint64_t> new_keys;
+};
+
+struct SweepOutput {
     /** the pairs its range of the sweep emits */
     collections::Array<Pairs::CollidingPair> emitted;
     /** the contact slots of its range that the sweep acts on, with the action above bit 29 */
@@ -86,11 +80,15 @@ struct PairsOutput {
 /** what one worker of the collide, the finish, the ccd sweep and the pair finding writes besides the bodies and contacts it owns */
 struct WorkerContext {
     NarrowphaseScratch narrowphase;
-    CollideOutput output;
-    FinishOutput finish;
     PairsOutput pairs;
     collections::Array<CCDHit> ccd_hits;
     Filter ccd_filter;
+};
+
+template <typename T>
+struct BlockOutputs {
+    T serial;
+    collections::Array<T> blocks;
 };
 
 TUMBLE_NAMESPACE_END

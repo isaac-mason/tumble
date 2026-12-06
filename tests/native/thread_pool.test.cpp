@@ -219,7 +219,7 @@ void check_collide_scene_matches_one_thread(TestCtx &ctx, bool listening) {
         ThreadPool *pool = thread_pool::create(worker_count);
         const collide_scene::Trace threaded = collide_scene::run(pool_tasks(*pool, worker_count), listening);
         CHECK(ctx, same_trace(reference, threaded));
-        CHECK(ctx, threaded.used_every_worker);
+        CHECK(ctx, threaded.used_multiple_blocks);
         thread_pool::destroy(pool);
     }
 }
@@ -402,5 +402,27 @@ void test_thread_pool_dense_pile_with_a_free_body_slot(TestCtx &ctx) {
     const uint32_t reference = solver_scene::dense_pile_hash(ctx, WorldSettings::Tasks());
     ThreadPool *pool = thread_pool::create(4);
     CHECK(ctx, solver_scene::dense_pile_hash(ctx, pool_tasks(*pool, 7)) == reference);
+    thread_pool::destroy(pool);
+}
+
+void test_thread_pool_block_outputs_merge_in_item_order(TestCtx &ctx) {
+    uint32_t moving, not_moving;
+    WorldSettings settings = make_world_test_settings(moving, not_moving);
+    ThreadPool *pool = thread_pool::create(4);
+    thread_pool::use(settings.tasks, *pool);
+    World *world = world::create(settings);
+    BlockOutputs<collections::Array<uint32_t>> buffers;
+    auto outputs = parallel_for_outputs(buffers, *world, 997, 13, [](auto &out, uint32_t begin, uint32_t end, uint32_t) {
+        for (uint32_t i = begin; i < end; i++) if (i % 3 == 0) out.push(i);
+    });
+    uint32_t next = 0;
+    for (uint32_t b = 0; b < outputs.length; b++) {
+        for (uint32_t i = 0; i < outputs[b].length; i++) {
+            CHECK(ctx, outputs[b][i] == next);
+            next += 3;
+        }
+    }
+    CHECK(ctx, outputs.length == 16 && next == 999);
+    world::destroy(world);
     thread_pool::destroy(pool);
 }

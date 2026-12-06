@@ -42,9 +42,9 @@ void test_pairs_workers_seven_workers_run_inline_and_match_one(TestCtx &ctx) { c
 
 void test_pairs_workers_sixty_four_workers_run_inline_and_match_one(TestCtx &ctx) { check_same_as_one_worker(ctx, 64); }
 
-void test_pairs_workers_the_scene_finds_and_sweeps_on_a_later_worker(TestCtx &ctx) {
+void test_pairs_workers_the_scene_finds_on_a_later_worker_and_sweeps_in_blocks(TestCtx &ctx) {
     dispatch::init();
     const Trace many = run(inline_tasks(4));
     CHECK(ctx, many.found_on_a_later_worker);
-    CHECK(ctx, many.swept_on_a_later_worker);
+    CHECK(ctx, many.used_sweep_blocks);
 }
