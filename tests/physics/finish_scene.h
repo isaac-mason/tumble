@@ -85,6 +85,7 @@ inline void act(Scene &scene, uint32_t step) {
 struct Trace {
     collections::Array<uint32_t> step_hashes;
     uint32_t ccd_bodies;
+    uint32_t split_candidates;
     uint32_t sleeping_peak;
     uint32_t wakes;
     uint32_t islands_at_end;
@@ -99,6 +100,7 @@ inline Trace run(const WorldSettings::Tasks &tasks) {
     uint32_t previous_sleeping = 0;
     for (uint32_t step = 0; step < STEP_COUNT; step++) {
         act(scene, step);
+        trace.split_candidates += world.islands.split_candidates.length;
         step_world(world);
         Hash hash;
         collide_scene::hash_world(hash, world);

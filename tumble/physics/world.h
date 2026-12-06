@@ -61,6 +61,7 @@ struct World {
     /** the step before's, for the warm start ratio */
     float previous_time_step;
     StepProfile profile = {};
+    TempAllocator split_allocator;
 };
 
 namespace world {

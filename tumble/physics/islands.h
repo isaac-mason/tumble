@@ -104,7 +104,12 @@ void begin_finish(Islands &islands);
 void finish_body(FinishOutput &out, Islands &islands, RigidBody *body, BodySim &sim, const WorldSettings &settings, float delta_time);
 /** the output's ready bodies and islands to split taken into the islands, then emptied of them */
 void merge_finish(Islands &islands, FinishOutput &out);
-/** splits each island listed that has come apart, in id order, then puts to sleep each awake island no body kept awake */
+/**
+ * splits each island the last step listed that has come apart, in id order, on a task beside the solve when the world has
+ * workers and a task system, else here; the handle to finish before bodies are finished, or nullptr when it ran here or there was none
+ */
+void *enqueue_split(World &world);
+/** puts to sleep each awake island no body kept awake */
 void sleep_islands(World &world);
 
 /** whether every island's lists, set and links agree with its bodies, contacts and joints, for tests */

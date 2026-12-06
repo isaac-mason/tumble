@@ -1325,6 +1325,7 @@ static void add_group_stages(BlockPool &pool, SolveContext &solve, const Contact
 
     if (bodies::awake_count(world.bodies) == 0) return;
 
+    void *split_task = islands::enqueue_split(world);
     JointContext joint_context = {nullptr, bodies::awake_count(world.bodies), substep_time, inv_substep_time,
                                   solver_settings.warm_starting};
 
@@ -1428,6 +1429,7 @@ static void add_group_stages(BlockPool &pool, SolveContext &solve, const Contact
     temp_allocator::free_span(world.temp_allocator, joint_groups);
     temp_allocator::free(world.temp_allocator, joint_ids.data, total_joints);
     timer.finish(world.profile.restitution_store);
+    if (split_task) tasks.finish_task(split_task, tasks.user_task_context);
     islands::begin_finish(world.islands);
     finish_positions(world, states);
     temp_allocator::free(world.temp_allocator, motions, active_body_count);

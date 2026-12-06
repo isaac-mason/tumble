@@ -212,7 +212,7 @@ void test_update_island_goes_to_a_sleeping_set_and_returns_on_wake(TestCtx &ctx)
     release_world_scene(scene);
 }
 
-void test_update_every_island_that_came_apart_splits_and_sleeps_in_one_step(TestCtx &ctx) {
+void test_update_every_split_candidate_splits_and_sleeps_on_the_following_step(TestCtx &ctx) {
     WorldScene scene = make_world_scene(ctx, [](WorldSettings &settings) { settings.gravity = vec3f::make(0.0f, 0.0f, 0.0f); });
     BodyId pairs[3][2];
     for (uint32_t i = 0; i < 3; i++) {
@@ -225,7 +225,10 @@ void test_update_every_island_that_came_apart_splits_and_sleeps_in_one_step(Test
     }
     CHECK(ctx, scene.world->bodies.sets.sets[solver_set::AWAKE].islands.length == 3);
 
-    for (uint32_t i = 0; i < 240 && world::get_num_active_bodies(*scene.world) > 0; i++) step_world(*scene.world);
+    for (uint32_t i = 0; i < 240 && scene.world->islands.split_candidates.length == 0; i++) step_world(*scene.world);
+    CHECK(ctx, scene.world->islands.split_candidates.length == 3);
+    CHECK(ctx, world::get_num_active_bodies(*scene.world) == 6);
+    step_world(*scene.world);
     for (uint32_t i = 0; i < 3; i++) {
         CHECK(ctx, rigid_body::is_sleeping(*scene.world, pairs[i][0]) && rigid_body::is_sleeping(*scene.world, pairs[i][1]));
         CHECK(ctx, record_of(*scene.world, pairs[i][0]).island.island != record_of(*scene.world, pairs[i][1]).island.island);
