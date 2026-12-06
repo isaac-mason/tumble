@@ -148,22 +148,22 @@ inline void sort(BodyCastCollector &c) {
 }
 
 /** the bodies whose box the ray's segment enters */
-void cast_ray(World &world, BodyCastCollector &collector, const Rayf &ray, const Filter &filter);
+void cast_ray(const World &world, BodyCastCollector &collector, const Rayf &ray, const Filter &filter);
 
 /** the bodies whose box overlaps the box, faces included */
-void collide_aabb(World &world, BodyCollector &collector, const AABox &box, const Filter &filter);
+void collide_aabb(const World &world, BodyCollector &collector, const AABox &box, const Filter &filter);
 
 /** the bodies whose box is within radius of the centre */
-void collide_sphere(World &world, BodyCollector &collector, Vec3f center, float radius, const Filter &filter);
+void collide_sphere(const World &world, BodyCollector &collector, Vec3f center, float radius, const Filter &filter);
 
 /** the bodies whose box holds the point, faces included */
-void collide_point(World &world, BodyCollector &collector, Vec3f point, const Filter &filter);
+void collide_point(const World &world, BodyCollector &collector, Vec3f point, const Filter &filter);
 
 /** the bodies whose box overlaps the oriented box */
-void collide_oriented_box(World &world, BodyCollector &collector, const OrientedBox &box, const Filter &filter);
+void collide_oriented_box(const World &world, BodyCollector &collector, const OrientedBox &box, const Filter &filter);
 
 /** the bodies whose box the box meets as it moves by the displacement */
-void cast_aabb(World &world, BodyCastCollector &collector, const AABox &box, Vec3f displacement, const Filter &filter);
+void cast_aabb(const World &world, BodyCastCollector &collector, const AABox &box, Vec3f displacement, const Filter &filter);
 
 }  // namespace broadphase_query
 

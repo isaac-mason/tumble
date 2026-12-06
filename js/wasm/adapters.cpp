@@ -284,7 +284,7 @@ bool remove(tumble::World *world, BodyId id) {
     return is_live(world, id) && tumble::rigid_body::remove(*world, id);
 }
 
-bool get_velocity_at_point(Float3 &out, tumble::World *world, BodyId id, const Float3 &point) {
+bool get_velocity_at_point(Float3 &out, const tumble::World *world, BodyId id, const Float3 &point) {
     if (!is_live(world, id)) return false;
     vec3f::store(out, tumble::rigid_body::get_velocity_at_point(*world, id, vec3f::load(point)));
     return true;
@@ -301,69 +301,69 @@ const uint32_t *contact_data(const tumble::World *world) {
     return reinterpret_cast<const uint32_t *>(state_of(world)->contact_data.data);
 }
 
-bool get_position(Float3 &out, tumble::World *world, BodyId id) {
+bool get_position(Float3 &out, const tumble::World *world, BodyId id) {
     if (!is_live(world, id)) return false;
     vec3f::store(out, tumble::rigid_body::get_position(*world, id));
     return true;
 }
 
-bool get_quaternion(Float4 &out, tumble::World *world, BodyId id) {
+bool get_quaternion(Float4 &out, const tumble::World *world, BodyId id) {
     if (!is_live(world, id)) return false;
     quatf::store(out, tumble::rigid_body::get_quaternion(*world, id));
     return true;
 }
 
-bool get_center_of_mass_position(Float3 &out, tumble::World *world, BodyId id) {
+bool get_center_of_mass_position(Float3 &out, const tumble::World *world, BodyId id) {
     if (!is_live(world, id)) return false;
     vec3f::store(out, tumble::rigid_body::get_center_of_mass_position(*world, id));
     return true;
 }
 
-bool get_linear_velocity(Float3 &out, tumble::World *world, BodyId id) {
+bool get_linear_velocity(Float3 &out, const tumble::World *world, BodyId id) {
     if (!is_live(world, id)) return false;
     vec3f::store(out, tumble::rigid_body::get_linear_velocity(*world, id));
     return true;
 }
 
-bool get_angular_velocity(Float3 &out, tumble::World *world, BodyId id) {
+bool get_angular_velocity(Float3 &out, const tumble::World *world, BodyId id) {
     if (!is_live(world, id)) return false;
     vec3f::store(out, tumble::rigid_body::get_angular_velocity(*world, id));
     return true;
 }
 
-bool get_bounds(Box3f &out, tumble::World *world, BodyId id) {
+bool get_bounds(Box3f &out, const tumble::World *world, BodyId id) {
     if (!is_live(world, id)) return false;
     aabox::store(out, tumble::rigid_body::get_aabb(*world, id));
     return true;
 }
 
-float get_inverse_mass(tumble::World *world, BodyId id) {
+float get_inverse_mass(const tumble::World *world, BodyId id) {
     return is_live(world, id) ? tumble::rigid_body::get_inverse_mass(*world, id) : -1.0f;
 }
 
-bool is_sleeping(tumble::World *world, BodyId id) { return is_live(world, id) && tumble::rigid_body::is_sleeping(*world, id); }
+bool is_sleeping(const tumble::World *world, BodyId id) { return is_live(world, id) && tumble::rigid_body::is_sleeping(*world, id); }
 
-int32_t get_material(tumble::World *world, BodyId id, uint32_t sub_shape_id) {
+int32_t get_material(const tumble::World *world, BodyId id, uint32_t sub_shape_id) {
     return is_live(world, id) ? tumble::rigid_body::get_material(*world, id, sub_shape_id) : -1;
 }
 
-bool get_surface_normal(Float3 &out, tumble::World *world, BodyId id, uint32_t sub_shape_id, const Float3 &position) {
+bool get_surface_normal(Float3 &out, const tumble::World *world, BodyId id, uint32_t sub_shape_id, const Float3 &position) {
     if (!is_live(world, id)) return false;
     vec3f::store(out, tumble::rigid_body::get_world_space_surface_normal(*world, id, sub_shape_id, vec3f::load(position)));
     return true;
 }
 
-bool get_inverse_inertia(Float4x4 &out, tumble::World *world, BodyId id) {
+bool get_inverse_inertia(Float4x4 &out, const tumble::World *world, BodyId id) {
     if (!is_live(world, id)) return false;
     mat4f::store(out, tumble::rigid_body::get_inverse_inertia(*world, id));
     return true;
 }
 
-float get_gravity_factor(tumble::World *world, BodyId id) {
+float get_gravity_factor(const tumble::World *world, BodyId id) {
     return is_live(world, id) ? tumble::rigid_body::get_gravity_factor(*world, id) : -1.0f;
 }
 
-bool bodies_share_constraint(tumble::World *world, BodyId a, BodyId b) {
+bool bodies_share_constraint(const tumble::World *world, BodyId a, BodyId b) {
     const bool live_a = is_live(world, a);
     const bool live_b = is_live(world, b);
     return live_a && live_b && tumble::rigid_body::bodies_share_constraint(*world, a, b);
@@ -1446,7 +1446,7 @@ static Transform transform_of(const Float3 &position, const Float4 &quaternion, 
 
 void default_cast_ray_settings(CastRaySettings &out) { out = cast_ray::default_settings(); }
 
-uint32_t cast_ray(tumble::World *world, uint32_t kind, const CollectorBound &bound, const CastRaySettings &settings,
+uint32_t cast_ray(const tumble::World *world, uint32_t kind, const CollectorBound &bound, const CastRaySettings &settings,
                   const Float3 &origin, const Float3 &direction, float length, tumble::Filter *filter, const FilterGroups &groups) {
     if (!built_in(kind)) return 0;
     scratch().ray_collector.kind = (CollectorKind)kind;
@@ -1471,7 +1471,7 @@ void default_cast_shape_settings(CastShapeSettings &out) {
     vec3f::store(out.active_edge_movement_direction, d.active_edge_movement_direction);
 }
 
-uint32_t cast_shape(tumble::World *world, uint32_t kind, const CollectorBound &bound, const CastShapeSettings &s,
+uint32_t cast_shape(const tumble::World *world, uint32_t kind, const CollectorBound &bound, const CastShapeSettings &s,
                     const Shape *shape, const Float3 &position, const Float4 &quaternion, const Float3 &scale,
                     const Float3 &displacement, tumble::Filter *filter, const FilterGroups &groups) {
     if (!built_in(kind)) return 0;
@@ -1519,7 +1519,7 @@ void default_collide_shape_settings(CollideShapeSettings &out) {
     vec3f::store(out.active_edge_movement_direction, d.active_edge_movement_direction);
 }
 
-uint32_t collide_shape(tumble::World *world, uint32_t kind, const CollectorBound &bound, const CollideShapeSettings &s,
+uint32_t collide_shape(const tumble::World *world, uint32_t kind, const CollectorBound &bound, const CollideShapeSettings &s,
                        const Shape *shape, const Float3 &position, const Float4 &quaternion, const Float3 &scale,
                        bool internal_edge_removal, tumble::Filter *filter, const FilterGroups &groups) {
     if (!built_in(kind)) return 0;
@@ -1559,7 +1559,7 @@ bool read_collide_shape_hit(CollideShapeHit &out, uint32_t index) {
 
 void default_collide_point_settings(CollidePointSettings &out) { out = collide_point::default_settings(); }
 
-uint32_t collide_point(tumble::World *world, uint32_t kind, const CollidePointSettings &settings, const Float3 &point,
+uint32_t collide_point(const tumble::World *world, uint32_t kind, const CollidePointSettings &settings, const Float3 &point,
                        tumble::Filter *filter, const FilterGroups &groups) {
     if (!built_in(kind)) return 0;
     scratch().collide_point_collector.kind = (CollectorKind)kind;

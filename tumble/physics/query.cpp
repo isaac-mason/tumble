@@ -33,7 +33,7 @@ struct CastRayVisit {
     Rayf ray;
 };
 
-static void visit_cast_ray(BodyVisitor *visitor, RigidBody *body) {
+static void visit_cast_ray(BodyVisitor *visitor, const RigidBody *body) {
     if (visitor->should_exit) return;
     CastRayVisit &visit = *static_cast<CastRayVisit *>(visitor->context);
     CastRayCollector &collector = *visit.collector;
@@ -46,7 +46,7 @@ static void visit_cast_ray(BodyVisitor *visitor, RigidBody *body) {
     visitor->early_out_fraction = collector.early_out_fraction;
 }
 
-void cast_ray(World &world, CastRayCollector &collector, const CastRaySettings &settings, const Rayf &ray,
+void cast_ray(const World &world, CastRayCollector &collector, const CastRaySettings &settings, const Rayf &ray,
               const Filter &filter) {
     CastRayVisit visit = {&world.bodies, &collector, &settings, ray};
     BodyVisitor visitor = body_visitor::create(visit_cast_ray, &visit);
@@ -63,7 +63,7 @@ struct CastShapeVisit {
     Vec3f displacement;
 };
 
-static void visit_cast_shape(BodyVisitor *visitor, RigidBody *body) {
+static void visit_cast_shape(BodyVisitor *visitor, const RigidBody *body) {
     if (visitor->should_exit) return;
     CastShapeVisit &visit = *static_cast<CastShapeVisit *>(visitor->context);
     CastShapeCollector &collector = *visit.collector;
@@ -78,7 +78,7 @@ static void visit_cast_shape(BodyVisitor *visitor, RigidBody *body) {
     visitor->early_out_fraction = scalar::max(scalar::FLOAT_MIN_NORMAL, collector.early_out_fraction);
 }
 
-void cast_shape(World &world, CastShapeCollector &collector, const CastShapeSettings &settings,
+void cast_shape(const World &world, CastShapeCollector &collector, const CastShapeSettings &settings,
                 const Shape *shape, const Transform &transform, Vec3f displacement, const Filter &filter) {
     // the shape's bounds grown by the extra convex radius it is cast with
     const AABox bounds = aabox::expand_by_margin(shape_world_bounds(shape, transform), settings.extra_radius);
@@ -98,7 +98,7 @@ struct CollideShapeVisit {
     bool internal_edge_removal;
 };
 
-static void visit_collide_shape(BodyVisitor *visitor, RigidBody *body) {
+static void visit_collide_shape(BodyVisitor *visitor, const RigidBody *body) {
     if (visitor->should_exit) return;
     CollideShapeVisit &visit = *static_cast<CollideShapeVisit *>(visitor->context);
     CollideShapeCollector &collector = *visit.collector;
@@ -119,7 +119,7 @@ static void visit_collide_shape(BodyVisitor *visitor, RigidBody *body) {
     visitor->should_exit = collide_shape::should_early_out(collector);
 }
 
-static void collide_shape_walk(World &world, CollideShapeCollector &collector,
+static void collide_shape_walk(const World &world, CollideShapeCollector &collector,
                                const CollideShapeSettings &settings, const Shape *shape, const Transform &transform,
                                const Filter &filter, bool internal_edge_removal) {
     const AABox bounds = aabox::expand_by_margin(shape_world_bounds(shape, transform), settings.max_separation_distance);
@@ -129,12 +129,12 @@ static void collide_shape_walk(World &world, CollideShapeCollector &collector,
     broadphase::intersect_aabb(world.broadphase, world.bodies, bounds, filter, visitor);
 }
 
-void collide_shape(World &world, CollideShapeCollector &collector, const CollideShapeSettings &settings,
+void collide_shape(const World &world, CollideShapeCollector &collector, const CollideShapeSettings &settings,
                    const Shape *shape, const Transform &transform, const Filter &filter) {
     collide_shape_walk(world, collector, settings, shape, transform, filter, false);
 }
 
-void collide_shape_with_internal_edge_removal(World &world, CollideShapeCollector &collector,
+void collide_shape_with_internal_edge_removal(const World &world, CollideShapeCollector &collector,
                                               const CollideShapeSettings &settings, const Shape *shape,
                                               const Transform &transform, const Filter &filter) {
     collide_shape_walk(world, collector, settings, shape, transform, filter, true);
@@ -147,7 +147,7 @@ struct CollidePointVisit {
     Vec3f point;
 };
 
-static void visit_collide_point(BodyVisitor *visitor, RigidBody *body) {
+static void visit_collide_point(BodyVisitor *visitor, const RigidBody *body) {
     if (visitor->should_exit) return;
     CollidePointVisit &visit = *static_cast<CollidePointVisit *>(visitor->context);
     CollidePointCollector &collector = *visit.collector;
@@ -158,7 +158,7 @@ static void visit_collide_point(BodyVisitor *visitor, RigidBody *body) {
     visitor->should_exit = collide_point::should_early_out(collector);
 }
 
-void collide_point(World &world, CollidePointCollector &collector, const CollidePointSettings &settings,
+void collide_point(const World &world, CollidePointCollector &collector, const CollidePointSettings &settings,
                    Vec3f point, const Filter &filter) {
     CollidePointVisit visit = {&world.bodies, &collector, &settings, point};
     BodyVisitor visitor = body_visitor::create(visit_collide_point, &visit);

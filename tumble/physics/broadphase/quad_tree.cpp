@@ -760,13 +760,13 @@ static SplatBox splat_box(const AABox &box) {
             v4f::splat(vec3f::x(box.max)), v4f::splat(vec3f::y(box.max)), v4f::splat(vec3f::z(box.max))};
 }
 
-void intersect_aabb_fat_leaves(const Bodies &bodies, QuadTree &tree, const AABox &aabb, BodyVisitor &visitor) {
+void intersect_aabb_fat_leaves(const Bodies &bodies, const QuadTree &tree, const AABox &aabb, BodyVisitor &visitor) {
     if (tree.num_bodies == 0) return;
     const SplatBox s = splat_box(aabb);
     const V128 min_x = s.min_x, min_y = s.min_y, min_z = s.min_z, max_x = s.max_x, max_y = s.max_y, max_z = s.max_z;
     walk_tree(
         tree, bodies, [&](const QuadTree::Node &node) { return overlap4(node, min_x, min_y, min_z, max_x, max_y, max_z); },
-        [&](RigidBody *body) {
+        [&](const RigidBody *body) {
             visitor.visit(&visitor, body);
             return !visitor.should_exit;
         });
@@ -1069,14 +1069,14 @@ void run_pair_walk(collections::Array<uint32_t> &out, const PairWalk &walk, floa
     }
 }
 
-void intersect_aabb(const Bodies &bodies, QuadTree &tree, const AABox &aabb, const Filter &query_filter, BodyVisitor &visitor) {
+void intersect_aabb(const Bodies &bodies, const QuadTree &tree, const AABox &aabb, const Filter &query_filter, BodyVisitor &visitor) {
     if (tree.num_bodies == 0) return;
     const SplatBox s = splat_box(aabb);
     const V128 min_x = s.min_x, min_y = s.min_y, min_z = s.min_z, max_x = s.max_x, max_y = s.max_y, max_z = s.max_z;
     const AABox &query = aabb;
     walk_tree(
         tree, bodies, [&](const QuadTree::Node &node) { return overlap4(node, min_x, min_y, min_z, max_x, max_y, max_z); },
-        [&](RigidBody *body) {
+        [&](const RigidBody *body) {
             if (!filter_body(query_filter, body)) return true;
             // the fat box overlapped: the body's own box must too
             if (!aabox::intersects(bodies::sim(bodies, *body).aabb, query)) return true;
@@ -1085,12 +1085,12 @@ void intersect_aabb(const Bodies &bodies, QuadTree &tree, const AABox &aabb, con
         });
 }
 
-void intersect_point(const Bodies &bodies, QuadTree &tree, Vec3f point, const Filter &query_filter, BodyVisitor &visitor) {
+void intersect_point(const Bodies &bodies, const QuadTree &tree, Vec3f point, const Filter &query_filter, BodyVisitor &visitor) {
     if (tree.num_bodies == 0) return;
     const V128 px = v4f::splat(vec3f::x(point)), py = v4f::splat(vec3f::y(point)), pz = v4f::splat(vec3f::z(point));
     walk_tree(
         tree, bodies, [&](const QuadTree::Node &node) { return contains4(node, px, py, pz); },
-        [&](RigidBody *body) {
+        [&](const RigidBody *body) {
             if (!filter_body(query_filter, body)) return true;
             if (!aabox::contains_point(bodies::sim(bodies, *body).aabb, point)) return true;
             visitor.visit(&visitor, body);
@@ -1098,7 +1098,7 @@ void intersect_point(const Bodies &bodies, QuadTree &tree, Vec3f point, const Fi
         });
 }
 
-void intersect_sphere(const Bodies &bodies, QuadTree &tree, Vec3f center, float radius, const Filter &query_filter,
+void intersect_sphere(const Bodies &bodies, const QuadTree &tree, Vec3f center, float radius, const Filter &query_filter,
                       BodyVisitor &visitor) {
     if (tree.num_bodies == 0) return;
     const V128 cx = v4f::splat(vec3f::x(center)), cy = v4f::splat(vec3f::y(center)), cz = v4f::splat(vec3f::z(center));
@@ -1109,7 +1109,7 @@ void intersect_sphere(const Bodies &bodies, QuadTree &tree, Vec3f center, float 
             return sphere4(v4f::load4(node.bounds_min_x), v4f::load4(node.bounds_min_y), v4f::load4(node.bounds_min_z), v4f::load4(node.bounds_max_x),
                            v4f::load4(node.bounds_max_y), v4f::load4(node.bounds_max_z), cx, cy, cz, radius_sq);
         },
-        [&](RigidBody *body) {
+        [&](const RigidBody *body) {
             if (!filter_body(query_filter, body)) return true;
             // the fat box was near enough: the body's own box must be too
             const SplatBox box = splat_box(bodies::sim(bodies, *body).aabb);
@@ -1122,7 +1122,7 @@ void intersect_sphere(const Bodies &bodies, QuadTree &tree, Vec3f center, float 
         });
 }
 
-void intersect_oriented_box(const Bodies &bodies, QuadTree &tree, const OrientedBox &box, const Filter &query_filter,
+void intersect_oriented_box(const Bodies &bodies, const QuadTree &tree, const OrientedBox &box, const Filter &query_filter,
                             BodyVisitor &visitor) {
     if (tree.num_bodies == 0) return;
     const BoxAxes axes = box_axes(box);
@@ -1132,7 +1132,7 @@ void intersect_oriented_box(const Bodies &bodies, QuadTree &tree, const Oriented
             return oriented_box4(axes, v4f::load4(node.bounds_min_x), v4f::load4(node.bounds_min_y), v4f::load4(node.bounds_min_z),
                                  v4f::load4(node.bounds_max_x), v4f::load4(node.bounds_max_y), v4f::load4(node.bounds_max_z));
         },
-        [&](RigidBody *body) {
+        [&](const RigidBody *body) {
             if (!filter_body(query_filter, body)) return true;
             const SplatBox own = splat_box(bodies::sim(bodies, *body).aabb);
             if ((oriented_box4(axes, own.min_x, own.min_y, own.min_z, own.max_x, own.max_y, own.max_z) &
@@ -1144,7 +1144,7 @@ void intersect_oriented_box(const Bodies &bodies, QuadTree &tree, const Oriented
         });
 }
 
-void walk(const Bodies &bodies, QuadTree &tree, BodyVisitor &visitor) {
+void walk(const Bodies &bodies, const QuadTree &tree, BodyVisitor &visitor) {
     if (tree.num_bodies == 0) return;
     walk_tree(
         tree, bodies,
@@ -1153,7 +1153,7 @@ void walk(const Bodies &bodies, QuadTree &tree, BodyVisitor &visitor) {
             for (uint32_t i = 0; i < 4; i++) mask |= is_valid(node.child_node_id[i]) ? 1u << i : 0u;
             return mask;
         },
-        [&](RigidBody *body) {
+        [&](const RigidBody *body) {
             visitor.visit(&visitor, body);
             return !visitor.should_exit;
         });
@@ -1209,7 +1209,7 @@ static void cast_walk(const Bodies &bodies, const QuadTree &tree, const SlabRay 
     do {
         const QuadTree::NodeId id = stack[top];
         if (is_body(id)) {
-            RigidBody *body = bodies.pool[id];
+            const RigidBody *body = bodies.pool[id];
             const float entry = filter_body(query_filter, body)
                                     ? slab_entry(ray, v4f::sub(bodies::sim(bodies, *body).aabb.min.v, expand), v4f::add(bodies::sim(bodies, *body).aabb.max.v, expand))
                                     : scalar::INF;
@@ -1253,7 +1253,7 @@ static void cast_walk(const Bodies &bodies, const QuadTree &tree, const SlabRay 
     } while (top >= 0);
 }
 
-void cast_ray(const Bodies &bodies, QuadTree &tree, const Rayf &ray, const Filter &query_filter, BodyVisitor &visitor) {
+void cast_ray(const Bodies &bodies, const QuadTree &tree, const Rayf &ray, const Filter &query_filter, BodyVisitor &visitor) {
     if (tree.num_bodies == 0) return;
 
     // reciprocals of the displacement, once per query, for the fraction-space slab tests
@@ -1265,7 +1265,7 @@ void cast_ray(const Bodies &bodies, QuadTree &tree, const Rayf &ray, const Filte
     cast_walk(bodies, tree, slab, v4f::zero(), query_filter, visitor);
 }
 
-void cast_aabb(const Bodies &bodies, QuadTree &tree, const AABox &cast_bounds, Vec3f displacement, const Filter &query_filter,
+void cast_aabb(const Bodies &bodies, const QuadTree &tree, const AABox &cast_bounds, Vec3f displacement, const Filter &query_filter,
                BodyVisitor &visitor) {
     if (tree.num_bodies == 0) return;
 

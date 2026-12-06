@@ -207,24 +207,24 @@ tumble::BodyId create(tumble::World *world, const BodySettings &settings);
 bool remove(tumble::World *world, tumble::BodyId id);
 
 // the readers: false (out unchanged) or -1 when the id names no body
-bool get_position(tumble::Float3 &out, tumble::World *world, tumble::BodyId id);
-bool get_quaternion(tumble::Float4 &out, tumble::World *world, tumble::BodyId id);
-bool get_center_of_mass_position(tumble::Float3 &out, tumble::World *world, tumble::BodyId id);
-bool get_linear_velocity(tumble::Float3 &out, tumble::World *world, tumble::BodyId id);
-bool get_angular_velocity(tumble::Float3 &out, tumble::World *world, tumble::BodyId id);
-bool get_bounds(tumble::Box3f &out, tumble::World *world, tumble::BodyId id);
-float get_inverse_mass(tumble::World *world, tumble::BodyId id);
+bool get_position(tumble::Float3 &out, const tumble::World *world, tumble::BodyId id);
+bool get_quaternion(tumble::Float4 &out, const tumble::World *world, tumble::BodyId id);
+bool get_center_of_mass_position(tumble::Float3 &out, const tumble::World *world, tumble::BodyId id);
+bool get_linear_velocity(tumble::Float3 &out, const tumble::World *world, tumble::BodyId id);
+bool get_angular_velocity(tumble::Float3 &out, const tumble::World *world, tumble::BodyId id);
+bool get_bounds(tumble::Box3f &out, const tumble::World *world, tumble::BodyId id);
+float get_inverse_mass(const tumble::World *world, tumble::BodyId id);
 /** a dynamic or kinematic body not awake; false too for an id naming no body */
-bool is_sleeping(tumble::World *world, tumble::BodyId id);
-bool get_velocity_at_point(tumble::Float3 &out, tumble::World *world, tumble::BodyId id, const tumble::Float3 &point);
+bool is_sleeping(const tumble::World *world, tumble::BodyId id);
+bool get_velocity_at_point(tumble::Float3 &out, const tumble::World *world, tumble::BodyId id, const tumble::Float3 &point);
 /** the material id of the part of the body's shape the sub shape id names; -1 for none or a body id naming no body */
-int32_t get_material(tumble::World *world, tumble::BodyId id, uint32_t sub_shape_id);
-bool get_surface_normal(tumble::Float3 &out, tumble::World *world, tumble::BodyId id, uint32_t sub_shape_id, const tumble::Float3 &position);
-bool get_inverse_inertia(tumble::Float4x4 &out, tumble::World *world, tumble::BodyId id);
+int32_t get_material(const tumble::World *world, tumble::BodyId id, uint32_t sub_shape_id);
+bool get_surface_normal(tumble::Float3 &out, const tumble::World *world, tumble::BodyId id, uint32_t sub_shape_id, const tumble::Float3 &position);
+bool get_inverse_inertia(tumble::Float4x4 &out, const tumble::World *world, tumble::BodyId id);
 /** -1 for a body id naming no body */
-float get_gravity_factor(tumble::World *world, tumble::BodyId id);
+float get_gravity_factor(const tumble::World *world, tumble::BodyId id);
 /** false too when either id names no body */
-bool bodies_share_constraint(tumble::World *world, tumble::BodyId a, tumble::BodyId b);
+bool bodies_share_constraint(const tumble::World *world, tumble::BodyId a, tumble::BodyId b);
 
 // writers: false when the id names no body
 bool set_position(tumble::World *world, tumble::BodyId id, const tumble::Float3 &position, bool wake);
@@ -664,14 +664,14 @@ struct CollectorBound {
 namespace query {
 
 void default_cast_ray_settings(tumble::CastRaySettings &out);
-uint32_t cast_ray(tumble::World *world, uint32_t kind, const CollectorBound &bound, const tumble::CastRaySettings &settings,
+uint32_t cast_ray(const tumble::World *world, uint32_t kind, const CollectorBound &bound, const tumble::CastRaySettings &settings,
                   const tumble::Float3 &origin, const tumble::Float3 &direction, float length, tumble::Filter *filter,
                   const FilterGroups &groups);
 /** the first of the hits, the rest CastRayHit's size apart */
 const uint32_t *cast_ray_hits();
 
 void default_cast_shape_settings(CastShapeSettings &out);
-uint32_t cast_shape(tumble::World *world, uint32_t kind, const CollectorBound &bound, const CastShapeSettings &settings,
+uint32_t cast_shape(const tumble::World *world, uint32_t kind, const CollectorBound &bound, const CastShapeSettings &settings,
                     const tumble::Shape *shape, const tumble::Float3 &position, const tumble::Float4 &quaternion,
                     const tumble::Float3 &scale, const tumble::Float3 &displacement, tumble::Filter *filter,
                     const FilterGroups &groups);
@@ -679,14 +679,14 @@ bool read_cast_shape_hit(CastShapeHit &out, uint32_t index);
 
 void default_collide_shape_settings(CollideShapeSettings &out);
 /** with internal_edge_removal, through the internal edge removing wrapper, flushed per body */
-uint32_t collide_shape(tumble::World *world, uint32_t kind, const CollectorBound &bound, const CollideShapeSettings &settings,
+uint32_t collide_shape(const tumble::World *world, uint32_t kind, const CollectorBound &bound, const CollideShapeSettings &settings,
                        const tumble::Shape *shape, const tumble::Float3 &position, const tumble::Float4 &quaternion,
                        const tumble::Float3 &scale, bool internal_edge_removal, tumble::Filter *filter,
                        const FilterGroups &groups);
 bool read_collide_shape_hit(CollideShapeHit &out, uint32_t index);
 
 void default_collide_point_settings(tumble::CollidePointSettings &out);
-uint32_t collide_point(tumble::World *world, uint32_t kind, const tumble::CollidePointSettings &settings,
+uint32_t collide_point(const tumble::World *world, uint32_t kind, const tumble::CollidePointSettings &settings,
                        const tumble::Float3 &point, tumble::Filter *filter, const FilterGroups &groups);
 /** the first of the hits, the rest CollidePointHit's size apart */
 const uint32_t *collide_point_hits();

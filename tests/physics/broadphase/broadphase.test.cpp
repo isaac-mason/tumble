@@ -68,7 +68,7 @@ constexpr uint32_t MAX_HITS = 32;
 
 /** the bodies visited, in visit order. */
 struct Hits {
-    RigidBody *bodies[MAX_HITS];
+    const RigidBody *bodies[MAX_HITS];
     uint32_t count;
     /** when set, each visit sets the early-out to the body's entry fraction along this ray (a closest-hit collector) */
     const Rayf *closest_along;
@@ -76,7 +76,7 @@ struct Hits {
     bool exit_after_first;
 };
 
-void record_hit(BodyVisitor *visitor, RigidBody *body) {
+void record_hit(BodyVisitor *visitor, const RigidBody *body) {
     Hits *hits = static_cast<Hits *>(visitor->context);
     if (hits->count < MAX_HITS) hits->bodies[hits->count] = body;
     hits->count++;

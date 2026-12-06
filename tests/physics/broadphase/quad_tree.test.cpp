@@ -92,7 +92,7 @@ struct Visits {
     const float *fraction_of;
 };
 
-void record_visit(BodyVisitor *visitor, RigidBody *body) {
+void record_visit(BodyVisitor *visitor, const RigidBody *body) {
     Visits *visits = static_cast<Visits *>(visitor->context);
     if (visits->total == 0) visits->first = (int32_t)body->index;
     visits->times[body->index]++;

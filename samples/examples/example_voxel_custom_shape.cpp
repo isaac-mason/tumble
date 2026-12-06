@@ -594,7 +594,7 @@ static void draw_terrain(DrawList &list) {
 
 /* editing: the pointer's ray against the terrain, a click breaks or builds a cube of voxels */
 
-static void wake_body(BodyVisitor *visitor, RigidBody *body) {
+static void wake_body(BodyVisitor *visitor, const RigidBody *body) {
     rigid_body::wake(*static_cast<World *>(visitor->context), body->id);
 }
 

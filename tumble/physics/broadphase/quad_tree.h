@@ -154,18 +154,18 @@ AABox bounds(const QuadTree &tree);
 AABox read_body_bounds(const QuadTree &tree, const RigidBody &body);
 
 /** overlap walk against the fat boxes, no tight re-test and no filtering: the persistent pairs' discovery */
-void intersect_aabb_fat_leaves(const Bodies &bodies, QuadTree &tree, const AABox &aabb, BodyVisitor &visitor);
+void intersect_aabb_fat_leaves(const Bodies &bodies, const QuadTree &tree, const AABox &aabb, BodyVisitor &visitor);
 
-void intersect_aabb(const Bodies &bodies, QuadTree &tree, const AABox &aabb, const Filter &query_filter, BodyVisitor &visitor);
+void intersect_aabb(const Bodies &bodies, const QuadTree &tree, const AABox &aabb, const Filter &query_filter, BodyVisitor &visitor);
 
-void intersect_point(const Bodies &bodies, QuadTree &tree, Vec3f point, const Filter &query_filter, BodyVisitor &visitor);
+void intersect_point(const Bodies &bodies, const QuadTree &tree, Vec3f point, const Filter &query_filter, BodyVisitor &visitor);
 
 /** the bodies whose box is within radius of the centre, faces included */
-void intersect_sphere(const Bodies &bodies, QuadTree &tree, Vec3f center, float radius, const Filter &query_filter,
+void intersect_sphere(const Bodies &bodies, const QuadTree &tree, Vec3f center, float radius, const Filter &query_filter,
                       BodyVisitor &visitor);
 
 /** the bodies whose box overlaps the oriented box */
-void intersect_oriented_box(const Bodies &bodies, QuadTree &tree, const OrientedBox &box, const Filter &query_filter,
+void intersect_oriented_box(const Bodies &bodies, const QuadTree &tree, const OrientedBox &box, const Filter &query_filter,
                             BodyVisitor &visitor);
 
 void clear_moved(QuadTree &tree);
@@ -183,11 +183,11 @@ void split_pair_walk(collections::Array<PairWalk> &parts, collections::Array<uin
 void run_pair_walk(collections::Array<uint32_t> &out, const PairWalk &walk, float margin);
 
 /** visit every body in the tree: no filtering, no aabb tests */
-void walk(const Bodies &bodies, QuadTree &tree, BodyVisitor &visitor);
+void walk(const Bodies &bodies, const QuadTree &tree, BodyVisitor &visitor);
 
-void cast_ray(const Bodies &bodies, QuadTree &tree, const Rayf &ray, const Filter &query_filter, BodyVisitor &visitor);
+void cast_ray(const Bodies &bodies, const QuadTree &tree, const Rayf &ray, const Filter &query_filter, BodyVisitor &visitor);
 
-void cast_aabb(const Bodies &bodies, QuadTree &tree, const AABox &cast_bounds, Vec3f displacement, const Filter &query_filter,
+void cast_aabb(const Bodies &bodies, const QuadTree &tree, const AABox &cast_bounds, Vec3f displacement, const Filter &query_filter,
                BodyVisitor &visitor);
 
 }  // namespace quad_tree

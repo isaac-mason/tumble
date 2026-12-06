@@ -53,27 +53,27 @@ void reinsert_body(Broadphase &broadphase, const Bodies &bodies, RigidBody *body
 AABox read_fat_bounds(const Broadphase &broadphase, const RigidBody &body);
 
 /** finds bodies with aabbs that intersect the given ray */
-void cast_ray(Broadphase &broadphase, const Bodies &bodies, const Rayf &ray, const Filter &query_filter,
+void cast_ray(const Broadphase &broadphase, const Bodies &bodies, const Rayf &ray, const Filter &query_filter,
               BodyVisitor &visitor);
 
 /** finds bodies with aabbs that intersect the given aabb */
-void intersect_aabb(Broadphase &broadphase, const Bodies &bodies, const AABox &aabb, const Filter &query_filter,
+void intersect_aabb(const Broadphase &broadphase, const Bodies &bodies, const AABox &aabb, const Filter &query_filter,
                     BodyVisitor &visitor);
 
 /** finds bodies with aabbs that contain the given point */
-void intersect_point(Broadphase &broadphase, const Bodies &bodies, Vec3f point, const Filter &query_filter,
+void intersect_point(const Broadphase &broadphase, const Bodies &bodies, Vec3f point, const Filter &query_filter,
                      BodyVisitor &visitor);
 
 /** finds bodies with aabbs within radius of the centre */
-void intersect_sphere(Broadphase &broadphase, const Bodies &bodies, Vec3f center, float radius, const Filter &query_filter,
+void intersect_sphere(const Broadphase &broadphase, const Bodies &bodies, Vec3f center, float radius, const Filter &query_filter,
                       BodyVisitor &visitor);
 
 /** finds bodies with aabbs that overlap the oriented box */
-void intersect_oriented_box(Broadphase &broadphase, const Bodies &bodies, const OrientedBox &box, const Filter &query_filter,
+void intersect_oriented_box(const Broadphase &broadphase, const Bodies &bodies, const OrientedBox &box, const Filter &query_filter,
                             BodyVisitor &visitor);
 
 /** finds bodies with aabbs that intersect the given swept aabb */
-void cast_aabb(Broadphase &broadphase, const Bodies &bodies, const AABox &bounds, Vec3f displacement,
+void cast_aabb(const Broadphase &broadphase, const Bodies &bodies, const AABox &bounds, Vec3f displacement,
                const Filter &query_filter, BodyVisitor &visitor);
 
 /** the broadphase layer a tree holds */

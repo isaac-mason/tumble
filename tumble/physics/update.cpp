@@ -649,7 +649,7 @@ struct CCDSweep {
     World *world;
     CCD::Body *ccd_body;
     RigidBody *body_a;
-    RigidBody *body_b;
+    const RigidBody *body_b;
     float delta_time;
     CastShapeSettings cast_settings;
     /** the earliest hit, with the faces the manifold needs */
@@ -702,7 +702,7 @@ static void ccd_add_hit(CastShapeCollector &collector, const CastShapeHit &hit) 
 }
 
 /** a body the swept bounds reach: the filters, a ray test against its bounds, then the shape cast */
-static void visit_ccd_body(BodyVisitor *visitor, RigidBody *body_b) {
+static void visit_ccd_body(BodyVisitor *visitor, const RigidBody *body_b) {
     CCDSweep &sweep = *static_cast<CCDSweep *>(visitor->context);
     World &world = *sweep.world;
     CCD::Body &ccd_body = *sweep.ccd_body;
