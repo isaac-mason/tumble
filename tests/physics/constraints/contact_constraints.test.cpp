@@ -4,6 +4,7 @@
 #include "../contact_test_scene.h"
 #include "tumble/math/scalar.h"
 #include "tumble/physics/collision/narrowphase.h"
+#include "tumble/physics/shapes/compound.h"
 #include "tumble/physics/shapes/triangle_mesh.h"
 #include "tumble/physics/shapes/utils/triangle_mesh_builder.h"
 #include "test_math.h"
@@ -712,4 +713,41 @@ void test_passive_contact_reporting_preserves_stack_motion(TestCtx &ctx) {
         }
         world::destroy(world);
     }
+}
+
+void test_contact_constraints_pack_matching_manifold_sequences_in_independent_lanes(TestCtx &ctx) {
+    ContactScene scene = make_contact_scene();
+    Ref<Shape> slab = box::create({.half_extents = vec3f::splat(0.5f)});
+    const CompoundShapeSettings::Child children[] = {{vec3f::make(-0.5f, 0, 0), quatf::identity(), slab},
+                                                     {vec3f::make(0.5f, 0, 0), quatf::identity(), slab}};
+    const BodyId ground = add_contact_body(scene, compound::create({.children = children, .num_children = 2}), MotionType::STATIC, {0, -0.5f, 0});
+    const Float3 points[] = {{0, 0, 0}, {0.1f, 0, 0}};
+    begin_contact_step(scene);
+    for (uint32_t contact = 0; contact < 8; contact++) {
+        const BodyId ball = add_ball(scene);
+        for (uint32_t manifold = 0; manifold < 2; manifold++) {
+            const uint32_t count = manifold == 0 && contact % 2 == 0 ? 2 : 1;
+            ContactManifold patch = touching_manifold(points, count, {0, 1, 0});
+            SubShapeIdBuilder child;
+            sub_shape::push_index(child, sub_shape::builder(), manifold, 2);
+            patch.sub_shape_id_a = child.value;
+            CHECK(ctx, add_contact(scene, ground, ball, patch));
+        }
+    }
+    begin_contact_solve(scene);
+    CHECK(ctx, scene.solver.batches.length == 4);
+    if (scene.solver.batches.length == 4) {
+        for (uint32_t first = 0; first < 4; first += 2) {
+            const ContactBatch &a = scene.solver.batches[first];
+            const ContactBatch &b = scene.solver.batches[first + 1];
+            CHECK(ctx, a.num_points == 1 && b.num_points == (first == 0 ? 2u : 1u));
+            for (uint32_t lane = 0; lane < 4; lane++) {
+                CHECK(ctx, a.contact_index[lane] != ~0u && a.contact_index[lane] == b.contact_index[lane]);
+                CHECK(ctx, a.manifold_index[lane] != b.manifold_index[lane]);
+                for (uint32_t prior = 0; prior < lane; prior++) CHECK(ctx, a.contact_index[prior] != a.contact_index[lane]);
+            }
+        }
+    }
+    end_contact_solve(scene);
+    release_contact_scene(scene);
 }

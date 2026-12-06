@@ -98,7 +98,7 @@ struct Contacts {
         uint32_t collided_frame;
         /** the graph colour it was solved in, kept while still free for both bodies and while it has manifolds; contacts::NO_COLOUR for none */
         uint32_t colour;
-        /** a shape of the pair can give more than one manifold: it is solved a manifold at a time, not in the wide batches */
+        /** a shape of the pair can give more than one manifold */
         bool multi_manifold;
         /** its entry in Contacts::leaf_caches, -1 for none */
         int32_t leaf_cache_index;

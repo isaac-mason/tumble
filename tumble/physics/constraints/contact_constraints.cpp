@@ -457,7 +457,6 @@ void stamp_rows(collections::Array<ContactRow> &rows, const Contacts &contacts, 
         row.colour = contact.colour;
         row.manifold_class = contact.manifold_class;
         row.manifold_block = contact.manifold_block;
-        row.scalar = contact.multi_manifold || contact.manifold_count > 1;
     }
 }
 

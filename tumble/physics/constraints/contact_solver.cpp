@@ -469,13 +469,9 @@ StaticBody static_body_of(const Body &body_a, const Body &body_b) {
     return StaticBody::NONE;
 }
 
-/**
- * a group's buckets: the batches of four by point count and static side, then the batches of one for the manifolds of the multi_manifold contacts, all in
- * the bucket after the wide ones so a contact's manifolds are together; the overflow group has the batches of one only, by point count
- */
-uint32_t bucket_of(uint32_t colour, uint32_t num_points, StaticBody static_body, bool scalar) {
+uint32_t bucket_of(uint32_t colour, uint32_t num_points, StaticBody static_body, bool multiple_rows) {
     const uint32_t group = group_of(colour);
-    if (group != 0 && scalar) return group * BUCKETS_PER_GROUP + WIDE_BUCKETS_PER_GROUP;
+    if (group != 0 && multiple_rows) return group * BUCKETS_PER_GROUP + WIDE_BUCKETS_PER_GROUP;
     const StaticBody kind = group == 0 ? StaticBody::NONE : static_body;
     return group * BUCKETS_PER_GROUP + (num_points - 1) * STATIC_BODY_KINDS + (uint32_t)kind;
 }
@@ -488,7 +484,17 @@ StaticBody bucket_static_body(uint32_t bucket) { return (StaticBody)(bucket % ST
 
 bool bucket_is_merged(uint32_t bucket) { return bucket_group(bucket) != 0 && bucket % BUCKETS_PER_GROUP == WIDE_BUCKETS_PER_GROUP; }
 
-bool bucket_is_single_lane(uint32_t bucket) { return bucket_group(bucket) == 0 || bucket % BUCKETS_PER_GROUP >= WIDE_BUCKETS_PER_GROUP; }
+struct ManifoldLayout {
+    StaticBody side;
+    uint32_t point_counts[manifold::MAX_CONTACT_POINTS + 1];
+    bool operator==(const ManifoldLayout &) const = default;
+};
+
+struct ManifoldRun {
+    ManifoldLayout layout;
+    uint32_t last_row;
+    uint32_t lanes;
+};
 
 struct BatchMotion {
     W3 delta_position;
@@ -647,7 +653,6 @@ static void gather_bodies(uint32_t first, uint32_t end, uint32_t, void *context)
     const uint32_t item_count = contact_constraints.rows.length;
     ContactRow *rows = contact_constraints.rows.data;
     constexpr uint32_t BUCKETS = GRAPH_GROUP_COUNT * BUCKETS_PER_GROUP;
-    constexpr uint32_t BUCKET_MASK = 0xFFFFu;
 
     // a contact's rows are together; a contact solved a manifold at a time has them in its manifolds' order
     for (uint32_t k = 1; k < item_count; k++) {
@@ -682,17 +687,15 @@ static void gather_bodies(uint32_t first, uint32_t end, uint32_t, void *context)
 
     // the contacts that keep their colour are bucketed as they go; the rest, in order, take a colour after
     uint32_t bucket_counts[BUCKETS] = {};
-    uint32_t merged_points[GRAPH_GROUP_COUNT] = {};
     uint32_t uncoloured = 0;
     const auto bucket_items = [&](uint32_t first, uint32_t end, uint32_t colour, const SolverBody &body_a, const SolverBody &body_b) {
-        const bool scalar = rows[first].scalar;
+        const bool multiple_rows = end - first > 1;
         const StaticBody static_body = static_body_of(body_a, body_b);
         for (uint32_t item = first; item < end; item++) {
             const uint32_t points = rows[item].point_count;
-            const uint32_t bucket = bucket_of(colour, points, static_body, scalar);
-            solver.buckets[item] = bucket | points << 16 | (uint32_t)static_body << 24;
+            const uint32_t bucket = bucket_of(colour, points, static_body, multiple_rows);
+            solver.buckets[item] = bucket;
             bucket_counts[bucket]++;
-            if (bucket_is_merged(bucket)) merged_points[bucket_group(bucket)] += points;
         }
     };
     // an uncoloured contact is remembered with where its rows start
@@ -750,38 +753,59 @@ static void gather_bodies(uint32_t first, uint32_t end, uint32_t, void *context)
     for (uint32_t bucket = 0; bucket < BUCKETS; bucket++) {
         bucket_starts[bucket] = start;
         start += bucket_counts[bucket];
+        if (bucket_is_merged(bucket)) continue;
         const uint32_t points_per_lane = bucket_points_per_lane(bucket);
-        const uint32_t batches = bucket_is_single_lane(bucket) ? bucket_counts[bucket] : (bucket_counts[bucket] + 3) / 4;
+        const uint32_t batches = bucket_group(bucket) == 0 ? bucket_counts[bucket] : (bucket_counts[bucket] + 3) / 4;
         num_batches += batches;
-        num_points += bucket_is_merged(bucket) ? merged_points[bucket_group(bucket)] : batches * points_per_lane;
+        num_points += batches * points_per_lane;
     }
-    solver.batches = temp_allocator::allocate_span<ContactBatch>(temp, num_batches);
-    solver.points = temp_allocator::allocate_span<ContactPointBlock>(temp, num_points);
-
+    constexpr uint32_t RUN_SLOTS = 8;
+    ManifoldRun runs[GRAPH_GROUP_COUNT][RUN_SLOTS] = {};
     for (uint32_t item = 0; item < item_count; item++) {
-        const uint32_t bucket = solver.buckets[item] & BUCKET_MASK;
+        const uint32_t bucket = solver.buckets[item];
         if (!bucket_is_merged(bucket)) {
             solver.order[bucket_starts[bucket]++] = item;
             continue;
         }
         const uint32_t end = group_end(item);
         uint32_t next_position[manifold::MAX_CONTACT_POINTS + 1] = {};
-        for (uint32_t row = item; row < end; row++) next_position[solver.buckets[row] >> 16 & 0xFFu]++;
+        const ContactRow &head = rows[item];
+        ManifoldLayout layout = {static_body_of(table[head.body_index_a], table[head.body_index_b]), {}};
+        for (uint32_t row = item; row < end; row++) layout.point_counts[rows[row].point_count]++;
+        uint32_t hash = (uint32_t)layout.side;
+        for (uint32_t points = 1; points <= manifold::MAX_CONTACT_POINTS; points++) hash = 3 * hash + layout.point_counts[points];
+        ManifoldRun &run = runs[bucket_group(bucket)][hash % RUN_SLOTS];
+        const bool new_run = run.lanes == 0 || run.lanes == 4 || run.layout != layout;
         uint32_t running = 0;
         for (uint32_t points = 1; points <= manifold::MAX_CONTACT_POINTS; points++) {
-            const uint32_t count = next_position[points];
+            const uint32_t count = layout.point_counts[points];
+            if (new_run) num_points += points * count;
             next_position[points] = running;
             running += count;
         }
         const uint32_t base = bucket_starts[bucket];
         bucket_starts[bucket] += end - item;
         for (uint32_t row = item; row < end; row++) {
-            const uint32_t points = solver.buckets[row] >> 16 & 0xFFu;
+            const uint32_t points = rows[row].point_count;
             const uint32_t position = base + next_position[points]++;
             solver.order[position] = row;
         }
+        if (new_run) {
+            run.layout = layout;
+            run.lanes = 0;
+            num_batches += end - item;
+        } else {
+            solver.buckets[run.last_row] = base;
+        }
+        run.last_row = solver.order[base];
+        run.lanes++;
+        solver.buckets[run.last_row] = base;
+        solver.buckets[solver.order[base + 1]] = end - item;
         item = end - 1;
     }
+
+    solver.batches = temp_allocator::allocate_span<ContactBatch>(temp, num_batches);
+    solver.points = temp_allocator::allocate_span<ContactPointBlock>(temp, num_points);
 
     const uint32_t padding_slot = awake.sims.length + 1;
     uint32_t batch_index = 0;
@@ -790,26 +814,53 @@ static void gather_bodies(uint32_t first, uint32_t end, uint32_t, void *context)
     for (uint32_t bucket = 0; bucket < BUCKETS; bucket++) {
         if (bucket % BUCKETS_PER_GROUP == 0) solver.group_batch_start[bucket_group(bucket)] = batch_index;
         const uint32_t end = next + bucket_counts[bucket];
-        const uint32_t width = bucket_is_single_lane(bucket) ? 1 : 4;
+        const uint32_t width = bucket_group(bucket) == 0 ? 1 : 4;
         while (next < end) {
-            ContactBatch &batch = solver.batches[batch_index++];
-            const uint32_t first = solver.order[next];
-            batch.static_body = bucket_is_merged(bucket) ? (StaticBody)(solver.buckets[first] >> 24) : bucket_static_body(bucket);
-            batch.first_point = point_index;
-            batch.num_points = rows[first].point_count;
-            point_index += batch.num_points;
-            const uint32_t count = end - next < width ? end - next : width;
-            for (uint32_t lane = 0; lane < count; lane++) {
-                const uint32_t item = solver.order[next++];
-                batch.row_index[lane] = item;
-                batch.contact_index[lane] = rows[item].contact_index;
+            const bool merged = bucket_is_merged(bucket);
+            uint32_t count = end - next < width ? end - next : width;
+            uint32_t lane_starts[4] = {next, next + 1, next + 2, next + 3};
+            uint32_t siblings = 1;
+            uint32_t advance = count;
+            if (merged) {
+                siblings = solver.buckets[solver.order[next + 1]];
+                advance = siblings;
+                if (solver.buckets[solver.order[next]] == ~0u) {
+                    next += advance;
+                    continue;
+                }
+                count = 0;
+                uint32_t position = next;
+                for (;;) {
+                    lane_starts[count++] = position;
+                    uint32_t &link = solver.buckets[solver.order[position]];
+                    const uint32_t following = link;
+                    link = ~0u;
+                    if (following == position) break;
+                    position = following;
+                }
             }
-            for (uint32_t lane = count; lane < 4; lane++) {
-                batch.contact_index[lane] = ~0u;
-                batch.state_a[lane] = padding_slot;
-                batch.state_b[lane] = padding_slot;
-                batch.manifold_index[lane] = 0;
+            const ContactRow &head = rows[solver.order[next]];
+            const StaticBody side = merged ? static_body_of(table[head.body_index_a], table[head.body_index_b]) : bucket_static_body(bucket);
+            for (uint32_t sibling = 0; sibling < siblings; sibling++) {
+                ContactBatch &batch = solver.batches[batch_index++];
+                const uint32_t first = solver.order[next + sibling];
+                batch.static_body = side;
+                batch.first_point = point_index;
+                batch.num_points = rows[first].point_count;
+                point_index += batch.num_points;
+                for (uint32_t lane = 0; lane < count; lane++) {
+                    const uint32_t item = solver.order[lane_starts[lane] + sibling];
+                    batch.row_index[lane] = item;
+                    batch.contact_index[lane] = rows[item].contact_index;
+                }
+                for (uint32_t lane = count; lane < 4; lane++) {
+                    batch.contact_index[lane] = ~0u;
+                    batch.state_a[lane] = padding_slot;
+                    batch.state_b[lane] = padding_slot;
+                    batch.manifold_index[lane] = 0;
+                }
             }
+            next += advance;
         }
     }
     solver.group_batch_start[GRAPH_GROUP_COUNT] = batch_index;

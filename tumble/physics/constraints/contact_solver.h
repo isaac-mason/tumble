@@ -123,9 +123,7 @@ uint32_t colour_group(ContactSolver &solver, const JointBody &body_a, const Join
 /**
  * the batches for the step's rows, built from their manifolds: the manifolds' points and impulses are what the batches
  * warm start from. a contact keeps last step's colour while it is still free for both bodies, the rest are coloured after in
- * order, and the colours are stored back on the contacts. a contact of one manifold goes in a batch of four with others of
- * its colour; a contact flagged multi_manifold has each of its manifolds in a batch of its own, in the contact's colour, the batches of one contact together
- * in a colour. it places the rows and leaves the batches to fill_batches
+ * order, and the colours are stored back on the contacts.
  */
 void prepare(ContactSolver &solver, World &world, float warm_start_ratio, Softness contact_softness, Softness static_softness,
              float speculative_distance);

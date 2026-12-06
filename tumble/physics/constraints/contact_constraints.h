@@ -46,8 +46,6 @@ struct ContactRow {
     uint32_t colour;
     uint32_t manifold_class;
     uint32_t manifold_block;
-    /** the contact is solved a manifold at a time */
-    bool scalar;
     uint8_t point_count;
 };
 
