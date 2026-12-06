@@ -25,7 +25,7 @@ export type ContactEndEvent = Low.ContactEndEvent;
 /**
  * what a step tells you, and asks you, as it runs. every hook is optional, and a step with no pair or contact hook runs
  * as one call. the events a hook is given are reused: copy what you keep. the world is mid-step while the pair and
- * contact hooks run, so read it but do not change it. a hook that throws ends the hooks for the step, which finishes and
+ * contact hooks run, so only read the supplied bodies and contact. a hook that throws ends the hooks for the step, which finishes and
  * then throws it
  */
 export type Listener = {

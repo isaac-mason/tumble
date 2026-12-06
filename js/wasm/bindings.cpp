@@ -283,7 +283,7 @@ TUMBLE_BINDINGS {
     // a body found by its id and its fields read where they lie, with no call
     RECORD(RigidBody)
         .id_lookup(&World::bodies, &Bodies::pool, &RigidBody::id, body_id::BODY_INDEX_MASK)
-        .field(FIELD(RigidBody, user_data), bind::WRITABLE)
+        .field(FIELD(RigidBody, user_data))
         .field(FIELD(RigidBody, shape))
         .field(FIELD(RigidBody, motion_type))
         .field(FIELD(RigidBody, friction))
@@ -312,6 +312,7 @@ TUMBLE_BINDINGS {
     bind::fn(b, BIND(adapters::rigid_body::set_friction), names("world", "body", "friction"));
     bind::fn(b, BIND(adapters::rigid_body::set_restitution), names("world", "body", "restitution"));
     bind::fn(b, BIND(adapters::rigid_body::bodies_share_constraint), names("world", "bodyA", "bodyB"));
+    bind::fn(b, BIND(adapters::rigid_body::set_user_data), names("world", "body", "low", "high"));
     bind::fn(b, BIND(adapters::rigid_body::set_position), names("world", "body", "position", "wake"), GROWS);
     bind::fn(b, BIND(adapters::rigid_body::set_quaternion), names("world", "body", "quaternion", "wake"), GROWS);
     bind::fn(b, BIND(adapters::rigid_body::set_transform), names("world", "body", "position", "quaternion", "wake"), GROWS);

@@ -1455,6 +1455,8 @@ static void add_group_stages(BlockPool &pool, SolveContext &solve, const Contact
 }
 
 void step(World &world, float delta_time) {
+    TUMBLE_ASSERT(!world::is_stepping(world));
+    __atomic_store_n(&world.stepping, true, __ATOMIC_RELAXED);
     auto clock_ns = world.settings.clock_ns;
     const uint64_t start = clock_ns ? clock_ns() : 0;
     StepTimer timer{clock_ns, start};
@@ -1469,6 +1471,7 @@ void step(World &world, float delta_time) {
     timer.finish(world.profile.contact_states_islands);
     solve(world, timer);
     if (clock_ns) world.profile.total = clock_ns() - start;
+    __atomic_store_n(&world.stepping, false, __ATOMIC_RELAXED);
 }
 
 }  // namespace update

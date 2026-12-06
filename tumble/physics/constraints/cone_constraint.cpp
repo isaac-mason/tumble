@@ -52,6 +52,7 @@ static Quatf rotation_of_axis_z(Vec3f axis) {
 
 ConstraintId create(World &world, BodyId body_id_a, BodyId body_id_b,
                     const ConeConstraintSettings &settings) {
+    TUMBLE_ASSERT(!world::is_stepping(world));
     Constraints &constraints = world.constraints;
     RigidBody *body_a = bodies::get(world.bodies, body_id_a);
     RigidBody *body_b = bodies::get(world.bodies, body_id_b);
@@ -110,6 +111,7 @@ ConeConstraint *get(World &world, ConstraintId id) {
 }
 
 void set_half_cone_angle(ConeConstraint &constraint, float half_cone_angle) {
+    TUMBLE_ASSERT(constraint.base.owner == nullptr || !world::is_stepping(*constraint.base.owner));
     TUMBLE_ASSERT(half_cone_angle >= 0.0f && half_cone_angle <= scalar::PI);
     constraint.half_cone_angle = half_cone_angle;
     constraint.cos_half_cone_angle = scalar::cos(half_cone_angle);

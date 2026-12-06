@@ -57,6 +57,7 @@ static void reset_constraint(FixedConstraint &constraint) {
 
 ConstraintId create(World &world, BodyId body_id_a, BodyId body_id_b,
                     const FixedConstraintSettings &settings) {
+    TUMBLE_ASSERT(!world::is_stepping(world));
     Constraints &constraints = world.constraints;
     RigidBody *body_a = bodies::get(world.bodies, body_id_a);
     RigidBody *body_b = bodies::get(world.bodies, body_id_b);

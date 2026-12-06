@@ -60,13 +60,19 @@ struct World {
     float delta_time;
     /** the step before's, for the warm start ratio */
     float previous_time_step;
+    bool stepping = false;
     StepProfile profile = {};
     TempAllocator split_allocator;
 };
 
 namespace world {
 
-inline const StepProfile &get_profile(const World &world) { return world.profile; }
+inline bool is_stepping(const World &world) { return __atomic_load_n(&world.stepping, __ATOMIC_RELAXED); }
+
+inline const StepProfile &get_profile(const World &world) {
+    TUMBLE_ASSERT(!world::is_stepping(world));
+    return world.profile;
+}
 
 /** a world over a copy of the settings, which stay the caller's */
 World *create(const WorldSettings &settings);
@@ -90,28 +96,44 @@ void set_worker_count(World &world, uint32_t count);
 void step(World &world, float delta_time);
 
 /** how many bodies are on the active list: the dynamic and kinematic bodies awake, which the next step simulates */
-inline uint32_t get_num_active_bodies(const World &world) { return bodies::awake_count(world.bodies); }
+inline uint32_t get_num_active_bodies(const World &world) {
+    TUMBLE_ASSERT(!world::is_stepping(world));
+    return bodies::awake_count(world.bodies);
+}
 
 /**
  * the body at a place in the active list, below get_num_active_bodies, in no particular order. valid until the list next
  * changes, which a step, a body added or removed, or a body woken or put to sleep can do
  */
-inline BodyId get_active_body(const World &world, uint32_t position) { return bodies::awake_body(world.bodies, position).id; }
+inline BodyId get_active_body(const World &world, uint32_t position) {
+    TUMBLE_ASSERT(!world::is_stepping(world));
+    return bodies::awake_body(world.bodies, position).id;
+}
 
 /** the manifolds of bodies observing contacts that began touching in the last step, until the next */
-inline collections::Span<const ContactBeginEvent> contact_begin_events(const World &world) { return world.events.contact_begins; }
+inline collections::Span<const ContactBeginEvent> contact_begin_events(const World &world) {
+    TUMBLE_ASSERT(!world::is_stepping(world));
+    return world.events.contact_begins;
+}
 
 /**
  * the manifolds that began in an earlier step and ended in the last step, or since the step before it, until the next
  * step: a removed body's manifolds are in the step after it was removed
  */
-inline collections::Span<const ContactEndEvent> contact_end_events(const World &world) { return world.events.contact_ends; }
+inline collections::Span<const ContactEndEvent> contact_end_events(const World &world) {
+    TUMBLE_ASSERT(!world::is_stepping(world));
+    return world.events.contact_ends;
+}
 
 /** told of the pairs and contacts of every step from now on; null for none. the listener stays the caller's */
-inline void set_contact_listener(World &world, ContactListener *listener) { world.events.listener = listener; }
+inline void set_contact_listener(World &world, ContactListener *listener) {
+    TUMBLE_ASSERT(!world::is_stepping(world));
+    world.events.listener = listener;
+}
 
 /** told of every body joining or leaving the active list from now on; null for none. the listener stays the caller's */
 inline void set_body_activation_listener(World &world, BodyActivationListener *listener) {
+    TUMBLE_ASSERT(!world::is_stepping(world));
     world.bodies.activation_listener = listener;
 }
 

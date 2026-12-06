@@ -157,6 +157,10 @@ static void find_pair_again(World &world, uint32_t body_index_a, uint32_t body_i
 }
 
 void link(World &world, ConstraintBase &constraint, RigidBody &body_a, RigidBody &body_b) {
+    TUMBLE_ASSERT(!world::is_stepping(world));
+#ifdef TUMBLE_DEBUG
+    constraint.owner = &world;
+#endif
     if (!constraint.collide_connected && &body_a != &body_b) drop_pair(world, body_a, body_b);
     body_a.constraint_ids.push(constraint.id);
     if (&body_a != &body_b) body_b.constraint_ids.push(constraint.id);
@@ -165,6 +169,7 @@ void link(World &world, ConstraintBase &constraint, RigidBody &body_a, RigidBody
 }
 
 bool remove(World &world, ConstraintId id) {
+    TUMBLE_ASSERT(!world::is_stepping(world));
     ConstraintBase *constraint = get(world.constraints, id);
     if (constraint == nullptr) return false;
     const bool kept_apart = !constraint->collide_connected;
@@ -176,6 +181,7 @@ bool remove(World &world, ConstraintId id) {
 }
 
 bool set_enabled(World &world, ConstraintId id, bool enabled) {
+    TUMBLE_ASSERT(!world::is_stepping(world));
     ConstraintBase *constraint = get(world.constraints, id);
     if (constraint == nullptr) return false;
     if (constraint->enabled == enabled) return true;
@@ -201,6 +207,7 @@ bool keeps_apart(const Constraints &constraints, const RigidBody &body_a, const 
 }
 
 bool set_collide_connected(World &world, ConstraintId id, bool collide_connected) {
+    TUMBLE_ASSERT(!world::is_stepping(world));
     ConstraintBase *base = get(world.constraints, id);
     if (base == nullptr) return false;
     if (base->collide_connected == collide_connected) return true;
@@ -219,6 +226,7 @@ bool get_collide_connected(const Constraints &constraints, ConstraintId id) {
 }
 
 void destroy_body_constraints(World &world, RigidBody &body) {
+    TUMBLE_ASSERT(!world::is_stepping(world));
     // backwards, since removing swap-removes from this body's list
     for (uint32_t i = body.constraint_ids.length; i-- > 0;) {
         if (i >= body.constraint_ids.length) continue;
@@ -497,6 +505,7 @@ Vec3f get_constraint_torque(const Constraints &constraints, ConstraintId id) {
 }
 
 bool set_constraint_tuning(Constraints &constraints, ConstraintId id, float hertz, float damping_ratio) {
+    TUMBLE_ASSERT(constraints.owner == nullptr || !world::is_stepping(*constraints.owner));
     TUMBLE_ASSERT(hertz >= 0.0f && hertz <= scalar::FLOAT_MAX);
     TUMBLE_ASSERT(damping_ratio >= 0.0f && damping_ratio <= scalar::FLOAT_MAX);
     ConstraintBase *base = get(constraints, id);
@@ -514,6 +523,7 @@ bool get_constraint_tuning(const Constraints &constraints, ConstraintId id, floa
 }
 
 bool set_force_threshold(Constraints &constraints, ConstraintId id, float threshold) {
+    TUMBLE_ASSERT(constraints.owner == nullptr || !world::is_stepping(*constraints.owner));
     TUMBLE_ASSERT(threshold >= 0.0f);
     ConstraintBase *base = get(constraints, id);
     if (base == nullptr) return false;
@@ -527,6 +537,7 @@ float get_force_threshold(const Constraints &constraints, ConstraintId id) {
 }
 
 bool set_torque_threshold(Constraints &constraints, ConstraintId id, float threshold) {
+    TUMBLE_ASSERT(constraints.owner == nullptr || !world::is_stepping(*constraints.owner));
     TUMBLE_ASSERT(threshold >= 0.0f);
     ConstraintBase *base = get(constraints, id);
     if (base == nullptr) return false;
@@ -540,6 +551,7 @@ float get_torque_threshold(const Constraints &constraints, ConstraintId id) {
 }
 
 bool set_user_data(Constraints &constraints, ConstraintId id, uint64_t user_data) {
+    TUMBLE_ASSERT(constraints.owner == nullptr || !world::is_stepping(*constraints.owner));
     ConstraintBase *base = get(constraints, id);
     if (base == nullptr) return false;
     base->user_data = user_data;

@@ -53,6 +53,7 @@ static void reset_constraint(DistanceConstraint &constraint) {
 
 ConstraintId create(World &world, BodyId body_id_a, BodyId body_id_b,
                     const DistanceConstraintSettings &settings) {
+    TUMBLE_ASSERT(!world::is_stepping(world));
     Constraints &constraints = world.constraints;
     RigidBody *body_a = bodies::get(world.bodies, body_id_a);
     RigidBody *body_b = bodies::get(world.bodies, body_id_b);
@@ -289,6 +290,7 @@ Vec3f get_linear_impulse(const DistanceConstraint &constraint) { return vec3f::s
 Vec3f get_angular_impulse(const DistanceConstraint &) { return vec3f::zero(); }
 
 void set_distance(DistanceConstraint &constraint, float min_distance, float max_distance) {
+    TUMBLE_ASSERT(constraint.base.owner == nullptr || !world::is_stepping(*constraint.base.owner));
     TUMBLE_ASSERT(min_distance <= max_distance);
     constraint.min_distance = min_distance;
     constraint.max_distance = max_distance;

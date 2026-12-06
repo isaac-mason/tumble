@@ -183,6 +183,7 @@ static Transform shape_transform_at(const KCC &character, Vec3f position) {
 }
 
 void add(World &world, KCC &character) {
+    TUMBLE_ASSERT(!world::is_stepping(world));
     if (character.inner_rigid_body_id != body_id::INVALID_BODY_ID) return;
 
     if (character.inner_rigid_body_shape == nullptr) return;
@@ -204,6 +205,7 @@ void add(World &world, KCC &character) {
 }
 
 void remove(World &world, KCC &character) {
+    TUMBLE_ASSERT(!world::is_stepping(world));
     if (character.inner_rigid_body_id == body_id::INVALID_BODY_ID) return;
 
     rigid_body::remove(world, character.inner_rigid_body_id);
@@ -308,7 +310,7 @@ static void fill_contact_properties(KCC::Contact &contact, const Bodies &pool, c
 
 
 /** false when the listener rejects the contact; a removed body's contact is kept */
-static bool validate_contact(World &world, const KCC &character, const KCC::Contact &contact, const KCC::Listener *listener) {
+static bool validate_contact(const World &world, const KCC &character, const KCC::Contact &contact, const KCC::Listener *listener) {
     if (listener == nullptr || listener->on_contact_validate == nullptr) return true;
     const RigidBody *body = bodies::get(world.bodies, contact.body_id);
     if (body == nullptr) return true;
@@ -325,7 +327,7 @@ static void push_event(KCC &character, KCC::ContactEventKind kind, const KCC::Co
  * the contact met: added, or persisted the first time this frame, its settings the listener's to change; met again this
  * frame, the settings it was first given
  */
-static void contact_added(World &world, KCC &character, const KCC::Contact &contact, const KCC::Listener *listener,
+static void contact_added(const World &world, KCC &character, const KCC::Contact &contact, const KCC::Listener *listener,
                           KCC::ContactSettings &io_settings) {
     const RigidBody *body = bodies::get(world.bodies, contact.body_id);
     const Vec3f normal = vec3f::negate(contact.contact_normal);
@@ -361,7 +363,7 @@ static void contact_added(World &world, KCC &character, const KCC::Contact &cont
 // the collide collector: every hit at a position into a contact list
 
 struct CollideCollectorContext {
-    World *world;
+    const World *world;
     const KCC *character;
     const KCC::Listener *listener;
     collections::Array<KCC::Contact> *contacts;
@@ -441,7 +443,7 @@ static void sort_contacts(collections::Array<KCC::Contact> &contacts) {
  * off their distances. `contacts` is cleared first
  */
 /** as get_contacts_at_position, for a shape the character may not have: set_shape tries one before taking it */
-static void get_contacts_with_shape(KCC &character, const Shape *shape, World &world, Vec3f position, Vec3f movement_direction,
+static void get_contacts_with_shape(KCC &character, const Shape *shape, const World &world, Vec3f position, Vec3f movement_direction,
                                     const Filter &filter, const KCC::Listener *listener,
                                     collections::Array<KCC::Contact> &contacts) {
     contacts.length = 0;
@@ -476,7 +478,7 @@ static void get_contacts_with_shape(KCC &character, const Shape *shape, World &w
     for (uint32_t i = 0; i < contacts.length; i++) contacts[i].distance -= character.character_padding;
 }
 
-static void get_contacts_at_position(KCC &character, World &world, Vec3f position, Vec3f movement_direction,
+static void get_contacts_at_position(KCC &character, const World &world, Vec3f position, Vec3f movement_direction,
                                      const Filter &filter, const KCC::Listener *listener, collections::Array<KCC::Contact> &contacts) {
     get_contacts_with_shape(character, character.shape, world, position, movement_direction, filter, listener, contacts);
 }
@@ -484,7 +486,7 @@ static void get_contacts_at_position(KCC &character, World &world, Vec3f positio
 // the cast collector: the earliest accepted hit along a sweep
 
 struct CastCollectorContext {
-    World *world;
+    const World *world;
     const KCC *character;
     const KCC::Listener *listener;
     const collections::Array<KCC::IgnoredContact> *ignored_contacts;
@@ -609,7 +611,7 @@ static bool correct_fraction_for_character_padding(Support &character_support, c
  * fraction then corrected so the padding touches what it hits; initial overlaps are ignored. true with the earliest
  * accepted contact in `out`, false if the path is clear
  */
-static bool validate_movement(KCC::Contact &out, KCC &character, World &world, Vec3f position, Vec3f displacement,
+static bool validate_movement(KCC::Contact &out, KCC &character, const World &world, Vec3f position, Vec3f displacement,
                               const Filter &filter, const KCC::Listener *listener,
                               const collections::Array<KCC::IgnoredContact> *ignored_contacts) {
     const float displacement_len_sq = vec3f::squared_length(displacement);
@@ -684,7 +686,7 @@ static bool validate_movement(KCC::Contact &out, KCC &character, World &world, V
  * the first contact along the displacement, the shape cast inflated by its padding so what it hits is what the padding
  * touches; initial overlaps count. true with the earliest accepted contact in `out`, false if the path is clear
  */
-static bool get_first_contact_for_sweep(KCC::Contact &out, KCC &character, World &world, Vec3f position, Vec3f displacement,
+static bool get_first_contact_for_sweep(KCC::Contact &out, KCC &character, const World &world, Vec3f position, Vec3f displacement,
                                         const Filter &filter, const KCC::Listener *listener,
                                         const collections::Array<KCC::IgnoredContact> *ignored_contacts) {
     reset_contact(out);
@@ -1369,16 +1371,19 @@ static void update_inner_body_transform(KCC &character, World &world) {
 }
 
 void set_position(World &world, KCC &character, Vec3f position) {
+    TUMBLE_ASSERT(!world::is_stepping(world));
     character.position = position;
     update_inner_body_transform(character, world);
 }
 
 void set_quaternion(World &world, KCC &character, Quatf quaternion) {
+    TUMBLE_ASSERT(!world::is_stepping(world));
     character.quaternion = quaternion;
     update_inner_body_transform(character, world);
 }
 
-void update_ground_velocity(World &world, KCC &character, const KCC::Listener *listener) {
+void update_ground_velocity(const World &world, KCC &character, const KCC::Listener *listener) {
+    TUMBLE_ASSERT(!world::is_stepping(world));
     if (character.ground.body_id == body_id::INVALID_BODY_ID) return;
 
     const RigidBody *ground_body = bodies::get(world.bodies, character.ground.body_id);
@@ -1404,6 +1409,7 @@ static Vec3f movement_direction_of(Vec3f velocity) {
 }
 
 void refresh_contacts(World &world, KCC &character, const Filter &filter, const KCC::Listener *listener) {
+    TUMBLE_ASSERT(!world::is_stepping(world));
     begin_contact_tracking(character);
 
     get_contacts_at_position(character, world, character.position, movement_direction_of(character.linear_velocity), filter, listener,
@@ -1426,6 +1432,7 @@ bool can_walk_stairs(const KCC &character, Vec3f linear_velocity) { return has_s
 
 bool set_shape(World &world, KCC &character, Shape *new_shape, const Filter &filter, const KCC::Listener *listener,
                float max_penetration_depth) {
+    TUMBLE_ASSERT(!world::is_stepping(world));
     if (character.shape == new_shape) return true;
 
     if (max_penetration_depth < scalar::FLOAT_MAX) {
@@ -1465,6 +1472,7 @@ bool set_shape(World &world, KCC &character, Shape *new_shape, const Filter &fil
 }
 
 void apply_weight(World &world, KCC &character, Vec3f gravity, float delta_time) {
+    TUMBLE_ASSERT(!world::is_stepping(world));
     // p = f dt = m g dt, along the normal
     if (character.ground.body_id == body_id::INVALID_BODY_ID || character.mass <= 0.0f) return;
     RigidBody *ground_body = bodies::get(world.bodies, character.ground.body_id);
@@ -1477,6 +1485,7 @@ void apply_weight(World &world, KCC &character, Vec3f gravity, float delta_time)
 }
 
 void move(World &world, KCC &character, float delta_time, Vec3f gravity, const KCC::Listener *listener, const Filter &filter) {
+    TUMBLE_ASSERT(!world::is_stepping(world));
     if (delta_time <= 0.0f) return;
 
     // for the supporting contact velocity check
@@ -1527,6 +1536,7 @@ static void move_to_contact(KCC &character, World &world, Vec3f position, const 
 }
 
 bool stick_to_floor(World &world, KCC &character, Vec3f step_down, const Filter &filter, const KCC::Listener *listener) {
+    TUMBLE_ASSERT(!world::is_stepping(world));
     KCC::Contact contact;
     if (!get_first_contact_for_sweep(contact, character, world, character.position, step_down, filter, listener, nullptr)) return false;
 
@@ -1538,6 +1548,7 @@ bool stick_to_floor(World &world, KCC &character, Vec3f step_down, const Filter 
 
 bool walk_stairs(World &world, KCC &character, float delta_time, Vec3f step_up, Vec3f step_forward, Vec3f step_forward_test,
                  Vec3f step_down_extra, const Filter &filter, const KCC::Listener *listener) {
+    TUMBLE_ASSERT(!world::is_stepping(world));
     Vec3f up = step_up;
     KCC::Contact contact;
     if (validate_movement(contact, character, world, character.position, up, filter, listener, nullptr)) {
@@ -1638,6 +1649,7 @@ bool walk_stairs(World &world, KCC &character, float delta_time, Vec3f step_up, 
 
 void update(World &world, KCC &character, float delta_time, Vec3f gravity, const KCCUpdateSettings &settings, const KCC::Listener *listener,
             const Filter &filter) {
+    TUMBLE_ASSERT(!world::is_stepping(world));
     begin_contact_tracking(character);
 
     // save desired velocity and cancel velocity toward steep slopes
@@ -1716,14 +1728,16 @@ void update(World &world, KCC &character, float delta_time, Vec3f gravity, const
     end_contact_tracking(character, listener);
 }
 
-void collide(World &world, KCC &character, Vec3f position, Vec3f movement_direction, const Filter &filter,
+void collide(const World &world, KCC &character, Vec3f position, Vec3f movement_direction, const Filter &filter,
              const KCC::Listener *listener) {
+    TUMBLE_ASSERT(!world::is_stepping(world));
     get_contacts_at_position(character, world, position, movement_direction, filter, listener, character.contacts);
     remove_conflicting_contacts(character.contacts, character.character_padding, character.ignored_contacts);
 }
 
 float solve(World &world, KCC &character, Vec3f &io_velocity, float delta_time, float time_remaining, const KCC::Listener *listener,
             Vec3f &out_displacement) {
+    TUMBLE_ASSERT(!world::is_stepping(world));
     determine_constraints(character, character.contacts, delta_time, character.constraints);
     const float time_simulated = solve_constraints(character, world, io_velocity, delta_time, time_remaining, listener, true, out_displacement,
                                                    character.ignored_contacts, character.constraints);
@@ -1731,8 +1745,9 @@ float solve(World &world, KCC &character, Vec3f &io_velocity, float delta_time, 
     return time_simulated;
 }
 
-bool cast(KCC::Contact &out, World &world, KCC &character, Vec3f position, Vec3f displacement, const Filter &filter,
+bool cast(KCC::Contact &out, const World &world, KCC &character, Vec3f position, Vec3f displacement, const Filter &filter,
           const KCC::Listener *listener) {
+    TUMBLE_ASSERT(!world::is_stepping(world));
     // the discarded contacts, the caller's as well as the conflicts and the solve's: the same set move's own loop keeps
     collections::Array<KCC::IgnoredContact> &ignored = character.ignored_contacts;
     ignored.length = 0;
@@ -1744,6 +1759,7 @@ bool cast(KCC::Contact &out, World &world, KCC &character, Vec3f position, Vec3f
 }
 
 void update_ground(World &world, KCC &character, float delta_time, bool skip_contact_velocity_check, const KCC::Listener *listener) {
+    TUMBLE_ASSERT(!world::is_stepping(world));
     character.last_delta_time = delta_time;
     update_supporting_contact(character, world, skip_contact_velocity_check, delta_time, listener);
 }

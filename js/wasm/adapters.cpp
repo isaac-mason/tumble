@@ -125,6 +125,7 @@ static void listener_contact_removed(ContactListener &listener, const ContactRem
 }
 
 void step_with_listener(tumble::World *world, float delta_time, uint32_t hooks) {
+    TUMBLE_ASSERT(!tumble::world::is_stepping(*world));
     WorldState *state = state_of(world);
     ContactListener &listener = state->listener;
     listener.on_body_pair_validate = hooks & LISTENER_BODY_PAIR_VALIDATE ? listener_validate_body_pair : nullptr;
@@ -159,6 +160,7 @@ const uint32_t *contact_end_events(const tumble::World *world) {
 }
 
 void set_materials(tumble::World *world, const float *friction_restitution, uint32_t count) {
+    TUMBLE_ASSERT(!tumble::world::is_stepping(*world));
     collections::Array<WorldMaterial> materials;
     materials.reserve(count);
     for (uint32_t i = 0; i < count; i++) materials.push({friction_restitution[i * 2], friction_restitution[i * 2 + 1]});
@@ -167,7 +169,10 @@ void set_materials(tumble::World *world, const float *friction_restitution, uint
 
 void get_gravity(Float3 &out, const tumble::World *world) { vec3f::store(out, world->settings.gravity); }
 
-void set_gravity(tumble::World *world, const Float3 &gravity) { world->settings.gravity = vec3f::load(gravity); }
+void set_gravity(tumble::World *world, const Float3 &gravity) {
+    TUMBLE_ASSERT(!tumble::world::is_stepping(*world));
+    world->settings.gravity = vec3f::load(gravity);
+}
 
 }  // namespace world
 
@@ -185,7 +190,10 @@ bool read_event(ActivationEvent &out, const tumble::World *world, uint32_t index
     return true;
 }
 
-void clear(tumble::World *world) { body_activation::flush(state_of(world)->recorder, nullptr); }
+void clear(tumble::World *world) {
+    TUMBLE_ASSERT(!tumble::world::is_stepping(*world));
+    body_activation::flush(state_of(world)->recorder, nullptr);
+}
 
 }  // namespace activation
 
@@ -194,6 +202,7 @@ namespace active_bodies {
 uint32_t count(const tumble::World *world) { return tumble::world::get_num_active_bodies(*world); }
 
 uint32_t read(tumble::World *world) {
+    TUMBLE_ASSERT(!tumble::world::is_stepping(*world));
     WorldState &state = *state_of(world);
     const tumble::Bodies &bodies = world->bodies;
     const uint32_t active = tumble::world::get_num_active_bodies(*world);
@@ -369,49 +378,64 @@ bool bodies_share_constraint(const tumble::World *world, BodyId a, BodyId b) {
     return live_a && live_b && tumble::rigid_body::bodies_share_constraint(*world, a, b);
 }
 
+bool set_user_data(tumble::World *world, BodyId id, uint32_t low, uint32_t high) {
+    TUMBLE_ASSERT(!tumble::world::is_stepping(*world));
+    if (!tumble::rigid_body::is_valid(*world, id)) return false;
+    tumble::rigid_body::set_user_data(*world, id, ((uint64_t)high << 32) | low);
+    return true;
+}
+
 bool set_position(tumble::World *world, BodyId id, const Float3 &position, bool wake) {
+    TUMBLE_ASSERT(!tumble::world::is_stepping(*world));
     if (!is_live(world, id)) return false;
     tumble::rigid_body::set_position(*world, id, vec3f::load(position), wake);
     return true;
 }
 
 bool set_quaternion(tumble::World *world, BodyId id, const Float4 &quaternion, bool wake) {
+    TUMBLE_ASSERT(!tumble::world::is_stepping(*world));
     if (!is_live(world, id)) return false;
     tumble::rigid_body::set_quaternion(*world, id, quatf::load(quaternion), wake);
     return true;
 }
 
 bool set_transform(tumble::World *world, BodyId id, const Float3 &position, const Float4 &quaternion, bool wake) {
+    TUMBLE_ASSERT(!tumble::world::is_stepping(*world));
     if (!is_live(world, id)) return false;
     tumble::rigid_body::set_transform(*world, id, vec3f::load(position), quatf::load(quaternion), wake);
     return true;
 }
 
 bool set_linear_velocity(tumble::World *world, BodyId id, const Float3 &velocity) {
+    TUMBLE_ASSERT(!tumble::world::is_stepping(*world));
     if (!is_live(world, id)) return false;
     tumble::rigid_body::set_linear_velocity(*world, id, vec3f::load(velocity));
     return true;
 }
 
 bool set_gravity_factor(tumble::World *world, BodyId id, float gravity_factor) {
+    TUMBLE_ASSERT(!tumble::world::is_stepping(*world));
     if (!is_live(world, id)) return false;
     tumble::rigid_body::set_gravity_factor(*world, id, gravity_factor);
     return true;
 }
 
 bool set_friction(tumble::World *world, BodyId id, float friction) {
+    TUMBLE_ASSERT(!tumble::world::is_stepping(*world));
     if (!is_live(world, id)) return false;
     tumble::rigid_body::set_friction(*world, id, friction);
     return true;
 }
 
 bool set_restitution(tumble::World *world, BodyId id, float restitution) {
+    TUMBLE_ASSERT(!tumble::world::is_stepping(*world));
     if (!is_live(world, id)) return false;
     tumble::rigid_body::set_restitution(*world, id, restitution);
     return true;
 }
 
 bool set_angular_velocity(tumble::World *world, BodyId id, const Float3 &velocity) {
+    TUMBLE_ASSERT(!tumble::world::is_stepping(*world));
     if (!is_live(world, id)) return false;
     tumble::rigid_body::set_angular_velocity(*world, id, vec3f::load(velocity));
     return true;
@@ -466,18 +490,21 @@ bool add_angular_impulse(tumble::World *world, BodyId id, const Float3 &impulse)
 }
 
 bool set_motion_type(tumble::World *world, BodyId id, uint32_t motion_type, bool wake) {
+    TUMBLE_ASSERT(!tumble::world::is_stepping(*world));
     if (!is_live(world, id)) return false;
     tumble::rigid_body::set_motion_type(*world, id, (MotionType)motion_type, wake);
     return true;
 }
 
 bool set_object_layer(tumble::World *world, BodyId id, uint32_t object_layer) {
+    TUMBLE_ASSERT(!tumble::world::is_stepping(*world));
     if (!is_live(world, id)) return false;
     tumble::rigid_body::set_object_layer(*world, id, object_layer);
     return true;
 }
 
 bool set_shape(tumble::World *world, BodyId id, Shape *shape, bool wake) {
+    TUMBLE_ASSERT(!tumble::world::is_stepping(*world));
     if (!is_live(world, id)) return false;
     tumble::rigid_body::set_shape(*world, id, shape, wake);
     return true;
@@ -702,6 +729,7 @@ uint32_t get_type(ConstraintId id) { return (uint32_t)tumble::constraint_id::typ
 bool exists(tumble::World *world, ConstraintId id) { return constraints::get(world->constraints, id) != nullptr; }
 
 bool set_enabled(tumble::World *world, ConstraintId id, bool enabled) {
+    TUMBLE_ASSERT(!tumble::world::is_stepping(*world));
     return found(constraints::get(world->constraints, id)) != nullptr && constraints::set_enabled(*world, id, enabled);
 }
 
@@ -725,6 +753,7 @@ bool get_constraint_torque(Float3 &out, tumble::World *world, ConstraintId id) {
 }
 
 bool set_constraint_tuning(tumble::World *world, ConstraintId id, float hertz, float damping_ratio) {
+    TUMBLE_ASSERT(!tumble::world::is_stepping(*world));
     return found(constraints::get(world->constraints, id)) != nullptr && constraints::set_constraint_tuning(world->constraints, id, hertz, damping_ratio);
 }
 
@@ -739,6 +768,7 @@ float get_constraint_damping_ratio(tumble::World *world, ConstraintId id) {
 }
 
 bool set_force_threshold(tumble::World *world, ConstraintId id, float threshold) {
+    TUMBLE_ASSERT(!tumble::world::is_stepping(*world));
     return found(constraints::get(world->constraints, id)) != nullptr && constraints::set_force_threshold(world->constraints, id, threshold);
 }
 
@@ -747,6 +777,7 @@ float get_force_threshold(tumble::World *world, ConstraintId id) {
 }
 
 bool set_torque_threshold(tumble::World *world, ConstraintId id, float threshold) {
+    TUMBLE_ASSERT(!tumble::world::is_stepping(*world));
     return found(constraints::get(world->constraints, id)) != nullptr && constraints::set_torque_threshold(world->constraints, id, threshold);
 }
 
@@ -755,6 +786,7 @@ float get_torque_threshold(tumble::World *world, ConstraintId id) {
 }
 
 bool set_collide_connected(tumble::World *world, ConstraintId id, bool collide_connected) {
+    TUMBLE_ASSERT(!tumble::world::is_stepping(*world));
     return found(constraints::get(world->constraints, id)) != nullptr && constraints::set_collide_connected(*world, id, collide_connected);
 }
 
@@ -799,6 +831,7 @@ float get_total_lambda(tumble::World *world, ConstraintId id) {
 }
 
 bool set_distance(tumble::World *world, ConstraintId id, float min_distance, float max_distance) {
+    TUMBLE_ASSERT(!tumble::world::is_stepping(*world));
     tumble::DistanceConstraint *constraint = found(tumble::distance_constraint::get(*world, id));
     if (constraint == nullptr) return false;
     tumble::distance_constraint::set_distance(*constraint, min_distance, max_distance);
@@ -806,6 +839,7 @@ bool set_distance(tumble::World *world, ConstraintId id, float min_distance, flo
 }
 
 bool set_limits_spring_settings(tumble::World *world, ConstraintId id, const SpringSettings &settings) {
+    TUMBLE_ASSERT(!tumble::world::is_stepping(*world));
     tumble::DistanceConstraint *constraint = found(tumble::distance_constraint::get(*world, id));
     if (constraint == nullptr) return false;
     constraint->limits_spring_settings = settings;
@@ -825,6 +859,7 @@ ConstraintId create(tumble::World *world, BodyId body_a, BodyId body_b,
 
 
 bool set_limits(tumble::World *world, ConstraintId id, float min, float max) {
+    TUMBLE_ASSERT(!tumble::world::is_stepping(*world));
     tumble::HingeConstraint *constraint = found(tumble::hinge_constraint::get(*world, id));
     if (constraint == nullptr) return false;
     tumble::hinge_constraint::set_limits(*constraint, min, max);
@@ -832,6 +867,7 @@ bool set_limits(tumble::World *world, ConstraintId id, float min, float max) {
 }
 
 bool set_limits_spring_settings(tumble::World *world, ConstraintId id, const SpringSettings &settings) {
+    TUMBLE_ASSERT(!tumble::world::is_stepping(*world));
     tumble::HingeConstraint *constraint = found(tumble::hinge_constraint::get(*world, id));
     if (constraint == nullptr) return false;
     constraint->limits_spring_settings = settings;
@@ -839,6 +875,7 @@ bool set_limits_spring_settings(tumble::World *world, ConstraintId id, const Spr
 }
 
 bool set_max_friction_torque(tumble::World *world, ConstraintId id, float torque) {
+    TUMBLE_ASSERT(!tumble::world::is_stepping(*world));
     tumble::HingeConstraint *constraint = found(tumble::hinge_constraint::get(*world, id));
     if (constraint == nullptr) return false;
     constraint->max_friction_torque = torque;
@@ -846,6 +883,7 @@ bool set_max_friction_torque(tumble::World *world, ConstraintId id, float torque
 }
 
 bool set_motor_settings(tumble::World *world, ConstraintId id, const MotorSettings &settings) {
+    TUMBLE_ASSERT(!tumble::world::is_stepping(*world));
     tumble::HingeConstraint *constraint = found(tumble::hinge_constraint::get(*world, id));
     if (constraint == nullptr) return false;
     constraint->motor_settings = settings;
@@ -860,6 +898,7 @@ bool get_motor_settings(MotorSettings &out, tumble::World *world, ConstraintId i
 }
 
 bool set_motor_state(tumble::World *world, ConstraintId id, uint32_t state) {
+    TUMBLE_ASSERT(!tumble::world::is_stepping(*world));
     tumble::HingeConstraint *constraint = found(tumble::hinge_constraint::get(*world, id));
     if (constraint == nullptr) return false;
     tumble::hinge_constraint::set_motor_state(*constraint, (MotorState)state);
@@ -867,6 +906,7 @@ bool set_motor_state(tumble::World *world, ConstraintId id, uint32_t state) {
 }
 
 bool set_target_angular_velocity(tumble::World *world, ConstraintId id, float velocity) {
+    TUMBLE_ASSERT(!tumble::world::is_stepping(*world));
     tumble::HingeConstraint *constraint = found(tumble::hinge_constraint::get(*world, id));
     if (constraint == nullptr) return false;
     tumble::hinge_constraint::set_target_angular_velocity(*constraint, velocity);
@@ -874,6 +914,7 @@ bool set_target_angular_velocity(tumble::World *world, ConstraintId id, float ve
 }
 
 bool set_target_angle(tumble::World *world, ConstraintId id, float angle) {
+    TUMBLE_ASSERT(!tumble::world::is_stepping(*world));
     tumble::HingeConstraint *constraint = found(tumble::hinge_constraint::get(*world, id));
     if (constraint == nullptr) return false;
     tumble::hinge_constraint::set_target_angle(*constraint, angle);
@@ -903,6 +944,7 @@ float get_current_position(tumble::World *world, ConstraintId id) {
 }
 
 bool set_limits(tumble::World *world, ConstraintId id, float min, float max) {
+    TUMBLE_ASSERT(!tumble::world::is_stepping(*world));
     tumble::SliderConstraint *constraint = found(tumble::slider_constraint::get(*world, id));
     if (constraint == nullptr) return false;
     tumble::slider_constraint::set_limits(*constraint, min, max);
@@ -910,6 +952,7 @@ bool set_limits(tumble::World *world, ConstraintId id, float min, float max) {
 }
 
 bool set_limits_spring_settings(tumble::World *world, ConstraintId id, const SpringSettings &settings) {
+    TUMBLE_ASSERT(!tumble::world::is_stepping(*world));
     tumble::SliderConstraint *constraint = found(tumble::slider_constraint::get(*world, id));
     if (constraint == nullptr) return false;
     constraint->limits_spring_settings = settings;
@@ -917,6 +960,7 @@ bool set_limits_spring_settings(tumble::World *world, ConstraintId id, const Spr
 }
 
 bool set_motor_settings(tumble::World *world, ConstraintId id, const MotorSettings &settings) {
+    TUMBLE_ASSERT(!tumble::world::is_stepping(*world));
     tumble::SliderConstraint *constraint = found(tumble::slider_constraint::get(*world, id));
     if (constraint == nullptr) return false;
     constraint->motor_settings = settings;
@@ -931,6 +975,7 @@ bool get_motor_settings(MotorSettings &out, tumble::World *world, ConstraintId i
 }
 
 bool set_motor_state(tumble::World *world, ConstraintId id, uint32_t state) {
+    TUMBLE_ASSERT(!tumble::world::is_stepping(*world));
     tumble::SliderConstraint *constraint = found(tumble::slider_constraint::get(*world, id));
     if (constraint == nullptr) return false;
     tumble::slider_constraint::set_motor_state(*constraint, (MotorState)state);
@@ -938,6 +983,7 @@ bool set_motor_state(tumble::World *world, ConstraintId id, uint32_t state) {
 }
 
 bool set_target_velocity(tumble::World *world, ConstraintId id, float velocity) {
+    TUMBLE_ASSERT(!tumble::world::is_stepping(*world));
     tumble::SliderConstraint *constraint = found(tumble::slider_constraint::get(*world, id));
     if (constraint == nullptr) return false;
     tumble::slider_constraint::set_target_velocity(*constraint, velocity);
@@ -945,6 +991,7 @@ bool set_target_velocity(tumble::World *world, ConstraintId id, float velocity) 
 }
 
 bool set_target_position(tumble::World *world, ConstraintId id, float position) {
+    TUMBLE_ASSERT(!tumble::world::is_stepping(*world));
     tumble::SliderConstraint *constraint = found(tumble::slider_constraint::get(*world, id));
     if (constraint == nullptr) return false;
     tumble::slider_constraint::set_target_position(*constraint, position);
@@ -952,6 +999,7 @@ bool set_target_position(tumble::World *world, ConstraintId id, float position) 
 }
 
 bool set_max_friction_force(tumble::World *world, ConstraintId id, float force) {
+    TUMBLE_ASSERT(!tumble::world::is_stepping(*world));
     tumble::SliderConstraint *constraint = found(tumble::slider_constraint::get(*world, id));
     if (constraint == nullptr) return false;
     tumble::slider_constraint::set_max_friction_force(*constraint, force);
@@ -1026,6 +1074,7 @@ ConstraintId create(tumble::World *world, BodyId body_a, BodyId body_b,
 
 
 bool set_half_cone_angle(tumble::World *world, ConstraintId id, float half_cone_angle) {
+    TUMBLE_ASSERT(!tumble::world::is_stepping(*world));
     tumble::ConeConstraint *constraint = found(tumble::cone_constraint::get(*world, id));
     if (constraint == nullptr) return false;
     tumble::cone_constraint::set_half_cone_angle(*constraint, half_cone_angle);
@@ -1067,6 +1116,7 @@ ConstraintId create(tumble::World *world, BodyId body_a, BodyId body_b,
 
 
 bool set_normal_half_cone_angle(tumble::World *world, ConstraintId id, float angle) {
+    TUMBLE_ASSERT(!tumble::world::is_stepping(*world));
     tumble::SwingTwistConstraint *constraint = found(tumble::swing_twist_constraint::get(*world, id));
     if (constraint == nullptr) return false;
     tumble::swing_twist_constraint::set_normal_half_cone_angle(*constraint, angle);
@@ -1074,6 +1124,7 @@ bool set_normal_half_cone_angle(tumble::World *world, ConstraintId id, float ang
 }
 
 bool set_plane_half_cone_angle(tumble::World *world, ConstraintId id, float angle) {
+    TUMBLE_ASSERT(!tumble::world::is_stepping(*world));
     tumble::SwingTwistConstraint *constraint = found(tumble::swing_twist_constraint::get(*world, id));
     if (constraint == nullptr) return false;
     tumble::swing_twist_constraint::set_plane_half_cone_angle(*constraint, angle);
@@ -1081,6 +1132,7 @@ bool set_plane_half_cone_angle(tumble::World *world, ConstraintId id, float angl
 }
 
 bool set_twist_min_angle(tumble::World *world, ConstraintId id, float angle) {
+    TUMBLE_ASSERT(!tumble::world::is_stepping(*world));
     tumble::SwingTwistConstraint *constraint = found(tumble::swing_twist_constraint::get(*world, id));
     if (constraint == nullptr) return false;
     tumble::swing_twist_constraint::set_twist_min_angle(*constraint, angle);
@@ -1088,6 +1140,7 @@ bool set_twist_min_angle(tumble::World *world, ConstraintId id, float angle) {
 }
 
 bool set_twist_max_angle(tumble::World *world, ConstraintId id, float angle) {
+    TUMBLE_ASSERT(!tumble::world::is_stepping(*world));
     tumble::SwingTwistConstraint *constraint = found(tumble::swing_twist_constraint::get(*world, id));
     if (constraint == nullptr) return false;
     tumble::swing_twist_constraint::set_twist_max_angle(*constraint, angle);
@@ -1095,6 +1148,7 @@ bool set_twist_max_angle(tumble::World *world, ConstraintId id, float angle) {
 }
 
 bool set_max_friction_torque(tumble::World *world, ConstraintId id, float torque) {
+    TUMBLE_ASSERT(!tumble::world::is_stepping(*world));
     tumble::SwingTwistConstraint *constraint = found(tumble::swing_twist_constraint::get(*world, id));
     if (constraint == nullptr) return false;
     tumble::swing_twist_constraint::set_max_friction_torque(*constraint, torque);
@@ -1102,6 +1156,7 @@ bool set_max_friction_torque(tumble::World *world, ConstraintId id, float torque
 }
 
 bool set_swing_motor_settings(tumble::World *world, ConstraintId id, const MotorSettings &settings) {
+    TUMBLE_ASSERT(!tumble::world::is_stepping(*world));
     tumble::SwingTwistConstraint *constraint = found(tumble::swing_twist_constraint::get(*world, id));
     if (constraint == nullptr) return false;
     constraint->swing_motor_settings = settings;
@@ -1109,6 +1164,7 @@ bool set_swing_motor_settings(tumble::World *world, ConstraintId id, const Motor
 }
 
 bool set_twist_motor_settings(tumble::World *world, ConstraintId id, const MotorSettings &settings) {
+    TUMBLE_ASSERT(!tumble::world::is_stepping(*world));
     tumble::SwingTwistConstraint *constraint = found(tumble::swing_twist_constraint::get(*world, id));
     if (constraint == nullptr) return false;
     constraint->twist_motor_settings = settings;
@@ -1130,6 +1186,7 @@ bool get_twist_motor_settings(MotorSettings &out, tumble::World *world, Constrai
 }
 
 bool set_swing_motor_state(tumble::World *world, ConstraintId id, uint32_t state) {
+    TUMBLE_ASSERT(!tumble::world::is_stepping(*world));
     tumble::SwingTwistConstraint *constraint = found(tumble::swing_twist_constraint::get(*world, id));
     if (constraint == nullptr) return false;
     tumble::swing_twist_constraint::set_swing_motor_state(*constraint, (MotorState)state);
@@ -1137,6 +1194,7 @@ bool set_swing_motor_state(tumble::World *world, ConstraintId id, uint32_t state
 }
 
 bool set_twist_motor_state(tumble::World *world, ConstraintId id, uint32_t state) {
+    TUMBLE_ASSERT(!tumble::world::is_stepping(*world));
     tumble::SwingTwistConstraint *constraint = found(tumble::swing_twist_constraint::get(*world, id));
     if (constraint == nullptr) return false;
     tumble::swing_twist_constraint::set_twist_motor_state(*constraint, (MotorState)state);
@@ -1144,6 +1202,7 @@ bool set_twist_motor_state(tumble::World *world, ConstraintId id, uint32_t state
 }
 
 bool set_target_angular_velocity_cs(tumble::World *world, ConstraintId id, const Float3 &velocity) {
+    TUMBLE_ASSERT(!tumble::world::is_stepping(*world));
     tumble::SwingTwistConstraint *constraint = found(tumble::swing_twist_constraint::get(*world, id));
     if (constraint == nullptr) return false;
     tumble::swing_twist_constraint::set_target_angular_velocity_cs(*constraint, vec3f::load(velocity));
@@ -1151,6 +1210,7 @@ bool set_target_angular_velocity_cs(tumble::World *world, ConstraintId id, const
 }
 
 bool set_target_orientation_cs(tumble::World *world, ConstraintId id, const Float4 &orientation) {
+    TUMBLE_ASSERT(!tumble::world::is_stepping(*world));
     tumble::SwingTwistConstraint *constraint = found(tumble::swing_twist_constraint::get(*world, id));
     if (constraint == nullptr) return false;
     tumble::swing_twist_constraint::set_target_orientation_cs(*constraint, quatf::load(orientation));
@@ -1158,6 +1218,7 @@ bool set_target_orientation_cs(tumble::World *world, ConstraintId id, const Floa
 }
 
 bool set_target_orientation_bs(tumble::World *world, ConstraintId id, const Float4 &orientation) {
+    TUMBLE_ASSERT(!tumble::world::is_stepping(*world));
     tumble::SwingTwistConstraint *constraint = found(tumble::swing_twist_constraint::get(*world, id));
     if (constraint == nullptr) return false;
     tumble::swing_twist_constraint::set_target_orientation_bs(*constraint, quatf::load(orientation));
@@ -1221,6 +1282,7 @@ ConstraintId create(tumble::World *world, BodyId body_a, BodyId body_b,
 
 
 bool set_translation_limits(tumble::World *world, ConstraintId id, const Float3 &limit_min, const Float3 &limit_max) {
+    TUMBLE_ASSERT(!tumble::world::is_stepping(*world));
     SixDOFConstraint *constraint = found(tumble::six_dof_constraint::get(*world, id));
     if (constraint == nullptr) return false;
     tumble::six_dof_constraint::set_translation_limits(*constraint, vec3f::load(limit_min), vec3f::load(limit_max));
@@ -1228,6 +1290,7 @@ bool set_translation_limits(tumble::World *world, ConstraintId id, const Float3 
 }
 
 bool set_rotation_limits(tumble::World *world, ConstraintId id, const Float3 &limit_min, const Float3 &limit_max) {
+    TUMBLE_ASSERT(!tumble::world::is_stepping(*world));
     SixDOFConstraint *constraint = found(tumble::six_dof_constraint::get(*world, id));
     if (constraint == nullptr) return false;
     tumble::six_dof_constraint::set_rotation_limits(*constraint, vec3f::load(limit_min), vec3f::load(limit_max));
@@ -1235,6 +1298,7 @@ bool set_rotation_limits(tumble::World *world, ConstraintId id, const Float3 &li
 }
 
 bool set_limits_spring_settings(tumble::World *world, ConstraintId id, uint32_t axis, const SpringSettings &settings) {
+    TUMBLE_ASSERT(!tumble::world::is_stepping(*world));
     SixDOFConstraint *constraint = found_axis(world, id, axis, tumble::SixDOFConstraint::Axis::NUM_TRANSLATION);
     if (constraint == nullptr) return false;
     constraint->limits_spring_settings[axis] = settings;
@@ -1242,6 +1306,7 @@ bool set_limits_spring_settings(tumble::World *world, ConstraintId id, uint32_t 
 }
 
 bool set_motor_settings(tumble::World *world, ConstraintId id, uint32_t axis, const MotorSettings &settings) {
+    TUMBLE_ASSERT(!tumble::world::is_stepping(*world));
     SixDOFConstraint *constraint = found_axis(world, id, axis, tumble::SixDOFConstraint::Axis::NUM);
     if (constraint == nullptr) return false;
     constraint->motor_settings[axis] = settings;
@@ -1256,6 +1321,7 @@ bool get_motor_settings(MotorSettings &out, tumble::World *world, ConstraintId i
 }
 
 bool set_motor_state(tumble::World *world, ConstraintId id, uint32_t axis, uint32_t state) {
+    TUMBLE_ASSERT(!tumble::world::is_stepping(*world));
     SixDOFConstraint *constraint = found_axis(world, id, axis, tumble::SixDOFConstraint::Axis::NUM);
     if (constraint == nullptr) return false;
     tumble::six_dof_constraint::set_motor_state(*constraint, (tumble::SixDOFConstraint::Axis)axis, (MotorState)state);
@@ -1263,6 +1329,7 @@ bool set_motor_state(tumble::World *world, ConstraintId id, uint32_t axis, uint3
 }
 
 bool set_target_velocity_cs(tumble::World *world, ConstraintId id, const Float3 &velocity) {
+    TUMBLE_ASSERT(!tumble::world::is_stepping(*world));
     SixDOFConstraint *constraint = found(tumble::six_dof_constraint::get(*world, id));
     if (constraint == nullptr) return false;
     tumble::six_dof_constraint::set_target_velocity_cs(*constraint, vec3f::load(velocity));
@@ -1270,6 +1337,7 @@ bool set_target_velocity_cs(tumble::World *world, ConstraintId id, const Float3 
 }
 
 bool set_target_angular_velocity_cs(tumble::World *world, ConstraintId id, const Float3 &velocity) {
+    TUMBLE_ASSERT(!tumble::world::is_stepping(*world));
     SixDOFConstraint *constraint = found(tumble::six_dof_constraint::get(*world, id));
     if (constraint == nullptr) return false;
     tumble::six_dof_constraint::set_target_angular_velocity_cs(*constraint, vec3f::load(velocity));
@@ -1277,6 +1345,7 @@ bool set_target_angular_velocity_cs(tumble::World *world, ConstraintId id, const
 }
 
 bool set_target_position_cs(tumble::World *world, ConstraintId id, const Float3 &position) {
+    TUMBLE_ASSERT(!tumble::world::is_stepping(*world));
     SixDOFConstraint *constraint = found(tumble::six_dof_constraint::get(*world, id));
     if (constraint == nullptr) return false;
     tumble::six_dof_constraint::set_target_position_cs(*constraint, vec3f::load(position));
@@ -1284,6 +1353,7 @@ bool set_target_position_cs(tumble::World *world, ConstraintId id, const Float3 
 }
 
 bool set_target_orientation_cs(tumble::World *world, ConstraintId id, const Float4 &orientation) {
+    TUMBLE_ASSERT(!tumble::world::is_stepping(*world));
     SixDOFConstraint *constraint = found(tumble::six_dof_constraint::get(*world, id));
     if (constraint == nullptr) return false;
     tumble::six_dof_constraint::set_target_orientation_cs(*constraint, quatf::load(orientation));
@@ -1291,6 +1361,7 @@ bool set_target_orientation_cs(tumble::World *world, ConstraintId id, const Floa
 }
 
 bool set_max_friction(tumble::World *world, ConstraintId id, uint32_t axis, float friction) {
+    TUMBLE_ASSERT(!tumble::world::is_stepping(*world));
     SixDOFConstraint *constraint = found_axis(world, id, axis, tumble::SixDOFConstraint::Axis::NUM);
     if (constraint == nullptr) return false;
     tumble::six_dof_constraint::set_max_friction(*constraint, axis, friction);
@@ -1312,6 +1383,7 @@ bool make_fixed_axis(tumble::World *world, ConstraintId id, uint32_t axis) {
 }
 
 bool set_limited_axis(tumble::World *world, ConstraintId id, uint32_t axis, float min, float max) {
+    TUMBLE_ASSERT(!tumble::world::is_stepping(*world));
     SixDOFConstraint *constraint = found_axis(world, id, axis, tumble::SixDOFConstraint::Axis::NUM);
     if (constraint == nullptr) return false;
     tumble::six_dof_constraint::set_limited_axis(*constraint, axis, min, max);
@@ -1386,7 +1458,7 @@ bool is_broadphase_layer_enabled(const tumble::Filter *filter, uint32_t broadpha
     return tumble::filter::filter_broadphase_layer(*filter, broadphase_layer);
 }
 
-bool set_from_body(tumble::Filter *filter, tumble::World *world, BodyId body) {
+bool set_from_body(tumble::Filter *filter, const tumble::World *world, BodyId body) {
     if (!rigid_body::is_live(world, body) || !whole(*filter, world->settings.layers)) return false;
     tumble::filter::set_from_body(*filter, *world, body);
     return true;
@@ -1723,10 +1795,12 @@ bool read_contact_event(KCCContactEvent &out, const KCC *character, uint32_t ind
 }
 
 void set_position(tumble::World *world, KCC *character, const Float3 &position) {
+    TUMBLE_ASSERT(!tumble::world::is_stepping(*world));
     tumble::kcc::set_position(*world, *character, vec3f::load(position));
 }
 
 void set_quaternion(tumble::World *world, KCC *character, const Float4 &quaternion) {
+    TUMBLE_ASSERT(!tumble::world::is_stepping(*world));
     tumble::kcc::set_quaternion(*world, *character, quatf::load(quaternion));
 }
 
@@ -1748,7 +1822,7 @@ void cancel_velocity_towards_steep_slopes(Float3 &out, const KCC *character, con
     out = float3_of(tumble::kcc::cancel_velocity_towards_steep_slopes(*character, vec3f::load(velocity)));
 }
 
-void update_ground_velocity(tumble::World *world, KCC *character, const tumble::KCC::Policy *policy) {
+void update_ground_velocity(const tumble::World *world, KCC *character, const tumble::KCC::Policy *policy) {
     tumble::kcc::update_ground_velocity(*world, *character, PolicyListener(policy).pointer);
 }
 
@@ -1757,6 +1831,7 @@ void refresh_contacts(tumble::World *world, KCC *character, tumble::Filter *filt
 }
 
 bool set_shape(tumble::World *world, KCC *character, Shape *shape, tumble::Filter *filter, const FilterGroups &groups, const tumble::KCC::Policy *policy, float max_penetration_depth) {
+    TUMBLE_ASSERT(!tumble::world::is_stepping(*world));
     return tumble::kcc::set_shape(*world, *character, shape, query::with_groups(*world, filter, groups), PolicyListener(policy).pointer,
                                   max_penetration_depth);
 }
@@ -1784,7 +1859,7 @@ void update(tumble::World *world, KCC *character, float delta_time, const Float3
                         query::with_groups(*world, filter, groups));
 }
 
-void collide(tumble::World *world, KCC *character, const Float3 &position, const Float3 &movement_direction, tumble::Filter *filter,
+void collide(const tumble::World *world, KCC *character, const Float3 &position, const Float3 &movement_direction, tumble::Filter *filter,
              const FilterGroups &groups, const tumble::KCC::Policy *policy) {
     tumble::kcc::collide(*world, *character, vec3f::load(position), vec3f::load(movement_direction),
                          query::with_groups(*world, filter, groups), PolicyListener(policy).pointer);
@@ -1799,7 +1874,7 @@ void solve(KCCSolve &out, tumble::World *world, KCC *character, const Float3 &ve
     out.displacement = float3_of(displacement);
 }
 
-bool cast(KCCContact &out, tumble::World *world, KCC *character, const Float3 &position, const Float3 &displacement,
+bool cast(KCCContact &out, const tumble::World *world, KCC *character, const Float3 &position, const Float3 &displacement,
           tumble::Filter *filter, const FilterGroups &groups, const tumble::KCC::Policy *policy) {
     tumble::KCC::Contact hit;
     if (!tumble::kcc::cast(hit, *world, *character, vec3f::load(position), vec3f::load(displacement),
@@ -1844,7 +1919,7 @@ void bodies(tumble::DebugDraw *out, const tumble::World *world, const tumble::De
     tumble::debug::bodies(*out, *world, options);
 }
 
-bool body(tumble::DebugDraw *out, tumble::World *world, BodyId body, const tumble::DebugDraw::BodyOptions &options) {
+bool body(tumble::DebugDraw *out, const tumble::World *world, BodyId body, const tumble::DebugDraw::BodyOptions &options) {
     if (!rigid_body::is_live(world, body)) return false;
     tumble::debug::body(*out, *world, body, options);
     return true;

@@ -404,6 +404,7 @@ static const RigidBody *live_body(const Bodies &pool, uint32_t index) {
 }
 
 void bodies(DebugDraw &out, const World &world, const DebugDraw::BodiesOptions &options) {
+    TUMBLE_ASSERT(!world::is_stepping(world));
     for (uint32_t i = 0; i < world.bodies.pool.length; i++) {
         const RigidBody *body = live_body(world.bodies, i);
         if (body == nullptr) continue;
@@ -413,6 +414,7 @@ void bodies(DebugDraw &out, const World &world, const DebugDraw::BodiesOptions &
 }
 
 void body(DebugDraw &out, const World &world, BodyId body_id, const DebugDraw::BodyOptions &options) {
+    TUMBLE_ASSERT(!world::is_stepping(world));
     const RigidBody *found = bodies::get(world.bodies, body_id);
     TUMBLE_ASSERT(found != nullptr);
     if (found == nullptr) return;
@@ -426,6 +428,7 @@ void shape(DebugDraw &out, const Shape *shape, Vec3f position, Quatf quaternion,
 }
 
 void contacts(DebugDraw &out, const World &world) {
+    TUMBLE_ASSERT(!world::is_stepping(world));
     const ContactConstraints &constraints = world.contact_constraints;
     for (uint32_t i = 0; i < constraints.rows.length; i++) {
         const Contacts::Contact &contact = contact_constraints::contact_of(constraints, world.contacts, i);
@@ -454,6 +457,7 @@ void character_contacts(DebugDraw &out, const KCC &character) {
 }
 
 void contact_constraints(DebugDraw &out, const World &world) {
+    TUMBLE_ASSERT(!world::is_stepping(world));
     const ContactConstraints &constraints = world.contact_constraints;
     const Color edge_color = color::make(204, 204, 0);
     for (uint32_t i = 0; i < constraints.rows.length; i++) {
@@ -753,6 +757,7 @@ static void draw_pool(DebugDraw &out, const World &world, ConstraintType type, c
 }
 
 void joints(DebugDraw &out, const World &world, const DebugDraw::JointsOptions &options) {
+    TUMBLE_ASSERT(!world::is_stepping(world));
     draw_pool<HingeConstraint>(out, world, ConstraintType::HINGE, options, draw_hinge);
     draw_pool<SwingTwistConstraint>(out, world, ConstraintType::SWING_TWIST, options, draw_swing_twist);
     draw_pool<DistanceConstraint>(out, world, ConstraintType::DISTANCE, options, draw_distance);

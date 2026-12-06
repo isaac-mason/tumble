@@ -7,7 +7,7 @@
 import type { Instance } from '../module.js';
 
 /** fnv-1a of the description the manifest produced; the wasm carries the same and the loader refuses a mismatch. */
-export const SCHEMA_HASH = 0x079dc68d;
+export const SCHEMA_HASH = 0x825f1dd4;
 /** bytes of scratch the loader allocates for value params: the most any one call needs. */
 export const SCRATCH_BYTES = 416;
 
@@ -6967,11 +6967,6 @@ export const RigidBody = {
         const mem = wasm.mem;
         return mem.u32[(rigidBody + 16) >> 2]! + mem.u32[(rigidBody + 16 + 4) >> 2]! * 0x100000000;
     },
-    setUserData(rigidBody: RigidBody, value: number): void {
-        const mem = wasm.mem;
-        mem.u32[(rigidBody + 16) >> 2] = value >>> 0;
-        mem.u32[(rigidBody + 16 + 4) >> 2] = Math.floor(value / 0x100000000);
-    },
 
     shape(rigidBody: RigidBody): Shape | null {
         const mem = wasm.mem;
@@ -7140,6 +7135,11 @@ export const RigidBody = {
 
     bodiesShareConstraint(world: World, bodyA: number, bodyB: number): boolean {
         const r = wasm.exports.tumble_rigid_body_bodies_share_constraint(world, bodyA, bodyB);
+        return r !== 0;
+    },
+
+    setUserData(world: World, body: number, low: number, high: number): boolean {
+        const r = wasm.exports.tumble_rigid_body_set_user_data(world, body, low, high);
         return r !== 0;
     },
 
@@ -9681,6 +9681,7 @@ export type WasmExports = {
     tumble_rigid_body_set_friction(world: number, body: number, friction: number): number;
     tumble_rigid_body_set_restitution(world: number, body: number, restitution: number): number;
     tumble_rigid_body_bodies_share_constraint(world: number, bodyA: number, bodyB: number): number;
+    tumble_rigid_body_set_user_data(world: number, body: number, low: number, high: number): number;
     tumble_rigid_body_set_position(world: number, body: number, position: number, wake: number): number;
     tumble_rigid_body_set_quaternion(world: number, body: number, quaternion: number, wake: number): number;
     tumble_rigid_body_set_transform(world: number, body: number, position: number, quaternion: number, wake: number): number;

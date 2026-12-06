@@ -303,10 +303,7 @@ export function wake(world: World, body: BodyId): boolean {
 }
 
 export function setUserData(world: World, body: BodyId, userData: number): boolean {
-    const record = Low.RigidBody.get(world, body);
-    if (record === null) return false;
-    Low.RigidBody.setUserData(record, userData);
-    return true;
+    return Low.RigidBody.setUserData(world, body, userData >>> 0, Math.floor(userData / 0x100000000));
 }
 
 export function setFriction(world: World, body: BodyId, friction: number): boolean {

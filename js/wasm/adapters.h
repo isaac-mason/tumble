@@ -227,6 +227,7 @@ float get_gravity_factor(const tumble::World *world, tumble::BodyId id);
 bool bodies_share_constraint(const tumble::World *world, tumble::BodyId a, tumble::BodyId b);
 
 // writers: false when the id names no body
+bool set_user_data(tumble::World *world, tumble::BodyId id, uint32_t low, uint32_t high);
 bool set_position(tumble::World *world, tumble::BodyId id, const tumble::Float3 &position, bool wake);
 bool set_quaternion(tumble::World *world, tumble::BodyId id, const tumble::Float4 &quaternion, bool wake);
 bool set_transform(tumble::World *world, tumble::BodyId id, const tumble::Float3 &position, const tumble::Float4 &quaternion,
@@ -593,7 +594,7 @@ bool disable_broadphase_layer(tumble::Filter *filter, tumble::World *world, uint
 bool is_object_layer_enabled(const tumble::Filter *filter, uint32_t object_layer);
 bool is_broadphase_layer_enabled(const tumble::Filter *filter, uint32_t broadphase_layer);
 /** the layers the body's object layer collides with, and its group and mask, read back with the getters; false (error set) for a bad id */
-bool set_from_body(tumble::Filter *filter, tumble::World *world, tumble::BodyId body);
+bool set_from_body(tumble::Filter *filter, const tumble::World *world, tumble::BodyId body);
 uint32_t get_collision_groups(const tumble::Filter *filter);
 uint32_t get_collision_mask(const tumble::Filter *filter);
 void copy(tumble::Filter *out, const tumble::Filter *source);
@@ -835,7 +836,7 @@ bool has_collided_with(const tumble::KCC *character, tumble::BodyId body);
 bool can_walk_stairs(const tumble::KCC *character, const tumble::Float3 &velocity);
 void cancel_velocity_towards_steep_slopes(tumble::Float3 &out, const tumble::KCC *character, const tumble::Float3 &velocity);
 
-void update_ground_velocity(tumble::World *world, tumble::KCC *character, const tumble::KCC::Policy *policy);
+void update_ground_velocity(const tumble::World *world, tumble::KCC *character, const tumble::KCC::Policy *policy);
 void refresh_contacts(tumble::World *world, tumble::KCC *character, tumble::Filter *filter, const FilterGroups &groups, const tumble::KCC::Policy *policy);
 bool set_shape(tumble::World *world, tumble::KCC *character, tumble::Shape *shape, tumble::Filter *filter,
                const FilterGroups &groups, const tumble::KCC::Policy *policy, float max_penetration_depth);
@@ -851,11 +852,11 @@ void update(tumble::World *world, tumble::KCC *character, float delta_time, cons
             const FilterGroups &groups);
 
 // the toolkit
-void collide(tumble::World *world, tumble::KCC *character, const tumble::Float3 &position, const tumble::Float3 &movement_direction,
+void collide(const tumble::World *world, tumble::KCC *character, const tumble::Float3 &position, const tumble::Float3 &movement_direction,
              tumble::Filter *filter, const FilterGroups &groups, const tumble::KCC::Policy *policy);
 void solve(KCCSolve &out, tumble::World *world, tumble::KCC *character, const tumble::Float3 &velocity, float delta_time,
            float time_remaining, const tumble::KCC::Policy *policy);
-bool cast(KCCContact &out, tumble::World *world, tumble::KCC *character, const tumble::Float3 &position,
+bool cast(KCCContact &out, const tumble::World *world, tumble::KCC *character, const tumble::Float3 &position,
           const tumble::Float3 &displacement, tumble::Filter *filter, const FilterGroups &groups,
           const tumble::KCC::Policy *policy);
 void update_ground(tumble::World *world, tumble::KCC *character, float delta_time, bool skip_contact_velocity_check,
@@ -887,7 +888,7 @@ void default_joints_options(tumble::DebugDraw::JointsOptions &out);
 
 // each draw appends; false (error set) for a body id naming no body
 void bodies(tumble::DebugDraw *out, const tumble::World *world, const tumble::DebugDraw::BodiesOptions &options);
-bool body(tumble::DebugDraw *out, tumble::World *world, tumble::BodyId body,
+bool body(tumble::DebugDraw *out, const tumble::World *world, tumble::BodyId body,
           const tumble::DebugDraw::BodyOptions &options);
 void line(tumble::DebugDraw *out, const tumble::Float3 &a, const tumble::Float3 &b, const tumble::Color &color);
 void shape(tumble::DebugDraw *out, const tumble::Shape *shape, const tumble::Float3 &position, const tumble::Float4 &quaternion,

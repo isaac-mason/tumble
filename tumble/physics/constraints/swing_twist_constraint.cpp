@@ -73,6 +73,7 @@ static Quatf constraint_to_body(Vec3f twist_axis, Vec3f plane_axis) {
 
 ConstraintId create(World &world, BodyId body_id_a, BodyId body_id_b,
                     const SwingTwistConstraintSettings &settings) {
+    TUMBLE_ASSERT(!world::is_stepping(world));
     Constraints &constraints = world.constraints;
     RigidBody *body_a = bodies::get(world.bodies, body_id_a);
     RigidBody *body_b = bodies::get(world.bodies, body_id_b);
@@ -147,28 +148,36 @@ SwingTwistConstraint *get(World &world, ConstraintId id) {
 }
 
 void set_normal_half_cone_angle(SwingTwistConstraint &constraint, float angle) {
+    TUMBLE_ASSERT(constraint.base.owner == nullptr || !world::is_stepping(*constraint.base.owner));
     constraint.normal_half_cone_angle = angle;
     update_limits(constraint);
 }
 
 void set_plane_half_cone_angle(SwingTwistConstraint &constraint, float angle) {
+    TUMBLE_ASSERT(constraint.base.owner == nullptr || !world::is_stepping(*constraint.base.owner));
     constraint.plane_half_cone_angle = angle;
     update_limits(constraint);
 }
 
 void set_twist_min_angle(SwingTwistConstraint &constraint, float angle) {
+    TUMBLE_ASSERT(constraint.base.owner == nullptr || !world::is_stepping(*constraint.base.owner));
     constraint.twist_min_angle = angle;
     update_limits(constraint);
 }
 
 void set_twist_max_angle(SwingTwistConstraint &constraint, float angle) {
+    TUMBLE_ASSERT(constraint.base.owner == nullptr || !world::is_stepping(*constraint.base.owner));
     constraint.twist_max_angle = angle;
     update_limits(constraint);
 }
 
-void set_max_friction_torque(SwingTwistConstraint &constraint, float torque) { constraint.max_friction_torque = torque; }
+void set_max_friction_torque(SwingTwistConstraint &constraint, float torque) {
+    TUMBLE_ASSERT(constraint.base.owner == nullptr || !world::is_stepping(*constraint.base.owner));
+    constraint.max_friction_torque = torque;
+}
 
 void set_swing_motor_state(SwingTwistConstraint &constraint, MotorState state) {
+    TUMBLE_ASSERT(constraint.base.owner == nullptr || !world::is_stepping(*constraint.base.owner));
     TUMBLE_ASSERT(state == MotorState::OFF || motor_settings::is_valid(constraint.swing_motor_settings));
     if (constraint.swing_motor_state != state) {
         constraint.swing_motor_state = state;
@@ -177,6 +186,7 @@ void set_swing_motor_state(SwingTwistConstraint &constraint, MotorState state) {
 }
 
 void set_twist_motor_state(SwingTwistConstraint &constraint, MotorState state) {
+    TUMBLE_ASSERT(constraint.base.owner == nullptr || !world::is_stepping(*constraint.base.owner));
     TUMBLE_ASSERT(state == MotorState::OFF || motor_settings::is_valid(constraint.twist_motor_settings));
     if (constraint.twist_motor_state != state) {
         constraint.twist_motor_state = state;
@@ -184,9 +194,13 @@ void set_twist_motor_state(SwingTwistConstraint &constraint, MotorState state) {
     }
 }
 
-void set_target_angular_velocity_cs(SwingTwistConstraint &constraint, Vec3f velocity) { constraint.target_angular_velocity = velocity; }
+void set_target_angular_velocity_cs(SwingTwistConstraint &constraint, Vec3f velocity) {
+    TUMBLE_ASSERT(constraint.base.owner == nullptr || !world::is_stepping(*constraint.base.owner));
+    constraint.target_angular_velocity = velocity;
+}
 
 void set_target_orientation_cs(SwingTwistConstraint &constraint, Quatf orientation) {
+    TUMBLE_ASSERT(constraint.base.owner == nullptr || !world::is_stepping(*constraint.base.owner));
     Quatf q_swing;
     Quatf q_twist;
     swing_twist_constraint_part::get_swing_twist(q_swing, q_twist, orientation);
@@ -196,6 +210,7 @@ void set_target_orientation_cs(SwingTwistConstraint &constraint, Quatf orientati
 }
 
 void set_target_orientation_bs(SwingTwistConstraint &constraint, Quatf orientation) {
+    TUMBLE_ASSERT(constraint.base.owner == nullptr || !world::is_stepping(*constraint.base.owner));
     set_target_orientation_cs(
         constraint, quatf::multiply(quatf::multiply(quatf::conjugate(constraint.constraint_to_body1), orientation), constraint.constraint_to_body2));
 }

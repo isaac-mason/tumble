@@ -48,6 +48,7 @@ static void visit_cast_ray(BodyVisitor *visitor, const RigidBody *body) {
 
 void cast_ray(const World &world, CastRayCollector &collector, const CastRaySettings &settings, const Rayf &ray,
               const Filter &filter) {
+    TUMBLE_ASSERT(!world::is_stepping(world));
     CastRayVisit visit = {&world.bodies, &collector, &settings, ray};
     BodyVisitor visitor = body_visitor::create(visit_cast_ray, &visit);
     visitor.early_out_fraction = collector.early_out_fraction;
@@ -80,6 +81,7 @@ static void visit_cast_shape(BodyVisitor *visitor, const RigidBody *body) {
 
 void cast_shape(const World &world, CastShapeCollector &collector, const CastShapeSettings &settings,
                 const Shape *shape, const Transform &transform, Vec3f displacement, const Filter &filter) {
+    TUMBLE_ASSERT(!world::is_stepping(world));
     // the shape's bounds grown by the extra convex radius it is cast with
     const AABox bounds = aabox::expand_by_margin(shape_world_bounds(shape, transform), settings.extra_radius);
 
@@ -131,12 +133,14 @@ static void collide_shape_walk(const World &world, CollideShapeCollector &collec
 
 void collide_shape(const World &world, CollideShapeCollector &collector, const CollideShapeSettings &settings,
                    const Shape *shape, const Transform &transform, const Filter &filter) {
+    TUMBLE_ASSERT(!world::is_stepping(world));
     collide_shape_walk(world, collector, settings, shape, transform, filter, false);
 }
 
 void collide_shape_with_internal_edge_removal(const World &world, CollideShapeCollector &collector,
                                               const CollideShapeSettings &settings, const Shape *shape,
                                               const Transform &transform, const Filter &filter) {
+    TUMBLE_ASSERT(!world::is_stepping(world));
     collide_shape_walk(world, collector, settings, shape, transform, filter, true);
 }
 
@@ -160,6 +164,7 @@ static void visit_collide_point(BodyVisitor *visitor, const RigidBody *body) {
 
 void collide_point(const World &world, CollidePointCollector &collector, const CollidePointSettings &settings,
                    Vec3f point, const Filter &filter) {
+    TUMBLE_ASSERT(!world::is_stepping(world));
     CollidePointVisit visit = {&world.bodies, &collector, &settings, point};
     BodyVisitor visitor = body_visitor::create(visit_collide_point, &visit);
     broadphase::intersect_point(world.broadphase, world.bodies, point, filter, visitor);

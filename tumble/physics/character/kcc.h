@@ -334,7 +334,7 @@ void set_position(World &world, KCC &character, Vec3f position);
 void set_quaternion(World &world, KCC &character, Quatf quaternion);
 
 /** from the ground body, its rotation and the listener's adjustment included */
-void update_ground_velocity(World &world, KCC &character, const KCC::Listener *listener);
+void update_ground_velocity(const World &world, KCC &character, const KCC::Listener *listener);
 
 /** the contacts and the ground state where the character is now; for after a teleport */
 void refresh_contacts(World &world, KCC &character, const Filter &filter, const KCC::Listener *listener);
@@ -380,7 +380,7 @@ void update(World &world, KCC &character, float delta_time, Vec3f gravity, const
  * active edges), sorted by body and sub shape, the padding taken off their distances, and of each pair of opposing
  * contacts on one body the shallower discarded
  */
-void collide(World &world, KCC &character, Vec3f position, Vec3f movement_direction, const Filter &filter,
+void collide(const World &world, KCC &character, Vec3f position, Vec3f movement_direction, const Filter &filter,
              const KCC::Listener *listener);
 
 /**
@@ -392,7 +392,7 @@ float solve(World &world, KCC &character, Vec3f &io_velocity, float delta_time, 
             Vec3f &out_displacement);
 
 /** the first contact sweeping by the displacement from a position, past the discarded contacts: true, with it in out */
-bool cast(KCC::Contact &out, World &world, KCC &character, Vec3f position, Vec3f displacement, const Filter &filter,
+bool cast(KCC::Contact &out, const World &world, KCC &character, Vec3f position, Vec3f displacement, const Filter &filter,
           const KCC::Listener *listener);
 
 /** the ground from the contacts, flagging those near enough as touching unless moving away (with the velocity check) */

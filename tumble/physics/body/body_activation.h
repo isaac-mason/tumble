@@ -15,7 +15,7 @@ typedef void (*OnBodyDeactivated)(BodyActivationListener &listener, BodyId body_
 /**
  * hears a body join or leave the active list, whatever moved it: a step's contacts, constraints and islands, or a call
  * between steps. called as it happens, by the code changing the world; the body is not to be activated, deactivated,
- * added or removed from the callback. either callback may be null
+ * added or removed from the callback. during a step, only the supplied body may be read. either callback may be null
  */
 struct BodyActivationListener {
     OnBodyActivated on_body_activated;

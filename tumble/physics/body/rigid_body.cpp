@@ -338,6 +338,7 @@ static RigidBody *resolve(const World &world, BodyId body_id) {
 bool is_valid(const World &world, BodyId body_id) { return bodies::is_valid(world.bodies, body_id); }
 
 BodyId create(World &world, const RigidBodySettings &settings) {
+    TUMBLE_ASSERT(!world::is_stepping(world));
     TUMBLE_ASSERT(settings.object_layer < world.settings.layers.object_layers);
     RigidBody *body = create_in_pool(world.bodies, settings);
     if (body == nullptr) return body_id::INVALID_BODY_ID;
@@ -349,6 +350,7 @@ BodyId create(World &world, const RigidBodySettings &settings) {
 }
 
 bool remove(World &world, BodyId body_id) {
+    TUMBLE_ASSERT(!world::is_stepping(world));
     Bodies &bodies = world.bodies;
     RigidBody *body = bodies::get(bodies, body_id);
     if (body == nullptr) return false;
@@ -490,6 +492,7 @@ bool observes_contacts(const World &world, BodyId body_id) {
 }
 
 uint32_t get_contact_data(BodyContactData *out, uint32_t capacity, const World &world, BodyId body_id) {
+    TUMBLE_ASSERT(!world::is_stepping(world));
     const RigidBody *body = resolve(world, body_id);
     if (body == nullptr) return 0;
     const Contacts &contacts = world.contacts;
@@ -557,18 +560,21 @@ Mat4f get_inverse_inertia(const World &world, BodyId body_id) {
 }
 
 void set_user_data(World &world, BodyId body_id, uint64_t user_data) {
+    TUMBLE_ASSERT(!world::is_stepping(world));
     RigidBody *body = resolve(world, body_id);
     if (body == nullptr) return;
     body->user_data = user_data;
 }
 
 void set_gravity_factor(World &world, BodyId body_id, float gravity_factor) {
+    TUMBLE_ASSERT(!world::is_stepping(world));
     RigidBody *body = resolve(world, body_id);
     if (body == nullptr) return;
     bodies::sim(world.bodies, *body).motion.gravity_factor = gravity_factor;
 }
 
 void set_mass_properties(World &world, BodyId body_id, const MassProperties &mass_properties) {
+    TUMBLE_ASSERT(!world::is_stepping(world));
     RigidBody *body = resolve(world, body_id);
     if (body == nullptr) return;
     mass_properties::copy(body->mass_properties, mass_properties);
@@ -580,6 +586,7 @@ void set_mass_properties(World &world, BodyId body_id, const MassProperties &mas
 }
 
 void set_allowed_degrees_of_freedom(World &world, BodyId body_id, uint32_t allowed_degrees_of_freedom) {
+    TUMBLE_ASSERT(!world::is_stepping(world));
     RigidBody *body = resolve(world, body_id);
     if (body == nullptr) return;
     MotionProperties &motion = bodies::sim(world.bodies, *body).motion;
@@ -592,6 +599,7 @@ void set_allowed_degrees_of_freedom(World &world, BodyId body_id, uint32_t allow
 }
 
 void set_collide_kinematic_vs_non_dynamic(World &world, BodyId body_id, bool collide) {
+    TUMBLE_ASSERT(!world::is_stepping(world));
     RigidBody *body = resolve(world, body_id);
     if (body == nullptr) return;
     body->collide_kinematic_vs_non_dynamic = collide;
@@ -619,11 +627,13 @@ Vec3f get_velocity_at_point(const World &world, BodyId body_id, Vec3f world_poin
 }
 
 void sleep(World &world, BodyId body_id) {
+    TUMBLE_ASSERT(!world::is_stepping(world));
     RigidBody *body = resolve(world, body_id);
     if (body != nullptr) sleep::sleep(world, body);
 }
 
 void wake(World &world, BodyId body_id) {
+    TUMBLE_ASSERT(!world::is_stepping(world));
     RigidBody *body = resolve(world, body_id);
     if (body != nullptr) sleep::wake(world, body);
 }
@@ -635,6 +645,7 @@ bool bodies_share_constraint(const World &world, BodyId body_id_a, BodyId body_i
 }
 
 void set_shape(World &world, BodyId body_id, Shape *shape, bool wake) {
+    TUMBLE_ASSERT(!world::is_stepping(world));
     RigidBody *body = resolve(world, body_id);
     if (body == nullptr) return;
     // from the body, not the shape, which after a change in place already has its new centre of mass
@@ -656,6 +667,7 @@ void set_shape(World &world, BodyId body_id, Shape *shape, bool wake) {
 }
 
 void set_position(World &world, BodyId body_id, Vec3f position, bool wake) {
+    TUMBLE_ASSERT(!world::is_stepping(world));
     RigidBody *body = resolve(world, body_id);
     if (body == nullptr) return;
     BodySim &sim = bodies::sim(world.bodies, *body);
@@ -667,6 +679,7 @@ void set_position(World &world, BodyId body_id, Vec3f position, bool wake) {
 }
 
 void set_quaternion(World &world, BodyId body_id, Quatf quaternion, bool wake) {
+    TUMBLE_ASSERT(!world::is_stepping(world));
     RigidBody *body = resolve(world, body_id);
     if (body == nullptr) return;
     BodySim &sim = bodies::sim(world.bodies, *body);
@@ -679,12 +692,14 @@ void set_quaternion(World &world, BodyId body_id, Quatf quaternion, bool wake) {
 }
 
 void set_transform(World &world, BodyId body_id, Vec3f position, Quatf quaternion, bool wake) {
+    TUMBLE_ASSERT(!world::is_stepping(world));
     RigidBody *body = resolve(world, body_id);
     if (body == nullptr) return;
     bodies::set_transform(world, *body, position, quaternion, wake);
 }
 
 void set_object_layer(World &world, BodyId body_id, uint32_t object_layer) {
+    TUMBLE_ASSERT(!world::is_stepping(world));
     RigidBody *body = resolve(world, body_id);
     if (body == nullptr) return;
     TUMBLE_ASSERT(object_layer < world.settings.layers.object_layers);
@@ -695,6 +710,7 @@ void set_object_layer(World &world, BodyId body_id, uint32_t object_layer) {
 }
 
 void set_friction(World &world, BodyId body_id, float friction) {
+    TUMBLE_ASSERT(!world::is_stepping(world));
     RigidBody *body = resolve(world, body_id);
     if (body == nullptr) return;
     body->friction = friction;
@@ -702,6 +718,7 @@ void set_friction(World &world, BodyId body_id, float friction) {
 }
 
 void set_restitution(World &world, BodyId body_id, float restitution) {
+    TUMBLE_ASSERT(!world::is_stepping(world));
     RigidBody *body = resolve(world, body_id);
     if (body == nullptr) return;
     body->restitution = restitution;
@@ -709,6 +726,7 @@ void set_restitution(World &world, BodyId body_id, float restitution) {
 }
 
 void set_friction_combine_mode(World &world, BodyId body_id, MaterialCombineMode mode) {
+    TUMBLE_ASSERT(!world::is_stepping(world));
     RigidBody *body = resolve(world, body_id);
     if (body == nullptr) return;
     body->friction_combine_mode = mode;
@@ -716,6 +734,7 @@ void set_friction_combine_mode(World &world, BodyId body_id, MaterialCombineMode
 }
 
 void set_restitution_combine_mode(World &world, BodyId body_id, MaterialCombineMode mode) {
+    TUMBLE_ASSERT(!world::is_stepping(world));
     RigidBody *body = resolve(world, body_id);
     if (body == nullptr) return;
     body->restitution_combine_mode = mode;
@@ -723,6 +742,7 @@ void set_restitution_combine_mode(World &world, BodyId body_id, MaterialCombineM
 }
 
 void set_motion_type(World &world, BodyId body_id, MotionType motion_type, bool wake) {
+    TUMBLE_ASSERT(!world::is_stepping(world));
     RigidBody *body = resolve(world, body_id);
     if (body == nullptr) return;
     Bodies &bodies = world.bodies;
@@ -770,6 +790,7 @@ void set_motion_type(World &world, BodyId body_id, MotionType motion_type, bool 
 }
 
 void add_force(World &world, BodyId body_id, Vec3f force, bool wake) {
+    TUMBLE_ASSERT(!world::is_stepping(world));
     RigidBody *body = resolve(world, body_id);
     if (body == nullptr) return;
     if (body->motion_type != MotionType::DYNAMIC) return;
@@ -778,6 +799,7 @@ void add_force(World &world, BodyId body_id, Vec3f force, bool wake) {
 }
 
 void add_torque(World &world, BodyId body_id, Vec3f torque, bool wake) {
+    TUMBLE_ASSERT(!world::is_stepping(world));
     RigidBody *body = resolve(world, body_id);
     if (body == nullptr) return;
     if (body->motion_type != MotionType::DYNAMIC) return;
@@ -786,6 +808,7 @@ void add_torque(World &world, BodyId body_id, Vec3f torque, bool wake) {
 }
 
 void add_force_at_position(World &world, BodyId body_id, Vec3f force, Vec3f world_position, bool wake) {
+    TUMBLE_ASSERT(!world::is_stepping(world));
     RigidBody *body = resolve(world, body_id);
     if (body == nullptr) return;
     if (body->motion_type != MotionType::DYNAMIC) return;
@@ -795,6 +818,7 @@ void add_force_at_position(World &world, BodyId body_id, Vec3f force, Vec3f worl
 }
 
 void add_impulse(World &world, BodyId body_id, Vec3f impulse) {
+    TUMBLE_ASSERT(!world::is_stepping(world));
     RigidBody *body = resolve(world, body_id);
     if (body == nullptr) return;
     if (body->motion_type != MotionType::DYNAMIC) return;
@@ -804,6 +828,7 @@ void add_impulse(World &world, BodyId body_id, Vec3f impulse) {
 }
 
 void add_impulse_at_position(World &world, BodyId body_id, Vec3f impulse, Vec3f world_position) {
+    TUMBLE_ASSERT(!world::is_stepping(world));
     RigidBody *body = resolve(world, body_id);
     if (body == nullptr) return;
     if (body->motion_type != MotionType::DYNAMIC) return;
@@ -814,6 +839,7 @@ void add_impulse_at_position(World &world, BodyId body_id, Vec3f impulse, Vec3f 
 }
 
 void add_angular_impulse(World &world, BodyId body_id, Vec3f impulse) {
+    TUMBLE_ASSERT(!world::is_stepping(world));
     RigidBody *body = resolve(world, body_id);
     if (body == nullptr) return;
     if (body->motion_type != MotionType::DYNAMIC) return;
@@ -823,6 +849,7 @@ void add_angular_impulse(World &world, BodyId body_id, Vec3f impulse) {
 }
 
 void set_linear_velocity(World &world, BodyId body_id, Vec3f velocity) {
+    TUMBLE_ASSERT(!world::is_stepping(world));
     RigidBody *body = resolve(world, body_id);
     if (body == nullptr) return;
     if (body->motion_type == MotionType::STATIC) return;
@@ -831,6 +858,7 @@ void set_linear_velocity(World &world, BodyId body_id, Vec3f velocity) {
 }
 
 void add_linear_velocity(World &world, BodyId body_id, Vec3f velocity_delta) {
+    TUMBLE_ASSERT(!world::is_stepping(world));
     RigidBody *body = resolve(world, body_id);
     if (body == nullptr) return;
     if (body->motion_type == MotionType::STATIC) return;
@@ -839,6 +867,7 @@ void add_linear_velocity(World &world, BodyId body_id, Vec3f velocity_delta) {
 }
 
 void set_angular_velocity(World &world, BodyId body_id, Vec3f velocity) {
+    TUMBLE_ASSERT(!world::is_stepping(world));
     RigidBody *body = resolve(world, body_id);
     if (body == nullptr) return;
     if (body->motion_type == MotionType::STATIC) return;
@@ -847,6 +876,7 @@ void set_angular_velocity(World &world, BodyId body_id, Vec3f velocity) {
 }
 
 void add_angular_velocity(World &world, BodyId body_id, Vec3f velocity_delta) {
+    TUMBLE_ASSERT(!world::is_stepping(world));
     RigidBody *body = resolve(world, body_id);
     if (body == nullptr) return;
     if (body->motion_type == MotionType::STATIC) return;
@@ -855,6 +885,7 @@ void add_angular_velocity(World &world, BodyId body_id, Vec3f velocity_delta) {
 }
 
 void move_kinematic(World &world, BodyId body_id, Vec3f target_position, Quatf target_quaternion, float delta_time) {
+    TUMBLE_ASSERT(!world::is_stepping(world));
     RigidBody *body = resolve(world, body_id);
     if (body == nullptr) return;
     sleep::wake(world, body);

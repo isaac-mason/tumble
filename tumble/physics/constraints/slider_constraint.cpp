@@ -60,6 +60,7 @@ static void reset_constraint(SliderConstraint &constraint) {
 
 ConstraintId create(World &world, BodyId body_id_a, BodyId body_id_b,
                     const SliderConstraintSettings &settings) {
+    TUMBLE_ASSERT(!world::is_stepping(world));
     Constraints &constraints = world.constraints;
     RigidBody *body_a = bodies::get(world.bodies, body_id_a);
     RigidBody *body_b = bodies::get(world.bodies, body_id_b);
@@ -181,6 +182,7 @@ float get_current_position(const World &world, const SliderConstraint &constrain
 }
 
 void set_limits(SliderConstraint &constraint, float min, float max) {
+    TUMBLE_ASSERT(constraint.base.owner == nullptr || !world::is_stepping(*constraint.base.owner));
     TUMBLE_ASSERT(min <= 0.0f);
     TUMBLE_ASSERT(max >= 0.0f);
     constraint.limits_min = min;
@@ -189,13 +191,18 @@ void set_limits(SliderConstraint &constraint, float min, float max) {
 }
 
 void set_motor_state(SliderConstraint &constraint, MotorState state) {
+    TUMBLE_ASSERT(constraint.base.owner == nullptr || !world::is_stepping(*constraint.base.owner));
     TUMBLE_ASSERT(state == MotorState::OFF || motor_settings::is_valid(constraint.motor_settings));
     constraint.motor_state = state;
 }
 
-void set_target_velocity(SliderConstraint &constraint, float velocity) { constraint.target_velocity = velocity; }
+void set_target_velocity(SliderConstraint &constraint, float velocity) {
+    TUMBLE_ASSERT(constraint.base.owner == nullptr || !world::is_stepping(*constraint.base.owner));
+    constraint.target_velocity = velocity;
+}
 
 void set_target_position(SliderConstraint &constraint, float position) {
+    TUMBLE_ASSERT(constraint.base.owner == nullptr || !world::is_stepping(*constraint.base.owner));
     if (constraint.has_limits) {
         constraint.target_position = scalar::max(constraint.limits_min, scalar::min(constraint.limits_max, position));
     } else {
@@ -203,7 +210,10 @@ void set_target_position(SliderConstraint &constraint, float position) {
     }
 }
 
-void set_max_friction_force(SliderConstraint &constraint, float force) { constraint.max_friction_force = force; }
+void set_max_friction_force(SliderConstraint &constraint, float force) {
+    TUMBLE_ASSERT(constraint.base.owner == nullptr || !world::is_stepping(*constraint.base.owner));
+    constraint.max_friction_force = force;
+}
 
 float get_max_friction_force(const SliderConstraint &constraint) { return constraint.max_friction_force; }
 

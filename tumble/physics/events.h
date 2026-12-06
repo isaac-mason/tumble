@@ -92,7 +92,7 @@ typedef void (*OnContactPersisted)(ContactListener &listener, const ContactEvent
 typedef void (*OnContactRemoved)(ContactListener &listener, const ContactRemovedEvent &removed);
 
 /**
- * hears a step's pairs and contacts as it finds them, inside the step: read the world, do not change it. any callback
+ * hears a step's pairs and contacts as it finds them, inside the step: read only the supplied pair and bodies. any callback
  * may be null, and a step with none set builds no events.
  *
  * with more than one worker the callbacks may be called from several threads at once, so they must be thread-safe. the
