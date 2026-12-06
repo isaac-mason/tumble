@@ -1,3 +1,5 @@
+#include <initializer_list>
+
 #include "physics/world_test_scene.h"
 #include "test.h"
 #include "tumble/physics/parallel_for.h"
@@ -202,5 +204,32 @@ void test_parallel_for_the_worker_count_is_the_worlds_and_clamped(TestCtx &ctx) 
     settings.tasks.worker_count = 5;
     world = world::create(settings);
     CHECK(ctx, world->workers.length == 5);
+    world::destroy(world);
+}
+
+void test_parallel_for_blocks_first_available_worker_claims_remaining_blocks(TestCtx &ctx) {
+    for (bool inline_tasks : {false, true}) {
+        Recorder recorder = {};
+        recorder.null_handles = inline_tasks;
+        DeferredSystem system = {&recorder, {}};
+        World *world = make_world(3, &system, true);
+        uint32_t owners[11] = {};
+        parallel_for_blocks(*world, [](uint32_t begin, uint32_t end, uint32_t worker, void *context) {
+            auto *owners = static_cast<uint32_t *>(context);
+            for (uint32_t i = begin; i < end; i++) owners[i] += 1 + worker;
+        }, 11, owners);
+        for (uint32_t i = 0; i < 11; i++) {
+            const uint32_t expected = i < 3 ? i : inline_tasks ? 1 : 0;
+            CHECK(ctx, owners[i] == expected + 1);
+        }
+        world::destroy(world);
+    }
+}
+
+void test_parallel_for_blocks_without_tasks_runs_one_range(TestCtx &ctx) {
+    Recorder recorder = {};
+    World *world = make_world(4, nullptr, false);
+    parallel_for_blocks(*world, record_range, 37, &recorder);
+    CHECK(ctx, recorder.count == 1 && recorder.records[0].begin == 0 && recorder.records[0].end == 37);
     world::destroy(world);
 }

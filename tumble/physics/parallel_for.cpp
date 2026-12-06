@@ -46,4 +46,34 @@ void run_ranges(World &world, ParallelForCallback callback, uint32_t count, uint
 
 }  // namespace parallel_for_detail
 
+namespace {
+
+struct BlockQueue {
+    ParallelForCallback callback;
+    void *context;
+    uint32_t count;
+    uint64_t next;
+};
+
+void claim_blocks(uint32_t begin, uint32_t end, uint32_t worker, void *context) {
+    BlockQueue &queue = *static_cast<BlockQueue *>(context);
+    queue.callback(begin, end, worker, queue.context);
+    for (uint64_t block = __atomic_fetch_add(&queue.next, 1, __ATOMIC_RELAXED); block < queue.count;
+         block = __atomic_fetch_add(&queue.next, 1, __ATOMIC_RELAXED)) {
+        queue.callback((uint32_t)block, (uint32_t)block + 1, worker, queue.context);
+    }
+}
+
+}
+
+void parallel_for_blocks(World &world, ParallelForCallback callback, uint32_t block_count, void *context) {
+    const uint32_t workers = block_count < world.workers.length ? block_count : world.workers.length;
+    if (workers <= 1 || !world.settings.tasks.enqueue_task || !world.settings.tasks.finish_task) {
+        callback(0, block_count, 0, context);
+        return;
+    }
+    BlockQueue queue = {callback, context, block_count, workers};
+    parallel_for(world, claim_blocks, workers, 1, &queue);
+}
+
 TUMBLE_NAMESPACE_END

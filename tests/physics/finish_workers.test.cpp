@@ -1,3 +1,5 @@
+#include <initializer_list>
+
 #include "physics/finish_scene.h"
 #include "test.h"
 
@@ -57,4 +59,36 @@ void test_finish_workers_the_scene_uses_a_later_worker_for_the_finish_and_the_cc
     CHECK(ctx, finished_on_a_later_worker);
     CHECK(ctx, swept_on_a_later_worker);
     release_world_scene(scene.world_scene);
+}
+
+void test_finish_workers_ccd_listener_hears_hits_in_sweep_order(TestCtx &ctx) {
+    struct Listener : ContactListener {
+        collections::Array<uint32_t> bullets;
+    };
+    for (uint32_t workers : {1u, 3u, 7u}) {
+        dispatch::init();
+        Scene scene = {};
+        WorldScene &w = scene.world_scene;
+        WorldSettings settings = make_world_test_settings(w.moving, w.not_moving);
+        settings.tasks = inline_tasks(workers);
+        w.world = world::create(settings);
+        Listener listener = {};
+        listener.on_contact_added = [](ContactListener &self, const ContactEvent &event, ContactSettings &) {
+            static_cast<Listener &>(self).bullets.push(event.body_index_b);
+        };
+        world::set_contact_listener(*w.world, &listener);
+        add_body(w, box::create({.half_extents = vec3f::make(50.0f, 4.0f, 0.1f)}), MotionType::STATIC, {0.0f, 0.0f, 2.0f});
+        for (uint32_t i = 0; i < 37; i++) fire(scene, {(float)i, 0.0f, 0.0f}, {0.0f, 0.0f, i % 3 == 0 ? -240.0f : 240.0f});
+        step_world(*w.world);
+        const auto &bodies = w.world->ccd.ccd_bodies;
+        CHECK(ctx, bodies.length == 37 && listener.bullets.length == 24);
+        uint32_t hit = 0;
+        for (uint32_t i = 0; i < bodies.length; i++) {
+            if (bodies[i].hit_body_index == ~0u) continue;
+            CHECK(ctx, hit < listener.bullets.length && listener.bullets[hit] == bodies[i].body_index);
+            hit++;
+        }
+        CHECK(ctx, hit == listener.bullets.length);
+        release_world_scene(w);
+    }
 }

@@ -814,12 +814,19 @@ static bool on_ccd_contact_added(World &world, WorkerContext &worker, RigidBody 
     return kept;
 }
 
+struct CCDHitRange {
+    uint32_t worker;
+    uint32_t begin;
+    uint32_t end;
+};
+
 struct CCDFindContext {
+    CCDHitRange *ranges;
     World *world;
     float delta_time;
 };
 
-static constexpr uint32_t CCD_FIND_MIN_RANGE = 4;
+static constexpr uint32_t CCD_BLOCK_SIZE = 4;
 
 static void find_ccd_range(uint32_t begin, uint32_t end, uint32_t worker_index, void *context) {
     const CCDFindContext &find = *static_cast<const CCDFindContext *>(context);
@@ -880,34 +887,63 @@ static void find_ccd_range(uint32_t begin, uint32_t end, uint32_t worker_index, 
     }
 }
 
+static void find_ccd_blocks(uint32_t begin, uint32_t end, uint32_t worker, void *context) {
+    CCDFindContext &find = *static_cast<CCDFindContext *>(context);
+    World &world = *find.world;
+    const auto &hits = world.workers[worker].ccd_hits;
+    const uint32_t count = world.ccd.ccd_bodies.length;
+    for (uint32_t block = begin; block < end; block++) {
+        const uint32_t first = block * CCD_BLOCK_SIZE;
+        const uint32_t size = count - first < CCD_BLOCK_SIZE ? count - first : CCD_BLOCK_SIZE;
+        const uint32_t hit_begin = hits.length;
+        find_ccd_range(first, first + size, worker, context);
+        find.ranges[block] = {worker, hit_begin, hits.length};
+    }
+}
+
+static void apply_ccd_hits(World &world, const collections::Array<CCDHit> &hits, uint32_t begin, uint32_t end) {
+    WorkerContext &first_worker = world.workers[0];
+    for (uint32_t i = begin; i < end; i++) {
+        const CCDHit &ccd_hit = hits[i];
+        CCD::Body &ccd_body = world.ccd.ccd_bodies[ccd_hit.ccd_index];
+        RigidBody &body_a = *world.bodies.pool[ccd_body.body_index];
+        RigidBody &body_b = *world.bodies.pool[ccd_body.hit_body_index];
+
+        const bool kept = on_ccd_contact_added(world, first_worker, body_a, body_b, ccd_hit.manifold, ccd_body.contact_settings);
+
+        if (!kept || ccd_body.contact_settings.is_sensor) {
+            ccd_body.fraction_plus_slop = 1.0f;
+            ccd_body.hit_body_index = ~0u;
+        } else {
+            ccd_body.contact_point = ccd_hit.contact_point;
+        }
+    }
+}
+
 /**
  * each ccd body's earliest hit along its displacement, after velocity integration. the sweeps only read the world, so they
  * run over the workers; the contacts of the hits are made and told to the listener after them, in ccd body order
  */
 [[gnu::noinline]] static void find_ccd_contacts(World &world, float delta_time) {
-    CCDFindContext find = {&world, delta_time};
-    parallel_for(world, find_ccd_range, world.ccd.ccd_bodies.length, CCD_FIND_MIN_RANGE, &find);
-
-    WorkerContext &first_worker = world.workers[0];
-    for (uint32_t w = 0; w < world.workers.length; w++) {
-        collections::Array<CCDHit> &hits = world.workers[w].ccd_hits;
-        for (uint32_t i = 0; i < hits.length; i++) {
-            CCDHit &ccd_hit = hits[i];
-            CCD::Body &ccd_body = world.ccd.ccd_bodies[ccd_hit.ccd_index];
-            RigidBody &body_a = *world.bodies.pool[ccd_body.body_index];
-            RigidBody &body_b = *world.bodies.pool[ccd_body.hit_body_index];
-
-            const bool kept = on_ccd_contact_added(world, first_worker, body_a, body_b, ccd_hit.manifold, ccd_body.contact_settings);
-
-            if (!kept || ccd_body.contact_settings.is_sensor) {
-                ccd_body.fraction_plus_slop = 1.0f;
-                ccd_body.hit_body_index = ~0u;
-            } else {
-                ccd_body.contact_point = ccd_hit.contact_point;
-            }
-        }
+    CCDFindContext find = {nullptr, &world, delta_time};
+    const uint32_t count = world.ccd.ccd_bodies.length;
+    if (world.workers.length == 1 || count <= CCD_BLOCK_SIZE || !world.settings.tasks.enqueue_task || !world.settings.tasks.finish_task) {
+        find_ccd_range(0, count, 0, &find);
+        auto &hits = world.workers[0].ccd_hits;
+        apply_ccd_hits(world, hits, 0, hits.length);
         hits.length = 0;
+        return;
     }
+
+    const uint32_t blocks = 1 + (count - 1) / CCD_BLOCK_SIZE;
+    find.ranges = temp_allocator::allocate<CCDHitRange>(world.temp_allocator, blocks);
+    parallel_for_blocks(world, find_ccd_blocks, blocks, &find);
+    for (uint32_t i = 0; i < blocks; i++) {
+        const CCDHitRange &range = find.ranges[i];
+        apply_ccd_hits(world, world.workers[range.worker].ccd_hits, range.begin, range.end);
+    }
+    for (uint32_t w = 0; w < world.workers.length; w++) world.workers[w].ccd_hits.length = 0;
+    temp_allocator::free(world.temp_allocator, find.ranges, blocks);
 }
 
 /** the world inverse inertia of a dynamic body at its rotation, scaled by a contact's inverse inertia scale */

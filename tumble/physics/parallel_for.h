@@ -31,4 +31,11 @@ inline void parallel_for(World &world, ParallelForCallback callback, uint32_t co
     parallel_for_detail::run_ranges(world, callback, count, min_range, context);
 }
 
+/**
+ * runs the callback over blocks [0, block_count), each worker taking the next unclaimed block when it finishes one, so the
+ * worker of a block depends on timing: what a block writes must be found by its block index, not its worker. all of them
+ * on worker 0 in one call when the world has one worker or no task system
+ */
+void parallel_for_blocks(World &world, ParallelForCallback callback, uint32_t block_count, void *context);
+
 TUMBLE_NAMESPACE_END
