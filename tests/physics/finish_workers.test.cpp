@@ -92,3 +92,36 @@ void test_finish_workers_ccd_listener_hears_hits_in_sweep_order(TestCtx &ctx) {
         release_world_scene(w);
     }
 }
+
+void test_finish_workers_rebuild_joins_with_no_awake_bodies(TestCtx &ctx) {
+    struct Pending {
+        Task task;
+        void *context;
+        uint32_t joins;
+    } pending = {};
+    dispatch::init();
+    WorldScene scene = {};
+    WorldSettings settings = make_world_test_settings(scene.moving, scene.not_moving);
+    settings.tasks.worker_count = 3;
+    settings.tasks.user_task_context = &pending;
+    settings.tasks.enqueue_task = [](Task task, void *context, void *user) -> void * {
+        Pending &p = *static_cast<Pending *>(user);
+        p.task = task;
+        p.context = context;
+        return user;
+    };
+    settings.tasks.finish_task = [](void *handle, void *) {
+        Pending &p = *static_cast<Pending *>(handle);
+        p.task(p.context);
+        p.joins++;
+    };
+    scene.world = world::create(settings);
+    Shape *shape = sphere::create({.radius = 0.5f});
+    add_body(scene, shape, MotionType::STATIC, {0, 0, 0});
+    add_body(scene, shape, MotionType::STATIC, {5, 0, 0});
+    step_world(*scene.world);
+    CHECK(ctx, pending.joins == 1);
+    step_world(*scene.world);
+    CHECK(ctx, pending.joins == 1);
+    release_world_scene(scene);
+}

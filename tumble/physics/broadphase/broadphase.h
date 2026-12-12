@@ -32,6 +32,8 @@ void init(Broadphase &out, const Layers &layers);
 void add_body(Broadphase &broadphase, const Bodies &bodies, RigidBody *body, const Layers &layers);
 void remove_body(Broadphase &broadphase, RigidBody *body);
 
+QuadTree *take_tree_to_optimize(Broadphase &broadphase);
+
 /** rebuilds the first dirty tree from the cursor on, at most one a step; a clean tree costs one check */
 void optimize(Broadphase &broadphase, const Bodies &bodies);
 

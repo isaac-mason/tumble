@@ -133,8 +133,6 @@ static void acceleration_integration_range(uint32_t begin, uint32_t end, uint32_
 
     // a contact is fresh this step iff its last_processed_frame matches
     world.contacts.frame_stamp++;
-
-    broadphase::optimize(world.broadphase, world.bodies);
 }
 
 struct StepTimer {
@@ -784,7 +782,25 @@ static void add_group_stages(BlockPool &pool, SolveContext &solve, const Contact
     if (contact_blocks > 0) solve.restitution[solve.restitution_count++] = pool.add_stage(STAGE_RESTITUTION, first_block, contact_blocks);
 }
 
-[[gnu::noinline]] static void solve(World &world, StepTimer &timer) {
+struct TreeRebuild {
+    QuadTree *tree;
+    const Bodies &bodies;
+
+    static void run(void *context) {
+        TreeRebuild &task = *static_cast<TreeRebuild *>(context);
+        quad_tree::rebuild(*task.tree, task.bodies);
+    }
+
+    void *enqueue(World &world) {
+        if (!tree) return nullptr;
+        const auto &tasks = world.settings.tasks;
+        if (parallel_for_detail::worker_count(world) > 1) return tasks.enqueue_task(run, this, tasks.user_task_context);
+        run(this);
+        return nullptr;
+    }
+};
+
+[[gnu::noinline]] static void solve(World &world, StepTimer &timer, void *tree_task) {
     const float delta_time = world.delta_time;
     if (delta_time <= 0.0f) return;
 
@@ -796,7 +812,11 @@ static void add_group_stages(BlockPool &pool, SolveContext &solve, const Contact
     const float inv_substep_time = 1.0f / substep_time;
     world.constraints.inv_substep_time = inv_substep_time;
 
-    if (bodies::awake_count(world.bodies) == 0) return;
+    const WorldSettings::Tasks &tasks = world.settings.tasks;
+    if (bodies::awake_count(world.bodies) == 0) {
+        if (tree_task) tasks.finish_task(tree_task, tasks.user_task_context);
+        return;
+    }
 
     void *split_task = islands::enqueue_split(world);
     JointContext joint_context = {nullptr, bodies::awake_count(world.bodies), substep_time, inv_substep_time,
@@ -836,7 +856,6 @@ static void add_group_stages(BlockPool &pool, SolveContext &solve, const Contact
     colour_joints(world, contacts, joint_ids, joint_groups, joints_by_group, group_joint_start);
     contact_solver::prepare(contacts, world, warm_start_ratio, contact_softness, static_softness, world.settings.narrowphase.speculative_contact_distance);
 
-    const WorldSettings::Tasks &tasks = world.settings.tasks;
     const uint32_t batch_count = contacts.batches.length;
     const uint32_t worker_count = parallel_for_detail::worker_count(world);
     const uint32_t max_blocks = parallel_for_detail::max_blocks(worker_count);
@@ -896,6 +915,7 @@ static void add_group_stages(BlockPool &pool, SolveContext &solve, const Contact
     temp_allocator::free(world.temp_allocator, joint_ids.data, total_joints);
     timer.finish(world.profile.restitution_store);
     if (split_task) tasks.finish_task(split_task, tasks.user_task_context);
+    if (tree_task) tasks.finish_task(tree_task, tasks.user_task_context);
     islands::begin_finish(world.islands);
     finish_positions(world, states);
     temp_allocator::free(world.temp_allocator, motions, active_body_count);
@@ -931,12 +951,14 @@ void step(World &world, float delta_time) {
     step_begin(world, delta_time);
     timer.finish(world.profile.begin);
     update_pairs(world, timer);
+    TreeRebuild rebuild{delta_time > 0.0f ? broadphase::take_tree_to_optimize(world.broadphase) : nullptr, world.bodies};
+    void *tree_task = rebuild.enqueue(world);
     uint32_t first_woken = bodies::awake_count(world.bodies);
     collide(world);
     timer.finish(world.profile.collide);
     update_contact_states(world, first_woken);
     timer.finish(world.profile.contact_states_islands);
-    solve(world, timer);
+    solve(world, timer, tree_task);
     if (clock_ns) world.profile.total = clock_ns() - start;
     __atomic_store_n(&world.stepping, false, __ATOMIC_RELAXED);
 }

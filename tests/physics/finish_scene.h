@@ -108,12 +108,20 @@ inline Trace run(const WorldSettings::Tasks &tasks) {
         collide_scene::hash_events(hash, world);
         hash.word(world.ccd.ccd_bodies.length);
         trace.ccd_bodies += world.ccd.ccd_bodies.length;
-        trace.step_hashes.push(hash.value);
+        hash.word(world.broadphase.next_tree_to_optimize);
+        for (uint32_t i = 0; i < world.broadphase.trees.length; i++) {
+            const QuadTree &tree = world.broadphase.trees[i];
+            hash.word(tree.root_node);
+            hash.word(tree.num_bodies_at_rebuild);
+        }
         uint32_t sleeping = 0;
         for (uint32_t i = 0; i < world.bodies.pool.length; i++) {
             const RigidBody *body = world.bodies.pool[i];
-            if (body != nullptr && bodies::is_sleeping(*body) && body->motion_type == MotionType::DYNAMIC) sleeping++;
+            if (body == nullptr) continue;
+            hash.word((uint32_t)body->broadphase_node);
+            if (bodies::is_sleeping(*body) && body->motion_type == MotionType::DYNAMIC) sleeping++;
         }
+        trace.step_hashes.push(hash.value);
         if (sleeping > trace.sleeping_peak) trace.sleeping_peak = sleeping;
         if (sleeping < previous_sleeping) trace.wakes += previous_sleeping - sleeping;
         previous_sleeping = sleeping;

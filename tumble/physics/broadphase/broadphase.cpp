@@ -50,17 +50,21 @@ void remove_body(Broadphase &broadphase, RigidBody *body) {
     body->broadphase_node = -1;
 }
 
-void optimize(Broadphase &broadphase, const Bodies &bodies) {
+QuadTree *take_tree_to_optimize(Broadphase &broadphase) {
     const uint32_t n = broadphase.trees.length;
     for (uint32_t i = 0; i < n; i++) {
         const uint32_t idx = (broadphase.next_tree_to_optimize + i) % n;
         QuadTree &layer_tree = broadphase.trees[idx];
         if (layer_tree.dirty) {
-            quad_tree::rebuild(layer_tree, bodies);
             broadphase.next_tree_to_optimize = (idx + 1) % n;
-            return;
+            return &layer_tree;
         }
     }
+    return nullptr;
+}
+
+void optimize(Broadphase &broadphase, const Bodies &bodies) {
+    if (QuadTree *tree = take_tree_to_optimize(broadphase)) quad_tree::rebuild(*tree, bodies);
 }
 
 bool update_body(Broadphase &broadphase, const RigidBody *body, const BodySim &sim) {
