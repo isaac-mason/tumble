@@ -11,7 +11,7 @@
 #include "tumble/physics/body/sleep.h"
 #include "tumble/physics/constraints/joint_solver.h"
 #include "tumble/physics/manifold/manifold.h"
-#include "tumble/physics/parallel_for.h"
+#include "tumble/physics/world.h"
 
 TUMBLE_NAMESPACE_BEGIN
 
@@ -239,12 +239,6 @@ inline W3 inverse_rotate(const WQuat &q, const W3 &a) {
 inline V128 inverse_or_zero(V128 k) { return v4f::select(v4f::div(v4f::splat(1.0f), k), v4f::zero(), v4f::gt(k, v4f::zero())); }
 
 
-/** the still slot for a static body, the padding slot for a body in no awake set, else the body's place in the awake set */
-uint32_t slot_of(const RigidBody &body, uint32_t awake_count) {
-    if (bodies::is_active(body)) return body.local_index;
-    return body.motion_type == MotionType::STATIC ? awake_count : awake_count + 1;
-}
-
 SolverBody read_body(const Bodies &bodies, const RigidBody &body) {
     const BodySim &sim = bodies::sim(bodies, body);
     const bool dynamic = body.motion_type == MotionType::DYNAMIC;
@@ -255,11 +249,12 @@ SolverBody read_body(const Bodies &bodies, const RigidBody &body) {
     out.motion_type = body.motion_type;
     out.active_index = bodies::active_index(body);
     out.translation_locked = dynamic && (sim.motion.allowed_degrees_of_freedom & 0b111u) != 0b111u;
-    out.slot = slot_of(body, bodies::awake_count(bodies));
+    out.slot = out.active_index;
+    if (out.slot == sleep::INACTIVE_BODY_INDEX) {
+        out.slot = bodies::awake_count(bodies) + (body.motion_type == MotionType::STATIC ? 0 : 1);
+    }
     return out;
 }
-
-SolverBody solver_body(Bodies &bodies, uint32_t body_index) { return read_body(bodies, *bodies.pool[body_index]); }
 
 /** a lane's contact and its bodies; an empty lane reads zeros */
 struct LaneInput {
@@ -676,19 +671,6 @@ static void make_constraint(ContactConstraint &c, const Manifold &manifold, cons
     c.twist_lambda = manifold.twist_impulse;
 }
 
-struct BodyTableContext {
-    Bodies &bodies;
-    SolverBody *table;
-};
-
-static void gather_bodies(uint32_t first, uint32_t end, uint32_t, void *context) {
-    BodyTableContext &gather = *static_cast<BodyTableContext *>(context);
-    for (uint32_t index = first; index < end; index++) {
-        if (gather.bodies.sequences[index] == bodies::SLOT_FREE) continue;
-        gather.table[index] = solver_body(gather.bodies, index);
-    }
-}
-
 [[gnu::noinline]] void prepare(ContactSolver &solver, World &world, float warm_start_ratio, Softness contact_softness, Softness static_softness,
              float speculative_distance) {
     TempAllocator &temp = world.temp_allocator;
@@ -741,22 +723,13 @@ static void gather_bodies(uint32_t first, uint32_t end, uint32_t, void *context)
     };
     uint32_t uncoloured = 0;
     auto uncoloured_contacts = temp_allocator::allocate_span<uint32_t>(temp, 2 * item_count);
-    const uint32_t body_count = bodies.pool.length;
-    const bool dense = world.workers.length > 1 && world.settings.tasks.enqueue_task && world.settings.tasks.finish_task &&
-                       body_count >= 512 && item_count >= body_count;
-    if (dense) {
-        BodyTableContext gather = {bodies, table};
-        parallel_for(world, gather_bodies, body_count, 128, &gather);
-    }
-    const uint32_t cache_words = dense ? 0 : body_count / 32 + (body_count % 32 != 0);
-    auto cached = temp_allocator::allocate_span<uint32_t>(temp, cache_words);
+    auto cached = temp_allocator::allocate_span<uint32_t>(temp, (bodies.pool.length + 31) / 32);
     for (uint32_t i = 0; i < cached.length; i++) cached[i] = 0;
     const auto body_for = [&](uint32_t index) -> const SolverBody & {
-        if (dense) return table[index];
         const uint32_t bit = 1u << (index % 32);
         uint32_t &word = cached[index / 32];
         if ((word & bit) == 0) {
-            table[index] = solver_body(bodies, index);
+            table[index] = read_body(bodies, *bodies.pool[index]);
             word |= bit;
         }
         return table[index];
