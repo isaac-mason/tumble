@@ -67,8 +67,7 @@ export function stepWith(world: World, listener: Listener | undefined, deltaTime
         (onContactAdded !== undefined ? Low.ListenerHook.CONTACT_ADDED : 0) |
         (onContactPersisted !== undefined ? Low.ListenerHook.CONTACT_PERSISTED : 0) |
         (onContactRemoved !== undefined ? Low.ListenerHook.CONTACT_REMOVED : 0);
-    if (mask === 0) Low.World.step(world, deltaTime);
-    else Low.World.stepWithListener(world, deltaTime, mask);
+    Low.World.step(world, deltaTime, mask);
     if (onContactRemoved !== undefined) {
         const count = Low.World.contactsRemovedCount(world);
         const first = Low.World.contactsRemoved(world);

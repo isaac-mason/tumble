@@ -28,11 +28,10 @@ WASM_EXPORT uint32_t tumble_world_settings_add_object_layer(WorldSettings * sett
 WASM_EXPORT void tumble_world_settings_enable_collision(WorldSettings * settings, uint32_t objectLayerA, uint32_t objectLayerB) { adapters::world_settings::enable_collision(settings, objectLayerA, objectLayerB); }
 WASM_EXPORT World * tumble_world_create(const WorldSettings * settings) { return adapters::world::create(settings); }
 WASM_EXPORT void tumble_world_destroy(World * world) { adapters::world::destroy(world); }
-WASM_EXPORT void tumble_world_step(World * world, float deltaTime) { adapters::world::step(world, deltaTime); }
+WASM_EXPORT void tumble_world_step(World * world, float deltaTime, uint32_t hooks) { adapters::world::step(world, deltaTime, hooks); }
 WASM_EXPORT void tumble_world_set_materials(World * world, const float * frictionRestitution, uint32_t count) { adapters::world::set_materials(world, frictionRestitution, count); }
 WASM_EXPORT void tumble_world_get_gravity(Float3 * out, const World * world) { adapters::world::get_gravity(*out, world); }
 WASM_EXPORT void tumble_world_set_gravity(World * world, const Float3 * gravity) { adapters::world::set_gravity(world, *gravity); }
-WASM_EXPORT void tumble_world_step_with_listener(World * world, float deltaTime, uint32_t hooks) { adapters::world::step_with_listener(world, deltaTime, hooks); }
 WASM_EXPORT uint32_t tumble_world_contacts_removed_count(const World * world) { return adapters::world::contacts_removed_count(world); }
 WASM_EXPORT const uint32_t * tumble_world_contacts_removed(const World * world) { return adapters::world::contacts_removed(world); }
 WASM_EXPORT uint32_t tumble_world_joint_events_count(const World * world) { return adapters::world::joint_events_count(world); }

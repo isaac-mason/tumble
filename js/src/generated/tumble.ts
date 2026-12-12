@@ -7,7 +7,7 @@
 import type { Instance } from '../module.js';
 
 /** fnv-1a of the description the manifest produced; the wasm carries the same and the loader refuses a mismatch. */
-export const SCHEMA_HASH = 0x57f05168;
+export const SCHEMA_HASH = 0xd154ad01;
 /** bytes of scratch the loader allocates for value params: the most any one call needs. */
 export const SCRATCH_BYTES = 416;
 
@@ -6762,8 +6762,8 @@ export const World = {
         wasm.exports.tumble_world_destroy(world);
     },
 
-    step(world: World, deltaTime: number): void {
-        wasm.exports.tumble_world_step(world, deltaTime);
+    step(world: World, deltaTime: number, hooks: number): void {
+        wasm.exports.tumble_world_step(world, deltaTime, hooks);
         wasm.grew();
     },
 
@@ -6783,11 +6783,6 @@ export const World = {
         const scratch = wasm.scratch;
         Vec3.write(scratch + 0, gravity);
         wasm.exports.tumble_world_set_gravity(world, scratch + 0);
-    },
-
-    stepWithListener(world: World, deltaTime: number, hooks: number): void {
-        wasm.exports.tumble_world_step_with_listener(world, deltaTime, hooks);
-        wasm.grew();
     },
 
     contactsRemovedCount(world: World): number {
@@ -9632,11 +9627,10 @@ export type WasmExports = {
     tumble_world_settings_enable_collision(settings: number, objectLayerA: number, objectLayerB: number): void;
     tumble_world_create(settings: number): number;
     tumble_world_destroy(world: number): void;
-    tumble_world_step(world: number, deltaTime: number): void;
+    tumble_world_step(world: number, deltaTime: number, hooks: number): void;
     tumble_world_set_materials(world: number, frictionRestitution: number, count: number): void;
     tumble_world_get_gravity(out: number, world: number): void;
     tumble_world_set_gravity(world: number, gravity: number): void;
-    tumble_world_step_with_listener(world: number, deltaTime: number, hooks: number): void;
     tumble_world_contacts_removed_count(world: number): number;
     tumble_world_contacts_removed(world: number): number;
     tumble_world_joint_events_count(world: number): number;

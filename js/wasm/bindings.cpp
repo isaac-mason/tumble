@@ -104,7 +104,7 @@ TUMBLE_BINDINGS {
 
     bind::fn(b, BIND(adapters::world::create), names("settings"), GROWS);
     bind::fn(b, BIND(adapters::world::destroy));
-    bind::fn(b, BIND(adapters::world::step), names("world", "deltaTime"), GROWS);
+    bind::fn(b, BIND(adapters::world::step), names("world", "deltaTime", "hooks"), GROWS);
     bind::fn(b, BIND(adapters::world::set_materials), names("world", "frictionRestitution", "count"), GROWS);
     bind::fn(b, BIND(adapters::world::get_gravity), names("out", "world"));
     bind::fn(b, BIND(adapters::world::set_gravity), names("world", "gravity"));
@@ -166,7 +166,6 @@ TUMBLE_BINDINGS {
     VALUE(JointEvent)
         .field(FIELD(JointEvent, constraint_id))
         .field(FIELD(JointEvent, user_data));
-    bind::fn(b, BIND(adapters::world::step_with_listener), names("world", "deltaTime", "hooks"), GROWS);
     bind::fn(b, BIND(adapters::world::contacts_removed_count), names("world"));
     bind::fn(b, BIND(adapters::world::contacts_removed), names("world"));
     bind::fn(b, BIND(adapters::world::joint_events_count), names("world"));

@@ -98,10 +98,6 @@ void destroy(tumble::World *world) {
     tumble::world::destroy(world);
     util::destroy(state);
 }
-void step(tumble::World *world, float delta_time) {
-    tumble::world::set_contact_listener(*world, nullptr);
-    tumble::world::step(*world, delta_time);
-}
 
 #define LISTENER_IMPORT(name) extern "C" __attribute__((import_module("env"), import_name(#name)))
 LISTENER_IMPORT(tumble_body_pair_validate) uint32_t tumble_body_pair_validate(uint32_t body_id_a, uint32_t body_id_b);
@@ -124,7 +120,7 @@ static void listener_contact_removed(ContactListener &listener, const ContactRem
     static_cast<WorldState *>(listener.context)->removed.push(removed);
 }
 
-void step_with_listener(tumble::World *world, float delta_time, uint32_t hooks) {
+void step(tumble::World *world, float delta_time, uint32_t hooks) {
     TUMBLE_ASSERT(!tumble::world::is_stepping(*world));
     WorldState *state = state_of(world);
     ContactListener &listener = state->listener;

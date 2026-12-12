@@ -74,7 +74,6 @@ namespace world {
 /** the world, its WorldState made and its recorder set as its activation listener */
 tumble::World *create(const tumble::WorldSettings *settings);
 void destroy(tumble::World *world);
-void step(tumble::World *world, float delta_time);
 
 /** the hooks js has, as ListenerHook bits */
 enum ListenerHook : uint32_t {
@@ -85,7 +84,7 @@ enum ListenerHook : uint32_t {
     LISTENER_CONTACT_REMOVED = 16,
 };
 /** a step whose pairs and contacts call the js listener import for each hook in `hooks`; its removals kept to read after */
-void step_with_listener(tumble::World *world, float delta_time, uint32_t hooks);
+void step(tumble::World *world, float delta_time, uint32_t hooks);
 uint32_t contacts_removed_count(const tumble::World *world);
 /** the step's removals, contacts_removed_count of them, until the next step */
 const uint32_t *contacts_removed(const tumble::World *world);
