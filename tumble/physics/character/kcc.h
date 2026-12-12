@@ -137,7 +137,7 @@ struct KCC {
     };
 
     /**
-     * the character's callbacks, each optional, as Jolt's CharacterContactListener: how it treats the bodies it meets.
+     * optional callbacks control how the character treats the bodies it meets.
      * kcc_policy::listener makes one from per body data. a body given to a callback is live (its id resolves); normals point away from the
      * character, into the body
      */
@@ -309,9 +309,8 @@ void release_ref(const KCC *character);
 namespace kcc {
 
 /**
- * a character, held by the Refs to it as jolt's CharacterVirtual is: the last to let go frees it, removing its inner
- * body from the world it was added to, which must outlive it while it is there. with an inner body, the world sees it
- * only once added
+ * releasing the last Ref frees the character and removes its inner body. the world must outlive
+ * the character while the inner body is in it. the world sees the inner body only once added
  */
 KCC *create(const KCCSettings &settings, Vec3f position, Quatf quaternion);
 

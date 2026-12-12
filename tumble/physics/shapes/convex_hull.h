@@ -56,8 +56,8 @@ struct ConvexHullShape : Shape {
     /** the built hull: the shape's own, built by create and freed with the shape */
     struct Data {
         /**
-         * the hull's vertices, in the input's space (not relative to the centre of mass). jolt keeps them in its
-         * Point with their faces; here they are one array, which the support borrows without a copy
+         * the hull's vertices in the input's space, independent of the centre of mass.
+         * the support borrows this array
          */
         collections::Array<Vec3f> points;
         /** points as blocks of four, x y z lanes per block, the last padded with point 0 */

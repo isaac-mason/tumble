@@ -129,7 +129,7 @@ const T &as(const Shape *shape) {
 /** another Ref holds the shape; Ref calls it */
 /** a Ref lets go of the shape, the last one freeing it with its type's destroy; Ref calls it */
 
-/** added to the count of an embedded shape, so letting go of it never reaches 0: jolt's value */
+/** added to the count of an embedded shape, so letting go of it never reaches 0 */
 constexpr uint32_t EMBEDDED_REF_COUNT = 0x0ebedded;
 
 /**

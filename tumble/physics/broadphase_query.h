@@ -14,8 +14,7 @@
 
 TUMBLE_NAMESPACE_BEGIN
 
-// the bodies whose bounds a query meets, under the filter, without looking at their shapes: jolt's BroadPhaseQuery. for
-// the shapes themselves, query.h
+// queries test filtered body bounds only. see query.h for shape tests.
 
 struct BodyCollector;
 typedef void (*BodyAddHit)(BodyCollector &collector, BodyId body_id);

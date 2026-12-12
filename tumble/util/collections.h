@@ -10,8 +10,8 @@
 
 TUMBLE_NAMESPACE_BEGIN
 
-// the containers own what they hold, as jolt's: destroyed, they free it; copied, the copy is deep; moved, the source is
-// left empty. zeroed memory is an empty container. an allocation they cannot make traps (util::alloc), so nothing here
+// containers own their elements. copies are deep and moves leave the source empty.
+// zeroed memory is an empty container. an allocation they cannot make traps (util::alloc), so nothing here
 // fails
 namespace collections {
 

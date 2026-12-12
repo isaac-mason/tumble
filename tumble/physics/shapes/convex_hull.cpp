@@ -414,16 +414,12 @@ void set_support(Support &out, const Shape *shape, Vec3f scale) {
     auto &hull = out.hull;
     hull.vertex_count = data.points.length;
 
-    // borrow the shape's csr adjacency (empty means not baked: brute scan), valid for every scale path (affine
-    // transforms preserve hull vertex adjacency). reset the warm-start hint so this pair-fill starts cold (first
-    // evaluation brute-seeds it).
+    // affine transforms preserve vertex adjacency. empty adjacency requires a full scan.
     hull.neighbors_start = data.point_neighbors_start.length > 0 ? data.point_neighbors_start.data : nullptr;
     hull.neighbors = data.point_neighbors.data;
     hull.last_vertex = -1;
 
-    // uniform positive scale (identity is just s = 1): borrow the shape-owned vertex arrays and scale the
-    // winning support point in the evaluator; exact, and no per-pair bake. non-uniform / mirrored scale:
-    // fall back to baking scaled vertices into scratch per pair (slow path).
+    // positive uniform scale preserves the winning vertex, so support can borrow the shape's arrays.
     const bool uniform = vec3f::x(scale) == vec3f::y(scale) && vec3f::y(scale) == vec3f::z(scale) && vec3f::x(scale) > 0.0f;
 
     if (uniform) {
@@ -434,7 +430,6 @@ void set_support(Support &out, const Shape *shape, Vec3f scale) {
         return;
     }
 
-    // slow path: non-uniform / mirrored scale bakes per-pair vertices into scratch
     hull.output_scale = 1.0f;
     hull.vertex_blocks = nullptr;
     TUMBLE_ASSERT(data.points.length <= support::MAX_HULL_POINTS);

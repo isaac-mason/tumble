@@ -27,7 +27,7 @@ inline Mat4f zero() { return {{v4f::zero(), v4f::zero(), v4f::zero(), v4f::zero(
 /** the first three lanes of column i */
 inline Vec3f axis(const Mat4f &m, int i) { return {vec3f::fix_w(m.c[i])}; }
 
-/** column i's first three lanes v, its fourth 0 (1 for column 3), as jolt's Mat44::SetColumn3 */
+/** column i's first three lanes v, its fourth 0 (1 for column 3) */
 inline void set_axis(Mat4f &out, int i, Vec3f v) {
     float lanes[4];
     v4f::store4(lanes, v.v);
@@ -35,7 +35,7 @@ inline void set_axis(Mat4f &out, int i, Vec3f v) {
     out.c[i] = v4f::load4(lanes);
 }
 
-/** the element at (row, column), as jolt's Mat44::operator() */
+/** the element at (row, column) */
 inline float element(const Mat4f &m, int row, int column) {
     float lanes[4];
     v4f::store4(lanes, m.c[column]);

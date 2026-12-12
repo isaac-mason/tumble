@@ -704,7 +704,7 @@ static bool get_first_contact_for_sweep(KCC::Contact &out, KCC &character, const
     CastShapeCollector collector = cast_shape::create_collector(CollectorKind::CUSTOM);
     collector.custom_add_hit = character_cast_add_hit;
     collector.context = &context;
-    // as jolt's 1 + FLT_MIN, which is 1 in floats: a hit must come before the end of the sweep
+    // a hit must come before the end of the sweep
     collector.early_out_fraction = 1.0f;
 
     IgnoreSingleBodyChainedBodyFilter ignore_inner_body;

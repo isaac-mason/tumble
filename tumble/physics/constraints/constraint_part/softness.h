@@ -5,7 +5,7 @@
 
 TUMBLE_NAMESPACE_BEGIN
 
-// a soft constraint's scales for one substep (catto, "solver2d" and box2d v3's b2Softness): the impulse is
+// a soft constraint's scales for one substep (Catto, "Solver2D"). the impulse is
 // mass_scale * (the rigid impulse + the impulse closing bias_rate * C) - impulse_scale * the accumulated impulse
 
 struct Softness {

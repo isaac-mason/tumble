@@ -599,7 +599,7 @@ static inline uint32_t contains4(const QuadTree::Node &node, V128 px, V128 py, V
     return v4f::bitmask(v4f::bit_and(v4f::bit_and(x, y), z));
 }
 
-/** within radius_sq of the centre, for four boxes given as six lanes of bounds: jolt's AABox4VsSphere */
+/** within radius_sq of the centre, for four boxes given as six lanes of bounds */
 static inline uint32_t sphere4(V128 min_x, V128 min_y, V128 min_z, V128 max_x, V128 max_y, V128 max_z, V128 cx, V128 cy, V128 cz,
                                V128 radius_sq) {
     const V128 dx = v4f::sub(v4f::min(v4f::max(cx, min_x), max_x), cx);
@@ -620,7 +620,6 @@ struct BoxAxes {
 };
 
 static BoxAxes box_axes(const OrientedBox &box) {
-    // jolt's epsilon for AABox4VsBox
     constexpr float EPSILON = 1.0e-6f;
     BoxAxes axes;
     for (int k = 0; k < 3; k++) {
@@ -643,7 +642,7 @@ static BoxAxes box_axes(const OrientedBox &box) {
 }
 
 /**
- * the oriented box overlaps each of four boxes given as six lanes of bounds: jolt's AABox4VsBox, from real time collision
+ * the oriented box overlaps each of four boxes given as six lanes of bounds, from real time collision
  * detection 4.4.1, with a the aligned boxes and b the oriented one so its orientation needs no inverse
  */
 static inline uint32_t oriented_box4(const BoxAxes &b, V128 min_x, V128 min_y, V128 min_z, V128 max_x, V128 max_y, V128 max_z) {

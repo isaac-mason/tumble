@@ -233,11 +233,6 @@ static void carry_impulses(StagedDraft &staged, const Draft &draft, const Manifo
     staged.twist_impulse = previous.twist_impulse;
 }
 
-/**
- * the first part of a draft's commit, which writes only its contact's manifolds: the draft made the contact's manifold of
- * its sub shapes, new or continuing one, which the impulses of the one it replaces are carried from; and the settings the
- * draft is reported with, from the materials, which are only read
- */
 static StagedDraft stage_draft(const ContactConstraints &contact_constraints, Contacts &contacts, int32_t contact_index, const RigidBody &body_a,
                                const RigidBody &body_b, Draft &draft, const WorldSettings &settings) {
     Manifold &fresh = draft.manifold;
@@ -262,10 +257,7 @@ static StagedDraft stage_draft(const ContactConstraints &contact_constraints, Co
     return staged;
 }
 
-/**
- * the middle part, which runs in pair order: the contact listener hears the draft and may change its settings or reject
- * it, and a kept draft of a body observing contacts that has not begun begins. false when rejected
- */
+/** the listener may edit the settings or reject the draft. false on rejection */
 static bool report_draft(collections::Array<ContactBeginEvent> &contact_begins, WorldEvents &events, int32_t contact_index, StagedDraft &staged,
                          const RigidBody &body_a, const RigidBody &body_b, Draft &draft) {
     Manifold &fresh = draft.manifold;
@@ -273,10 +265,7 @@ static bool report_draft(collections::Array<ContactBeginEvent> &contact_begins, 
                            vec3f::load(fresh.normal), draft.penetration, fresh.point_count, draft.world_a, draft.world_b);
 }
 
-/**
- * the last part: the draft stored as its contact's manifold, and for a kept one that is not a sensor's and has a dynamic
- * body to move, a row made of it from the staged settings and the impulses carried. true when it made a row
- */
+/** true if the manifold produced a solver row */
 static bool finish_draft(collections::Array<ContactRow> &rows, Contacts &contacts, const Bodies &bodies, int32_t contact_index, const RigidBody &body_a,
                          const RigidBody &body_b, Draft &draft, const StagedDraft &staged, bool kept) {
     Manifold &fresh = draft.manifold;
@@ -300,11 +289,6 @@ static bool finish_draft(collections::Array<ContactRow> &rows, Contacts &contact
     return true;
 }
 
-/**
- * the draft made the contact's manifold of its sub shapes, which takes the impulses of the one it replaces for the points
- * that name the same feature; tells the listener; and makes a row of it unless it is a sensor's. the bodies are the contact's.
- * the staging writes only the contact, so it can run apart from the reporting, which a listener needs in pair order
- */
 static bool commit_draft(ContactOutput &out, const ContactConstraints &contact_constraints, Contacts &contacts, const Bodies &bodies, int32_t contact_index,
                          RigidBody &body_a, RigidBody &body_b, Draft &draft, const WorldSettings &settings, WorldEvents &events) {
     StagedDraft staged = stage_draft(contact_constraints, contacts, contact_index, body_a, body_b, draft, settings);

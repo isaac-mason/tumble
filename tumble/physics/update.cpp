@@ -118,26 +118,22 @@ static void acceleration_integration_range(uint32_t begin, uint32_t end, uint32_
     world.events.contact_begins.length = 0;
     world.events.contact_ends.length = 0;
 
-    // a step of no time only brings the broadphase up to date, as jolt's: no collision, no events, the contacts and the
-    // queued removals kept for the next step and the forces added for it left to it
+    // a zero-duration step preserves contacts, pending removals and accumulated forces.
     if (delta_time <= 0.0f) {
         broadphase::optimize(world.broadphase, world.bodies);
         return;
     }
 
-    // the contact removals queued by body removal since the last step
     contacts::flush_pending_contact_removed(world.contacts, world.events);
 
     ccd::clear(world.ccd, world.bodies, world.temp_allocator);
     temp_allocator::grow(world.temp_allocator);
 
-    // the step before's solver rows
     world.contact_constraints.rows.length = 0;
 
     // a contact is fresh this step iff its last_processed_frame matches
     world.contacts.frame_stamp++;
 
-    // dirty-gated balanced rebuild, one tree per step (round-robin)
     broadphase::optimize(world.broadphase, world.bodies);
 }
 
@@ -324,8 +320,7 @@ static bool collide_contact(CollideOutput &output, World &world, NarrowphaseScra
         any_constraints_created = narrowphase_pair(output, world, scratch, *body_a, *body_b, contact_index);
     }
 
-    // the cache keeps the relative pose of the last fresh narrowphase, refreshed only when the narrowphase ran: a hit
-    // carries the old pose forward so the threshold measures the total drift since then, not since the last step
+    // the drift threshold is relative to the last fresh narrowphase.
     if (pair_cacheable && !pair_handled && any_constraints_created) contacts::set_cache(world.contacts, world.bodies, contact_index, *body_a, *body_b, true);
 
     // manifolds not stamped this step (sub shapes no longer colliding); a cache hit stamped every one
@@ -367,8 +362,8 @@ static void concatenate_outputs(World &world, CollideOutput &output) {
 }
 
 /**
- * the pairs [begin, end) of the sweep's emitted collided on one worker: it writes the pairs' contacts and its own output,
- * and its listener callbacks come in pair order within the range, ranges running at once
+ * one worker owns the contacts in [begin, end) and its output. callbacks follow pair order within
+ * a range and may run concurrently across ranges.
  */
 static void collide_pairs(CollideOutput &output, World &world, NarrowphaseScratch &scratch, uint32_t begin, uint32_t end) {
     const collections::Array<Pairs::CollidingPair> &colliding_pairs = world.pairs.colliding_pairs;
@@ -466,9 +461,8 @@ static void set_touching(World &world, int32_t contact_index, bool touching) {
 }
 
 /**
- * the bodies woken since `read` bring the contacts they slept with into the step: each that holds manifolds and did not
- * collide this step is built into constraints from them, which wakes the sleeping dynamic body on its other side in turn.
- * `read` ends past the last body woken
+ * `read` is the first unvisited awake body. processing its contacts can wake more bodies.
+ * on return `read` is past the last body woken.
  */
 static void add_woken_contacts(World &world, WorkerContext &worker, uint32_t &read) {
     auto &output = world.collide_outputs.serial;
@@ -498,9 +492,7 @@ static void add_woken_contacts(World &world, WorkerContext &worker, uint32_t &re
 }
 
 /**
- * wakes the sleeping body of each contact that made constraints against one, in the order the collide made them, links
- * and unlinks the islands of the contacts that began or stopped making constraints, then brings in the contacts the woken
- * bodies slept with. `first_woken` is the awake count before any body woke
+ * `first_woken` is the awake count before any body woke
  */
 [[gnu::noinline]] static void update_contact_states(World &world, uint32_t &first_woken) {
     if (world.delta_time <= 0.0f) return;

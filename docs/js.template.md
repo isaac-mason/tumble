@@ -504,9 +504,7 @@ To get the same results, create bodies and constraints and step in the same orde
 becomes a float32 when it crosses into the wasm. So a value computed in JS, with 64-bit floats, may round differently
 from the same sum computed in C++.
 
-## From crashcat
-
-The names match crashcat's, so most crashcat code reads the same. These are the differences:
+## Migrating from the JavaScript implementation
 
 - A body is an id, not an object. You read its state with getters, such as `rigidBody.getPosition(out, world, body)`,
   and change it with setters. `getActiveBodies` lists the bodies that moved in a step.

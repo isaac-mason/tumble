@@ -214,8 +214,8 @@ void add_single_part(PairContext &context, const PairPart &part);
 void add_parts(PairContext &context, const uint32_t *order, uint32_t count);
 
 /**
- * cuts the points to at most four, as box3d's cluster reduction does: the two farthest apart in the plane of `plane_normal`, then
- * the two that add the most area, a tie going to the deeper; `normal` is the manifold's, which the separations are along
+ * keeps at most four points. the farthest pair in the plane of `plane_normal` anchors the selection.
+ * each extra point adds the most area, with depth breaking ties. separations are along the manifold's `normal`
  */
 void reduce_points(PairPoint *points, uint32_t &count, Vec3f normal, Vec3f plane_normal);
 

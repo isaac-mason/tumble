@@ -34,9 +34,7 @@ void reset_ccd_body(CCD::Body &ccd_body) {
 }
 
 void clear(CCD &ccd, Bodies &bodies, TempAllocator &temp) {
-    // unlink the bodies with a ccd record. only those ever point at one, so this stays proportional to the ccd body count
-    // rather than the body pool. a body removed between steps has no sim to clear, and one re-created in its slot already
-    // reads -1.
+    // only bodies in the ccd records can hold a ccd index. reused slots start at -1.
     for (uint32_t i = 0; i < ccd.ccd_bodies.length; i++) {
         const RigidBody &body = *bodies.pool[ccd.ccd_bodies[i].body_index];
         if (body.set_index != solver_set::NONE) bodies::sim(bodies, body).ccd_body_index = -1;
@@ -49,7 +47,6 @@ void clear(CCD &ccd, Bodies &bodies, TempAllocator &temp) {
 }
 
 AABox compute_swept_aabb(const BodySim &sim, Vec3f displacement) {
-    // the body's aabb, and the same translated by the displacement
     const AABox aabb = sim.aabb;
     return aabox::union_(aabb, {vec3f::add(aabb.min, displacement), vec3f::add(aabb.max, displacement)});
 }
@@ -177,7 +174,6 @@ static void visit_ccd_body(BodyVisitor *visitor, const RigidBody *body_b) {
     collector.body_id_b = body_b->id;
     collector.custom_add_hit = ccd_add_hit;
     collector.context = &sweep;
-    // starts from the visitor's best so far
     collector.early_out_fraction = visitor->early_out_fraction;
 
     sweep.cast_settings.collide_with_backfaces_triangles = world.settings.narrowphase.collide_with_backfaces;

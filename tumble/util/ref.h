@@ -4,7 +4,7 @@
 
 TUMBLE_NAMESPACE_BEGIN
 
-// jolt's intrusive references: the count lives in the object, and Ref and RefConst keep it as they are made, copied,
+// the reference count lives in the object, and Ref and RefConst keep it as they are made, copied,
 // moved, assigned and destroyed. a type is counted by two functions found beside it, add_ref(const T *) and
 // release_ref(const T *), the second freeing the object when it takes the count to 0. hold an object only by these;
 // pass a plain pointer to whatever only reads it

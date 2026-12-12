@@ -83,7 +83,6 @@ void reduce_points(PairPoint *points, uint32_t &count, Vec3f normal, Vec3f plane
     const float tolerance_sq = tolerance * tolerance;
     const float separation_tolerance = convex_manifold::LINEAR_SLOP;
 
-    // the box3d perpendicular: a unit vector not parallel to the plane normal
     const float nx = vec3f::x(plane_normal), ny = vec3f::y(plane_normal), nz = vec3f::z(plane_normal);
     const Vec3f u = scalar::abs(nx) > 0.5f ? vec3f::normalize(vec3f::make(ny, -nx, 0.0f)) : vec3f::normalize(vec3f::make(0.0f, nz, -ny));
     const Vec3f v = vec3f::cross(plane_normal, u);
@@ -102,7 +101,6 @@ void reduce_points(PairPoint *points, uint32_t &count, Vec3f normal, Vec3f plane
     PairPoint final_points[4];
     uint32_t count1 = count;
 
-    // step 1: the two points farthest apart, a tie going to the deeper pair
     float best_score = 0.0f;
     float best_separation = scalar::INF;
     int32_t best_index1 = -1;
@@ -149,7 +147,6 @@ void reduce_points(PairPoint *points, uint32_t &count, Vec3f normal, Vec3f plane
     Point2 b = flat(final_points[1]);
     Point2 ba = sub2(b, a);
 
-    // step 2: the point of the largest triangle with them
     best_score = 0.0f;
     best_separation = scalar::INF;
     int32_t best_index = -1;
@@ -181,7 +178,6 @@ void reduce_points(PairPoint *points, uint32_t &count, Vec3f normal, Vec3f plane
     points[best_index] = points[count1 - 1];
     count1 -= 1;
 
-    // step 3: the point that adds the most area outside the triangle, which is made counter clockwise
     Point2 c = flat(final_points[2]);
     if (best_signed_area < 0.0f) {
         const Point2 swapped = b;

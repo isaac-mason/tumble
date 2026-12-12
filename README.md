@@ -2848,9 +2848,9 @@ To keep results the same:
 
 ## Acknowledgements
 
-tumble stands on the shoulders of giants, many ideas and implementations were drawn from existing open source work:
+tumble draws on open source work by these authors and contributors.
 
-- JoltPhysics: https://github.com/jrouwe/joltphysics (narrowphase, solver, broadphase structure)
-- Box2D: https://github.com/erincatto/box2d (contact management)
-- three-mesh-bvh: https://github.com/gkjohnson/three-mesh-bvh (referenced for triangle mesh bvh)
-- crashcat: https://github.com/isaac-mason/crashcat/ (tumble started as crashcat.cpp!)
+- [Jorrit Rouwe](https://github.com/jrouwe) and contributors for the narrowphase, solver and broadphase structure
+- [Erin Catto](https://github.com/erincatto) and contributors for contact management
+- [three-mesh-bvh](https://github.com/gkjohnson/three-mesh-bvh) for the triangle mesh BVH
+- [Isaac Mason](https://github.com/isaac-mason) for the earlier JavaScript implementation

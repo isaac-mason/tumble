@@ -73,12 +73,10 @@ static void calculate_normal_and_centroid(ConvexHullBuilder &builder, int32_t fa
     face.centroid = vec3f::add(y0, *y1);
     int32_t n = 2;
 
-    // start accumulating the normal
     face.normal = vec3f::zero();
 
     // loop over remaining edges accumulating normals in a triangle fan fashion
     for (e = edge_at(builder, e).next_edge; e != -1 && e != face.first_edge; e = edge_at(builder, e).next_edge) {
-        // get the 3rd point
         const Vec3f &y2 = builder.positions[edge_at(builder, e).start_idx];
 
         // calculate edges (counter clockwise)
@@ -87,11 +85,8 @@ static void calculate_normal_and_centroid(ConvexHullBuilder &builder, int32_t fa
         Vec3f edge2 = vec3f::subtract(y0, y2);
 
         // the best normal is calculated by using the two shortest edges
-        // see: https://box2d.org/posts/2014/01/troublesome-troublesome-triangle/
-        // we check which edge is shorter: e1 or e2
         const bool e1_shorter_than_e2 = vec3f::dot(edge1, edge1) < vec3f::dot(edge2, edge2);
 
-        // select the normal with the shortest edge
         Vec3f normal;
         if (e1_shorter_than_e2) {
             normal = vec3f::cross(edge0, edge1);
@@ -493,7 +488,6 @@ static void remove_invalid_edges(ConvexHullBuilder &builder, int32_t face, colle
     // function since we don't use the plane and we want to avoid calculating it multiple times)
     bool recalculate_plane = false;
 
-    // we keep going through this loop until no more edges were removed
     bool removed;
     do {
         removed = false;
