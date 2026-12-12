@@ -31,7 +31,7 @@ void test_point_constraint_create(TestCtx &ctx) {
     CHECK(ctx, bodies::get(scene.world->bodies, a)->constraint_ids.length == 1 && bodies::get(scene.world->bodies, a)->constraint_ids[0] == id);
     CHECK(ctx, bodies::get(scene.world->bodies, b)->constraint_ids.length == 1 && bodies::get(scene.world->bodies, b)->constraint_ids[0] == id);
 
-    CHECK(ctx, constraint->base.list_index == 0);
+    CHECK(ctx, constraint->base.set_index == solver_set::AWAKE && constraint->base.local_index == 0);
 
     // local space: the points are taken as given
     const ConstraintId local_id = point_constraint::create(

@@ -59,17 +59,24 @@ inline Vec3f world_point(const ConstraintScene &scene, BodyId body_id, Vec3f loc
                       rigid_body::get_center_of_mass_position(*scene.world, body_id));
 }
 
-/** one soft step over scene.ids: prepared once, then the world's substeps, each integrating gravity, solving softly, moving and relaxing */
+inline Constraints::JointRef prepare_joint(ConstraintScene &scene, ConstraintId id, const JointContext &context) {
+    Constraints::JointRef joint = {constraints::get(scene.world->constraints, id), constraint_id::type(id)};
+    constraints::prepare_joint_bodies(scene.world->bodies, *joint.base, context);
+    constraints::prepare_joint_rows(scene.world->bodies, *joint.base, joint.type, context);
+    return joint;
+}
+
 inline void step_constraint_scene(ConstraintScene &scene, float delta_time, Vec3f gravity) {
     Bodies &bodies = scene.world->bodies;
-    Constraints &constraints = scene.world->constraints;
     const WorldSettings::Solver &solver = scene.world->settings.solver;
     const uint32_t substeps = solver.substeps > 0 ? solver.substeps : 1;
     const float substep_time = delta_time / (float)substeps;
 
     BodyState *states = contact_solver::prepare_states(bodies);
     const JointContext context = {states, bodies::awake_count(bodies), substep_time, 1.0f / substep_time, solver.warm_starting};
-    constraints::prepare_joints(constraints, bodies, scene.ids, context);
+    collections::Array<Constraints::JointRef> joints;
+    joints.reserve(scene.ids.length);
+    for (uint32_t i = 0; i < scene.ids.length; i++) joints.push(prepare_joint(scene, scene.ids[i], context));
     const auto velocities_of = [&](RigidBody *body) -> BodyState & { return states[body->local_index]; };
 
     for (uint32_t substep = 0; substep < substeps; substep++) {
@@ -81,8 +88,8 @@ inline void step_constraint_scene(ConstraintScene &scene, float delta_time, Vec3
             velocity = vec3f::scale_and_add(velocity, gravity, substep_time);
         }
 
-        constraints::warm_start_joints(constraints, scene.ids, context);
-        constraints::solve_joints(constraints, scene.ids, context, true);
+        constraints::warm_start_joints(joints, context);
+        constraints::solve_joints(joints, context, true);
 
         for (uint32_t i = 0; i < bodies.pool.length; i++) {
             RigidBody *body = bodies.pool[i];
@@ -102,7 +109,7 @@ inline void step_constraint_scene(ConstraintScene &scene, float delta_time, Vec3
             state.position = vec3f::add(state.position, displacement);
         }
 
-        constraints::solve_joints(constraints, scene.ids, context, false);
+        constraints::solve_joints(joints, context, false);
     }
 
     for (uint32_t i = 0; i < bodies.pool.length; i++) {
@@ -116,7 +123,7 @@ inline void prepare_joint(ConstraintScene &scene, ConstraintId id) {
     Bodies &bodies = scene.world->bodies;
     BodyState *states = contact_solver::prepare_states(bodies);
     const JointContext context = {states, bodies::awake_count(bodies), 1.0f / 60.0f, 60.0f, true};
-    constraints::prepare_joints(scene.world->constraints, bodies, {&id, 1}, context);
+    prepare_joint(scene, id, context);
 }
 
 /** prepared, warm started and relaxed `iterations` times with no motion between, as velocity solves alone */
@@ -124,7 +131,7 @@ inline void solve_joint_velocities(ConstraintScene &scene, ConstraintId id, uint
     Bodies &bodies = scene.world->bodies;
     BodyState *states = contact_solver::prepare_states(bodies);
     const JointContext context = {states, bodies::awake_count(bodies), 1.0f / 60.0f, 60.0f, true};
-    constraints::prepare_joints(scene.world->constraints, bodies, {&id, 1}, context);
-    constraints::warm_start_joints(scene.world->constraints, {&id, 1}, context);
-    for (uint32_t i = 0; i < iterations; i++) constraints::solve_joints(scene.world->constraints, {&id, 1}, context, false);
+    const Constraints::JointRef joint = prepare_joint(scene, id, context);
+    constraints::warm_start_joints({&joint, 1}, context);
+    for (uint32_t i = 0; i < iterations; i++) constraints::solve_joints({&joint, 1}, context, false);
 }

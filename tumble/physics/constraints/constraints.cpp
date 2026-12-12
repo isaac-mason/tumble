@@ -17,7 +17,6 @@
 #include "tumble/physics/world.h"
 #include "tumble/util/assert.h"
 #include "tumble/util/mem.h"
-#include "tumble/util/sort.h"
 
 TUMBLE_NAMESPACE_BEGIN
 
@@ -58,24 +57,6 @@ Constraints create() {
         constraints.pools[(uint32_t)type].type = (ConstraintType)type;
     }
     return constraints;
-}
-
-void add_to_list(Constraints &constraints, ConstraintBase &constraint) {
-    constraints.list.push(constraint.id);
-    constraint.list_index = constraints.list.length - 1;
-}
-
-void remove_from_list(Constraints &constraints, ConstraintBase &constraint) {
-    const uint32_t list_index = constraint.list_index;
-    if (list_index == ~0u) return;
-    const uint32_t last_index = constraints.list.length - 1;
-    if (list_index != last_index) {
-        const ConstraintId last_id = constraints.list[last_index];
-        constraints.list[list_index] = last_id;
-        get(constraints, last_id)->list_index = list_index;
-    }
-    constraints.list.length = last_index;
-    constraint.list_index = ~0u;
 }
 
 Constraints::Pool &ensure_pool(Constraints &constraints, ConstraintType type) {
@@ -129,7 +110,7 @@ ConstraintBase *get(Constraints &constraints, ConstraintId id) {
 
 const ConstraintBase *get(const Constraints &constraints, ConstraintId id) { return get(const_cast<Constraints &>(constraints), id); }
 
-/** unlinks a live constraint from both bodies and the list, and frees its record */
+/** unlinks a live constraint from both bodies, and frees its record */
 static void free_constraint(World &world, ConstraintBase &constraint) {
     Constraints &constraints = world.constraints;
     Bodies &bodies = world.bodies;
@@ -138,7 +119,6 @@ static void free_constraint(World &world, ConstraintBase &constraint) {
     const uint32_t b = constraint.body_index_b;
     if (is_body_live(bodies, a)) remove_constraint_id_from_body(*bodies.pool[a], constraint.id);
     if (a != b && is_body_live(bodies, b)) remove_constraint_id_from_body(*bodies.pool[b], constraint.id);
-    remove_from_list(constraints, constraint);
     constraints.pools[(uint32_t)constraint_id::type(constraint.id)].free_indices.push(constraint.index);
     constraint.pooled = true;
 }
@@ -161,7 +141,6 @@ void link(World &world, ConstraintBase &constraint, RigidBody &body_a, RigidBody
     if (!constraint.collide_connected && &body_a != &body_b) drop_pair(world, body_a, body_b);
     body_a.constraint_ids.push(constraint.id);
     if (&body_a != &body_b) body_b.constraint_ids.push(constraint.id);
-    add_to_list(world.constraints, constraint);
     islands::link_joint(world, constraint);
 }
 
@@ -271,17 +250,7 @@ void notify_shape_changed(Constraints &constraints, const RigidBody &body, Vec3f
     }
 }
 
-static uint32_t list_index_of(const Constraints &constraints, ConstraintId id) {
-    const Constraints::Pool &pool = constraints.pools[(uint32_t)constraint_id::type(id)];
-    return base_at(pool, constraint_id::index(id))->list_index;
-}
-
-void sort_constraint_ids(const Constraints &constraints, collections::Span<ConstraintId> ids) {
-    // an island's constraint list is short
-    sort::insertion_sort(ids.data, ids.data + ids.length, [&](ConstraintId a, ConstraintId b) { return list_index_of(constraints, a) < list_index_of(constraints, b); });
-}
-
-static void prepare_base(ConstraintBase &base, Bodies &bodies, const JointContext &context) {
+void prepare_joint_bodies(Bodies &bodies, ConstraintBase &base, const JointContext &context) {
     RigidBody &body_a = *bodies.pool[base.body_index_a];
     RigidBody &body_b = *bodies.pool[base.body_index_b];
     const float hertz = scalar::min(base.constraint_hertz, 0.25f * context.inv_substep_time);
@@ -295,19 +264,6 @@ static void prepare_base(ConstraintBase &base, Bodies &bodies, const JointContex
     base.fixed_rotation = !joint_solver::can_rotate(mat4f::add(base.inv_inertia_a, base.inv_inertia_b));
     base.threshold_reached = false;
 }
-
-template <typename Each>
-static void each_joint(Constraints &constraints, collections::Span<const ConstraintId> ids, Each &&each) {
-    for (uint32_t i = 0; i < ids.length; i++) {
-        const ConstraintType type = constraint_id::type(ids[i]);
-        if ((uint32_t)type >= constraint_id::CONSTRAINT_TYPE_COUNT) continue;
-        Constraints::Pool &pool = constraints.pools[(uint32_t)type];
-        if (pool.stride == 0) continue;
-        each(type, pool, constraint_id::index(ids[i]));
-    }
-}
-
-void prepare_joint_bodies(Bodies &bodies, ConstraintBase &base, const JointContext &context) { prepare_base(base, bodies, context); }
 
 void prepare_joint_rows(Bodies &bodies, ConstraintBase &base, ConstraintType type, const JointContext &context) {
     switch (type) {
@@ -340,15 +296,6 @@ void prepare_joint_rows(Bodies &bodies, ConstraintBase &base, ConstraintType typ
     }
 }
 
-void prepare_joint(Bodies &bodies, ConstraintBase &base, const JointContext &context) {
-    prepare_joint_bodies(bodies, base, context);
-    prepare_joint_rows(bodies, base, constraint_id::type(base.id), context);
-}
-
-void prepare_joints(Constraints &constraints, Bodies &bodies, collections::Span<const ConstraintId> ids, const JointContext &context) {
-    each_joint(constraints, ids, [&](ConstraintType, Constraints::Pool &pool, uint32_t index) { prepare_joint(bodies, *base_at(pool, index), context); });
-}
-
 static void warm_start_joint(ConstraintType type, ConstraintBase &base, const JointContext &context) {
     switch (type) {
         case ConstraintType::HINGE:
@@ -378,10 +325,6 @@ static void warm_start_joint(ConstraintType type, ConstraintBase &base, const Jo
         default:
             break;
     }
-}
-
-void warm_start_joints(Constraints &constraints, collections::Span<const ConstraintId> ids, const JointContext &context) {
-    each_joint(constraints, ids, [&](ConstraintType type, Constraints::Pool &pool, uint32_t index) { warm_start_joint(type, *base_at(pool, index), context); });
 }
 
 void warm_start_joints(collections::Span<const Constraints::JointRef> joints, const JointContext &context) {
@@ -470,10 +413,6 @@ static void solve_joint(ConstraintType type, ConstraintBase &base, const JointCo
             break;
     }
     if (use_bias) check_thresholds(base, type, context.inv_substep_time);
-}
-
-void solve_joints(Constraints &constraints, collections::Span<const ConstraintId> ids, const JointContext &context, bool use_bias) {
-    each_joint(constraints, ids, [&](ConstraintType type, Constraints::Pool &pool, uint32_t index) { solve_joint(type, *base_at(pool, index), context, use_bias); });
 }
 
 void solve_joints(collections::Span<const Constraints::JointRef> joints, const JointContext &context, bool use_bias) {

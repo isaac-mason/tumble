@@ -41,8 +41,6 @@ struct ConstraintBase {
     uint32_t local_index;
     /** its island, in the list of joints of the island of its dynamic body; none when no body is dynamic */
     IslandLinks island;
-    /** the place in Constraints::list, which orders the solve at equal priority, as jolt's constraint index; ~0u when not in it */
-    uint32_t list_index;
     uint64_t user_data;
     uint32_t body_index_a;
     uint32_t body_index_b;
@@ -72,7 +70,6 @@ inline ConstraintBase make_constraint_base() {
     base.index = ~0u;
     base.sequence = ~0u;
     base.set_index = ~0u;
-    base.list_index = ~0u;
     base.body_index_a = ~0u;
     base.body_index_b = ~0u;
     base.constraint_hertz = 60.0f;
@@ -99,7 +96,6 @@ void apply_settings(ConstraintBase &base, const Settings &settings) {
 }  // namespace constraints
 
 struct Constraints {
-      // namespace constraints
 
     /** a joint's record and type, resolved once for the passes that visit it many times a step */
     struct JointRef {
@@ -117,11 +113,8 @@ struct Constraints {
         uint32_t count;
     };
 
-
     /** indexed by ConstraintType; a pool with stride 0 has never been used */
     Pool pools[constraint_id::CONSTRAINT_TYPE_COUNT];
-    /** every live constraint, in creation order but for removal moving the last into the gap, as jolt's constraint manager */
-    collections::Array<ConstraintId> list;
     /** the last step's substeps per second, which turns a substep impulse into a force; 0 before the first step */
     float inv_substep_time;
 };
@@ -150,16 +143,12 @@ Constraints create();
 Constraints::Pool &ensure_pool(Constraints &constraints, ConstraintType type);
 /** a free record index of the pool, reusing a freed one or appending one whose sequence is 0; ~0u (Error::QUOTA) when the pool holds MAX_CONSTRAINT_INDEX + 1 records */
 uint32_t allocate_index(Constraints::Pool &pool);
-/** the constraint at the end of the world's list, in creation order */
-void add_to_list(Constraints &constraints, ConstraintBase &constraint);
-/** takes the constraint out of the list, the last one moving into its place */
-void remove_from_list(Constraints &constraints, ConstraintBase &constraint);
 /** the record of the id, or null when its sequence no longer matches */
 ConstraintBase *get(Constraints &constraints, ConstraintId id);
 const ConstraintBase *get(const Constraints &constraints, ConstraintId id);
 
 /**
- * a new constraint's id on both bodies and at the end of the list; without collide_connected, the pair between the
+ * a new constraint's id on both bodies; without collide_connected, the pair between the
  * bodies and its contacts are dropped
  */
 void link(World &world, ConstraintBase &constraint, RigidBody &body_a, RigidBody &body_b);
@@ -173,18 +162,10 @@ bool remove(World &world, ConstraintId id);
 /** frees every constraint of the body, out of its islands */
 void destroy_body_constraints(World &world, RigidBody &body);
 
-/** by the order they were created */
-void sort_constraint_ids(const Constraints &constraints, collections::Span<ConstraintId> ids);
-
-void prepare_joints(Constraints &constraints, Bodies &bodies, collections::Span<const ConstraintId> ids, const JointContext &context);
-void prepare_joint(Bodies &bodies, ConstraintBase &base, const JointContext &context);
-/** prepare_joint in two parts: the bodies the joint's rows are between, which colouring needs, then the rows, which read nothing of other joints */
 void prepare_joint_bodies(Bodies &bodies, ConstraintBase &base, const JointContext &context);
 void prepare_joint_rows(Bodies &bodies, ConstraintBase &base, ConstraintType type, const JointContext &context);
-void warm_start_joints(Constraints &constraints, collections::Span<const ConstraintId> ids, const JointContext &context);
 void warm_start_joints(collections::Span<const Constraints::JointRef> joints, const JointContext &context);
 /** with use_bias, marks threshold_reached on each joint whose reaction reaches its force or torque threshold */
-void solve_joints(Constraints &constraints, collections::Span<const ConstraintId> ids, const JointContext &context, bool use_bias);
 void solve_joints(collections::Span<const Constraints::JointRef> joints, const JointContext &context, bool use_bias);
 /** a joint event for each of the ids whose threshold this step's solve reached, in the order of the ids */
 void append_joint_events(const Constraints &constraints, collections::Span<const ConstraintId> ids, collections::Array<JointEvent> &events);

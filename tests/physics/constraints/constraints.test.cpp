@@ -163,7 +163,7 @@ void test_constraints_destroy_body_constraints(TestCtx &ctx) {
     release_constraint_scene(scene);
 }
 
-void test_constraints_sort(TestCtx &ctx) {
+void test_constraints_awake_joint_removal(TestCtx &ctx) {
     ConstraintScene scene = make_constraint_scene();
     BodyId a = add_body(scene, MotionType::DYNAMIC, {0.0f, 0.0f, 0.0f});
     BodyId b = add_body(scene, MotionType::DYNAMIC, {1.0f, 0.0f, 0.0f});
@@ -174,29 +174,19 @@ void test_constraints_sort(TestCtx &ctx) {
     const ConstraintId c0 = cone_constraint::create(*scene.world, a, b, {});
     const ConstraintId p2 = point_constraint::create(*scene.world, a, b, {});
 
-    CHECK(ctx, constraints::get(scene.world->constraints, p2)->list_index == 5);
-
-    collections::Array<ConstraintId> ids = {};
-    ids.push(f0);
-    ids.push(p0);
-    ids.push(p2);
-    ids.push(d0);
-    ids.push(c0);
-    ids.push(p1);
-    constraints::sort_constraint_ids(scene.world->constraints, ids);
-    CHECK(ctx, ids[0] == p0 && ids[1] == p1 && ids[2] == d0 && ids[3] == f0 && ids[4] == c0 && ids[5] == p2);
-    ids.release();
+    const auto &joints = scene.world->bodies.sets.sets[solver_set::AWAKE].joints;
+    CHECK(ctx, joints.length == 6 && joints[0] == p0 && joints[1] == p1 && joints[2] == d0 && joints[3] == f0 && joints[4] == c0 && joints[5] == p2);
+    CHECK(ctx, constraints::get(scene.world->constraints, p2)->local_index == 5);
 
     constraints::remove(*scene.world, p1);
-    CHECK(ctx, constraints::get(scene.world->constraints, p2)->list_index == 1 && scene.world->constraints.list.length == 5 && scene.world->constraints.list[1] == p2);
+    CHECK(ctx, constraints::get(scene.world->constraints, p2)->local_index == 1 && joints.length == 5 && joints[1] == p2);
     // and a body's removal takes its constraints out too
     rigid_body::remove(*scene.world, a);
-    CHECK(ctx, scene.world->constraints.list.length == 0);
+    CHECK(ctx, joints.length == 0);
     release_constraint_scene(scene);
 }
 
-// an island lists its constraints in creation order whatever their types, which is the order the step solves them in
-void test_constraints_island_solves_in_creation_order_across_types(TestCtx &ctx) {
+void test_constraints_island_tracks_joints_across_types(TestCtx &ctx) {
     ConstraintScene scene = make_constraint_scene();
     BodyId a = add_body(scene, MotionType::DYNAMIC, {0.0f, 0.0f, 0.0f});
     BodyId b = add_body(scene, MotionType::DYNAMIC, {1.0f, 0.0f, 0.0f});
@@ -259,7 +249,6 @@ void test_constraints_island_solve(TestCtx &ctx) {
         scene.ids.push(point_constraint::create(*scene.world, previous, links[i], {.point_a = joint, .point_b = joint}));
         previous = links[i];
     }
-    constraints::sort_constraint_ids(scene.world->constraints, scene.ids);
 
     const float dt = 1.0f / 60.0f;
     float lowest = 10.0f;
