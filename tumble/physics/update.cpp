@@ -759,7 +759,7 @@ static void add_group_stages(BlockPool &pool, SolveContext &solve, const Contact
         const uint32_t batch_size = pool.block_size(batch_count, MIN_BATCHES_PER_BLOCK);
         for (uint32_t first = batch_first; first < batch_end;) {
             uint32_t end = first + batch_size < batch_end ? first + batch_size : batch_end;
-            while (end < batch_end && contacts.batches[end].contact_index[0] == contacts.batches[end - 1].contact_index[0]) end++;
+            end = contacts.batches[end - 1].bundle_end;
             pool.add_block(first, end, 0, 0);
             contact_blocks++;
             first = end;

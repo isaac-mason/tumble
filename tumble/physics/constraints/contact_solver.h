@@ -23,6 +23,8 @@ constexpr uint32_t GRAPH_COLOUR_COUNT = 24;
 constexpr uint32_t GRAPH_GROUP_COUNT = GRAPH_COLOUR_COUNT;
 
 struct SolverBody;
+struct ContactEntry;
+struct TypeBatch;
 
 }  // namespace contact_solver
 
@@ -31,8 +33,8 @@ enum class StaticBody : uint32_t { NONE, A, B };
 struct ContactBatch {
     uint32_t state_a[4];
     uint32_t state_b[4];
-    uint32_t contact_index[4];
-    uint32_t manifold_index[4];
+    uint32_t lane_count;
+    uint32_t bundle_end;
     /** the lane's row in ContactConstraints::rows */
     uint32_t row_index[4];
     uint32_t first_point;
@@ -83,8 +85,8 @@ struct ContactPointBlock {
 struct ContactSolver {
     collections::Span<ContactBatch> batches;
     collections::Span<ContactPointBlock> points;
-    collections::Span<uint32_t> order;
-    collections::Span<uint32_t> buckets;
+    collections::Span<contact_solver::ContactEntry> entries;
+    collections::Span<contact_solver::TypeBatch> type_batches;
     collections::Span<uint32_t> body_colours;
     /** by body index, the bodies of this step's contacts as prepare reads them */
     collections::Span<contact_solver::SolverBody> bodies;
