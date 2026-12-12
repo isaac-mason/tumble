@@ -61,9 +61,6 @@ inline Scene make_scene(const WorldSettings::Tasks &tasks) {
     Scene scene = {};
     WorldSettings settings = make_settings(scene.layers, tasks);
     scene.world = world::create(settings);
-    scene.world->pairs.discover_min_moved = 24;
-    scene.world->pairs.records_min_range = 96;
-    scene.world->pairs.sweep_min_range = 384;
 
     add_body(scene, box::create({.half_extents = vec3f::make(30.0f, 0.5f, 30.0f)}), scene.layers.ground, MotionType::STATIC, {0.0f, -0.5f, 0.0f}, true, false);
     add_body(scene, box::create({.half_extents = vec3f::make(6.0f, 1.5f, 0.3f)}), scene.layers.ground, MotionType::STATIC, {0.0f, 1.0f, -5.8f}, true, false);

@@ -43,11 +43,6 @@ struct Pairs {
     };
 
     collections::Array<CollidingPair> colliding_pairs;
-    /** the fewest bodies in the move set for which the discovery splits its walks over the workers */
-    uint32_t discover_min_moved;
-    /** the fewest bodies of a range of the sweep bodies' building, and contact slots of a range of the sweep's classifying */
-    uint32_t records_min_range;
-    uint32_t sweep_min_range;
     /** the current sweep's; a contact it has visited has it as its sweep_stamp */
     uint32_t sweep_stamp;
     /** the pairs the planning of a discovery found itself, before its walks do */
@@ -61,10 +56,6 @@ struct Pairs {
     collections::Array<uint32_t> moved;
     /** each body's SweepBody, by body index, for a sweep over every contact */
     collections::Array<SweepBody> sweep_bodies;
-    /** the step before's sweep went over every contact, so the discovery of this step builds the sweep bodies with its walks */
-    bool sweeps_by_slot;
-    /** the discovery built this step's sweep bodies */
-    bool sweep_bodies_built;
     /** the contacts this step's narrowphase made constraints in against a sleeping dynamic body, in narrowphase order */
     collections::Array<int32_t> wake_contacts;
     /** the contacts between dynamic bodies that began or stopped making constraints this step, in narrowphase order */
@@ -81,10 +72,6 @@ enum SweepBodyFlags : uint32_t {
     SWEEP_BODY_SENSOR = 1u << 4,
     SWEEP_BODY_COLLIDES_KINEMATIC_VS_NON_DYNAMIC = 1u << 5,
 };
-
-constexpr uint32_t DISCOVER_MIN_MOVED = 1024;
-constexpr uint32_t RECORDS_MIN_RANGE = 1024;
-constexpr uint32_t SWEEP_MIN_RANGE = 16384;
 
 Pairs create();
 
