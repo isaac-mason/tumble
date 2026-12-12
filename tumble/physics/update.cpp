@@ -192,7 +192,7 @@ static bool narrowphase_pair(CollideOutput &output, World &world, NarrowphaseScr
     if (fn == convex::collide_pair_convex_vs_convex) {
         context.convex_cache = &contacts::get_convex_cache(world.contacts, contact_index, body_a, body_b);
     } else if (fn == container::collide_pair_container<false> || fn == container::collide_pair_container<true>) {
-        context.leaf_cache = &contacts::get_leaf_cache(world.contacts, contact_index);
+        if (body_a.caches_pairs && body_b.caches_pairs) context.leaf_cache = &contacts::get_leaf_cache(world.contacts, contact_index);
     }
 
     CollideShapeSettings settings = collide_shape::default_settings();

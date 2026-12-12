@@ -118,12 +118,6 @@ struct CachedLeaves {
     collections::Array<CachedWideLeaf> wide;
 };
 
-/** a leaf's index and the axes it had, held while its cache is rebuilt */
-struct RememberedAxes {
-    uint32_t index;
-    SatCache sat[2];
-};
-
 /** one step's room for a pair's narrowphase, kept between pairs so a step allocates nothing once it has grown */
 struct PairScratch {
     collections::Array<PairPoint> points;
@@ -131,8 +125,6 @@ struct PairScratch {
     collections::Array<PairPart> parts;
     /** the leaves of the containers being walked without a cache, each walk's after the walks it is inside of */
     CachedLeaves leaf_walk;
-    /** a leaf cache's axes while it is rebuilt */
-    collections::Array<RememberedAxes> remembered;
     /** the face of each part of a container's, by index, until `finish` makes the parts into manifolds */
     collections::Array<PairFace> faces;
     collections::Array<Float3> face_vertices;

@@ -7,6 +7,7 @@
 #include "tumble/math/simd.h"
 #include "tumble/math/vec3f.h"
 #include "tumble/physics/collision/support.h"
+#include "tumble/util/assert.h"
 
 TUMBLE_NAMESPACE_BEGIN
 
@@ -1268,6 +1269,7 @@ void collide_polytopes_xf(LocalManifold &manifold, const Polytope &a, const Poly
 
     switch (cache.type) {
         case Axis::FACE_A: {
+            TUMBLE_ASSERT(cache.index_a < a.face_count);
             const PlaneV plane = plane_at(a, cache.index_a);
             const int vertex_index = find_support_vertex(b, neg(inv_rotate(b_to_a.q, plane.normal)));
             const float separation = plane_separation(plane, transform_point(b_to_a, point_at(b, vertex_index)));
@@ -1285,6 +1287,7 @@ void collide_polytopes_xf(LocalManifold &manifold, const Polytope &a, const Poly
             if (local.type == Axis::FACE_A) keep_contact(rebuilt, manifold, local);
         } break;
         case Axis::FACE_B: {
+            TUMBLE_ASSERT(cache.index_b < b.face_count);
             const PlaneV plane = plane_at(b, cache.index_b);
             const int vertex_index = find_support_vertex(a, neg(rotate(b_to_a.q, plane.normal)));
             const float separation = plane_separation(plane, inv_transform_point(b_to_a, point_at(a, vertex_index)));
@@ -1302,6 +1305,7 @@ void collide_polytopes_xf(LocalManifold &manifold, const Polytope &a, const Poly
             if (local.type == Axis::FACE_B) keep_contact(rebuilt, manifold, local);
         } break;
         case Axis::EDGE_PAIR: {
+            TUMBLE_ASSERT(cache.index_a + 1u < a.half_edge_count);
             const Polytope::HalfEdge &edge1 = a.edges[cache.index_a];
             const Polytope::HalfEdge &twin1 = a.edges[cache.index_a + 1];
             const V3 qa = point_at(a, twin1.origin);
@@ -1309,6 +1313,7 @@ void collide_polytopes_xf(LocalManifold &manifold, const Polytope &a, const Poly
             const V3 ua = plane_at(a, edge1.face).normal;
             const V3 va = plane_at(a, twin1.face).normal;
 
+            TUMBLE_ASSERT(cache.index_b + 1u < b.half_edge_count);
             const Polytope::HalfEdge &edge2 = b.edges[cache.index_b];
             const Polytope::HalfEdge &twin2 = b.edges[cache.index_b + 1];
             const V3 qb = transform_point(b_to_a, point_at(b, twin2.origin));
@@ -2345,6 +2350,7 @@ void collide_triangle_and_polytope(LocalManifold &out, const Float3 *triangle, c
     cache.hit = 1;
     switch (cache.type) {
         case Axis::FACE_A: {
+            TUMBLE_ASSERT(cache.index_a == 0);
             const int vertex = find_support_vertex(polytope, neg(t.plane.normal));
             const float separation = plane_separation(t.plane, point_at(polytope, vertex));
             if (separation > speculative_distance) return;
@@ -2356,6 +2362,7 @@ void collide_triangle_and_polytope(LocalManifold &out, const Float3 *triangle, c
             cache = create_sat_cache();
         } break;
         case Axis::FACE_B: {
+            TUMBLE_ASSERT(cache.index_b < polytope.face_count);
             const PlaneV plane = plane_at(polytope, cache.index_b);
             const int vertex = triangle_support(t.v, neg(plane.normal));
             const float separation = plane_separation(plane, t.v[vertex]);
@@ -2370,7 +2377,9 @@ void collide_triangle_and_polytope(LocalManifold &out, const Float3 *triangle, c
             cache = create_sat_cache();
         } break;
         case Axis::EDGE_PAIR: {
+            TUMBLE_ASSERT(cache.index_a < 3);
             const int index_a = cache.index_a;
+            TUMBLE_ASSERT(cache.index_b + 1u < polytope.half_edge_count);
             const int index_b = cache.index_b;
             const Polytope::HalfEdge &edge = polytope.edges[index_b];
             const Polytope::HalfEdge &twin = polytope.edges[index_b + 1];

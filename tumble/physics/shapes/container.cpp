@@ -154,31 +154,21 @@ void sort_by_index(Element *first, Element *last) {
     sort::insertion_sort(first, last, [](const Element &a, const Element &b) { return leaf_index(a) < leaf_index(b); });
 }
 
-void remember_axes(RememberedAxes &out, const CachedTriangle &leaf) {
-    out.index = leaf_index(leaf);
-    out.sat[0] = leaf.sat;
+void restore_axes(CachedTriangle &leaf, const CachedTriangle &previous) { leaf.sat = previous.sat; }
+
+void restore_axes(CachedWideLeaf &leaf, const CachedWideLeaf &previous) {
+    if (leaf.kind != previous.kind) return;
+    if (leaf.kind == (uint8_t)ShapeLeaf::Kind::SHAPE && leaf.shape != previous.shape) return;
+    leaf.sat[0] = previous.sat[0];
+    leaf.sat[1] = previous.sat[1];
 }
 
-void remember_axes(RememberedAxes &out, const CachedWideLeaf &leaf) {
-    out.index = leaf.index;
-    out.sat[0] = leaf.sat[0];
-    out.sat[1] = leaf.sat[1];
-}
-
-void restore_axes(CachedTriangle &leaf, const RememberedAxes &axes) { leaf.sat = axes.sat[0]; }
-
-void restore_axes(CachedWideLeaf &leaf, const RememberedAxes &axes) {
-    leaf.sat[0] = axes.sat[0];
-    leaf.sat[1] = axes.sat[1];
-}
-
-/** the leaves of `list`, sorted, given the axes among `first` to `end`, sorted, that have their index */
 template <typename Element>
-void restore_matching_axes(Element *list, uint32_t count, const RememberedAxes *first, const RememberedAxes *end) {
-    const RememberedAxes *next = first;
-    for (uint32_t i = 0; i < count && next < end; i++) {
-        while (next < end && next->index < leaf_index(list[i])) next++;
-        if (next < end && next->index == leaf_index(list[i])) restore_axes(list[i], *next++);
+void restore_matching_axes(Element *list, uint32_t count, const collections::Array<Element> &previous) {
+    uint32_t next = 0;
+    for (uint32_t i = 0; i < count && next < previous.length; i++) {
+        while (next < previous.length && leaf_index(previous[next]) < leaf_index(list[i])) next++;
+        if (next < previous.length && leaf_index(previous[next]) == leaf_index(list[i])) restore_axes(list[i], previous[next++]);
     }
 }
 
@@ -213,14 +203,8 @@ void refresh_leaf_cache(LeafCache &cache, PairScratch &scratch, const ShapeDef &
     sort_by_index(triangles, triangles + triangle_count);
     sort_by_index(wide, wide + wide_count);
 
-    collections::Array<RememberedAxes> &remembered = scratch.remembered;
-    remembered.length = 0;
-    remembered.reserve(leaves.triangles.length + leaves.wide.length);
-    for (uint32_t i = 0; i < leaves.triangles.length; i++) remember_axes(remembered.data[remembered.length++], leaves.triangles.data[i]);
-    const RememberedAxes *wide_axes = remembered.data + remembered.length;
-    for (uint32_t i = 0; i < leaves.wide.length; i++) remember_axes(remembered.data[remembered.length++], leaves.wide.data[i]);
-    restore_matching_axes(triangles, triangle_count, remembered.data, wide_axes);
-    restore_matching_axes(wide, wide_count, wide_axes, remembered.data + remembered.length);
+    restore_matching_axes(triangles, triangle_count, leaves.triangles);
+    restore_matching_axes(wide, wide_count, leaves.wide);
 
     store_fitted(leaves.triangles, triangles, triangle_count);
     store_fitted(leaves.wide, wide, wide_count);
@@ -228,7 +212,7 @@ void refresh_leaf_cache(LeafCache &cache, PairScratch &scratch, const ShapeDef &
     found.wide.length = first_wide;
     cache.leaf_count = collector.count;
     cache.query_bounds = bounds;
-    cache.valid = true;
+    cache.valid = !def.skips_pair_cache;
 }
 
 /** what the leaves of a container share in one pair's walk */
@@ -400,10 +384,15 @@ void collide_pair_container(PairContext &context, const CollideShapeSettings &se
     PairScratch &scratch = *context.scratch;
     const uint32_t first_part = scratch.parts.length;
     if (cache != nullptr) {
-        if (def.skips_pair_cache) cache->valid = false;
-        if (!cache->valid || cache->container != container || cache->other != other || !aabox::contains(cache->query_bounds, frame.container_bounds)) {
-            cache->container = container;
-            cache->other = other;
+        const bool same_owner = cache->valid && !def.skips_pair_cache && cache->container == container && cache->other == other;
+        if (!same_owner || !aabox::contains(cache->query_bounds, frame.container_bounds)) {
+            if (!same_owner) {
+                cache->leaves.triangles.length = 0;
+                cache->leaves.wide.length = 0;
+                cache->leaf_count = 0;
+                cache->container = container;
+                cache->other = other;
+            }
             refresh_leaf_cache(*cache, scratch, def, container,
                                def.skips_pair_cache ? frame.container_bounds : aabox::expand_by_margin(frame.container_bounds, LEAF_CACHE_MARGIN));
         }
