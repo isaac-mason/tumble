@@ -23,10 +23,10 @@ export type ContactBeginEvent = Low.ContactBeginEvent;
 export type ContactEndEvent = Low.ContactEndEvent;
 
 /**
- * what a step tells you, and asks you, as it runs. every hook is optional, and a step with no pair or contact hook runs
- * as one call. the events a hook is given are reused: copy what you keep. the world is mid-step while the pair and
- * contact hooks run, so only read the supplied bodies and contact. a hook that throws ends the hooks for the step, which finishes and
- * then throws it
+ * every hook is optional. during validation, addition and persistence, read only the arguments.
+ * rigidBody.getUserData is also allowed for supplied live body ids. edit only the supplied contact settings.
+ * no spatial queries or world changes in pair or contact hooks. copy event data you keep because events are reused.
+ * if a hook throws, the step finishes without further hooks and rethrows the error
  */
 export type Listener = {
     /** two bodies whose bounds overlap and whose shapes can reach each other, before the narrowphase: false and they do not collide this step. the cheapest place to filter a pair */
@@ -37,7 +37,7 @@ export type Listener = {
     onContactAdded?: (contact: ContactEvent, settings: ContactSettings) => void;
     /** a contact kept from the last step; change the settings to solve it differently */
     onContactPersisted?: (contact: ContactEvent, settings: ContactSettings) => void;
-    /** after the solve: a contact gone since the last step, a removed body's included */
+    /** delivered after the solve. either body may already be gone, so use only the supplied ids */
     onContactRemoved?: (removed: ContactRemovedEvent) => void;
     /** after the solve: an awake constraint whose force or torque reached its threshold this step, once a step, with its userData */
     onJointThreshold?: (constraint: ConstraintId, userData: number) => void;

@@ -673,9 +673,12 @@ destroyWorld(world);
 
 ## Events
 
-A listener receives a step's events during the step, and can reject or change them. The wasm calls back into JS
-through one import as it finds pairs and contacts, and only for the hooks you set. A step with no hooks never calls
-back.
+The wasm step has exclusive access to the world. It calls only the pair and contact hooks you set. With no hooks,
+it makes no listener calls into JS.
+
+During validation, addition and persistence, read only the arguments supplied to the hook. You may also call
+`rigidBody.getUserData(world, id)` for a live body ID passed to the hook. Only edit the supplied contact settings.
+Do not read other world state, run spatial queries, change the world or call `updateWorld` again.
 
 `onBodyPairValidate` receives bodies in motion type order (static, kinematic, dynamic), then by body ID. Contact callbacks
 and buffered events put the lower body ID first. Match contacts across steps by both body IDs and both sub-shape IDs.
@@ -684,10 +687,12 @@ A change of representative starts a new contact.
 
 The first time a manifold passes validation, the listener gets `onContactAdded`. Later accepted steps call
 `onContactPersisted`. Rejecting one step skips that solve and preserves the lifetime while the sub shapes still touch.
-Only previously accepted contacts produce `onContactRemoved`.
+
+JS buffers removals and calls `onContactRemoved` after the solve, before `updateWorld` returns. Only previously
+accepted contacts produce a removal. Read the supplied IDs without looking up the bodies, which may already be gone.
+Defer spatial queries and world changes until `updateWorld` returns.
 
 ```ts
-// the listener hears the step's events, and can reject or change them, while it runs
 const listener: Listener = {
     // called for two bodies whose bounds overlap and whose shapes can reach each other, before the narrowphase. return false and they do not collide this step.
     // this is the cheapest place to filter a pair. here a player's parts pass through each other
@@ -721,9 +726,10 @@ const listener: Listener = {
 updateWorld(world, listener, 1 / 60);
 ```
 
+The hooks reuse event objects. Copy the fields you need later. If a hook throws, the step finishes without calling
+any more hooks and `updateWorld` rethrows the error.
+
 ```ts
-// hook events are reused, so copy what you keep. the world is mid step while hooks run. read it, but do not change it.
-// if a hook throws, no more hooks run. the step finishes, then throws the error
 const kept: { bodyIdA: number; normal: Vec3 }[] = [];
 updateWorld(
     world,

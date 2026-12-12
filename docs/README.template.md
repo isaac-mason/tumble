@@ -93,8 +93,11 @@ The results, and the order of the begin and end events, are the same for every t
 `finish_task` until the work it handed out is done, so call it from a thread that your task system does not need, or
 from one whose `finish_task` runs other tasks while it waits, as the pool's does.
 
-tumble takes no locks. While a world steps, nothing else may read or write it: no queries, no body getters or setters,
-no adding or removing. Debug builds assert on queries and changes made during a step. Between steps:
+`world::step` needs exclusive access to its world until it returns. tumble takes no locks. Keep other threads out of
+that world, even for reads. Callbacks run as part of the step and can read their arguments under the [event rules](#events).
+Debug builds assert on spatial queries and world changes during a step.
+
+Between steps:
 
 - any number of threads may query one world at once
 - a change to a world needs every other thread out of it
@@ -106,7 +109,7 @@ If other threads must use a world that may be stepping, put one lock around the 
 
 <Snippet source="./cpp/threads.cpp" select="mutex" />
 
-Callbacks during a step run under these rules too: see [Events](#events). An allocator you set must be thread-safe.
+An allocator you set must be thread-safe.
 
 ## Quick start
 
@@ -236,7 +239,7 @@ Each step runs `settings.solver.substeps` substeps, 4 by default. Contacts are s
 ### Events
 
 A step tells a `ContactListener` of its pairs and contacts as it finds them, through `world::set_contact_listener`.
-Every callback is optional, and a step with none set builds no events:
+Every callback is optional.
 
 <Snippet source="./cpp/world.cpp" select="listener" />
 
@@ -246,19 +249,23 @@ Every callback is optional, and a step with none set builds no events:
   from this step's solve.
 - `on_contact_added` fires the first time a manifold passes validation. Later accepted steps call
   `on_contact_persisted`. Both callbacks can change the settings used to solve the contact.
-- `on_contact_removed` fires when a previously accepted manifold disappears. Rejecting one step skips that solve
-  and preserves the lifetime while the sub shapes still touch.
+- `on_contact_removed` runs during the step when collision processing removes a previously accepted manifold.
+  Removals between steps arrive at the start of the next positive-duration step. Either body may already be gone.
+  Rejecting a contact for one step skips that solve and preserves its lifetime while the sub shapes still touch.
 
 `PairEvent` orders bodies by motion type (static, kinematic, dynamic), then by body ID. Contact callbacks and buffered
 events put the lower body ID first. Match a contact across steps by both body IDs and both sub-shape IDs.
 `contact_index` identifies the pair during a step and can be reused. When mesh triangles merge into one manifold,
 the first triangle in the group supplies its sub-shape ID and material. A change of representative starts a new contact.
 
-The callbacks run inside the step: read what they are given, but do not query or change the world. A step with more than one worker may call them
-from several threads at once, so make them thread-safe. The calls for one pair come in their order, but calls for
-different pairs come in no fixed order. If what a callback returns and the settings it sets depend only on its arguments,
-a step gives the same results, and the same begin and end events, whatever the worker count. The conveyor belt sample
-changes its contacts' surface velocities:
+Inside a callback, read only the supplied arguments. `PairEvent` and `ContactEvent` include `user_data_a` and
+`user_data_b`. You may also call `rigid_body::get_user_data` for a live body ID supplied to the callback.
+Only edit the supplied `ContactSettings`. Do not read other world state, run spatial queries, change the world or
+step it again. Copy any event data you need later.
+
+Workers can call the listener concurrently. Calls for one pair stay in order, while calls for different pairs can
+interleave. Make the listener thread-safe and base its decisions on the supplied data so worker count cannot affect
+results or the order of begin and end events. The conveyor belt sample changes its contacts' surface velocities.
 
 <ExamplesTable ids="example_conveyor_belt" />
 
@@ -297,7 +304,8 @@ The active list holds the dynamic and kinematic bodies that are awake. Read it w
 step, the list names every body the step moved, except those it put to sleep.
 
 An activation listener hears each body join or leave the list. It hears changes from the step, and from calls such as
-`rigid_body::wake`, as they happen:
+`rigid_body::wake`, as they happen. During a step, read only the supplied body ID and user data. To process changes
+after the step, attach a recorder and flush it once `world::step` returns.
 
 <Snippet source="./cpp/world.cpp" select="activation" />
 

@@ -54,7 +54,6 @@ const other = (contact: ContactEvent, of: number): number | null =>
     contact.bodyIdA === of ? contact.bodyIdB : contact.bodyIdB === of ? contact.bodyIdA : null;
 
 /* SNIPPET_START: listener */
-// the listener hears the step's events, and can reject or change them, while it runs
 const listener: Listener = {
     // called for two bodies whose bounds overlap and whose shapes can reach each other, before the narrowphase. return false and they do not collide this step.
     // this is the cheapest place to filter a pair. here a player's parts pass through each other
@@ -113,8 +112,6 @@ rigidBody.getPosition(at, world, ghostB);
 check(Math.abs(at[1] - a) < 0.1, "a player's parts fell through each other");
 
 /* SNIPPET_START: rules */
-// hook events are reused, so copy what you keep. the world is mid step while hooks run. read it, but do not change it.
-// if a hook throws, no more hooks run. the step finishes, then throws the error
 const kept: { bodyIdA: number; normal: Vec3 }[] = [];
 updateWorld(
     world,

@@ -266,9 +266,12 @@ A getter reads only its own type's shapes, so check `getShapeType` first.
 
 ## Events
 
-A listener receives a step's events during the step, and can reject or change them. The wasm calls back into JS
-through one import as it finds pairs and contacts, and only for the hooks you set. A step with no hooks never calls
-back.
+The wasm step has exclusive access to the world. It calls only the pair and contact hooks you set. With no hooks,
+it makes no listener calls into JS.
+
+During validation, addition and persistence, read only the arguments supplied to the hook. You may also call
+`rigidBody.getUserData(world, id)` for a live body ID passed to the hook. Only edit the supplied contact settings.
+Do not read other world state, run spatial queries, change the world or call `updateWorld` again.
 
 `onBodyPairValidate` receives bodies in motion type order (static, kinematic, dynamic), then by body ID. Contact callbacks
 and buffered events put the lower body ID first. Match contacts across steps by both body IDs and both sub-shape IDs.
@@ -277,9 +280,15 @@ A change of representative starts a new contact.
 
 The first time a manifold passes validation, the listener gets `onContactAdded`. Later accepted steps call
 `onContactPersisted`. Rejecting one step skips that solve and preserves the lifetime while the sub shapes still touch.
-Only previously accepted contacts produce `onContactRemoved`.
+
+JS buffers removals and calls `onContactRemoved` after the solve, before `updateWorld` returns. Only previously
+accepted contacts produce a removal. Read the supplied IDs without looking up the bodies, which may already be gone.
+Defer spatial queries and world changes until `updateWorld` returns.
 
 <Snippet source="../js/docs/events.ts" select="listener" />
+
+The hooks reuse event objects. Copy the fields you need later. If a hook throws, the step finishes without calling
+any more hooks and `updateWorld` rethrows the error.
 
 <Snippet source="../js/docs/events.ts" select="rules" />
 
