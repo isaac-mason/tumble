@@ -6,7 +6,6 @@
 #include "tumble/math/types.h"
 #include "tumble/physics/body/bodies.h"
 #include "tumble/physics/constraints/constraint_part/softness.h"
-#include "tumble/physics/constraints/contact_constraint.h"
 #include "tumble/physics/constraints/contact_constraints.h"
 #include "tumble/physics/constraints/body_state.h"
 #include "tumble/util/collections.h"
