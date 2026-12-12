@@ -15,6 +15,8 @@
 
 TUMBLE_NAMESPACE_BEGIN
 
+struct World;
+
 // the bodies a step sweeps continuously, because they move further than a fraction of their inner radius
 
 struct CCD {
@@ -53,6 +55,10 @@ void reset_ccd_body(CCD::Body &ccd_body);
 void clear(CCD &ccd, Bodies &bodies, TempAllocator &temp);
 /** the body's bounds swept along the displacement */
 AABox compute_swept_aabb(const BodySim &sim, Vec3f displacement);
+
+void find_contacts(World &world, float delta_time);
+void sort_bodies(CCD &ccd, TempAllocator &temp);
+void resolve_contacts(World &world);
 
 }  // namespace ccd
 
