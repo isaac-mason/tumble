@@ -56,32 +56,22 @@ static void keys_of_new_pairs(collections::Array<uint64_t> &keys, const collecti
 
 struct DiscoverContext {
     World *world;
-    const PairWalk *walks;
-    uint32_t walk_count;
-    uint32_t walk_blocks;
     float margin;
 };
-
-constexpr uint32_t DISCOVER_WALKS_PER_WORKER = 64;
-constexpr uint32_t DISCOVER_MAX_SPLITS = 8;
-constexpr uint32_t WALKS_PER_BLOCK = 4;
 
 static void discover_walks(uint32_t begin, uint32_t end, uint32_t worker_index, void *context) {
     auto &discover = *static_cast<DiscoverContext *>(context);
     World &world = *discover.world;
     PairsOutput &out = world.workers[worker_index].pairs;
-    const uint32_t walk_end = end < discover.walk_blocks ? end * WALKS_PER_BLOCK : discover.walk_count;
-    if (begin < discover.walk_blocks) {
-        for (uint32_t walk = begin * WALKS_PER_BLOCK; walk < walk_end; walk++) {
-            out.found.length = 0;
-            quad_tree::run_pair_walk(out.found, discover.walks[walk], discover.margin);
-            keys_of_new_pairs(out.new_keys, out.found, world.contacts, world.settings.layers, world.bodies);
-        }
+    for (uint32_t walk = begin; walk < end; walk++) {
+        out.found.length = 0;
+        quad_tree::run_pair_walk(out.found, world.pairs.walks[walk], discover.margin);
+        keys_of_new_pairs(out.new_keys, out.found, world.contacts, world.settings.layers, world.bodies);
     }
 }
 
 static void plan_discovery(Pairs &pairs, const Broadphase &broadphase, const Layers &layers, float margin) {
-    collections::Array<PairWalk> &walks = pairs.walks;
+    collections::Array<PairWalk> &walks = pairs.walk_parts;
     walks.length = 0;
     const uint32_t layer_count = broadphase.layer_count;
     for (uint32_t layer_a = 0; layer_a < layer_count; layer_a++) {
@@ -98,13 +88,19 @@ static void plan_discovery(Pairs &pairs, const Broadphase &broadphase, const Lay
     }
 }
 
-static void split_discovery(Pairs &pairs, uint32_t worker_count, float margin) {
-    collections::Array<PairWalk> &walks = pairs.walks;
-    collections::Array<PairWalk> &parts = pairs.walk_parts;
-    for (uint32_t round = 0; round < DISCOVER_MAX_SPLITS && walks.length > 0 && walks.length < DISCOVER_WALKS_PER_WORKER * worker_count; round++) {
-        parts.length = 0;
-        for (uint32_t i = 0; i < walks.length; i++) quad_tree::split_pair_walk(parts, pairs.found_pairs, walks[i], margin);
-        walks.swap(parts);
+static void collect_jobs(Pairs &pairs, uint32_t worker_count, float margin) {
+    const uint32_t target = 8 * worker_count;
+    auto &pending = pairs.walk_parts;
+    pairs.walks.length = 0;
+    pairs.found_pairs.length = 0;
+    while (pending.length != 0) {
+        const PairWalk walk = pending.data[--pending.length];
+        const uint32_t total = walk.tree_a->num_bodies + (walk.tree_a == walk.tree_b ? 0 : walk.tree_b->num_bodies);
+        if (quad_tree::pair_walk_leaf_count(walk) <= total / target) {
+            pairs.walks.push(walk);
+        } else {
+            quad_tree::split_pair_walk(pending, pairs.found_pairs, walk, margin);
+        }
     }
 }
 
@@ -114,14 +110,10 @@ void discover_pairs(World &world, float margin) {
     for (uint32_t w = 0; w < world.workers.length; w++) world.workers[w].pairs.new_keys.length = 0;
     plan_discovery(pairs, world.broadphase, world.settings.layers, margin);
 
-    pairs.found_pairs.length = 0;
-    const bool threaded = world.workers.length > 1 && world.settings.tasks.enqueue_task && world.settings.tasks.finish_task;
-    if (threaded) split_discovery(pairs, world.workers.length, margin);
+    collect_jobs(pairs, world.workers.length, margin);
     keys_of_new_pairs(world.workers[0].pairs.new_keys, pairs.found_pairs, world.contacts, world.settings.layers, world.bodies);
-
-    const uint32_t walk_blocks = (pairs.walks.length + WALKS_PER_BLOCK - 1) / WALKS_PER_BLOCK;
-    DiscoverContext discover = {&world, pairs.walks.data, pairs.walks.length, walk_blocks, margin};
-    parallel_for_blocks(world, discover_walks, walk_blocks, &discover);
+    DiscoverContext discover = {&world, margin};
+    parallel_for_blocks(world, discover_walks, pairs.walks.length, &discover);
 
     collections::Array<uint64_t> &keys = pairs.new_pair_keys;
     keys.length = 0;

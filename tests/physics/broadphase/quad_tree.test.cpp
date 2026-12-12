@@ -145,6 +145,7 @@ bool tree_valid(TreeScene &world, uint32_t *max_depth = nullptr) {
         depths.length--;
         if (depth > deepest) deepest = depth;
         const QuadTree::Node &node = tree.nodes[index];
+        uint32_t leaves = 0;
         for (uint32_t i = 0; i < 4; i++) {
             const QuadTree::NodeId id = node.child_node_id[i];
             const Box3f slot = {{node.bounds_min_x[i], node.bounds_min_y[i], node.bounds_min_z[i]},
@@ -155,6 +156,7 @@ bool tree_valid(TreeScene &world, uint32_t *max_depth = nullptr) {
             }
             if (quad_tree::is_body(id)) {
                 const RigidBody *body = body_at(world, id);
+                leaves++;
                 seen[id]++;
                 const uint32_t location = (uint32_t)body->broadphase_node;
                 ok = ok && (location & 0x3fffffffu) == index && (location >> 30) == i;
@@ -163,6 +165,7 @@ bool tree_valid(TreeScene &world, uint32_t *max_depth = nullptr) {
             }
             const uint32_t child = quad_tree::node_index(id);
             const QuadTree::Node &child_node = tree.nodes[child];
+            leaves += child_node.leaf_count;
             ok = ok && child_node.parent_node_index == index;
             if (child_node.is_changed) ok = ok && node.is_changed;
             for (uint32_t k = 0; k < 4; k++) {
@@ -174,6 +177,7 @@ bool tree_valid(TreeScene &world, uint32_t *max_depth = nullptr) {
             stack.push(child);
             depths.push(depth + 1);
         }
+        ok = ok && node.leaf_count == leaves;
     }
     uint32_t alive = 0;
     for (uint32_t i = 0; i < world.count; i++) {

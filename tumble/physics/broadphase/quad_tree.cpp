@@ -25,6 +25,7 @@ static void init_node(QuadTree::Node &node, bool is_changed) {
     }
     node.parent_node_index = INVALID_NODE_INDEX;
     node.is_changed = is_changed ? 1 : 0;
+    node.leaf_count = 0;
     node.moved_children = 0;
 }
 
@@ -148,12 +149,11 @@ static AABox body_bounds(const QuadTree &tree, const RigidBody &body) {
 
 AABox read_body_bounds(const QuadTree &tree, const RigidBody &body) { return body_bounds(tree, body); }
 
-static void mark_node_and_parents_changed(QuadTree &tree, uint32_t node_index) {
+static void remove_descendant(QuadTree &tree, uint32_t node_index) {
     uint32_t index = node_index;
     do {
-        // if a node has changed, its parent has too
         QuadTree::Node &node = tree.nodes[index];
-        if (node.is_changed) break;
+        node.leaf_count--;
         node.is_changed = 1;
         index = node.parent_node_index;
     } while (index != INVALID_NODE_INDEX);
@@ -201,6 +201,8 @@ static bool try_insert_leaf(QuadTree &tree, uint32_t node_index, RigidBody *body
     QuadTree::Node &node = tree.nodes[node_index];
     for (uint32_t child_index = 0; child_index < 4; child_index++) {
         if (node.child_node_id[child_index] != INVALID_NODE_ID) continue;
+        TUMBLE_ASSERT(node_index == tree.root_node);
+        node.leaf_count++;
         node.child_node_id[child_index] = body->index;
         set_body_location(*body, node_index, child_index);
         set_child_bounds(node, child_index, leaf_bounds);
@@ -220,6 +222,7 @@ static void create_new_root(QuadTree &tree, RigidBody *body, const AABox &leaf_b
     QuadTree::Node &new_root = tree.nodes[new_root_index];
 
     // the old root as the first child, with its own bounds: nothing widens it concurrently
+    new_root.leaf_count = root.leaf_count + 1;
     new_root.child_node_id[0] = from_node_index(root_index);
     set_child_bounds(new_root, 0, get_node_bounds(root));
 
@@ -260,7 +263,7 @@ void remove(QuadTree &tree, RigidBody *body) {
     node.child_node_id[child_index] = INVALID_NODE_ID;
 
     // volumes never shrink before the rebuild, so only the marking bubbles up
-    mark_node_and_parents_changed(tree, node_index);
+    remove_descendant(tree, node_index);
     tree.num_bodies--;
 }
 
@@ -451,6 +454,7 @@ static QuadTree::NodeId build_tree(QuadTree &tree, const Bodies &bodies, int32_t
             prev.node_bounds_max = vec3f::max(prev.node_bounds_max, cur.node_bounds_max);
             tree.nodes[cur.node_index].parent_node_index = prev.node_index;
             QuadTree::Node &parent = tree.nodes[prev.node_index];
+            parent.leaf_count += tree.nodes[cur.node_index].leaf_count;
             parent.child_node_id[prev.child_index] = from_node_index(cur.node_index);
             if (moved_lanes(tree, tree.nodes[cur.node_index]) != 0) parent.moved_children |= 1u << prev.child_index;
             set_child_bounds(parent, (uint32_t)prev.child_index, {cur.node_bounds_min, cur.node_bounds_max});
@@ -467,6 +471,7 @@ static QuadTree::NodeId build_tree(QuadTree &tree, const Bodies &bodies, int32_t
             const AABox &b = leaf_bounds[ids[low]];
 
             QuadTree::Node &node = tree.nodes[cur.node_index];
+            node.leaf_count += is_node(child) ? tree.nodes[node_index(child)].leaf_count : 1u;
             node.child_node_id[cur.child_index] = child;
             set_child_bounds(node, (uint32_t)cur.child_index, b);
             if (is_node(child)) {
@@ -549,6 +554,7 @@ static QuadTree::NodeId update_prepare(QuadTree &tree, const Bodies &bodies, boo
         const uint32_t root_index = allocate_node(tree, false);
         QuadTree::Node &root = tree.nodes[root_index];
         set_child_bounds(root, 0, root_bounds);
+        root.leaf_count = 1;
         root.child_node_id[0] = root_id;
         set_body_location(*bodies.pool[root_id], root_index, 0);
         if (bodies.pool[root_id]->in_move_set) root.moved_children = 1u;
@@ -560,6 +566,7 @@ static QuadTree::NodeId update_prepare(QuadTree &tree, const Bodies &bodies, boo
 /** the new tree becomes the current one, and the nodes it replaced are free */
 static void update_finalize(QuadTree &tree, QuadTree::NodeId root_id) {
     tree.root_node = node_index(root_id);
+    TUMBLE_ASSERT(tree.nodes[tree.root_node].leaf_count == tree.num_bodies);
     for (uint32_t i = 0; i < tree.free_node_batch.length; i++) tree.free_nodes.push(tree.free_node_batch[i]);
     tree.free_node_batch.length = 0;
 }
@@ -859,7 +866,30 @@ static void collide_moved_and_still(const QuadTree &moved_tree, uint32_t moved_s
     } while (top >= 0);
 }
 
-static void split_moved_and_still(collections::Array<PairWalk> &parts, collections::Array<uint32_t> &out, const PairWalk &walk, float margin) {
+static PairWalk body_against_subtree(const QuadTree &tree, uint32_t node, const QuadTree &body_tree, uint32_t body, const AABox &box, bool moved) {
+    return {moved ? PairWalk::MOVED_BODY : PairWalk::STILL_BODY, &tree, &body_tree, node, body, box};
+}
+
+static void split_body_and_subtree(collections::Array<PairWalk> &parts, collections::Array<uint32_t> &out, const PairWalk &walk) {
+    const QuadTree &tree = *walk.tree_a;
+    const QuadTree::Node &node = tree.nodes[walk.node_a];
+    uint32_t mask = overlap4(node, splat_box(walk.box));
+    if (walk.kind == PairWalk::STILL_BODY) mask &= moved_lanes(tree, node);
+    while (mask != 0) {
+        const uint32_t lane = bits::count_trailing_zeros(mask);
+        mask &= mask - 1;
+        const QuadTree::NodeId child = node.child_node_id[lane];
+        if (is_body(child)) {
+            push_pair(out, walk.node_b, child);
+        } else {
+            PairWalk part = walk;
+            part.node_a = node_index(child);
+            parts.push(part);
+        }
+    }
+}
+
+static void split_moved_and_still(collections::Array<PairWalk> &parts, const PairWalk &walk, float margin) {
     const QuadTree &moved_tree = *walk.tree_a;
     const QuadTree::Node &node = moved_tree.nodes[walk.node_a];
     uint32_t mask = overlap4(node, splat_box(walk.box)) & moved_lanes(moved_tree, node);
@@ -868,7 +898,7 @@ static void split_moved_and_still(collections::Array<PairWalk> &parts, collectio
         mask &= mask - 1;
         const QuadTree::NodeId child = node.child_node_id[lane];
         if (is_body(child)) {
-            collide_body_and_subtree(*walk.tree_b, walk.node_b, splat_child(node, lane, margin), true, child, out);
+            parts.push(body_against_subtree(*walk.tree_b, walk.node_b, moved_tree, child, child_box(node, lane, margin), true));
         } else {
             PairWalk part = walk;
             part.node_a = node_index(child);
@@ -917,10 +947,12 @@ static inline void collide_children(const QuadTree &tree_a, const QuadTree::Node
         if (is_body(child_b)) {
             push_pair(out, child_a, child_b);
         } else {
-            collide_body_and_subtree(tree_b, node_index(child_b), splat_child(node_a, i, margin), moved_a, child_a, out);
+            if constexpr (SPLIT) parts->push(body_against_subtree(tree_b, node_index(child_b), tree_a, child_a, child_box(node_a, i, margin), moved_a));
+            else collide_body_and_subtree(tree_b, node_index(child_b), splat_child(node_a, i, margin), moved_a, child_a, out);
         }
     } else if (is_body(child_b)) {
-        collide_body_and_subtree(tree_a, node_index(child_a), splat_child(node_b, j, margin), moved_b, child_b, out);
+        if constexpr (SPLIT) parts->push(body_against_subtree(tree_a, node_index(child_a), tree_b, child_b, child_box(node_b, j, margin), moved_b));
+        else collide_body_and_subtree(tree_a, node_index(child_a), splat_child(node_b, j, margin), moved_b, child_b, out);
     } else if (!moved_b) {
         if constexpr (SPLIT) {
             parts->push(moved_against_still(tree_a, node_index(child_a), tree_b, node_index(child_b), child_box(node_b, j, margin)));
@@ -1038,6 +1070,12 @@ void plan_moved_pairs(collections::Array<PairWalk> &walks, const QuadTree &tree_
     }
 }
 
+uint32_t pair_walk_leaf_count(const PairWalk &walk) {
+    const uint32_t count = walk.tree_a->nodes[walk.node_a].leaf_count;
+    if (walk.kind == PairWalk::SUBTREES || walk.kind == PairWalk::MOVED_AGAINST_STILL) return count + walk.tree_b->nodes[walk.node_b].leaf_count;
+    return count;
+}
+
 void split_pair_walk(collections::Array<PairWalk> &parts, collections::Array<uint32_t> &out, const PairWalk &walk, float margin) {
     PairStack pair_stack;
     switch (walk.kind) {
@@ -1060,7 +1098,11 @@ void split_pair_walk(collections::Array<PairWalk> &parts, collections::Array<uin
             drain_node_pairs(parts, *walk.tree_a, *walk.tree_b, pair_stack);
             return;
         case PairWalk::MOVED_AGAINST_STILL:
-            split_moved_and_still(parts, out, walk, margin);
+            split_moved_and_still(parts, walk, margin);
+            return;
+        case PairWalk::MOVED_BODY:
+        case PairWalk::STILL_BODY:
+            split_body_and_subtree(parts, out, walk);
             return;
     }
 }
@@ -1078,6 +1120,10 @@ void run_pair_walk(collections::Array<uint32_t> &out, const PairWalk &walk, floa
         }
         case PairWalk::MOVED_AGAINST_STILL:
             collide_moved_and_still(*walk.tree_a, walk.node_a, *walk.tree_b, walk.node_b, splat_box(walk.box), margin, out);
+            return;
+        case PairWalk::MOVED_BODY:
+        case PairWalk::STILL_BODY:
+            collide_body_and_subtree(*walk.tree_a, walk.node_a, splat_box(walk.box), walk.kind == PairWalk::MOVED_BODY, walk.node_b, out);
             return;
     }
 }

@@ -22,12 +22,6 @@ struct QuadTree {
     /** a body's index, or a node's index with quad_tree::IS_NODE set */
     using NodeId = uint32_t;
 
-      // namespace quad_tree
-
-    /**
-     * four children, their bounds per axis so a test against all four is one 4-wide compare per bound. 124 bytes of
-     * fields, aligned to 16 so every node's bounds load as whole lanes
-     */
     struct alignas(16) Node {
         /** bounds of the four children, per axis; an empty child is inverted at quad_tree::LARGE_FLOAT */
         float bounds_min_x[4];
@@ -40,7 +34,8 @@ struct QuadTree {
         NodeId child_node_id[4];
         uint32_t parent_node_index;
         /** this part of the tree changed since the last rebuild; if not, a rebuild grafts it as one unit */
-        uint32_t is_changed;
+        uint32_t is_changed : 1;
+        uint32_t leaf_count : 31;
         uint32_t moved_children;
         /** moved_children holds only while this is the tree's moved_stamp */
         uint32_t moved_stamp;
@@ -86,15 +81,12 @@ struct QuadTree {
  * finds itself, is what the walk finds
  */
 struct PairWalk {
-    enum Kind : uint32_t { SELF, SUBTREES, MOVED_AGAINST_STILL };
+    enum Kind : uint32_t { SELF, SUBTREES, MOVED_AGAINST_STILL, MOVED_BODY, STILL_BODY };
     Kind kind;
-    /** the tree of the walk, or of the moved subtree */
     const QuadTree *tree_a;
-    /** the other tree, or the still one */
     const QuadTree *tree_b;
     uint32_t node_a;
     uint32_t node_b;
-    /** the still subtree's box grown by the margin, for a moved subtree against a still one */
     AABox box;
 };
 
@@ -176,6 +168,8 @@ void plan_moved_pairs(collections::Array<PairWalk> &walks, const QuadTree &tree)
 
 /** appends the walks that find the pairs between the two trees' bodies where either moved, the bodies' boxes within margin of each other */
 void plan_moved_pairs(collections::Array<PairWalk> &walks, const QuadTree &tree_a, const QuadTree &tree_b, float margin);
+
+uint32_t pair_walk_leaf_count(const PairWalk &walk);
 
 /** appends to parts the walks one step down a walk, and pairs to out that the step finds itself: the same as the walk finds, in more parts */
 void split_pair_walk(collections::Array<PairWalk> &parts, collections::Array<uint32_t> &out, const PairWalk &walk, float margin);
