@@ -169,13 +169,15 @@ void plan_moved_pairs(collections::Array<PairWalk> &walks, const QuadTree &tree)
 /** appends the walks that find the pairs between the two trees' bodies where either moved, the bodies' boxes within margin of each other */
 void plan_moved_pairs(collections::Array<PairWalk> &walks, const QuadTree &tree_a, const QuadTree &tree_b, float margin);
 
+struct PairVisitor {
+    void (*visit)(void *context, uint32_t a, uint32_t b);
+    void *context;
+};
+
 uint32_t pair_walk_leaf_count(const PairWalk &walk);
 
-/** appends to parts the walks one step down a walk, and pairs to out that the step finds itself: the same as the walk finds, in more parts */
-void split_pair_walk(collections::Array<PairWalk> &parts, collections::Array<uint32_t> &out, const PairWalk &walk, float margin);
-
-/** appends to out the body pairs a walk finds, as two indices each, a pair possibly more than once */
-void run_pair_walk(collections::Array<uint32_t> &out, const PairWalk &walk, float margin);
+void split_pair_walk(collections::Array<PairWalk> &parts, PairVisitor &visitor, const PairWalk &walk, float margin);
+void run_pair_walk(PairVisitor &visitor, const PairWalk &walk, float margin);
 
 /** visit every body in the tree: no filtering, no aabb tests */
 void walk(const Bodies &bodies, const QuadTree &tree, BodyVisitor &visitor);

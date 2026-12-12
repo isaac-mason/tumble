@@ -41,17 +41,21 @@ static bool fat_leaves_overlap(const Broadphase &broadphase, const RigidBody &bo
     return aabox::intersects(aabox::expand_by_margin(fat_a, speculative_contact_distance), fat_b);
 }
 
-static void keys_of_new_pairs(collections::Array<uint64_t> &keys, const collections::Array<uint32_t> &found, const Contacts &contacts,
-                              const Layers &layers, const Bodies &bodies) {
-    for (uint32_t i = 0; i < found.length; i += 2) {
-        const BodyPairKey key = contacts::pair_key(found[i], found[i + 1]);
-        if (contacts.pair_contacts.get(key) != nullptr) continue;
-        const RigidBody &body = *bodies.pool[found[i]];
-        const RigidBody &other = *bodies.pool[found[i + 1]];
-        if (!bodies_can_collide(body, other)) continue;
-        if (!layers::object_layer_collides_with_object_layer(layers, body.object_layer, other.object_layer)) continue;
-        keys.push(key.value);
-    }
+struct PairQuery {
+    collections::Array<uint64_t> &keys;
+    const World &world;
+};
+
+static void visit_pair(void *context, uint32_t a, uint32_t b) {
+    auto &query = *static_cast<PairQuery *>(context);
+    const World &world = query.world;
+    const BodyPairKey key = contacts::pair_key(a, b);
+    if (world.contacts.pair_contacts.get(key) != nullptr) return;
+    const RigidBody &body = *world.bodies.pool[a];
+    const RigidBody &other = *world.bodies.pool[b];
+    if (!bodies_can_collide(body, other)) return;
+    if (!layers::object_layer_collides_with_object_layer(world.settings.layers, body.object_layer, other.object_layer)) return;
+    query.keys.push(key.value);
 }
 
 struct DiscoverContext {
@@ -62,12 +66,9 @@ struct DiscoverContext {
 static void discover_walks(uint32_t begin, uint32_t end, uint32_t worker_index, void *context) {
     auto &discover = *static_cast<DiscoverContext *>(context);
     World &world = *discover.world;
-    PairsOutput &out = world.workers[worker_index].pairs;
-    for (uint32_t walk = begin; walk < end; walk++) {
-        out.found.length = 0;
-        quad_tree::run_pair_walk(out.found, world.pairs.walks[walk], discover.margin);
-        keys_of_new_pairs(out.new_keys, out.found, world.contacts, world.settings.layers, world.bodies);
-    }
+    PairQuery query = {world.workers[worker_index].pairs.new_keys, world};
+    quad_tree::PairVisitor visitor = {visit_pair, &query};
+    for (uint32_t walk = begin; walk < end; walk++) quad_tree::run_pair_walk(visitor, world.pairs.walks[walk], discover.margin);
 }
 
 static void plan_discovery(Pairs &pairs, const Broadphase &broadphase, const Layers &layers, float margin) {
@@ -88,18 +89,20 @@ static void plan_discovery(Pairs &pairs, const Broadphase &broadphase, const Lay
     }
 }
 
-static void collect_jobs(Pairs &pairs, uint32_t worker_count, float margin) {
-    const uint32_t target = 8 * worker_count;
+static void collect_jobs(World &world, float margin) {
+    Pairs &pairs = world.pairs;
+    PairQuery query = {world.workers[0].pairs.new_keys, world};
+    quad_tree::PairVisitor visitor = {visit_pair, &query};
+    const uint32_t target = 8 * world.workers.length;
     auto &pending = pairs.walk_parts;
     pairs.walks.length = 0;
-    pairs.found_pairs.length = 0;
     while (pending.length != 0) {
         const PairWalk walk = pending.data[--pending.length];
         const uint32_t total = walk.tree_a->num_bodies + (walk.tree_a == walk.tree_b ? 0 : walk.tree_b->num_bodies);
         if (quad_tree::pair_walk_leaf_count(walk) <= total / target) {
             pairs.walks.push(walk);
         } else {
-            quad_tree::split_pair_walk(pending, pairs.found_pairs, walk, margin);
+            quad_tree::split_pair_walk(pending, visitor, walk, margin);
         }
     }
 }
@@ -110,8 +113,7 @@ void discover_pairs(World &world, float margin) {
     for (uint32_t w = 0; w < world.workers.length; w++) world.workers[w].pairs.new_keys.length = 0;
     plan_discovery(pairs, world.broadphase, world.settings.layers, margin);
 
-    collect_jobs(pairs, world.workers.length, margin);
-    keys_of_new_pairs(world.workers[0].pairs.new_keys, pairs.found_pairs, world.contacts, world.settings.layers, world.bodies);
+    collect_jobs(world, margin);
     DiscoverContext discover = {&world, margin};
     parallel_for_blocks(world, discover_walks, pairs.walks.length, &discover);
 

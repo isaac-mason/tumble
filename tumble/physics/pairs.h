@@ -26,8 +26,6 @@ struct Pairs {
     };
 
     collections::Array<CollidingPair> colliding_pairs;
-    /** the pairs the planning of a discovery found itself, before its walks do */
-    collections::Array<uint32_t> found_pairs;
     /** the discovery's walks, and the parts of the walks it splits */
     collections::Array<PairWalk> walks;
     collections::Array<PairWalk> walk_parts;

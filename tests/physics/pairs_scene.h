@@ -157,7 +157,7 @@ inline Trace run(const WorldSettings::Tasks &tasks) {
     }
     trace.used_sweep_blocks = world.sweep_outputs.blocks.length > 1;
     for (uint32_t w = 1; w < world.workers.length; w++) {
-        trace.found_on_a_later_worker = trace.found_on_a_later_worker || world.workers[w].pairs.found.capacity != 0;
+        trace.found_on_a_later_worker = trace.found_on_a_later_worker || world.workers[w].pairs.new_keys.capacity != 0;
     }
     world::destroy(scene.world);
     return trace;

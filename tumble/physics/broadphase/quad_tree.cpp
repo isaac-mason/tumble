@@ -807,13 +807,8 @@ static inline uint32_t overlap4(const QuadTree::Node &node, const SplatBox &box)
     return overlap4(node, box.min_x, box.min_y, box.min_z, box.max_x, box.max_y, box.max_z) & 0xfu;
 }
 
-static void push_pair(collections::Array<uint32_t> &out, QuadTree::NodeId body_a, QuadTree::NodeId body_b) {
-    out.push(body_a);
-    out.push(body_b);
-}
-
-static void collide_body_and_subtree(const QuadTree &tree, uint32_t subtree, const SplatBox &box, bool body_moved,
-                                     QuadTree::NodeId body, collections::Array<uint32_t> &out) {
+static void collide_body_and_subtree(PairVisitor &visitor, const QuadTree &tree, uint32_t subtree, const SplatBox &box, bool body_moved,
+                                     QuadTree::NodeId body) {
     WalkStack<QuadTree::NodeId> walk_stack;
     QuadTree::NodeId *stack = reserve_stack(walk_stack, 0);
     int32_t top = 0;
@@ -827,7 +822,7 @@ static void collide_body_and_subtree(const QuadTree &tree, uint32_t subtree, con
             mask &= mask - 1;
             const QuadTree::NodeId child = node.child_node_id[lane];
             if (is_body(child)) {
-                push_pair(out, body, child);
+                visitor.visit(visitor.context, body, child);
             } else {
                 stack[++top] = node_index(child);
             }
@@ -843,8 +838,8 @@ static PairWalk moved_against_still(const QuadTree &moved_tree, uint32_t moved_n
     return {PairWalk::MOVED_AGAINST_STILL, &moved_tree, &still_tree, moved_node, still_node, still_box};
 }
 
-static void collide_moved_and_still(const QuadTree &moved_tree, uint32_t moved_subtree, const QuadTree &still_tree, uint32_t still_subtree,
-                                    const SplatBox &still_box, float margin, collections::Array<uint32_t> &out) {
+static void collide_moved_and_still(PairVisitor &visitor, const QuadTree &moved_tree, uint32_t moved_subtree, const QuadTree &still_tree, uint32_t still_subtree,
+                                    const SplatBox &still_box, float margin) {
     WalkStack<QuadTree::NodeId> walk_stack;
     QuadTree::NodeId *stack = reserve_stack(walk_stack, 0);
     int32_t top = 0;
@@ -858,7 +853,7 @@ static void collide_moved_and_still(const QuadTree &moved_tree, uint32_t moved_s
             mask &= mask - 1;
             const QuadTree::NodeId child = node.child_node_id[lane];
             if (is_body(child)) {
-                collide_body_and_subtree(still_tree, still_subtree, splat_child(node, lane, margin), true, child, out);
+                collide_body_and_subtree(visitor, still_tree, still_subtree, splat_child(node, lane, margin), true, child);
             } else {
                 stack[++top] = node_index(child);
             }
@@ -870,7 +865,7 @@ static PairWalk body_against_subtree(const QuadTree &tree, uint32_t node, const 
     return {moved ? PairWalk::MOVED_BODY : PairWalk::STILL_BODY, &tree, &body_tree, node, body, box};
 }
 
-static void split_body_and_subtree(collections::Array<PairWalk> &parts, collections::Array<uint32_t> &out, const PairWalk &walk) {
+static void split_body_and_subtree(collections::Array<PairWalk> &parts, PairVisitor &visitor, const PairWalk &walk) {
     const QuadTree &tree = *walk.tree_a;
     const QuadTree::Node &node = tree.nodes[walk.node_a];
     uint32_t mask = overlap4(node, splat_box(walk.box));
@@ -880,7 +875,7 @@ static void split_body_and_subtree(collections::Array<PairWalk> &parts, collecti
         mask &= mask - 1;
         const QuadTree::NodeId child = node.child_node_id[lane];
         if (is_body(child)) {
-            push_pair(out, walk.node_b, child);
+            visitor.visit(visitor.context, walk.node_b, child);
         } else {
             PairWalk part = walk;
             part.node_a = node_index(child);
@@ -936,34 +931,34 @@ using PairStack = WalkStack<NodePair>;
 
 /** a pair of children: the pairs under them found where the walk is cheap, the rest left as node pairs on the stack, or as the parts of a split */
 template <bool SPLIT>
-static inline void collide_children(const QuadTree &tree_a, const QuadTree::Node &node_a, uint32_t i, const QuadTree &tree_b,
+static inline void collide_children(PairVisitor &visitor, const QuadTree &tree_a, const QuadTree::Node &node_a, uint32_t i, const QuadTree &tree_b,
                                     const QuadTree::Node &node_b, uint32_t j, float margin, PairStack &stack,
-                                    collections::Array<PairWalk> *parts, collections::Array<uint32_t> &out) {
+                                    collections::Array<PairWalk> *parts) {
     const QuadTree::NodeId child_a = node_a.child_node_id[i];
     const QuadTree::NodeId child_b = node_b.child_node_id[j];
     const bool moved_a = ((moved_lanes(tree_a, node_a) >> i) & 1u) != 0;
     const bool moved_b = ((moved_lanes(tree_b, node_b) >> j) & 1u) != 0;
     if (is_body(child_a)) {
         if (is_body(child_b)) {
-            push_pair(out, child_a, child_b);
+            visitor.visit(visitor.context, child_a, child_b);
         } else {
             if constexpr (SPLIT) parts->push(body_against_subtree(tree_b, node_index(child_b), tree_a, child_a, child_box(node_a, i, margin), moved_a));
-            else collide_body_and_subtree(tree_b, node_index(child_b), splat_child(node_a, i, margin), moved_a, child_a, out);
+            else collide_body_and_subtree(visitor, tree_b, node_index(child_b), splat_child(node_a, i, margin), moved_a, child_a);
         }
     } else if (is_body(child_b)) {
         if constexpr (SPLIT) parts->push(body_against_subtree(tree_a, node_index(child_a), tree_b, child_b, child_box(node_b, j, margin), moved_b));
-        else collide_body_and_subtree(tree_a, node_index(child_a), splat_child(node_b, j, margin), moved_b, child_b, out);
+        else collide_body_and_subtree(visitor, tree_a, node_index(child_a), splat_child(node_b, j, margin), moved_b, child_b);
     } else if (!moved_b) {
         if constexpr (SPLIT) {
             parts->push(moved_against_still(tree_a, node_index(child_a), tree_b, node_index(child_b), child_box(node_b, j, margin)));
         } else {
-            collide_moved_and_still(tree_a, node_index(child_a), tree_b, node_index(child_b), splat_child(node_b, j, margin), margin, out);
+            collide_moved_and_still(visitor, tree_a, node_index(child_a), tree_b, node_index(child_b), splat_child(node_b, j, margin), margin);
         }
     } else if (!moved_a) {
         if constexpr (SPLIT) {
             parts->push(moved_against_still(tree_b, node_index(child_b), tree_a, node_index(child_a), child_box(node_a, i, margin)));
         } else {
-            collide_moved_and_still(tree_b, node_index(child_b), tree_a, node_index(child_a), splat_child(node_a, i, margin), margin, out);
+            collide_moved_and_still(visitor, tree_b, node_index(child_b), tree_a, node_index(child_a), splat_child(node_a, i, margin), margin);
         }
     } else {
         stack.push({node_index(child_a), node_index(child_b)});
@@ -971,8 +966,8 @@ static inline void collide_children(const QuadTree &tree_a, const QuadTree::Node
 }
 
 template <bool SPLIT>
-static inline void collide_node_pair(const QuadTree &tree_a, const QuadTree &tree_b, float margin, const NodePair &pair, PairStack &stack,
-                                     collections::Array<PairWalk> *parts, collections::Array<uint32_t> &out) {
+static inline void collide_node_pair(PairVisitor &visitor, const QuadTree &tree_a, const QuadTree &tree_b, float margin, const NodePair &pair, PairStack &stack,
+                                     collections::Array<PairWalk> *parts) {
     const QuadTree::Node &node_a = tree_a.nodes[pair.a];
     const QuadTree::Node &node_b = tree_b.nodes[pair.b];
     const NodeLanes lanes_a = node_lanes(node_a, margin);
@@ -990,15 +985,15 @@ static inline void collide_node_pair(const QuadTree &tree_a, const QuadTree &tre
         while (mask != 0) {
             const uint32_t i = bits::count_trailing_zeros(mask);
             mask &= mask - 1;
-            collide_children<SPLIT>(tree_a, node_a, i, tree_b, node_b, (i + rotation) & 3u, margin, stack, parts, out);
+            collide_children<SPLIT>(visitor, tree_a, node_a, i, tree_b, node_b, (i + rotation) & 3u, margin, stack, parts);
         }
     }
 }
 
-static void collide_subtrees(const QuadTree &tree_a, const QuadTree &tree_b, float margin, PairStack &stack, collections::Array<uint32_t> &out) {
+static void collide_subtrees(PairVisitor &visitor, const QuadTree &tree_a, const QuadTree &tree_b, float margin, PairStack &stack) {
     while (stack.length > 0) {
         const NodePair pair = stack.data()[--stack.length];
-        collide_node_pair<false>(tree_a, tree_b, margin, pair, stack, nullptr, out);
+        collide_node_pair<false>(visitor, tree_a, tree_b, margin, pair, stack, nullptr);
     }
 }
 
@@ -1010,8 +1005,8 @@ static void drain_node_pairs(collections::Array<PairWalk> &parts, const QuadTree
 }
 
 template <bool SPLIT>
-static inline void collide_siblings(const QuadTree &tree, const QuadTree::Node &node, float margin, PairStack &stack,
-                                    collections::Array<PairWalk> *parts, collections::Array<uint32_t> &out) {
+static inline void collide_siblings(PairVisitor &visitor, const QuadTree &tree, const QuadTree::Node &node, float margin, PairStack &stack,
+                                    collections::Array<PairWalk> *parts) {
     const uint32_t moved = moved_lanes(tree, node);
     for (uint32_t i = 0; i < 3; i++) {
         if (!is_valid(node.child_node_id[i])) continue;
@@ -1020,13 +1015,13 @@ static inline void collide_siblings(const QuadTree &tree, const QuadTree::Node &
         while (mask != 0) {
             const uint32_t j = bits::count_trailing_zeros(mask);
             mask &= mask - 1;
-            collide_children<SPLIT>(tree, node, i, tree, node, j, margin, stack, parts, out);
-            if constexpr (!SPLIT) collide_subtrees(tree, tree, margin, stack, out);
+            collide_children<SPLIT>(visitor, tree, node, i, tree, node, j, margin, stack, parts);
+            if constexpr (!SPLIT) collide_subtrees(visitor, tree, tree, margin, stack);
         }
     }
 }
 
-static void collide_moved_subtree(const QuadTree &tree, uint32_t root, float margin, collections::Array<uint32_t> &out) {
+static void collide_moved_subtree(PairVisitor &visitor, const QuadTree &tree, uint32_t root, float margin) {
     PairStack pair_stack;
     WalkStack<QuadTree::NodeId> walk_stack;
     QuadTree::NodeId *stack = reserve_stack(walk_stack, 0);
@@ -1034,7 +1029,7 @@ static void collide_moved_subtree(const QuadTree &tree, uint32_t root, float mar
     stack[0] = root;
     do {
         const QuadTree::Node &node = tree.nodes[stack[top--]];
-        collide_siblings<false>(tree, node, margin, pair_stack, nullptr, out);
+        collide_siblings<false>(visitor, tree, node, margin, pair_stack, nullptr);
         stack = reserve_stack(walk_stack, (uint32_t)(top + 1));
         uint32_t mask = moved_lanes(tree, node);
         while (mask != 0) {
@@ -1076,13 +1071,13 @@ uint32_t pair_walk_leaf_count(const PairWalk &walk) {
     return count;
 }
 
-void split_pair_walk(collections::Array<PairWalk> &parts, collections::Array<uint32_t> &out, const PairWalk &walk, float margin) {
+void split_pair_walk(collections::Array<PairWalk> &parts, PairVisitor &visitor, const PairWalk &walk, float margin) {
     PairStack pair_stack;
     switch (walk.kind) {
         case PairWalk::SELF: {
             const QuadTree &tree = *walk.tree_a;
             const QuadTree::Node &node = tree.nodes[walk.node_a];
-            collide_siblings<true>(tree, node, margin, pair_stack, &parts, out);
+            collide_siblings<true>(visitor, tree, node, margin, pair_stack, &parts);
             drain_node_pairs(parts, tree, tree, pair_stack);
             uint32_t mask = moved_lanes(tree, node);
             while (mask != 0) {
@@ -1094,7 +1089,7 @@ void split_pair_walk(collections::Array<PairWalk> &parts, collections::Array<uin
             return;
         }
         case PairWalk::SUBTREES:
-            collide_node_pair<true>(*walk.tree_a, *walk.tree_b, margin, {walk.node_a, walk.node_b}, pair_stack, &parts, out);
+            collide_node_pair<true>(visitor, *walk.tree_a, *walk.tree_b, margin, {walk.node_a, walk.node_b}, pair_stack, &parts);
             drain_node_pairs(parts, *walk.tree_a, *walk.tree_b, pair_stack);
             return;
         case PairWalk::MOVED_AGAINST_STILL:
@@ -1102,28 +1097,28 @@ void split_pair_walk(collections::Array<PairWalk> &parts, collections::Array<uin
             return;
         case PairWalk::MOVED_BODY:
         case PairWalk::STILL_BODY:
-            split_body_and_subtree(parts, out, walk);
+            split_body_and_subtree(parts, visitor, walk);
             return;
     }
 }
 
-void run_pair_walk(collections::Array<uint32_t> &out, const PairWalk &walk, float margin) {
+void run_pair_walk(PairVisitor &visitor, const PairWalk &walk, float margin) {
     switch (walk.kind) {
         case PairWalk::SELF:
-            collide_moved_subtree(*walk.tree_a, walk.node_a, margin, out);
+            collide_moved_subtree(visitor, *walk.tree_a, walk.node_a, margin);
             return;
         case PairWalk::SUBTREES: {
             PairStack pair_stack;
             pair_stack.push({walk.node_a, walk.node_b});
-            collide_subtrees(*walk.tree_a, *walk.tree_b, margin, pair_stack, out);
+            collide_subtrees(visitor, *walk.tree_a, *walk.tree_b, margin, pair_stack);
             return;
         }
         case PairWalk::MOVED_AGAINST_STILL:
-            collide_moved_and_still(*walk.tree_a, walk.node_a, *walk.tree_b, walk.node_b, splat_box(walk.box), margin, out);
+            collide_moved_and_still(visitor, *walk.tree_a, walk.node_a, *walk.tree_b, walk.node_b, splat_box(walk.box), margin);
             return;
         case PairWalk::MOVED_BODY:
         case PairWalk::STILL_BODY:
-            collide_body_and_subtree(*walk.tree_a, walk.node_a, splat_box(walk.box), walk.kind == PairWalk::MOVED_BODY, walk.node_b, out);
+            collide_body_and_subtree(visitor, *walk.tree_a, walk.node_a, splat_box(walk.box), walk.kind == PairWalk::MOVED_BODY, walk.node_b);
             return;
     }
 }

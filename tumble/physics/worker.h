@@ -76,8 +76,6 @@ struct CCDHit {
 };
 
 struct PairsOutput {
-    /** the pairs found by the walk it ran last, until the keys of those that need a contact are made */
-    collections::Array<uint32_t> found;
     /** the keys of the found pairs that need a contact */
     collections::Array<uint64_t> new_keys;
 };
