@@ -13,6 +13,8 @@ namespace stage_runner {
 namespace {
 
 constexpr uint64_t EXIT = ~0ull;
+constexpr uint32_t POLLS_BEFORE_YIELD = 30000;
+constexpr uint32_t POLLS_AFTER_YIELD = 10000;
 
 inline void pause() {
 #if defined(__aarch64__)
@@ -60,15 +62,11 @@ void help(Runner &runner, uint32_t worker) {
     uint64_t last = 0;
     for (;;) {
         uint64_t published;
-        uint32_t spins = 0;
+        uint32_t polls = POLLS_BEFORE_YIELD;
         while ((published = __atomic_load_n(&runner.published, __ATOMIC_ACQUIRE)) == last) {
-            if (spins > 5) {
+            if (--polls == 0) {
                 yield_thread();
-                spins = 0;
-            } else {
-                pause();
-                pause();
-                spins++;
+                polls = POLLS_AFTER_YIELD;
             }
         }
         if (published == EXIT) return;
