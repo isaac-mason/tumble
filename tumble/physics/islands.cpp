@@ -142,26 +142,11 @@ static uint32_t merge(World &world, uint32_t a, uint32_t b) {
     return big_id;
 }
 
-void link_joints_of(World &world, RigidBody &body) {
-    for (uint32_t i = 0; i < body.constraint_ids.length; i++) {
-        ConstraintBase *joint = constraints::get(world.constraints, body.constraint_ids[i]);
-        if (joint == nullptr) continue;
-        if (joint->island.island == NONE) {
-            link_joint(world, *joint);
-        } else if (body.island.island != NONE) {
-            const uint32_t joint_island = joint->island.island;
-            if (world.islands.list[joint_island].set_index != solver_set::AWAKE) wake_set(world, world.islands.list[joint_island].set_index);
-            merge(world, body.island.island, joint_island);
-        }
-    }
-}
-
 void add_body(World &world, RigidBody &body) {
     TUMBLE_ASSERT(body.motion_type == MotionType::DYNAMIC && body.set_index == solver_set::AWAKE && body.island.island == NONE);
     const uint32_t id = create_island(world);
     Bodies &bodies = world.bodies;
     append(world.islands.list[id].bodies, id, body.index, [&](uint32_t i) -> IslandLinks & { return body_links(bodies, i); });
-    link_joints_of(world, body);
 }
 
 void remove_body(World &world, RigidBody &body) {
@@ -170,10 +155,6 @@ void remove_body(World &world, RigidBody &body) {
         const int32_t contact_index = contacts::edge_contact(key);
         key = world.contacts.contacts[(uint32_t)contact_index].edges[contacts::edge_side(key)].next;
         unlink_contact(world.islands, world.contacts, contact_index);
-    }
-    for (uint32_t i = 0; i < body.constraint_ids.length; i++) {
-        ConstraintBase *joint = constraints::get(world.constraints, body.constraint_ids[i]);
-        if (joint != nullptr) unlink_joint(world, *joint);
     }
     const uint32_t id = body.island.island;
     Bodies &bodies = world.bodies;
@@ -224,6 +205,8 @@ static void add_joint_to_set(World &world, ConstraintBase &joint, uint32_t set_i
 }
 
 void link_joint(World &world, ConstraintBase &joint) {
+    if (!joint.enabled) return;
+    TUMBLE_ASSERT(joint.island.island == NONE && joint.set_index == solver_set::NONE);
     RigidBody &body_a = *world.bodies.pool[joint.body_index_a];
     RigidBody &body_b = *world.bodies.pool[joint.body_index_b];
     if (body_a.island.island == NONE && body_b.island.island == NONE) return;
@@ -590,7 +573,7 @@ bool validate(World &world) {
         if (!list_holds(island.joints, id, [&](uint32_t i) -> IslandLinks & { return joint_links(constraints, i); },
                         [&](uint32_t i) {
                             const ConstraintBase &joint = joint_at(constraints, i);
-                            return joint.set_index == set_index && set.joints[joint.local_index] == joint.id &&
+                            return joint.enabled && joint.set_index == set_index && set.joints[joint.local_index] == joint.id &&
                                    (bodies.pool[joint.body_index_a]->island.island == id || bodies.pool[joint.body_index_b]->island.island == id);
                         })) {
             return false;

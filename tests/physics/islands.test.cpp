@@ -227,3 +227,58 @@ void test_islands_motion_type_change_leaves_and_joins_islands(TestCtx &ctx) {
     CHECK(ctx, island_of(scene, a).bodies.count == 3 && island_of(scene, a).joints.count == 2);
     release_contact_scene(scene);
 }
+
+void test_islands_disabled_joint_stays_unlinked_across_motion_type_changes(TestCtx &ctx) {
+    ContactScene scene = make_contact_scene();
+    World &world = *scene.world;
+    BodyId body = add_sphere(scene, MotionType::DYNAMIC, {0.0f, 0.0f, 0.0f});
+    BodyId anchor = add_sphere(scene, MotionType::DYNAMIC, {2.0f, 0.0f, 0.0f});
+    const ConstraintId id = point_constraint::create(world, body, anchor, {});
+    CHECK(ctx, constraints::set_enabled(world, id, false));
+    const ConstraintBase &joint = *constraints::get(world.constraints, id);
+
+    rigid_body::set_motion_type(world, anchor, MotionType::STATIC, false);
+    CHECK(ctx, joint.island.island == islands::NONE && joint.set_index == solver_set::NONE);
+    rigid_body::sleep(world, body);
+    rigid_body::set_motion_type(world, anchor, MotionType::DYNAMIC, true);
+    CHECK(ctx, !same_island(scene, body, anchor) && rigid_body::is_sleeping(world, body));
+    rigid_body::set_motion_type(world, anchor, MotionType::KINEMATIC, false);
+    rigid_body::wake(world, body);
+    rigid_body::sleep(world, body);
+    CHECK(ctx, rigid_body::is_sleeping(world, body) && island_of(scene, body).joints.count == 0);
+    rigid_body::set_linear_velocity(world, anchor, vec3f::make(3.0f, 0.0f, 0.0f));
+    step_world(world);
+    CHECK(ctx, vec3f::x(rigid_body::get_position(world, anchor)) > 2.0f);
+    CHECK(ctx, vec3f::x(rigid_body::get_position(world, body)) == 0.0f && rigid_body::is_sleeping(world, body));
+
+    CHECK(ctx, constraints::set_enabled(world, id, true));
+    CHECK(ctx, joint.set_index == solver_set::AWAKE && island_of(scene, body).joints.head == id);
+    step_world(world);
+    CHECK(ctx, vec3f::x(rigid_body::get_position(world, body)) > 0.0f);
+    CHECK(ctx, islands::validate(world));
+    release_contact_scene(scene);
+}
+
+void test_islands_sleeping_joint_follows_static_anchor_becoming_kinematic(TestCtx &ctx) {
+    ContactScene scene = make_contact_scene();
+    World &world = *scene.world;
+    BodyId anchor = add_sphere(scene, MotionType::STATIC, {2.0f, 0.0f, 0.0f});
+    BodyId body = add_sphere(scene, MotionType::DYNAMIC, {0.0f, 0.0f, 0.0f});
+    const ConstraintId id = point_constraint::create(world, anchor, body, {});
+    const ConstraintBase &joint = *constraints::get(world.constraints, id);
+    rigid_body::sleep(world, body);
+    CHECK(ctx, rigid_body::is_sleeping(world, body) && joint.set_index == record_of(scene, body).set_index);
+
+    rigid_body::set_motion_type(world, anchor, MotionType::KINEMATIC, false);
+    CHECK(ctx, rigid_body::is_active(world, body) && joint.set_index == solver_set::AWAKE);
+    CHECK(ctx, joint.island.island == record_of(scene, body).island.island && island_of(scene, body).joints.count == 1);
+    rigid_body::set_linear_velocity(world, anchor, vec3f::make(3.0f, 0.0f, 0.0f));
+    for (int i = 0; i < 10; i++) step_world(world);
+    CHECK(ctx, vec3f::x(rigid_body::get_position(world, body)) > 0.45f);
+
+    rigid_body::set_motion_type(world, anchor, MotionType::STATIC, false);
+    rigid_body::sleep(world, body);
+    CHECK(ctx, rigid_body::is_sleeping(world, body) && joint.set_index == record_of(scene, body).set_index);
+    CHECK(ctx, islands::validate(world));
+    release_contact_scene(scene);
+}

@@ -356,8 +356,8 @@ bool remove(World &world, BodyId body_id) {
     if (body == nullptr) return false;
 
     if (bodies::is_active(*body)) sleep::notify_deactivated(bodies, *body);
-    islands::remove_body(world, *body);
     constraints::destroy_body_constraints(world, *body);
+    islands::remove_body(world, *body);
     contacts::purge_body_contacts(world.contacts, bodies, world.islands, *body, world.events);
     broadphase::remove_body(world.broadphase, body);
     solver_sets::remove_body(bodies, *body);
@@ -750,11 +750,16 @@ void set_motion_type(World &world, BodyId body_id, MotionType motion_type, bool 
     const MotionType old_motion_type = body->motion_type;
     if (old_motion_type == motion_type) return;
 
-    // a body leaving the dynamic bodies wakes its island first, then leaves it
-    if (old_motion_type == MotionType::DYNAMIC) {
-        sleep::wake(world, body);
-        islands::remove_body(world, *body);
+    sleep::wake(world, body);
+    for (uint32_t i = 0; i < body->constraint_ids.length; i++) {
+        ConstraintBase &joint = *constraints::get(world.constraints, body->constraint_ids[i]);
+        if (!joint.enabled) continue;
+        const uint32_t other = joint.body_index_a == body->index ? joint.body_index_b : joint.body_index_a;
+        sleep::wake(world, bodies.pool[other]);
+        islands::unlink_joint(world, joint);
     }
+    islands::remove_body(world, *body);
+
     const bool changes_tree = (old_motion_type == MotionType::STATIC) != (motion_type == MotionType::STATIC);
     if (changes_tree) broadphase::remove_body(world.broadphase, body);
     body->motion_type = motion_type;
@@ -765,19 +770,14 @@ void set_motion_type(World &world, BodyId body_id, MotionType motion_type, bool 
 
     // a static body is in the static set; one that stops being static starts awake
     if (motion_type == MotionType::STATIC) {
-        if (bodies::is_active(*body)) {
-            sleep::sleep_into(bodies, body, solver_set::STATIC);
-        } else {
-            solver_sets::move_body(bodies, *body, solver_set::STATIC);
-        }
+        sleep::sleep_into(bodies, body, solver_set::STATIC);
     } else if (old_motion_type == MotionType::STATIC || wake || motion_type == MotionType::DYNAMIC) {
         sleep::wake(world, body);
     }
 
-    if (motion_type == MotionType::DYNAMIC) {
-        islands::add_body(world, *body);
-    } else if (old_motion_type == MotionType::DYNAMIC) {
-        islands::link_joints_of(world, *body);
+    if (motion_type == MotionType::DYNAMIC) islands::add_body(world, *body);
+    for (uint32_t i = 0; i < body->constraint_ids.length; i++) {
+        islands::link_joint(world, *constraints::get(world.constraints, body->constraint_ids[i]));
     }
 
     MotionProperties &motion = bodies::sim(bodies, *body).motion;

@@ -61,11 +61,7 @@ namespace islands {
 
 Islands create();
 
-/** a new island of the awake set holding the dynamic body, and its joints linked */
 void add_body(World &world, RigidBody &body);
-/** links each of the body's joints in no island, which a body that stopped being dynamic left them in */
-void link_joints_of(World &world, RigidBody &body);
-/** the dynamic body out of its island, which goes if empty, with its contacts and joints unlinked */
 void remove_body(World &world, RigidBody &body);
 
 /**
