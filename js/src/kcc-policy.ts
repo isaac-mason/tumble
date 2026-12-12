@@ -11,7 +11,7 @@ export type KCCBodyPolicy = {
     canPushCharacter: boolean;
     /** false: the character does not push it */
     canReceiveImpulses: boolean;
-    /** false: no sliding along a still, walkable surface of it (jolt's slide prevention) */
+    /** false: no sliding along a still, walkable surface of it */
     slideOnWalkable: boolean;
     /** added to the body's velocities where the character meets it, as a conveyor's belt moves */
     surfaceLinearVelocity: Vec3;
