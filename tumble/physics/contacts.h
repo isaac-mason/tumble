@@ -99,6 +99,7 @@ struct Contacts {
         uint32_t colour;
         uint32_t graph_index;
         bool touching;
+        bool connects_dynamic_bodies;
         /** a shape of the pair can give more than one manifold */
         bool multi_manifold;
         bool pair_rejected;
@@ -124,10 +125,6 @@ struct Contacts {
         StaticBody side;
     };
     collections::Array<RowRange> row_ranges;
-    /**
-     * each contact's island of the two dynamic bodies it makes constraints between, in its list of contacts; none when it makes
-     * none, or a body is not dynamic
-     */
     collections::Array<IslandLinks> contact_islands;
     /** each contact's manifold_count != 0, apart from the contact */
     collections::Array<uint8_t> contact_has_manifolds;

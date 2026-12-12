@@ -62,10 +62,6 @@ Islands create();
 void add_body(World &world, RigidBody &body);
 void remove_body(World &world, RigidBody &body);
 
-/**
- * the contact joins the islands of its two dynamic bodies, which merge, its sleeping body or bodies woken. it makes
- * constraints, and is in no island
- */
 void link_contact(World &world, int32_t contact_index);
 /** the contact out of its island, if in one, which may now have come apart */
 void unlink_contact(Islands &islands, Contacts &contacts, int32_t contact_index);

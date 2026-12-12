@@ -395,3 +395,33 @@ void test_graph_begins_reuse_colours_released_in_the_same_step(TestCtx &ctx) {
     CHECK(ctx, world.contacts.contacts[ab].colour == 0 && world.contacts.contacts[ac].colour == 1);
     release_contact_scene(scene);
 }
+
+void test_graph_wake_restores_island_contacts_before_joints_after_split(TestCtx &ctx) {
+    ContactScene scene = make_contact_scene();
+    World &world = *scene.world;
+    const BodyId floor = add_sphere(scene, MotionType::STATIC, {0, -1, 0});
+    const BodyId box = add_sphere(scene, MotionType::DYNAMIC, {0, 0, 0});
+    const BodyId wall = add_sphere(scene, MotionType::STATIC, {-1, 0, 0});
+    const BodyId other = add_sphere(scene, MotionType::DYNAMIC, {1, 0, 0});
+    const BodyId anchor = add_sphere(scene, MotionType::STATIC, {0, 1, 0});
+    const uint32_t floor_contact = touch(scene, floor, box);
+    const uint32_t wall_contact = touch(scene, box, wall);
+    const uint32_t bridge = touch(scene, box, other);
+    const ConstraintId joint = point_constraint::create(world, box, anchor, {});
+    const auto &contacts = world.contacts.contacts;
+    const uint32_t top = constraint_graph::OVERFLOW_COLOUR - 1;
+    CHECK(ctx, contacts[floor_contact].colour == top && contacts[wall_contact].colour == top - 1);
+    untouch(scene, bridge);
+    rigid_body::sleep(world, box);
+    CHECK(ctx, rigid_body::is_sleeping(world, box) && !rigid_body::is_sleeping(world, other));
+    CHECK(ctx, island_of(scene, box).contacts.count == 2 && island_of(scene, other).contacts.count == 0);
+    CHECK(ctx, contacts[floor_contact].colour == contacts::NO_COLOUR && contacts[wall_contact].colour == contacts::NO_COLOUR);
+    CHECK(ctx, islands::validate(world));
+    rigid_body::wake(world, box);
+    CHECK(ctx, contacts[floor_contact].colour == top && contacts[wall_contact].colour == top - 1);
+    CHECK(ctx, constraints::get(world.constraints, joint)->colour == top - 2);
+    untouch(scene, floor_contact);
+    CHECK(ctx, island_of(scene, box).constraint_remove_count == 0);
+    CHECK(ctx, islands::validate(world));
+    release_contact_scene(scene);
+}
