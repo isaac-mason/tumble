@@ -320,3 +320,58 @@ void test_islands_merging_away_a_split_candidate_cancels_the_task(TestCtx &ctx) 
     CHECK(ctx, same_island(scene, a, b) && islands::validate(world));
     release_contact_scene(scene);
 }
+
+void test_graph_contacts_and_joints_share_colours_across_set_changes(TestCtx &ctx) {
+    ContactScene scene = make_contact_scene();
+    World &world = *scene.world;
+    const BodyId ground = add_sphere(scene, MotionType::STATIC, {0, -4, 0});
+    const BodyId a = add_sphere(scene, MotionType::DYNAMIC, {0, 0, 0});
+    const BodyId b = add_sphere(scene, MotionType::DYNAMIC, {2, 0, 0});
+    const BodyId c = add_sphere(scene, MotionType::DYNAMIC, {4, 0, 0});
+    const BodyId d = add_sphere(scene, MotionType::DYNAMIC, {6, 0, 0});
+    const uint32_t ag = touch(scene, a, ground);
+    const uint32_t cg = touch(scene, c, ground);
+    const uint32_t ab = touch(scene, a, b);
+    const ConstraintId ac = point_constraint::create(world, a, c, {});
+    const ConstraintId bg = point_constraint::create(world, b, ground, {});
+    const ConstraintId dg = point_constraint::create(world, d, ground, {});
+    const auto &graph = world.islands.graph;
+    const auto &contacts = world.contacts.contacts;
+    const auto &top = graph.colours[constraint_graph::OVERFLOW_COLOUR - 1];
+    CHECK(ctx, top.contacts.length == 2 && top.joints.length == 2);
+    CHECK(ctx, contacts[ab].colour == 0 && constraints::get(world.constraints, ac)->colour == 1);
+    untouch(scene, ag);
+    CHECK(ctx, top.contacts.length == 1 && top.contacts[0] == cg && contacts[cg].graph_index == 0);
+    constraints::set_enabled(world, bg, false);
+    CHECK(ctx, top.joints.length == 1 && top.joints[0].id == dg && constraints::get(world.constraints, dg)->graph_index == 0);
+    constraints::set_enabled(world, bg, true);
+    rigid_body::sleep(world, b);
+    CHECK(ctx, top.contacts.length == 0 && top.joints.length == 1 && contacts[cg].colour == contacts::NO_COLOUR);
+    CHECK(ctx, graph.body_colours[record_of(scene, a).index] == 0 && graph.body_colours[record_of(scene, b).index] == 0);
+    rigid_body::wake(world, a);
+    CHECK(ctx, top.contacts.length == 1 && top.joints.length == 2 && contacts[cg].colour == constraint_graph::OVERFLOW_COLOUR - 1);
+    CHECK(ctx, contacts[ab].colour != constraints::get(world.constraints, ac)->colour);
+    rigid_body::set_motion_type(world, ground, MotionType::DYNAMIC, true);
+    CHECK(ctx, top.contacts.length == 0 && top.joints.length == 0 && !contacts[cg].touching);
+    release_contact_scene(scene);
+}
+
+void test_graph_overflow_persists_until_the_constraint_leaves(TestCtx &ctx) {
+    ContactScene scene = make_contact_scene();
+    World &world = *scene.world;
+    const BodyId hub = add_sphere(scene, MotionType::DYNAMIC, {0, 0, 0});
+    uint32_t ids[constraint_graph::DYNAMIC_COUNT + 1];
+    for (uint32_t i = 0; i <= constraint_graph::DYNAMIC_COUNT; i++) {
+        ids[i] = touch(scene, hub, add_sphere(scene, MotionType::DYNAMIC, {2.0f + 2.0f * i, 0, 0}));
+        CHECK(ctx, world.contacts.contacts[ids[i]].colour == (i < constraint_graph::DYNAMIC_COUNT ? i : constraint_graph::OVERFLOW_COLOUR));
+    }
+    const auto &overflow = world.islands.graph.colours[constraint_graph::OVERFLOW_COLOUR].contacts;
+    untouch(scene, ids[0]);
+    CHECK(ctx, overflow.length == 1 && overflow[0] == ids[constraint_graph::DYNAMIC_COUNT]);
+    islands::link_contact(world, ids[0]);
+    CHECK(ctx, world.contacts.contacts[ids[0]].colour == 0);
+    rigid_body::remove(world, hub);
+    CHECK(ctx, overflow.length == 0);
+    for (const auto &colour : world.islands.graph.colours) CHECK(ctx, colour.contacts.length == 0);
+    release_contact_scene(scene);
+}

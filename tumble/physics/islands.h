@@ -5,7 +5,7 @@
 #include "tumble/config.h"
 #include "tumble/physics/body/rigid_body.h"
 #include "tumble/physics/broadphase/broadphase.h"
-#include "tumble/physics/constraints/constraints.h"
+#include "tumble/physics/constraints/constraint_graph.h"
 #include "tumble/physics/contacts.h"
 #include "tumble/physics/island_links.h"
 #include "tumble/physics/pairs.h"
@@ -44,6 +44,7 @@ struct Island {
 };
 
 struct Islands {
+    ConstraintGraph graph;
     /** by island id; a free record is kept for the next island to take */
     collections::Array<Island> list;
     collections::Array<uint32_t> free_ids;

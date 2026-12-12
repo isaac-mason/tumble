@@ -29,10 +29,8 @@ struct SolverBody {
 };
 
 struct ContactEntry {
-    uint32_t group;
-    uint32_t row_count;
+    uint32_t first_row;
     uint32_t type_index;
-    StaticBody side;
 };
 
 struct ManifoldLayout {
@@ -298,11 +296,11 @@ void fill_batch(ContactBatch &batch, ContactPointBlock *points, const ContactSol
         valid[lane] = __builtin_bit_cast(float, ~0u);
         batch.state_a[lane] = a.slot;
         batch.state_b[lane] = b.slot;
-        if (a.motion_type == MotionType::DYNAMIC && a.slot < solver.body_colours.length) {
+        if (a.motion_type == MotionType::DYNAMIC && a.slot < solver.awake_count) {
             batch.write_lanes |= 1u << lane;
             if (a.translation_locked) batch.translation_locked_lanes |= 1u << lane;
         }
-        if (b.motion_type == MotionType::DYNAMIC && b.slot < solver.body_colours.length) {
+        if (b.motion_type == MotionType::DYNAMIC && b.slot < solver.awake_count) {
             batch.write_lanes |= 16u << lane;
             if (b.translation_locked) batch.translation_locked_lanes |= 16u << lane;
         }
@@ -313,7 +311,7 @@ void fill_batch(ContactBatch &batch, ContactPointBlock *points, const ContactSol
         body_a[lane] = body_b[lane] = &still_body;
         tangents[lane] = vec3f::zero();
         valid[lane] = 0.0f;
-        batch.state_a[lane] = batch.state_b[lane] = solver.body_colours.length + 1;
+        batch.state_a[lane] = batch.state_b[lane] = solver.awake_count + 1;
     }
 
     const V128 zero = v4f::zero();
@@ -430,60 +428,6 @@ void fill_batch(ContactBatch &batch, ContactPointBlock *points, const ContactSol
     }
 }
 
-template <typename Body>
-uint32_t assign_colour(uint32_t *body_colours, const Body &body_a, const Body &body_b) {
-    const bool dynamic_a = body_a.motion_type == MotionType::DYNAMIC;
-    const bool dynamic_b = body_b.motion_type == MotionType::DYNAMIC;
-    if ((dynamic_a && body_a.active_index == sleep::INACTIVE_BODY_INDEX) || (dynamic_b && body_b.active_index == sleep::INACTIVE_BODY_INDEX)) {
-        return OVERFLOW_COLOUR;
-    }
-    if (dynamic_a && dynamic_b) {
-        uint32_t &colours_a = body_colours[body_a.active_index];
-        uint32_t &colours_b = body_colours[body_b.active_index];
-        for (uint32_t colour = 0; colour < DYNAMIC_COLOUR_COUNT; colour++) {
-            const uint32_t bit = 1u << colour;
-            if ((colours_a | colours_b) & bit) continue;
-            colours_a |= bit;
-            colours_b |= bit;
-            return colour;
-        }
-        return OVERFLOW_COLOUR;
-    }
-    uint32_t &colours = body_colours[dynamic_a ? body_a.active_index : body_b.active_index];
-    for (uint32_t colour = OVERFLOW_COLOUR - 1; colour >= 1; colour--) {
-        const uint32_t bit = 1u << colour;
-        if (colours & bit) continue;
-        colours |= bit;
-        return colour;
-    }
-    return OVERFLOW_COLOUR;
-}
-
-template <typename Body>
-uint32_t keep_colour(uint32_t *body_colours, const Body &body_a, const Body &body_b, uint32_t colour) {
-    if (colour == contacts::NO_COLOUR) return contacts::NO_COLOUR;
-    const bool dynamic_a = body_a.motion_type == MotionType::DYNAMIC;
-    const bool dynamic_b = body_b.motion_type == MotionType::DYNAMIC;
-    if ((dynamic_a && body_a.active_index == sleep::INACTIVE_BODY_INDEX) || (dynamic_b && body_b.active_index == sleep::INACTIVE_BODY_INDEX)) {
-        return contacts::NO_COLOUR;
-    }
-    const uint32_t bit = 1u << colour;
-    if (dynamic_a && dynamic_b) {
-        uint32_t &colours_a = body_colours[body_a.active_index];
-        uint32_t &colours_b = body_colours[body_b.active_index];
-        if (colour >= DYNAMIC_COLOUR_COUNT || ((colours_a | colours_b) & bit)) return contacts::NO_COLOUR;
-        colours_a |= bit;
-        colours_b |= bit;
-        return colour;
-    }
-    uint32_t &colours = body_colours[dynamic_a ? body_a.active_index : body_b.active_index];
-    if (colour < 1 || colour >= OVERFLOW_COLOUR || (colours & bit)) return contacts::NO_COLOUR;
-    colours |= bit;
-    return colour;
-}
-
-uint32_t group_of(uint32_t colour) { return colour == OVERFLOW_COLOUR ? 0 : colour + 1; }
-
 constexpr uint32_t STATIC_BODY_KINDS = 3;
 constexpr uint32_t SINGLE_TYPES = manifold::MAX_CONTACT_POINTS * STATIC_BODY_KINDS;
 
@@ -497,7 +441,6 @@ StaticBody static_body_of(const Body &body_a, const Body &body_b) {
 struct ColourTypes {
     uint32_t first_type;
     uint32_t type_count;
-    uint32_t multi_count;
 };
 
 uint32_t get_or_create_type(ColourTypes &colour, TypeBatch *types, const ContactRow *rows, uint32_t count, StaticBody side) {
@@ -625,25 +568,6 @@ BodyState *prepare_states(Bodies &bodies) {
     return states;
 }
 
-void begin_colouring(ContactSolver &solver, TempAllocator &temp, const Bodies &bodies) {
-    solver.body_colours = temp_allocator::allocate_span<uint32_t>(temp, bodies::awake_count(bodies));
-    for (uint32_t i = 0; i < solver.body_colours.length; i++) solver.body_colours[i] = 0;
-}
-
-struct ColourBody {
-    MotionType motion_type;
-    uint32_t active_index;
-};
-
-static ColourBody colour_body(const JointBody &body, uint32_t active_body_count) {
-    return {body.dynamic ? MotionType::DYNAMIC : MotionType::STATIC, body.slot < active_body_count ? body.slot : sleep::INACTIVE_BODY_INDEX};
-}
-
-uint32_t colour_group(ContactSolver &solver, const JointBody &body_a, const JointBody &body_b) {
-    const uint32_t count = solver.body_colours.length;
-    return group_of(assign_colour(solver.body_colours.data, colour_body(body_a, count), colour_body(body_b, count)));
-}
-
 [[gnu::noinline]] void prepare(ContactSolver &solver, World &world, float warm_start_ratio, Softness contact_softness, Softness static_softness,
              float speculative_distance) {
     TempAllocator &temp = world.temp_allocator;
@@ -653,23 +577,7 @@ uint32_t colour_group(ContactSolver &solver, const JointBody &body_a, const Join
     const uint32_t item_count = contact_constraints.rows.length;
     ContactRow *rows = contact_constraints.rows.data;
 
-    // a contact's rows are together; a contact solved a manifold at a time has them in its manifolds' order
-    for (uint32_t k = 1; k < item_count; k++) {
-        if (rows[k - 1].contact_index != rows[k].contact_index || rows[k - 1].manifold_index <= rows[k].manifold_index) continue;
-        const ContactRow row = rows[k];
-        uint32_t i = k;
-        while (i > 0 && rows[i - 1].contact_index == row.contact_index && rows[i - 1].manifold_index > row.manifold_index) {
-            rows[i] = rows[i - 1];
-            i--;
-        }
-        rows[i] = row;
-    }
-    const auto group_end = [&](uint32_t first) {
-        uint32_t end = first + 1;
-        while (end < item_count && rows[end].contact_index == rows[first].contact_index) end++;
-        return end;
-    };
-
+    solver.awake_count = bodies::awake_count(bodies);
     solver.bodies = temp_allocator::allocate_span<SolverBody>(temp, bodies.pool.length);
     SolverBody *const table = solver.bodies.data;
     solver.entries = temp_allocator::allocate_span<ContactEntry>(temp, item_count);
@@ -683,19 +591,9 @@ uint32_t colour_group(ContactSolver &solver, const JointBody &body_a, const Join
     solver.static_softness = static_softness;
     solver.inv_speculative_distance = speculative_distance > 0.0f ? 1.0f / speculative_distance : 0.0f;
 
-    ColourTypes colours[GRAPH_GROUP_COUNT] = {};
-    const auto record_contact = [&](uint32_t first, uint32_t end, uint32_t colour, StaticBody side) {
-        const uint32_t group = group_of(colour);
-        colours[group].type_count = SINGLE_TYPES;
-        if (group == 0) {
-            for (uint32_t i = first; i < end; i++) solver.entries[i] = {group, 1, 0, StaticBody::NONE};
-        } else {
-            solver.entries[first] = {group, end - first, 0, side};
-            if (end - first > 1) colours[group].multi_count++;
-        }
-    };
-    uint32_t uncoloured = 0;
-    auto uncoloured_contacts = temp_allocator::allocate_span<uint32_t>(temp, 2 * item_count);
+    const ConstraintGraph &graph = world.islands.graph;
+    solver.type_batches = temp_allocator::allocate_span<TypeBatch>(temp, item_count + GRAPH_GROUP_COUNT * SINGLE_TYPES);
+    TypeBatch *types = solver.type_batches.data;
     auto cached = temp_allocator::allocate_span<uint32_t>(temp, (bodies.pool.length + 31) / 32);
     for (uint32_t i = 0; i < cached.length; i++) cached[i] = 0;
     const auto body_for = [&](uint32_t index) -> const SolverBody & {
@@ -707,60 +605,39 @@ uint32_t colour_group(ContactSolver &solver, const JointBody &body_a, const Join
         }
         return table[index];
     };
-    for (uint32_t first = 0, end; first < item_count; first = end) {
-        end = group_end(first);
-        const ContactRow &row = rows[first];
-        TUMBLE_ASSERT(row.colour == contacts.contacts[row.contact_index].colour);
-        const SolverBody &body_a = body_for(row.body_index_a);
-        const SolverBody &body_b = body_for(row.body_index_b);
-        const uint32_t kept = keep_colour(solver.body_colours.data, body_a, body_b, row.colour);
-        if (kept == contacts::NO_COLOUR) {
-            uncoloured_contacts[2 * uncoloured] = first;
-            uncoloured_contacts[2 * uncoloured + 1] = end;
-            uncoloured++;
-        } else {
-            record_contact(first, end, kept, static_body_of(body_a, body_b));
-        }
-    }
-    for (uint32_t i = 0; i < uncoloured; i++) {
-        const ContactRow &row = rows[uncoloured_contacts[2 * i]];
-        const SolverBody &body_a = table[row.body_index_a];
-        const SolverBody &body_b = table[row.body_index_b];
-        const uint32_t colour = assign_colour(solver.body_colours.data, body_a, body_b);
-        contacts.contacts[row.contact_index].colour = colour == OVERFLOW_COLOUR ? contacts::NO_COLOUR : colour;
-        record_contact(uncoloured_contacts[2 * i], uncoloured_contacts[2 * i + 1], colour, static_body_of(body_a, body_b));
-    }
-    temp_allocator::free_span(temp, cached);
-    temp_allocator::free_span(temp, uncoloured_contacts);
-
-    uint32_t capacity = 0;
-    for (ColourTypes &colour : colours) {
-        colour.first_type = capacity;
-        capacity += colour.type_count + colour.multi_count;
-    }
-    solver.type_batches = temp_allocator::allocate_span<TypeBatch>(temp, capacity);
-    TypeBatch *types = solver.type_batches.data;
-    for (const ColourTypes &colour : colours) {
-        for (uint32_t i = 0; i < colour.type_count; i++) {
-            const StaticBody side = (StaticBody)(i % STATIC_BODY_KINDS);
-            const uint32_t points = i / STATIC_BODY_KINDS + 1;
-            types[colour.first_type + i] = {{side, {}}, 0, 1, points, 0, 0, 0};
-        }
-    }
-    for (uint32_t first = 0; first < item_count;) {
-        ContactEntry &entry = solver.entries[first];
-        entry.type_index = get_or_create_type(colours[entry.group], types, rows + first, entry.row_count, entry.side);
-        types[entry.type_index].constraint_count++;
-        first += entry.row_count;
-    }
-
+    uint32_t num_entries = 0;
+    uint32_t num_types = 0;
     uint32_t num_batches = 0;
     uint32_t num_points = 0;
+    uint32_t first_wide = 0;
     for (uint32_t group = 0; group < GRAPH_GROUP_COUNT; group++) {
         solver.group_batch_start[group] = num_batches;
-        const ColourTypes &colour = colours[group];
-        for (uint32_t i = 0; i < colour.type_count; i++) {
-            TypeBatch &type = types[colour.first_type + i];
+        const auto &ids = graph.group(group).contacts;
+        if (ids.length == 0) continue;
+        ColourTypes colour = {num_types, SINGLE_TYPES};
+        for (uint32_t i = 0; i < SINGLE_TYPES; i++) {
+            const StaticBody side = (StaticBody)(i % STATIC_BODY_KINDS);
+            const uint32_t points = i / STATIC_BODY_KINDS + 1;
+            types[num_types + i] = {{side, {}}, 0, 1, points, 0, 0, 0};
+        }
+        for (uint32_t i = 0; i < ids.length; i++) {
+            const auto range = contacts.row_ranges[ids[i]];
+            TUMBLE_ASSERT(range.count != 0 && range.first + range.count <= item_count && rows[range.first].contact_index == ids[i]);
+            const ContactRow &row = rows[range.first];
+            const SolverBody &a = body_for(row.body_index_a);
+            const SolverBody &b = body_for(row.body_index_b);
+            const StaticBody side = group == 0 ? StaticBody::NONE : static_body_of(a, b);
+            const uint32_t count = group == 0 ? 1 : range.count;
+            for (uint32_t r = range.first; r < range.first + range.count; r += count) {
+                const uint32_t type = get_or_create_type(colour, types, rows + r, count, side);
+                types[type].constraint_count++;
+                solver.entries[num_entries++] = {r, type};
+            }
+        }
+        if (group == 0) first_wide = num_entries;
+        num_types += colour.type_count;
+        for (uint32_t i = colour.first_type; i < num_types; i++) {
+            TypeBatch &type = types[i];
             const uint32_t bundles = group == 0 ? type.constraint_count : (type.constraint_count + 3) / 4;
             type.first_batch = num_batches;
             type.first_point = num_points;
@@ -768,13 +645,13 @@ uint32_t colour_group(ContactSolver &solver, const JointBody &body_a, const Join
             num_points += bundles * type.point_count;
         }
     }
+    temp_allocator::free_span(temp, cached);
     solver.group_batch_start[GRAPH_GROUP_COUNT] = num_batches;
     solver.batches = temp_allocator::allocate_span<ContactBatch>(temp, num_batches);
     solver.points = temp_allocator::allocate_span<ContactPointBlock>(temp, num_points);
-    for (uint32_t first = 0; first < item_count;) {
-        const ContactEntry &entry = solver.entries[first];
-        add_to_bundle(solver.batches.data, types[entry.type_index], rows, first, entry.group == 0 ? 1 : 4);
-        first += entry.row_count;
+    for (uint32_t i = 0; i < num_entries; i++) {
+        const ContactEntry &entry = solver.entries[i];
+        add_to_bundle(solver.batches.data, types[entry.type_index], rows, entry.first_row, i < first_wide ? 1 : 4);
     }
 }
 
@@ -1032,7 +909,6 @@ void release(ContactSolver &solver, TempAllocator &temp) {
     temp_allocator::free_span(temp, solver.type_batches);
     temp_allocator::free_span(temp, solver.entries);
     temp_allocator::free_span(temp, solver.bodies);
-    temp_allocator::free_span(temp, solver.body_colours);
     solver = {};
 }
 

@@ -149,12 +149,12 @@ void add_body(World &world, RigidBody &body) {
 }
 
 void remove_body(World &world, RigidBody &body) {
-    if (body.island.island == NONE) return;
     for (int32_t key = body.head_pair_key; key != contacts::INVALID_CONTACT_KEY;) {
         const int32_t contact_index = contacts::edge_contact(key);
         key = world.contacts.contacts[(uint32_t)contact_index].edges[contacts::edge_side(key)].next;
         unlink_contact(world.islands, world.contacts, contact_index);
     }
+    if (body.island.island == NONE) return;
     const uint32_t id = body.island.island;
     Bodies &bodies = world.bodies;
     Island &island = world.islands.list[id];
@@ -167,9 +167,11 @@ void link_contact(World &world, int32_t contact_index) {
     TUMBLE_ASSERT(world.contacts.contact_islands[(uint32_t)contact_index].island == NONE);
     RigidBody &body_a = *world.bodies.pool[(uint32_t)contact.body_index[0]];
     RigidBody &body_b = *world.bodies.pool[(uint32_t)contact.body_index[1]];
-    TUMBLE_ASSERT(body_a.island.island != NONE && body_b.island.island != NONE);
-    if (bodies::is_sleeping(body_a)) wake_set(world, body_a.set_index);
-    if (bodies::is_sleeping(body_b)) wake_set(world, body_b.set_index);
+    if (body_a.motion_type == MotionType::DYNAMIC && bodies::is_sleeping(body_a)) wake_set(world, body_a.set_index);
+    if (body_b.motion_type == MotionType::DYNAMIC && bodies::is_sleeping(body_b)) wake_set(world, body_b.set_index);
+    contact.touching = true;
+    constraint_graph::add_contact(world.islands.graph, world.contacts, world.bodies, contact_index);
+    if (body_a.island.island == NONE || body_b.island.island == NONE) return;
 
     const uint32_t id = merge(world, body_a.island.island, body_b.island.island);
     Contacts &contacts = world.contacts;
@@ -177,6 +179,8 @@ void link_contact(World &world, int32_t contact_index) {
 }
 
 void unlink_contact(Islands &islands, Contacts &contacts, int32_t contact_index) {
+    constraint_graph::remove_contact(islands.graph, contacts, contact_index);
+    contacts.contacts[contact_index].touching = false;
     const uint32_t island_id = contacts.contact_islands[(uint32_t)contact_index].island;
     if (island_id == NONE) return;
     Island &island = islands.list[island_id];
@@ -185,6 +189,7 @@ void unlink_contact(Islands &islands, Contacts &contacts, int32_t contact_index)
 }
 
 static void remove_joint_from_set(World &world, ConstraintBase &joint) {
+    if (joint.set_index == solver_set::AWAKE) constraint_graph::remove_joint(world.islands.graph, world.constraints, joint);
     collections::Array<ConstraintId> &joints = world.bodies.sets.sets[joint.set_index].joints;
     const uint32_t last = joints.length - 1;
     if (joint.local_index != last) {
@@ -201,6 +206,7 @@ static void add_joint_to_set(World &world, ConstraintBase &joint, uint32_t set_i
     joint.set_index = set_index;
     joint.local_index = joints.length;
     joints.push(joint.id);
+    if (set_index == solver_set::AWAKE) constraint_graph::add_joint(world.islands.graph, joint, world.bodies);
 }
 
 void link_joint(World &world, ConstraintBase &joint) {
@@ -232,6 +238,20 @@ void unlink_joint(World &world, ConstraintBase &joint) {
     remove_joint_from_set(world, joint);
 }
 
+static void move_contacts(World &world, const RigidBody &body, bool awake) {
+    for (int32_t key = body.head_pair_key; key != contacts::INVALID_CONTACT_KEY;) {
+        const uint32_t index = contacts::edge_contact(key);
+        const auto &contact = world.contacts.contacts[index];
+        key = contact.edges[contacts::edge_side(key)].next;
+        if (!contact.touching || (contact.colour != contacts::NO_COLOUR) == awake) continue;
+        if (awake) {
+            constraint_graph::add_contact(world.islands.graph, world.contacts, world.bodies, index);
+        } else {
+            constraint_graph::remove_contact(world.islands.graph, world.contacts, index);
+        }
+    }
+}
+
 void wake_set(World &world, uint32_t set_index) {
     Bodies &bodies = world.bodies;
     SolverSet &set = bodies.sets.sets[set_index];
@@ -260,6 +280,7 @@ void wake_set(World &world, uint32_t set_index) {
     for (uint32_t id = island.bodies.head; id != NONE; id = next) {
         RigidBody &body = *bodies.pool[id];
         next = body.island.next;
+        move_contacts(world, body, true);
         sleep::reset_sleep_timer(bodies, body);
         solver_sets::move_body(bodies, body, solver_set::AWAKE);
         sleep::notify_activated(bodies, body);
@@ -308,6 +329,7 @@ static bool sleep_island(World &world, uint32_t island_id) {
     set.island = island_id;
 
     for (uint32_t id = island.bodies.head; id != NONE; id = bodies.pool[id]->island.next) {
+        move_contacts(world, *bodies.pool[id], false);
         sleep::sleep_into(bodies, bodies.pool[id], set_index);
     }
     return true;

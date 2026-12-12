@@ -94,8 +94,9 @@ struct Contacts {
         BodyId body_id_b;
         /** Contacts::frame_stamp of the last step whose collide handled it */
         uint32_t collided_frame;
-        /** the graph colour it was solved in, kept while still free for both bodies and while it has manifolds; contacts::NO_COLOUR for none */
         uint32_t colour;
+        uint32_t graph_index;
+        bool touching;
         /** a shape of the pair can give more than one manifold */
         bool multi_manifold;
         bool pair_rejected;
@@ -114,6 +115,11 @@ struct Contacts {
     /** each contact's body_index[0] in the low half and body_index[1] in the high, contacts::FREE_CONTACT_BODIES on a free contact */
     collections::Array<uint64_t> contact_bodies;
     collections::Array<uint32_t> awake_contacts;
+    struct RowRange {
+        uint32_t first;
+        uint32_t count;
+    };
+    collections::Array<RowRange> row_ranges;
     /**
      * each contact's island of the two dynamic bodies it makes constraints between, in its list of contacts; none when it makes
      * none, or a body is not dynamic

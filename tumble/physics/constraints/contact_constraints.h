@@ -43,7 +43,6 @@ struct ContactRow {
     /** the contact's, as its collide left them, so the solve reaches the bodies and the manifold without the contact */
     uint32_t body_index_a;
     uint32_t body_index_b;
-    uint32_t colour;
     uint32_t manifold_class;
     uint32_t manifold_block;
     uint8_t point_count;
@@ -110,7 +109,7 @@ Vec3f world_point_a(const Contacts::Contact &contact, const ContactPoint &point,
 Vec3f world_point_b(const Contacts::Contact &contact, const ContactPoint &point, const Bodies &bodies);
 
 /** rows [first, end) take what the solve reads of their contacts; once a contact's manifolds are final for the step */
-void stamp_rows(collections::Array<ContactRow> &rows, const Contacts &contacts, uint32_t first, uint32_t end);
+void stamp_rows(collections::Array<ContactRow> &rows, Contacts &contacts, uint32_t first, uint32_t end);
 
 inline Manifold &row_manifold(Contacts &contacts, const ContactRow &row) {
     return contacts::manifolds_in_block(contacts, row.manifold_class, row.manifold_block)[row.manifold_index];

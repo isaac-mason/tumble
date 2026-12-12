@@ -27,7 +27,6 @@ struct CollideOutput {
     ContactOutput contacts;
     /** the contacts that made constraints against a sleeping dynamic body */
     collections::Array<int32_t> wake_contacts;
-    /** the contacts between dynamic bodies that began or stopped making constraints: the index shifted left once, with the new state in bit 0 */
     collections::Array<int32_t> touch_changes;
     /** the manifolds that began and were removed, as the contact end events */
     collections::Array<ContactEndEvent> contact_ends;

@@ -7,19 +7,18 @@
 #include "tumble/physics/body/bodies.h"
 #include "tumble/physics/constraints/constraint_part/softness.h"
 #include "tumble/physics/constraints/contact_constraints.h"
+#include "tumble/physics/constraints/constraint_graph.h"
 #include "tumble/physics/constraints/body_state.h"
 #include "tumble/util/collections.h"
 #include "tumble/util/temp_allocator.h"
 
 TUMBLE_NAMESPACE_BEGIN
 
-struct JointBody;
 struct World;
 
 namespace contact_solver {
 
-constexpr uint32_t GRAPH_COLOUR_COUNT = 24;
-constexpr uint32_t GRAPH_GROUP_COUNT = GRAPH_COLOUR_COUNT;
+constexpr uint32_t GRAPH_GROUP_COUNT = constraint_graph::COLOUR_COUNT;
 
 struct SolverBody;
 struct ContactEntry;
@@ -86,7 +85,7 @@ struct ContactSolver {
     collections::Span<ContactPointBlock> points;
     collections::Span<contact_solver::ContactEntry> entries;
     collections::Span<contact_solver::TypeBatch> type_batches;
-    collections::Span<uint32_t> body_colours;
+    uint32_t awake_count;
     /** by body index, the bodies of this step's contacts as prepare reads them */
     collections::Span<contact_solver::SolverBody> bodies;
     /** the awake set's states, then the still slot and the padding slot */
@@ -105,9 +104,6 @@ struct ContactSolver {
 
 namespace contact_solver {
 
-constexpr uint32_t OVERFLOW_COLOUR = GRAPH_COLOUR_COUNT - 1;
-constexpr uint32_t DYNAMIC_COLOUR_COUNT = GRAPH_COLOUR_COUNT - 4;
-
 /**
  * the awake set's states ready for a solve: room for the still slot and the padding slot after the awake bodies, both at
  * rest, and every body's motion this step cleared; velocities kept. a contact side that is static takes the still slot and
@@ -116,13 +112,6 @@ constexpr uint32_t DYNAMIC_COLOUR_COUNT = GRAPH_COLOUR_COUNT - 4;
 BodyState *prepare_states(Bodies &bodies);
 /** the states as prepare_states leaves them but for those of the awake bodies, whose motion the caller clears */
 BodyState *reserve_states(Bodies &bodies);
-void begin_colouring(ContactSolver &solver, TempAllocator &temp, const Bodies &bodies);
-uint32_t colour_group(ContactSolver &solver, const JointBody &body_a, const JointBody &body_b);
-/**
- * the batches for the step's rows, built from their manifolds: the manifolds' points and impulses are what the batches
- * warm start from. a contact keeps last step's colour while it is still free for both bodies, the rest are coloured after in
- * order, and the colours are stored back on the contacts.
- */
 void prepare(ContactSolver &solver, World &world, float warm_start_ratio, Softness contact_softness, Softness static_softness,
              float speculative_distance);
 /** the fill of the batches [first, end) from the rows prepare placed in them: each batch is written alone, so ranges of it may be filled at once */

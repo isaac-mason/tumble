@@ -165,6 +165,7 @@ int32_t create_contact(Contacts &contacts, RigidBody &body_a_in, RigidBody &body
         reserve_doubling(contacts.contacts, contacts.contacts.length + 1);
         contacts.free_indices.reserve(contacts.contacts.capacity);
         contacts.contacts.push({});
+        contacts.row_ranges.push({});
         contacts.contact_bodies.reserve(contacts.contacts.capacity);
         contacts.contact_bodies.push(FREE_CONTACT_BODIES);
         if ((index & 31) == 0) contacts.awake_contacts.push(0);
@@ -286,7 +287,6 @@ void clear_manifolds(collections::Array<ContactEndEvent> &ends, Contacts &contac
     }
     contact.manifold_count = 0;
     contacts.contact_has_manifolds[(uint32_t)(&contact - contacts.contacts.data)] = 0;
-    contact.colour = NO_COLOUR;
 }
 
 void remove_stale_manifolds(collections::Array<ContactEndEvent> &ends, Contacts &contacts, Contacts::Contact &contact, WorldEvents &events) {
@@ -304,7 +304,6 @@ void remove_stale_manifolds(collections::Array<ContactEndEvent> &ends, Contacts 
     }
     contact.manifold_count = kept;
     contacts.contact_has_manifolds[(uint32_t)(&contact - contacts.contacts.data)] = kept != 0;
-    if (kept == 0) contact.colour = NO_COLOUR;
 }
 
 /** cos(5 degrees) squared: a body's rotation dot past which it has turned 10 degrees */

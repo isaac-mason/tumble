@@ -77,7 +77,9 @@ inline ContactManifold touching_manifold(const Float3 *points, uint32_t num_poin
 
 /** a new step: no constraints, no contact events, the stamp advanced */
 inline void begin_contact_step(ContactScene &scene) {
-    scene.world->contact_constraints.rows.length = 0;
+    auto &rows = scene.world->contact_constraints.rows;
+    for (uint32_t i = 0; i < rows.length; i++) scene.world->contacts.row_ranges[rows[i].contact_index].count = 0;
+    rows.length = 0;
     scene.world->step_index++;
     scene.world->contacts.frame_stamp++;
 }
@@ -132,10 +134,19 @@ inline bool add_contact_from_cache(ContactScene &scene, BodyId body_id_a, BodyId
 
 /** every live constraint batched for the contact solver, with no body moved since the step began */
 inline void begin_contact_solve(ContactScene &scene, Softness softness = softness::rigid()) {
-    contact_constraints::stamp_rows(scene.world->contact_constraints.rows, scene.world->contacts, 0, scene.world->contact_constraints.rows.length);
     World &world = *scene.world;
+    auto &rows = world.contact_constraints.rows;
+    for (uint32_t first = 0, end; first < rows.length; first = end) {
+        const uint32_t index = rows[first].contact_index;
+        end = first + 1;
+        while (end < rows.length && rows[end].contact_index == index) end++;
+        contact_constraints::stamp_rows(rows, world.contacts, first, end);
+        if (!world.contacts.contacts[index].touching) islands::link_contact(world, index);
+    }
+    for (uint32_t i = 0; i < world.contacts.contacts.length; i++) {
+        if (world.contacts.contacts[i].touching && world.contacts.row_ranges[i].count == 0) islands::unlink_contact(world.islands, world.contacts, i);
+    }
     contact_solver::prepare_states(world.bodies);
-    contact_solver::begin_colouring(scene.solver, world.temp_allocator, world.bodies);
     contact_solver::prepare(scene.solver, world, 1.0f, softness, softness, world.settings.narrowphase.speculative_contact_distance);
     contact_solver::fill_batches(scene.solver, 0, scene.solver.batches.length);
 }

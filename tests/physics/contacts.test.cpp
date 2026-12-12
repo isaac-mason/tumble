@@ -190,7 +190,7 @@ void test_contacts_reuse_freed_index(TestCtx &ctx) {
     manifold->point_count = 3;
     manifold->points[0].normal_impulse = 5;
     contact.pose_cache.valid = true;
-    contact.colour = 4;
+    islands::link_contact(world, first);
     contacts::destroy_contact(world.contacts, world.bodies, world.islands, first, world.events, false);
 
     // the freed slot comes back with nothing of the last: no manifolds, an invalid cache, no colour; and its manifold block too, reset

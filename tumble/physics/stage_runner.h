@@ -17,6 +17,7 @@ struct Block {
     uint32_t joint_end;
     /** the serial of the last run of a stage that took the block */
     uint32_t claim;
+    uint32_t group = 0;
 };
 
 /** blocks that are independent of each other: any of them may run on any worker, in any order, alongside the rest */

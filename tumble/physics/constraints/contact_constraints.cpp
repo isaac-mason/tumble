@@ -407,15 +407,26 @@ bool add_contact_constraint_from_cache(ContactOutput &out, Contacts &contacts, c
     return finish_cached(out.rows, contacts, bodies, contact_index, manifold_index, body_a, body_b, staged, kept);
 }
 
-void stamp_rows(collections::Array<ContactRow> &rows, const Contacts &contacts, uint32_t first, uint32_t end) {
+void stamp_rows(collections::Array<ContactRow> &rows, Contacts &contacts, uint32_t first, uint32_t end) {
+    if (first == end) return;
+    const uint32_t index = rows[first].contact_index;
+    const Contacts::Contact &contact = contacts.contacts[index];
+    contacts.row_ranges[index] = {first, end - first};
     for (uint32_t r = first; r < end; r++) {
         ContactRow &row = rows[r];
-        const Contacts::Contact &contact = contacts.contacts[row.contact_index];
+        TUMBLE_ASSERT(row.contact_index == index);
         row.body_index_a = (uint32_t)contact.body_index[0];
         row.body_index_b = (uint32_t)contact.body_index[1];
-        row.colour = contact.colour;
         row.manifold_class = contact.manifold_class;
         row.manifold_block = contact.manifold_block;
+        if (r == first || rows[r - 1].manifold_index <= row.manifold_index) continue;
+        const ContactRow saved = row;
+        uint32_t i = r;
+        while (i > first && rows[i - 1].manifold_index > saved.manifold_index) {
+            rows[i] = rows[i - 1];
+            i--;
+        }
+        rows[i] = saved;
     }
 }
 

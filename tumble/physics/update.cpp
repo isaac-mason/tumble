@@ -336,12 +336,6 @@ static bool collide_contact(CollideOutput &output, World &world, NarrowphaseScra
     return any_constraints_created;
 }
 
-/** whether the contact between two dynamic bodies made constraints this step when it made none last step, or none when it did */
-static bool changes_touching(const Contacts &contacts, int32_t contact_index, const RigidBody &body_a, const RigidBody &body_b, bool constrained) {
-    return body_a.island.island != islands::NONE && body_b.island.island != islands::NONE &&
-           (contacts.contact_islands[(uint32_t)contact_index].island != islands::NONE) != constrained;
-}
-
 /** `source`'s elements after `destination`'s, leaving `source` empty */
 template <typename T>
 static void concatenate(collections::Array<T> &destination, collections::Array<T> &source) {
@@ -355,6 +349,15 @@ static void concatenate(collections::Array<T> &destination, collections::Array<T
 }
 
 static void concatenate_outputs(World &world, CollideOutput &output) {
+    const uint32_t offset = world.contact_constraints.rows.length;
+    if (offset != 0) {
+        const auto &rows = output.contacts.rows;
+        for (uint32_t i = 0; i < rows.length;) {
+            auto &range = world.contacts.row_ranges[rows[i].contact_index];
+            range.first += offset;
+            i += range.count;
+        }
+    }
     concatenate(world.contact_constraints.rows, output.contacts.rows);
     concatenate(world.events.contact_begins, output.contacts.contact_begins);
 }
@@ -402,7 +405,7 @@ static void collide_pairs(CollideOutput &output, World &world, NarrowphaseScratc
         const bool constrained = collide_contact(output, world, scratch, contact_index, body_a, body_b);
         for (uint32_t e = first_end; e < output.contact_ends.length; e++) output.end_slots.push((uint32_t)contact_index);
         if (constrained && wakes_a_body(*body_a, *body_b)) output.wake_contacts.push(contact_index);
-        if (changes_touching(world.contacts, contact_index, *body_a, *body_b, constrained)) {
+        if (world.contacts.contacts[contact_index].touching != constrained) {
             output.touch_changes.push((contact_index << 1) | (constrained ? 1 : 0));
         }
     }
@@ -482,7 +485,7 @@ static void add_woken_contacts(World &world, WorkerContext &worker, uint32_t &re
             }
             const bool constrained = collide_contact(output, world, scratch, contact_index, &body_a, &body_b);
             if (constrained) wake_dynamic_bodies(world, body_a, body_b);
-            if (changes_touching(world.contacts, contact_index, body_a, body_b, constrained)) set_touching(world, contact_index, constrained);
+            if (contact.touching != constrained) set_touching(world, contact_index, constrained);
         }
     }
     concatenate_outputs(world, output);
@@ -594,22 +597,6 @@ static void apply_finish(World &world, FinishOutput &out) {
     broadphase::refit(world.broadphase);
 }
 
-static void colour_joints(World &world, ContactSolver &contacts, collections::Span<ConstraintId> joint_ids, collections::Span<uint32_t> joint_groups,
-                          collections::Span<Constraints::JointRef> joints_by_group, uint32_t (&group_joint_start)[contact_solver::GRAPH_GROUP_COUNT + 1]) {
-    for (uint32_t i = 0; i < joint_ids.length; i++) {
-        const ConstraintBase &joint = *constraints::get(world.constraints, joint_ids[i]);
-        joint_groups[i] = contact_solver::colour_group(contacts, joint.body_a, joint.body_b);
-        group_joint_start[joint_groups[i] + 1]++;
-    }
-    for (uint32_t group = 0; group < contact_solver::GRAPH_GROUP_COUNT; group++) group_joint_start[group + 1] += group_joint_start[group];
-    uint32_t fill[contact_solver::GRAPH_GROUP_COUNT];
-    for (uint32_t group = 0; group < contact_solver::GRAPH_GROUP_COUNT; group++) fill[group] = group_joint_start[group];
-    for (uint32_t i = 0; i < joint_ids.length; i++) {
-        const ConstraintId id = joint_ids[i];
-        joints_by_group[fill[joint_groups[i]]++] = {constraints::get(world.constraints, id), constraint_id::type(id)};
-    }
-}
-
 enum SolveStageKind : uint32_t {
     STAGE_READ_MOTIONS,
     STAGE_PREPARE_JOINT_ROWS,
@@ -636,7 +623,6 @@ struct SolveContext {
     ContactSolver *contacts;
     BodyStage body_stage;
     const JointContext *joint_context;
-    const Constraints::JointRef *joints;
     float inv_substep_time;
     bool warm_start_contacts;
 
@@ -694,12 +680,19 @@ static void execute_solve_block(void *context, uint32_t kind, const stage_runner
     ContactSolver &contacts = *solve.contacts;
     World &world = *solve.world;
     const WorldSettings::Solver &settings = world.settings.solver;
-    const collections::Span<const Constraints::JointRef> joints = {solve.joints + block.joint_first, block.joint_end - block.joint_first};
+    const auto &group = world.islands.graph.group(block.group);
+    const collections::Span<const Constraints::JointRef> joints = {group.joints.data + block.joint_first, block.joint_end - block.joint_first};
     switch (kind) {
         case STAGE_READ_MOTIONS: read_motion_range(block.first, block.end, 0, &solve.body_stage); break;
         case STAGE_PREPARE_JOINT_ROWS:
             for (uint32_t i = block.first; i < block.end; i++) {
-                constraints::prepare_joint_rows(world.bodies, *solve.joints[i].base, solve.joints[i].type, *solve.joint_context);
+                const ConstraintId id = world.bodies.sets.sets[solver_set::AWAKE].joints[i];
+                ConstraintBase &joint = *constraints::get(world.constraints, id);
+                auto &ref = world.islands.graph.colours[joint.colour].joints[joint.graph_index];
+                TUMBLE_ASSERT(ref.id == id && joint.enabled);
+                ref.base = &joint;
+                constraints::prepare_joint_bodies(world.bodies, joint, *solve.joint_context);
+                constraints::prepare_joint_rows(world.bodies, joint, ref.type, *solve.joint_context);
             }
             break;
         case STAGE_FILL_BATCHES: contact_solver::fill_batches(contacts, block.first, block.end); break;
@@ -748,17 +741,16 @@ static void run_solve_stages(void *context, stage_runner::Runner &runner) {
     stage_runner::run(runner, solve.store_impulses);
 }
 
-static void add_group_stages(BlockPool &pool, SolveContext &solve, const ContactSolver &contacts, uint32_t group, uint32_t joint_first, uint32_t joint_end) {
+static void add_group_stages(BlockPool &pool, SolveContext &solve, const ContactSolver &contacts, uint32_t group, uint32_t joint_count) {
     const uint32_t batch_first = contacts.group_batch_start[group];
     const uint32_t batch_end = contacts.group_batch_start[group + 1];
     const uint32_t batch_count = batch_end - batch_first;
-    const uint32_t joint_count = joint_end - joint_first;
     if (batch_count + joint_count == 0) return;
 
     stage_runner::Block *first_block = pool.blocks + pool.count;
     uint32_t contact_blocks = 0;
     if (group == 0 || pool.max_blocks == 1) {
-        pool.add_block(batch_first, batch_end, joint_first, joint_end);
+        pool.add_block(batch_first, batch_end, 0, joint_count);
         contact_blocks = batch_count > 0 ? 1 : 0;
     } else {
         const uint32_t batch_size = pool.block_size(batch_count, MIN_BATCHES_PER_BLOCK);
@@ -770,11 +762,12 @@ static void add_group_stages(BlockPool &pool, SolveContext &solve, const Contact
             first = end;
         }
         const uint32_t joint_size = pool.block_size(joint_count, MIN_JOINTS_PER_BLOCK);
-        for (uint32_t first = joint_first; first < joint_end; first += joint_size) {
-            pool.add_block(batch_end, batch_end, first, first + joint_size < joint_end ? first + joint_size : joint_end);
+        for (uint32_t first = 0; first < joint_count; first += joint_size) {
+            pool.add_block(batch_end, batch_end, first, first + joint_size < joint_count ? first + joint_size : joint_count);
         }
     }
     const uint32_t block_count = (uint32_t)(pool.blocks + pool.count - first_block);
+    for (uint32_t i = 0; i < block_count; i++) first_block[i].group = group;
     const uint32_t index = solve.group_count++;
     solve.warm_start[index] = pool.add_stage(STAGE_WARM_START, first_block, block_count);
     solve.push[index] = pool.add_stage(STAGE_PUSH, first_block, block_count);
@@ -830,17 +823,6 @@ struct TreeRebuild {
     BodyMotion *motions = temp_allocator::allocate<BodyMotion>(world.temp_allocator, active_body_count);
 
     const collections::Array<ConstraintId> &awake_joints = world.bodies.sets.sets[solver_set::AWAKE].joints;
-    const uint32_t total_joints = awake_joints.length;
-
-    collections::Span<ConstraintId> joint_ids = temp_allocator::allocate_span<ConstraintId>(world.temp_allocator, total_joints);
-    uint32_t enabled_joints = 0;
-    for (uint32_t i = 0; i < total_joints; i++) {
-        ConstraintBase &joint = *constraints::get(world.constraints, awake_joints[i]);
-        if (!joint.enabled) continue;
-        joint_ids[enabled_joints++] = joint.id;
-        constraints::prepare_joint_bodies(world.bodies, joint, joint_context);
-    }
-    joint_ids.length = enabled_joints;
 
     const float contact_hertz = scalar::min(solver_settings.contact_hertz, 0.125f * inv_substep_time);
     const Softness contact_softness = softness::make(contact_hertz, solver_settings.contact_damping_ratio, substep_time);
@@ -848,12 +830,7 @@ struct TreeRebuild {
 
     joint_context.states = states;
 
-    collections::Span<uint32_t> joint_groups = temp_allocator::allocate_span<uint32_t>(world.temp_allocator, enabled_joints);
-    collections::Span<Constraints::JointRef> joints_by_group = temp_allocator::allocate_span<Constraints::JointRef>(world.temp_allocator, enabled_joints);
     ContactSolver contacts = {};
-    uint32_t group_joint_start[contact_solver::GRAPH_GROUP_COUNT + 1] = {};
-    contact_solver::begin_colouring(contacts, world.temp_allocator, world.bodies);
-    colour_joints(world, contacts, joint_ids, joint_groups, joints_by_group, group_joint_start);
     contact_solver::prepare(contacts, world, warm_start_ratio, contact_softness, static_softness, world.settings.narrowphase.speculative_contact_distance);
 
     const uint32_t batch_count = contacts.batches.length;
@@ -872,7 +849,6 @@ struct TreeRebuild {
     solve_context.contacts = &contacts;
     solve_context.body_stage = {&world, motions, states, substep_time};
     solve_context.joint_context = &joint_context;
-    solve_context.joints = joints_by_group.data;
     solve_context.inv_substep_time = inv_substep_time;
     solve_context.substeps = substeps;
     solve_context.push_passes = solver_settings.push_passes;
@@ -886,7 +862,7 @@ struct TreeRebuild {
     solve_context.integrate_positions = pool.add_stage(STAGE_INTEGRATE_POSITIONS, body_blocks, body_block_count);
 
     stage_runner::Block *joint_blocks = pool.blocks + pool.count;
-    const uint32_t joint_block_count = pool.add_even_blocks(enabled_joints, MIN_JOINTS_PER_BLOCK);
+    const uint32_t joint_block_count = pool.add_even_blocks(awake_joints.length, MIN_JOINTS_PER_BLOCK);
     solve_context.prepare_joint_rows = pool.add_stage(STAGE_PREPARE_JOINT_ROWS, joint_blocks, joint_block_count);
 
     stage_runner::Block *batch_blocks = pool.blocks + pool.count;
@@ -895,7 +871,7 @@ struct TreeRebuild {
     solve_context.store_impulses = pool.add_stage(STAGE_STORE_IMPULSES, batch_blocks, batch_block_count);
 
     for (uint32_t group = 0; group < GROUP_COUNT; group++) {
-        add_group_stages(pool, solve_context, contacts, group, group_joint_start[group], group_joint_start[group + 1]);
+        add_group_stages(pool, solve_context, contacts, group, world.islands.graph.group(group).joints.length);
     }
 
     stage_runner::Runner runner;
@@ -907,12 +883,9 @@ struct TreeRebuild {
     }
     temp_allocator::free_span(world.temp_allocator, blocks);
 
-    constraints::append_joint_events(world.constraints, joint_ids, world.events.joints);
+    constraints::append_joint_events(world.constraints, awake_joints, world.events.joints);
 
     contact_solver::release(contacts, world.temp_allocator);
-    temp_allocator::free_span(world.temp_allocator, joints_by_group);
-    temp_allocator::free_span(world.temp_allocator, joint_groups);
-    temp_allocator::free(world.temp_allocator, joint_ids.data, total_joints);
     timer.finish(world.profile.restitution_store);
     if (split_task) tasks.finish_task(split_task, tasks.user_task_context);
     if (tree_task) tasks.finish_task(tree_task, tasks.user_task_context);

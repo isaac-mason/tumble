@@ -39,6 +39,8 @@ struct ConstraintBase {
     /** the solver set holding it (solver_set::NONE for a joint between bodies none of which is dynamic) and its place in that set's joints */
     uint32_t set_index;
     uint32_t local_index;
+    uint32_t colour;
+    uint32_t graph_index;
     /** its island, in the list of joints of the island of its dynamic body; none when no body is dynamic */
     IslandLinks island;
     uint64_t user_data;
@@ -70,6 +72,7 @@ inline ConstraintBase make_constraint_base() {
     base.index = ~0u;
     base.sequence = ~0u;
     base.set_index = ~0u;
+    base.colour = ~0u;
     base.body_index_a = ~0u;
     base.body_index_b = ~0u;
     base.constraint_hertz = 60.0f;
@@ -101,6 +104,7 @@ struct Constraints {
     struct JointRef {
         ConstraintBase *base;
         ConstraintType type;
+        ConstraintId id = constraint_id::INVALID_CONSTRAINT_ID;
     };
 
     /** one type's records, `stride` bytes each, with a free list; constraints.cpp sets the stride from the type */
