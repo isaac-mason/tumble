@@ -394,6 +394,27 @@ void test_contact_constraints_from_cache_carries_the_manifold(TestCtx &ctx) {
     release_contact_scene(scene);
 }
 
+void test_contact_constraints_cached_contact_begins_on_first_acceptance(TestCtx &ctx) {
+    ContactScene scene = make_contact_scene();
+    BoxOnGround pair = make_box_on_ground(scene);
+    World &world = *scene.world;
+    begin_contact_step(scene);
+    reject_next(scene);
+    CHECK(ctx, !add_contact(scene, pair.ground, pair.box, pair.manifold));
+    const int32_t index = rejected_contact_index;
+    begin_contact_step(scene);
+    CHECK(ctx, add_contact_from_cache(scene, pair.ground, pair.box, index, 0));
+    CHECK(ctx, step_events(world).contacts_added.length == 1 && step_events(world).contacts_persisted.length == 0);
+
+    begin_contact_step(scene);
+    reject_next(scene);
+    CHECK(ctx, !add_contact_from_cache(scene, pair.ground, pair.box, index, 0));
+    begin_contact_step(scene);
+    CHECK(ctx, add_contact_from_cache(scene, pair.ground, pair.box, index, 0));
+    CHECK(ctx, step_events(world).contacts_added.length == 0 && step_events(world).contacts_persisted.length == 1);
+    release_contact_scene(scene);
+}
+
 void test_contact_constraints_from_cache_keeps_the_materials(TestCtx &ctx) {
     ContactScene scene = make_contact_scene();
 

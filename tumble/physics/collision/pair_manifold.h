@@ -39,8 +39,6 @@ struct PairManifold {
     uint32_t point_count;
     SubShapeId sub_shape_id_a;
     SubShapeId sub_shape_id_b;
-    /** made of several parts of one normal: the contact matches it to its last step's by normal, not by sub shape ids */
-    bool merged;
 };
 
 /** a triangle's or a hit's points before parts of one normal join into a manifold */

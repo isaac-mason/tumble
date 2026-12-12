@@ -114,13 +114,12 @@ static ContactRow &push_row(collections::Array<ContactRow> &rows, int32_t contac
     return row;
 }
 
-static ContactEvent make_contact_event(int32_t contact_index, uint32_t manifold_index, const RigidBody &body_a, const RigidBody &body_b,
+static ContactEvent make_contact_event(int32_t contact_index, const RigidBody &body_a, const RigidBody &body_b,
                                        SubShapeId sub_shape_id_a, SubShapeId sub_shape_id_b, int32_t material_id_a,
                                        int32_t material_id_b, Vec3f normal, float penetration, uint32_t num_points,
                                        const Float3 *points_a, const Float3 *points_b) {
     ContactEvent event;
     event.contact_index = contact_index;
-    event.manifold_index = manifold_index;
     event.body_index_a = body_a.index;
     event.body_index_b = body_b.index;
     event.body_id_a = body_a.id;
@@ -146,18 +145,18 @@ static ContactEvent make_contact_event(int32_t contact_index, uint32_t manifold_
     return event;
 }
 
-bool report_manifold(collections::Array<ContactBeginEvent> &contact_begins, WorldEvents &events, int32_t contact_index, uint32_t manifold_index, bool persisted, bool &began, const RigidBody &body_a,
-                     const RigidBody &body_b, SubShapeId sub_shape_id_a, SubShapeId sub_shape_id_b, int32_t material_id_a,
-                     int32_t material_id_b, Vec3f normal, float penetration, uint32_t num_points, const Float3 *points_a,
-                     const Float3 *points_b, ContactSettings &contact_settings) {
+bool report_manifold(collections::Array<ContactBeginEvent> &contact_begins, WorldEvents &events, Manifold &record, ContactSettings &contact_settings,
+                     int32_t contact_index, const RigidBody &body_a, const RigidBody &body_b, int32_t material_id_a, int32_t material_id_b,
+                     Vec3f normal, float penetration, uint32_t num_points, const Float3 *points_a, const Float3 *points_b) {
     if (events::reports_contacts(events)) {
-        const ContactEvent event = make_contact_event(contact_index, manifold_index, body_a, body_b, sub_shape_id_a, sub_shape_id_b, material_id_a,
-                                                      material_id_b, normal, penetration, num_points, points_a, points_b);
-        if (!events::report_contact(events, persisted, event, contact_settings)) return false;
+        const ContactEvent event = make_contact_event(contact_index, body_a, body_b, record.sub_shape_id_a, record.sub_shape_id_b,
+                                                      material_id_a, material_id_b, normal, penetration, num_points, points_a, points_b);
+        if (!events::report_contact(events, record.accepted, event, contact_settings)) return false;
     }
-    if (!began && (body_a.observes_contacts || body_b.observes_contacts)) {
-        began = true;
-        contact_begins.push({body_a.id, body_b.id, sub_shape_id_a, sub_shape_id_b, contact_index});
+    record.accepted = true;
+    if (!record.began && (body_a.observes_contacts || body_b.observes_contacts)) {
+        record.began = true;
+        contact_begins.push({body_a.id, body_b.id, record.sub_shape_id_a, record.sub_shape_id_b, contact_index});
     }
     return true;
 }
@@ -184,37 +183,19 @@ static void set_point(Draft &draft, uint32_t index, Vec3f base, Vec3f point_a, V
     vec3f::store(draft.world_b[index], vec3f::add(base, point_b));
 }
 
-/**
- * the contact's manifold this one continues, not yet processed this step: of the same sub shapes, or for a merged one the
- * merged manifold of the closest normal within `min_cos`
- */
-static Manifold *match_manifold(Contacts &contacts, Contacts::Contact &contact, const Manifold &fresh, float min_cos) {
+static Manifold *match_manifold(Contacts &contacts, Contacts::Contact &contact, const Manifold &fresh) {
     Manifold *manifolds = contacts::manifolds_of(contacts, contact);
-    Manifold *best = nullptr;
-    float best_cos = min_cos;
     for (uint32_t i = 0; i < contact.manifold_count; i++) {
         Manifold &candidate = manifolds[i];
-        if (candidate.last_processed_frame == contacts.frame_stamp || candidate.merged != fresh.merged ||
-            candidate.sub_shape_id_a != fresh.sub_shape_id_a) {
-            continue;
-        }
-        if (!fresh.merged) {
-            if (candidate.sub_shape_id_b == fresh.sub_shape_id_b) return &candidate;
-            continue;
-        }
-        const float cos = vec3f::dot(vec3f::load(candidate.normal), vec3f::load(fresh.normal));
-        if (cos > best_cos) {
-            best_cos = cos;
-            best = &candidate;
-        }
+        if (candidate.last_processed_frame != contacts.frame_stamp && candidate.sub_shape_id_a == fresh.sub_shape_id_a &&
+            candidate.sub_shape_id_b == fresh.sub_shape_id_b) return &candidate;
     }
-    return best;
+    return nullptr;
 }
 
 /** where a draft joined its contact, what it takes from the manifold it replaced, and the settings it is reported and built with */
 struct StagedDraft {
     uint32_t manifold_index;
-    bool persisted;
     int32_t material_id_a;
     int32_t material_id_b;
     ContactSettings settings;
@@ -231,7 +212,7 @@ static void carry_impulses(StagedDraft &staged, const Draft &draft, const Manifo
     const Vec3f previous_normal = vec3f::load(previous.normal);
     for (uint32_t i = 0; i < manifold::MAX_CONTACT_POINTS; i++) staged.normal_impulses[i] = 0.0f;
     staged.friction_impulse_1 = staged.friction_impulse_2 = staged.twist_impulse = 0.0f;
-    if (!staged.persisted || vec3f::dot(previous_normal, normal) < min_cos) return;
+    if (!previous.accepted || vec3f::dot(previous_normal, normal) < min_cos) return;
 
     uint32_t claimed = 0;
     for (uint32_t i = 0; i < fresh.point_count; i++) {
@@ -262,15 +243,15 @@ static StagedDraft stage_draft(const ContactConstraints &contact_constraints, Co
     Manifold &fresh = draft.manifold;
     Contacts::Contact &contact = contacts.contacts[(uint32_t)contact_index];
     const float min_cos = settings.narrowphase.normal_cos_max_delta_rotation;
-    Manifold *existing = match_manifold(contacts, contact, fresh, min_cos);
-    Manifold *record = existing;
+    Manifold *record = match_manifold(contacts, contact, fresh);
     if (record == nullptr) record = contacts::add_manifold(contacts, contact, fresh.sub_shape_id_a, fresh.sub_shape_id_b);
     record->last_processed_frame = contacts.frame_stamp;
     fresh.last_processed_frame = contacts.frame_stamp;
 
     StagedDraft staged;
     staged.manifold_index = (uint32_t)(record - contacts::manifolds_of(contacts, contact));
-    staged.persisted = existing != nullptr;
+    fresh.accepted = record->accepted;
+    fresh.began = record->began;
     carry_impulses(staged, draft, *record, min_cos);
 
     staged.material_id_a = shapes::get_shape_material(body_a.shape, fresh.sub_shape_id_a);
@@ -285,15 +266,11 @@ static StagedDraft stage_draft(const ContactConstraints &contact_constraints, Co
  * the middle part, which runs in pair order: the contact listener hears the draft and may change its settings or reject
  * it, and a kept draft of a body observing contacts that has not begun begins. false when rejected
  */
-static bool report_draft(collections::Array<ContactBeginEvent> &contact_begins, WorldEvents &events, Contacts &contacts, int32_t contact_index,
-                         StagedDraft &staged, const RigidBody &body_a, const RigidBody &body_b, Draft &draft) {
+static bool report_draft(collections::Array<ContactBeginEvent> &contact_begins, WorldEvents &events, int32_t contact_index, StagedDraft &staged,
+                         const RigidBody &body_a, const RigidBody &body_b, Draft &draft) {
     Manifold &fresh = draft.manifold;
-    Manifold &record = contacts::manifolds_of(contacts, contacts.contacts[(uint32_t)contact_index])[staged.manifold_index];
-    const bool kept = report_manifold(contact_begins, events, contact_index, staged.manifold_index, staged.persisted, record.began, body_a, body_b,
-                                      fresh.sub_shape_id_a, fresh.sub_shape_id_b, staged.material_id_a, staged.material_id_b,
-                                      vec3f::load(fresh.normal), draft.penetration, fresh.point_count, draft.world_a, draft.world_b, staged.settings);
-    fresh.began = record.began;
-    return kept;
+    return report_manifold(contact_begins, events, fresh, staged.settings, contact_index, body_a, body_b, staged.material_id_a, staged.material_id_b,
+                           vec3f::load(fresh.normal), draft.penetration, fresh.point_count, draft.world_a, draft.world_b);
 }
 
 /**
@@ -331,7 +308,7 @@ static bool finish_draft(collections::Array<ContactRow> &rows, Contacts &contact
 static bool commit_draft(ContactOutput &out, const ContactConstraints &contact_constraints, Contacts &contacts, const Bodies &bodies, int32_t contact_index,
                          RigidBody &body_a, RigidBody &body_b, Draft &draft, const WorldSettings &settings, WorldEvents &events) {
     StagedDraft staged = stage_draft(contact_constraints, contacts, contact_index, body_a, body_b, draft, settings);
-    const bool kept = report_draft(out.contact_begins, events, contacts, contact_index, staged, body_a, body_b, draft);
+    const bool kept = report_draft(out.contact_begins, events, contact_index, staged, body_a, body_b, draft);
     return finish_draft(out.rows, contacts, bodies, contact_index, body_a, body_b, draft, staged, kept);
 }
 
@@ -361,7 +338,6 @@ bool add_pair_manifold(ContactOutput &out, const ContactConstraints &contact_con
 
     Draft draft = begin_draft(normal, pair.point_count, swapped ? pair.sub_shape_id_b : pair.sub_shape_id_a,
                               swapped ? pair.sub_shape_id_a : pair.sub_shape_id_b, -scalar::FLOAT_MAX);
-    draft.manifold.merged = pair.merged;
     for (uint32_t i = 0; i < pair.point_count; i++) {
         const PairPoint &point = points[i];
         const Vec3f on_a = vec3f::load(point.on_a);
@@ -421,9 +397,8 @@ static StagedCached stage_cached(Contacts &contacts, const Bodies &bodies, const
 static bool report_cached(collections::Array<ContactBeginEvent> &contact_begins, WorldEvents &events, Contacts &contacts, int32_t contact_index,
                           uint32_t manifold_index, const RigidBody &body_a, const RigidBody &body_b, StagedCached &staged) {
     Manifold &manifold = contacts::manifolds_of(contacts, contacts.contacts[(uint32_t)contact_index])[manifold_index];
-    return report_manifold(contact_begins, events, contact_index, manifold_index, true, manifold.began, body_a, body_b, manifold.sub_shape_id_a,
-                           manifold.sub_shape_id_b, staged.material_id_a, staged.material_id_b, staged.normal, staged.penetration, manifold.point_count,
-                           staged.positions_a, staged.positions_b, staged.settings);
+    return report_manifold(contact_begins, events, manifold, staged.settings, contact_index, body_a, body_b, staged.material_id_a, staged.material_id_b,
+                           staged.normal, staged.penetration, manifold.point_count, staged.positions_a, staged.positions_b);
 }
 
 static bool finish_cached(collections::Array<ContactRow> &rows, Contacts &contacts, const Bodies &bodies, int32_t contact_index, uint32_t manifold_index,

@@ -84,10 +84,9 @@ void combine_materials(ContactSettings &io_settings, const ContactConstraints &c
  * rejects it. a kept manifold of a body observing contacts that has not `began` begins now, in the contact begin events.
  * the points are world space
  */
-bool report_manifold(collections::Array<ContactBeginEvent> &contact_begins, WorldEvents &events, int32_t contact_index, uint32_t manifold_index, bool persisted, bool &began, const RigidBody &body_a,
-                     const RigidBody &body_b, SubShapeId sub_shape_id_a, SubShapeId sub_shape_id_b, int32_t material_id_a,
-                     int32_t material_id_b, Vec3f normal, float penetration, uint32_t num_points, const Float3 *points_a,
-                     const Float3 *points_b, ContactSettings &contact_settings);
+bool report_manifold(collections::Array<ContactBeginEvent> &contact_begins, WorldEvents &events, Manifold &record, ContactSettings &contact_settings,
+                     int32_t contact_index, const RigidBody &body_a, const RigidBody &body_b, int32_t material_id_a, int32_t material_id_b,
+                     Vec3f normal, float penetration, uint32_t num_points, const Float3 *points_a, const Float3 *points_b);
 
 /**
  * a manifold of a pair's narrowphase, its points from `base`, into the contact's manifold it continues or a new one,

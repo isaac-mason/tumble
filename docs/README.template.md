@@ -244,9 +244,15 @@ Every callback is optional, and a step with none set builds no events:
   the narrowphase. Return false to drop the pair this step: it gets no contacts, and the ones it had are removed.
 - `on_contact_validate` hears each contact the narrowphase makes or keeps, with its manifold. Return false to drop it
   from this step's solve.
-- `on_contact_added` and `on_contact_persisted` hear the contacts that pass, new or kept from the last step, with the
-  settings their constraint is built from: change them to solve the contact differently.
-- `on_contact_removed` hears each contact gone since the last step.
+- `on_contact_added` fires the first time a manifold passes validation. Later accepted steps call
+  `on_contact_persisted`. Both callbacks can change the settings used to solve the contact.
+- `on_contact_removed` fires when a previously accepted manifold disappears. Rejecting one step skips that solve
+  and preserves the lifetime while the sub shapes still touch.
+
+`PairEvent` orders bodies by motion type (static, kinematic, dynamic), then by body ID. Contact callbacks and buffered
+events put the lower body ID first. Match a contact across steps by both body IDs and both sub-shape IDs.
+`contact_index` identifies the pair during a step and can be reused. When mesh triangles merge into one manifold,
+the first triangle in the group supplies its sub-shape ID and material. A change of representative starts a new contact.
 
 The callbacks run inside the step: read what they are given, but do not query or change the world. A step with more than one worker may call them
 from several threads at once, so make them thread-safe. The calls for one pair come in their order, but calls for

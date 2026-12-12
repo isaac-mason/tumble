@@ -60,20 +60,21 @@ inline bool on_validate(ContactListener &listener, const ContactEvent &contact) 
     word = mix(word, contact.sub_shape_id_b);
     word = mix(word, bits(contact.penetration));
     record(recorder, word);
-    return recorder.contact_modulus == 0 || ((uint32_t)contact.contact_index * 31u + contact.manifold_index * 7u) % recorder.contact_modulus != 0;
+    return recorder.contact_modulus == 0 || ((uint32_t)contact.contact_index * 31u + (contact.sub_shape_id_a ^ contact.sub_shape_id_b) * 7u) % recorder.contact_modulus != 0;
 }
 
 inline void hear(RecordingListener &recorder, uint64_t kind, const ContactEvent &contact, ContactSettings &settings) {
     uint64_t word = mix(kind, contact.body_id_a);
     word = mix(word, contact.body_id_b);
-    word = mix(word, contact.manifold_index);
+    word = mix(word, contact.sub_shape_id_a);
+    word = mix(word, contact.sub_shape_id_b);
     word = mix(word, bits(contact.penetration));
     word = mix(word, bits(settings.combined_friction));
     word = mix(word, bits(settings.combined_restitution));
     record(recorder, word);
     if (!recorder.changes_settings) return;
     settings.combined_friction *= 0.5f + 0.25f * (float)((contact.body_id_a + contact.body_id_b) % 3);
-    settings.combined_restitution = (contact.manifold_index & 1) != 0 ? 0.2f : settings.combined_restitution;
+    settings.combined_restitution = ((contact.sub_shape_id_a ^ contact.sub_shape_id_b) & 1) != 0 ? 0.2f : settings.combined_restitution;
     settings.inv_mass_scale_1 = (contact.body_id_a % 5) == 0 ? 0.5f : 1.0f;
 }
 

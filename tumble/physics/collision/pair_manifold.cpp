@@ -46,7 +46,6 @@ void add_manifold(PairScratch &scratch, Vec3f normal, uint32_t first_point, uint
     manifold.point_count = point_count;
     manifold.sub_shape_id_a = sub_shape_id_a;
     manifold.sub_shape_id_b = sub_shape_id_b;
-    manifold.merged = false;
     scratch.manifolds.push(manifold);
 }
 
@@ -380,7 +379,6 @@ void add_parts(PairContext &context, const uint32_t *order, uint32_t count) {
         }
         scratch.points.length = first + point_count;
         add_manifold(scratch, normal, first, point_count, cluster.sub_shape_id_a, cluster.sub_shape_id_b);
-        scratch.manifolds[scratch.manifolds.length - 1].merged = cluster.by_normal;
     }
 }
 

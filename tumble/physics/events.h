@@ -27,9 +27,7 @@ struct PairEvent {
 
 /** a contact the narrowphase made or kept, with its manifold */
 struct ContactEvent {
-    /** the pair's contact, and the manifold's place among its manifolds */
     int32_t contact_index;
-    uint32_t manifold_index;
     uint32_t body_index_a;
     uint32_t body_index_b;
     BodyId body_id_a;

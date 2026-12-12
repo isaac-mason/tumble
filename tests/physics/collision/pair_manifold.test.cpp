@@ -121,14 +121,14 @@ void test_pair_manifold_mesh_triangles_of_one_normal_make_one_manifold(TestCtx &
     start_run(run, true);
     collide(run, block, at(0.0f, 0.249f, 0.0f), floor, at(0, 0, 0));
     CHECK(ctx, run.scratch.manifolds.length == 1);
-    CHECK(ctx, run.scratch.manifolds[0].merged && run.scratch.manifolds[0].point_count == 4);
+    CHECK(ctx, run.scratch.manifolds[0].point_count == 4);
     CHECK_NEAR(ctx, run.scratch.manifolds[0].normal.y, -1.0f, 1e-5f);
 
     // unmerged, each triangle is a manifold of its own, matched by its sub shape ids
     start_run(run, false);
     collide(run, block, at(0.0f, 0.249f, 0.0f), floor, at(0, 0, 0));
     CHECK(ctx, run.scratch.manifolds.length == 2);
-    CHECK(ctx, !run.scratch.manifolds[0].merged && run.scratch.manifolds[0].sub_shape_id_b != run.scratch.manifolds[1].sub_shape_id_b);
+    CHECK(ctx, run.scratch.manifolds[0].sub_shape_id_b != run.scratch.manifolds[1].sub_shape_id_b);
 
     // the mesh as shape a gives the same manifold turned round
     start_run(run, true);
@@ -216,7 +216,7 @@ void test_pair_manifold_compound_children_each_make_a_manifold(TestCtx &ctx) {
         collide(run, compound_shape, at(0.0f, 0.749f, 0.0f), floor, at(0, 0, 0));
         CHECK(ctx, run.scratch.manifolds.length == 3);
         for (uint32_t i = 0; i < run.scratch.manifolds.length && i < 3; i++) {
-            CHECK(ctx, !run.scratch.manifolds[i].merged && run.scratch.manifolds[i].point_count == 4);
+            CHECK(ctx, run.scratch.manifolds[i].point_count == 4);
             CHECK(ctx, run.scratch.manifolds[i].sub_shape_id_a == (0xfffffffcu | i));
         }
     }

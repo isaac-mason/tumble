@@ -270,6 +270,15 @@ A listener receives a step's events during the step, and can reject or change th
 through one import as it finds pairs and contacts, and only for the hooks you set. A step with no hooks never calls
 back.
 
+`onBodyPairValidate` receives bodies in motion type order (static, kinematic, dynamic), then by body ID. Contact callbacks
+and buffered events put the lower body ID first. Match contacts across steps by both body IDs and both sub-shape IDs.
+When mesh triangles merge into one manifold, the first triangle in the group supplies its sub-shape ID and material.
+A change of representative starts a new contact.
+
+The first time a manifold passes validation, the listener gets `onContactAdded`. Later accepted steps call
+`onContactPersisted`. Rejecting one step skips that solve and preserves the lifetime while the sub shapes still touch.
+Only previously accepted contacts produce `onContactRemoved`.
+
 <Snippet source="../js/docs/events.ts" select="listener" />
 
 <Snippet source="../js/docs/events.ts" select="rules" />

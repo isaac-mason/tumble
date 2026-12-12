@@ -255,6 +255,7 @@ Manifold *add_manifold(Contacts &contacts, Contacts::Contact &contact, SubShapeI
 void clear_manifolds(collections::Array<ContactEndEvent> &ends, Contacts &contacts, Contacts::Contact &contact, WorldEvents &events, bool queue_events) {
     const Manifold *records = manifolds_of(contacts, contact);
     for (uint32_t i = 0; i < contact.manifold_count; i++) {
+        if (!records[i].accepted) continue;
         if (queue_events) {
             queue_removed_event(contacts, contact, records[i]);
         } else {
@@ -271,7 +272,9 @@ void remove_stale_manifolds(collections::Array<ContactEndEvent> &ends, Contacts 
     uint32_t kept = 0;
     for (uint32_t i = 0; i < contact.manifold_count; i++) {
         if (records[i].last_processed_frame != contacts.frame_stamp) {
-            push_removed_event(ends, events, contact.body_id_a, contact.body_id_b, records[i].sub_shape_id_a, records[i].sub_shape_id_b, records[i].began);
+            if (records[i].accepted) {
+                push_removed_event(ends, events, contact.body_id_a, contact.body_id_b, records[i].sub_shape_id_a, records[i].sub_shape_id_b, records[i].began);
+            }
             continue;
         }
         if (kept != i) records[kept] = records[i];

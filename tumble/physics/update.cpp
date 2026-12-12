@@ -758,8 +758,7 @@ static bool on_ccd_contact_added(World &world, WorkerContext &worker, RigidBody 
     Contacts::Contact &contact = world.contacts.contacts[(uint32_t)contact_index];
 
     Manifold *record = contacts::find_manifold(world.contacts, contact, ordered_manifold->sub_shape_id_a, ordered_manifold->sub_shape_id_b);
-    const bool persisted = record != nullptr;
-    if (!persisted) record = contacts::add_manifold(world.contacts, contact, ordered_manifold->sub_shape_id_a, ordered_manifold->sub_shape_id_b);
+    if (record == nullptr) record = contacts::add_manifold(world.contacts, contact, ordered_manifold->sub_shape_id_a, ordered_manifold->sub_shape_id_b);
     record->last_processed_frame = world.contacts.frame_stamp;
 
     const uint32_t num_points = ordered_manifold->num_contact_points < manifold::MAX_CONTACT_POINTS ? ordered_manifold->num_contact_points : manifold::MAX_CONTACT_POINTS;
@@ -769,12 +768,11 @@ static bool on_ccd_contact_added(World &world, WorkerContext &worker, RigidBody 
         vec3f::store(points_a[i], manifold::get_world_space_contact_point_on_a(*ordered_manifold, i));
         vec3f::store(points_b[i], manifold::get_world_space_contact_point_on_b(*ordered_manifold, i));
     }
-    const uint32_t manifold_index = (uint32_t)(record - contacts::manifolds_of(world.contacts, contact));
     const bool kept = contact_constraints::report_manifold(
-        world.events.contact_begins, world.events, contact_index, manifold_index, persisted, record->began, *ordered_a, *ordered_b, ordered_manifold->sub_shape_id_a,
-        ordered_manifold->sub_shape_id_b, shapes::get_shape_material(ordered_a->shape, ordered_manifold->sub_shape_id_a),
+        world.events.contact_begins, world.events, *record, contact_settings, contact_index, *ordered_a, *ordered_b,
+        shapes::get_shape_material(ordered_a->shape, ordered_manifold->sub_shape_id_a),
         shapes::get_shape_material(ordered_b->shape, ordered_manifold->sub_shape_id_b), ordered_manifold->world_space_normal,
-        ordered_manifold->penetration_depth, num_points, points_a, points_b, contact_settings);
+        ordered_manifold->penetration_depth, num_points, points_a, points_b);
 
     if (&body_a != ordered_a) {
         const float inv_mass_scale = contact_settings.inv_mass_scale_1;

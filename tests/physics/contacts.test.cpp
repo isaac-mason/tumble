@@ -92,6 +92,7 @@ bool removed_event_is(const ContactRemovedEvent &event, BodyId a, BodyId b, uint
 Manifold *add_stamped_manifold(World &world, int32_t contact_index, SubShapeId sub_shape_a, SubShapeId sub_shape_b) {
     Contacts::Contact &contact = world.contacts.contacts[(uint32_t)contact_index];
     Manifold *manifold = contacts::add_manifold(world.contacts, contact, sub_shape_a, sub_shape_b);
+    manifold->accepted = true;
     manifold->last_processed_frame = world.contacts.frame_stamp;
     return manifold;
 }
@@ -166,7 +167,7 @@ void test_contacts_destroy_reports_manifolds(TestCtx &ctx) {
     const BodyId a = make_body(scene);
     const BodyId b = make_body(scene);
     const int32_t index = contacts::create_contact(world.contacts, *bodies::get(world.bodies, a), *bodies::get(world.bodies, b));
-    contacts::add_manifold(world.contacts, world.contacts.contacts[(uint32_t)index], 3, 7);
+    add_stamped_manifold(world, index, 3, 7);
     contacts::destroy_contact(world.contacts, world.bodies, world.islands, index, world.events, false);
 
     CHECK(ctx, world.contacts.contacts[(uint32_t)index].body_index[0] == INVALID_CONTACT_KEY);
@@ -294,9 +295,9 @@ void test_contacts_remove_stale_manifolds(TestCtx &ctx) {
     Contacts::Contact &contact = world.contacts.contacts[(uint32_t)index];
 
     add_stamped_manifold(world, index, 0, 0);
-    contacts::add_manifold(world.contacts, contact, 1, 1)->last_processed_frame = 4;
+    add_stamped_manifold(world, index, 1, 1)->last_processed_frame = 4;
     add_stamped_manifold(world, index, 2, 2);
-    contacts::add_manifold(world.contacts, contact, 3, 3)->last_processed_frame = 4;
+    add_stamped_manifold(world, index, 3, 3)->last_processed_frame = 4;
     add_stamped_manifold(world, index, 4, 4);
 
     contacts::remove_stale_manifolds(world.events.contact_ends, world.contacts, contact, world.events);
@@ -320,15 +321,15 @@ void test_contacts_clear_manifolds_immediate_and_queued(TestCtx &ctx) {
     Contacts::Contact &contact = world.contacts.contacts[(uint32_t)index];
 
     // reported now
-    contacts::add_manifold(world.contacts, contact, 0, 0);
-    contacts::add_manifold(world.contacts, contact, 1, 1);
+    add_stamped_manifold(world, index, 0, 0);
+    add_stamped_manifold(world, index, 1, 1);
     contacts::clear_manifolds(world.events.contact_ends, world.contacts, contact, world.events, false);
     CHECK(ctx, contact.manifold_count == 0 && active_contact_count(world.contacts) == 1);
     CHECK(ctx, step_events(world).contacts_removed.length == 2 && world.contacts.pending_contact_removed.length == 0);
 
     // queued: nothing reported, one entry pending, reported by the next flush
     step_events(world).contacts_removed.length = 0;
-    contacts::add_manifold(world.contacts, contact, 2, 3);
+    add_stamped_manifold(world, index, 2, 3);
     contacts::clear_manifolds(world.events.contact_ends, world.contacts, contact, world.events, true);
     CHECK(ctx, step_events(world).contacts_removed.length == 0 && world.contacts.pending_contact_removed.length == 5);
     contacts::flush_pending_contact_removed(world.contacts, world.events);

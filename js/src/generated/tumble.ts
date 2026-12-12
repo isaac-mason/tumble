@@ -7,7 +7,7 @@
 import type { Instance } from '../module.js';
 
 /** fnv-1a of the description the manifest produced; the wasm carries the same and the loader refuses a mismatch. */
-export const SCHEMA_HASH = 0xee2efa18;
+export const SCHEMA_HASH = 0xadeaa952;
 /** bytes of scratch the loader allocates for value params: the most any one call needs. */
 export const SCRATCH_BYTES = 416;
 
@@ -42,9 +42,9 @@ export function hasWasm(): boolean {
     return wasm !== UNBOOTED;
 }
 
-export const CONTACT_EVENT_BODY_ID_A = 16;
+export const CONTACT_EVENT_BODY_ID_A = 12;
 
-export const CONTACT_EVENT_BODY_ID_B = 20;
+export const CONTACT_EVENT_BODY_ID_B = 16;
 
 export const CONTACT_EVENT_USER_DATA_A = 24;
 
@@ -1509,8 +1509,8 @@ export const ContactEvent = {
     /** reads the value at a byte address of the wasm's memory into out, and returns out. */
     read(out: ContactEvent, address: number): ContactEvent {
         const mem = wasm.mem;
-        out.bodyIdA = mem.u32[(address + 16) >> 2]!;
-        out.bodyIdB = mem.u32[(address + 20) >> 2]!;
+        out.bodyIdA = mem.u32[(address + 12) >> 2]!;
+        out.bodyIdB = mem.u32[(address + 16) >> 2]!;
         out.userDataA = mem.u32[(address + 24) >> 2]! + mem.u32[(address + 24 + 4) >> 2]! * 0x100000000;
         out.userDataB = mem.u32[(address + 32) >> 2]! + mem.u32[(address + 32 + 4) >> 2]! * 0x100000000;
         out.subShapeIdA = mem.u32[(address + 40) >> 2]!;
@@ -1551,8 +1551,8 @@ export const ContactEvent = {
     /** writes the value at a byte address of the wasm's memory. */
     write(address: number, value: ContactEvent): void {
         const mem = wasm.mem;
-        mem.u32[(address + 16) >> 2] = value.bodyIdA;
-        mem.u32[(address + 20) >> 2] = value.bodyIdB;
+        mem.u32[(address + 12) >> 2] = value.bodyIdA;
+        mem.u32[(address + 16) >> 2] = value.bodyIdB;
         mem.u32[(address + 24) >> 2] = value.userDataA >>> 0;
         mem.u32[(address + 24 + 4) >> 2] = Math.floor(value.userDataA / 0x100000000);
         mem.u32[(address + 32) >> 2] = value.userDataB >>> 0;
@@ -1602,8 +1602,8 @@ export const ContactEvent = {
     },
     /** writes it at a byte offset of any buffer (little-endian), laid out as in the wasm's memory. */
     writeTo(view: DataView, offset: number, value: ContactEvent): void {
-        view.setUint32(offset + 16, value.bodyIdA, true);
-        view.setUint32(offset + 20, value.bodyIdB, true);
+        view.setUint32(offset + 12, value.bodyIdA, true);
+        view.setUint32(offset + 16, value.bodyIdB, true);
         view.setUint32(offset + 24, value.userDataA >>> 0, true);
         view.setUint32(offset + 28, Math.floor(value.userDataA / 0x100000000), true);
         view.setUint32(offset + 32, value.userDataB >>> 0, true);
@@ -1653,8 +1653,8 @@ export const ContactEvent = {
     },
     /** reads it at a byte offset of any buffer (little-endian) into out, and returns out. */
     readFrom(out: ContactEvent, view: DataView, offset: number): ContactEvent {
-        out.bodyIdA = view.getUint32(offset + 16, true);
-        out.bodyIdB = view.getUint32(offset + 20, true);
+        out.bodyIdA = view.getUint32(offset + 12, true);
+        out.bodyIdB = view.getUint32(offset + 16, true);
         out.userDataA = view.getUint32(offset + 24, true) + view.getUint32(offset + 28, true) * 0x100000000;
         out.userDataB = view.getUint32(offset + 32, true) + view.getUint32(offset + 36, true) * 0x100000000;
         out.subShapeIdA = view.getUint32(offset + 40, true);

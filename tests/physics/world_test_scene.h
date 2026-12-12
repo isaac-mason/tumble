@@ -76,7 +76,7 @@ inline void step_world(World &world, float delta_time = WORLD_TEST_DELTA_TIME) {
 
 /** the manifold record a contact event reports */
 inline Manifold &manifold_of(World &world, const ContactEvent &event) {
-    return contacts::manifolds_of(world.contacts, world.contacts.contacts[(uint32_t)event.contact_index])[event.manifold_index];
+    return *contacts::find_manifold(world.contacts, world.contacts.contacts[(uint32_t)event.contact_index], event.sub_shape_id_a, event.sub_shape_id_b);
 }
 
 /** the contact's first manifold record */
