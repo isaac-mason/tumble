@@ -172,17 +172,10 @@ void restore_matching_axes(Element *list, uint32_t count, const collections::Arr
     }
 }
 
-/** storage under this many bytes is kept as it is: small caches come and go with their contacts */
-constexpr size_t FIT_FLOOR_BYTES = 16384;
-
-/** `list` holding the `count` elements at `source`: storage a sixteenth bigger than needed when it is too small, and fitted again once it is an eighth too big */
 template <typename Element>
-void store_fitted(collections::Array<Element> &list, const Element *source, uint32_t count) {
-    if (count > list.capacity || (list.capacity > count + count / 8 && list.capacity * sizeof(Element) > FIT_FLOOR_BYTES)) {
-        collections::Array<Element> fitted;
-        fitted.reserve(count + count / 16);
-        list = static_cast<collections::Array<Element> &&>(fitted);
-    }
+void store_leaves(collections::Array<Element> &list, const Element *source, uint32_t count) {
+    list.length = 0;
+    list.reserve(count);
     for (uint32_t i = 0; i < count; i++) list.data[i] = source[i];
     list.length = count;
 }
@@ -206,8 +199,8 @@ void refresh_leaf_cache(LeafCache &cache, PairScratch &scratch, const ShapeDef &
     restore_matching_axes(triangles, triangle_count, leaves.triangles);
     restore_matching_axes(wide, wide_count, leaves.wide);
 
-    store_fitted(leaves.triangles, triangles, triangle_count);
-    store_fitted(leaves.wide, wide, wide_count);
+    store_leaves(leaves.triangles, triangles, triangle_count);
+    store_leaves(leaves.wide, wide, wide_count);
     found.triangles.length = first_triangle;
     found.wide.length = first_wide;
     cache.leaf_count = collector.count;
