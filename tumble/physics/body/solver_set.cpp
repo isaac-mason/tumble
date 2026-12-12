@@ -32,6 +32,8 @@ void add_body(Bodies &bodies, RigidBody &body, uint32_t set_index, const BodySim
     body.set_index = set_index;
     body.local_index = set.sims.length;
     set.sims.push(sim);
+    if (body.index >= bodies.awake_indices.length) bodies.awake_indices.resize(body.index + 1);
+    bodies.awake_indices[body.index] = bodies::active_index(body);
     if (set_index == solver_set::AWAKE) set.states.push(body_state::at_rest());
 }
 
@@ -43,7 +45,11 @@ void remove_body(Bodies &bodies, RigidBody &body) {
     const uint32_t last_index = set.sims.length - 1;
     if (local_index != last_index) bodies.pool[set.sims[last_index].body_index]->local_index = local_index;
     set.sims.swap_remove(local_index);
-    if (set_index == solver_set::AWAKE) set.states.swap_remove(local_index);
+    if (set_index == solver_set::AWAKE) {
+        bodies.awake_indices[body.index] = sleep::INACTIVE_BODY_INDEX;
+        if (local_index != last_index) bodies.awake_indices[set.sims[local_index].body_index] = local_index;
+        set.states.swap_remove(local_index);
+    }
     body.set_index = solver_set::NONE;
     if (set_index >= solver_set::FIRST_SLEEPING && set.sims.length == 0) release_set(bodies.sets, set_index);
 }

@@ -17,6 +17,19 @@ TUMBLE_NAMESPACE_BEGIN
 struct World;
 struct Constraints;
 
+struct SweepBody {
+    alignas(16) Float3 aabb_min;
+    float convex_reach;
+    alignas(16) Float3 aabb_max;
+    uint32_t body_index;
+    alignas(16) Float3 position;
+    uint32_t flags;
+    uint32_t collision_groups;
+    uint32_t collision_mask;
+    uint32_t object_layer;
+    uint32_t shape_type_index;
+};
+
 struct Pairs {
     /** this step's narrowphase input: the more active body first, and the contact */
     struct CollidingPair {
@@ -40,6 +53,7 @@ struct Pairs {
         uint32_t stopped;
         uint32_t ends;
     };
+    collections::Array<SweepBody> sweep_bodies;
     collections::Array<uint32_t> awake_words;
     collections::Array<ContactChanges> changes;
     collections::Array<ContactEndEvent> stale_ends;

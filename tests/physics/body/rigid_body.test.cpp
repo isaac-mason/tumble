@@ -44,7 +44,11 @@ static bool near_point(const Float3 &a, float x, float y, float z, float eps = 1
 
 static bool active_list_consistent(const Bodies &bodies) {
     for (uint32_t i = 0; i < bodies::awake_count(bodies); i++) {
-        if (bodies::active_index(bodies::awake_body(bodies, i)) != i) return false;
+        const RigidBody &body = bodies::awake_body(bodies, i);
+        if (bodies::active_index(body) != i || bodies.awake_indices[body.index] != i) return false;
+    }
+    for (uint32_t i = 0; i < bodies.pool.length; i++) {
+        if (bodies.sequences[i] != bodies::SLOT_FREE && bodies.awake_indices[i] != bodies::active_index(*bodies.pool[i])) return false;
     }
     return true;
 }

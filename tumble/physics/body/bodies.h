@@ -33,6 +33,7 @@ struct Bodies {
     collections::Array<uint32_t> free_indices;
     /** the solver sets holding every body's sim: the static, disabled and awake sets, then the sleeping sets */
     SolverSets sets;
+    collections::Array<uint32_t> awake_indices;
     collections::Array<uint32_t> woken_body_indices;
     /** the empty shape removed bodies hold, so a free slot keeps no reference to a shape it was given. made on first remove */
     Ref<Shape> pooled_body_shape;
