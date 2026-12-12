@@ -35,26 +35,14 @@ struct CollideOutput {
     collections::Array<int32_t> rejected_contacts;
 };
 
-/** a body whose finish touches the broadphase: one that left its fat box, or one that became a ccd body and takes the next of the ccd_moves */
-struct FinishMove {
-    uint32_t body_index;
-    bool ccd;
-};
-
-/** a ccd body found while finishing the positions, and the rotation it takes now, its translation left to the ccd */
-struct CCDMove {
-    CCD::Body body;
-    Quatf rotated;
-};
-
 struct SplitCandidate {
     uint32_t island_id = islands::NONE;
     float sleep_time = 0.0f;
 };
 
 struct FinishOutput {
-    collections::Array<FinishMove> moves;
-    collections::Array<CCDMove> ccd_moves;
+    collections::Array<uint32_t> escaped;
+    collections::Array<CCD::Body> ccd_bodies;
     SplitCandidate split_candidate;
     uint32_t num_sleepy = 0;
 };

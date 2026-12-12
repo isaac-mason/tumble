@@ -352,6 +352,7 @@ struct CastBounds {
     uint32_t count = 0;
     for (uint32_t i = 0; i < bodies.length; i++) {
         RigidBody &body = *world.bodies.pool[bodies[i].body_index];
+        bodies::sim(world.bodies, body).ccd_body_index = (int32_t)i;
         Vec3f displacement;
         calculate_body_motion(displacement, world.bodies, body, delta_time);
         const AABox swept = compute_swept_aabb(bodies::sim(world.bodies, body), displacement);
@@ -495,11 +496,16 @@ void sort_bodies(CCD &ccd, TempAllocator &temp) {
     temp_allocator::free_span(temp, entries);
 }
 
-/** in time of impact order: each ccd body moves to its impact (or the whole way), with the impulse of its contact */
+void advance(BodySim &sim, const RigidBody &body, const CCD::Body &cast) {
+    sim.position = vec3f::scale_and_add(sim.position, cast.delta_position, cast.fraction_plus_slop);
+    bodies::update_center_of_mass_position(body, sim);
+}
+
 [[gnu::noinline]] void resolve_contacts(World &world) {
     const collections::Span<uint32_t> order = world.ccd.order;
     for (uint32_t i = 0; i < order.length; i++) {
         CCD::Body &ccd_body = world.ccd.ccd_bodies[order[i]];
+        if (ccd_body.fraction == 1.0f) break;
         RigidBody &body_a = *world.bodies.pool[ccd_body.body_index];
 
         if (ccd_body.hit_body_index != ~0u) {
@@ -526,11 +532,7 @@ void sort_bodies(CCD &ccd, TempAllocator &temp) {
             }
         }
 
-        // to the impact with the penetration allowance, or as far as an earlier hit by another body allows (only dynamic
-        // bodies make ccd bodies, kinematic ones already moved in velocity integration)
-        const BodySim &sim_a = bodies::sim(world.bodies, body_a);
-        const Vec3f position = vec3f::scale_and_add(sim_a.position, ccd_body.delta_position, ccd_body.fraction_plus_slop);
-        bodies::set_transform(world, body_a, position, sim_a.quaternion, false);
+        advance(bodies::sim(world.bodies, body_a), body_a, ccd_body);
     }
 }
 

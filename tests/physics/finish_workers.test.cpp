@@ -84,8 +84,15 @@ void test_finish_workers_ccd_listener_hears_hits_in_sweep_order(TestCtx &ctx) {
         CHECK(ctx, bodies.length == 37 && listener.bullets.length == 24);
         uint32_t hit = 0;
         for (uint32_t i = 0; i < bodies.length; i++) {
-            if (bodies[i].hit_body_index == ~0u) continue;
-            CHECK(ctx, hit < listener.bullets.length && listener.bullets[hit] == bodies[i].body_index);
+            const CCD::Body &cast = bodies[i];
+            const RigidBody &body = *w.world->bodies.pool[cast.body_index];
+            const BodySim &sim = bodies::sim(w.world->bodies, body);
+            CHECK(ctx, sim.ccd_body_index == (int32_t)i);
+            CHECK_NEAR(ctx, vec3f::z(sim.position), vec3f::z(cast.delta_position) * cast.fraction_plus_slop, 1.0e-6f);
+            CHECK_NEAR(ctx, vec3f::z(aabox::center(sim.aabb)), vec3f::z(sim.position), 1.0e-6f);
+            CHECK(ctx, aabox::contains(broadphase::read_fat_bounds(w.world->broadphase, body), sim.aabb));
+            if (cast.hit_body_index == ~0u) continue;
+            CHECK(ctx, hit < listener.bullets.length && listener.bullets[hit] == cast.body_index);
             hit++;
         }
         CHECK(ctx, hit == listener.bullets.length);

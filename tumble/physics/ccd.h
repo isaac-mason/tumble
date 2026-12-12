@@ -58,6 +58,7 @@ AABox compute_swept_aabb(const BodySim &sim, Vec3f displacement);
 
 void find_contacts(World &world, float delta_time);
 void sort_bodies(CCD &ccd, TempAllocator &temp);
+void advance(BodySim &sim, const RigidBody &body, const CCD::Body &cast);
 void resolve_contacts(World &world);
 
 }  // namespace ccd
