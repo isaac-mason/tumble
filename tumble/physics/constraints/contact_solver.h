@@ -75,7 +75,6 @@ struct ContactPointBlock {
     V128 normal_mass;
     V128 normal_impulse;
     V128 total_normal_impulse;
-    V128 restitution_impulse;
     V128 base_separation;
     V128 relative_velocity;
     V128 lever_arm;
@@ -133,7 +132,7 @@ void fill_batches(ContactSolver &solver, uint32_t first, uint32_t end);
 void warm_start(ContactSolver &solver, uint32_t first, uint32_t end);
 void push(ContactSolver &solver, uint32_t first, uint32_t end, float inv_substep_time, float contact_speed);
 void relax(ContactSolver &solver, uint32_t first, uint32_t end, float inv_substep_time);
-void apply_restitution(ContactSolver &solver, uint32_t first, uint32_t end, float inv_substep_time, float threshold);
+void apply_restitution(ContactSolver &solver, uint32_t first, uint32_t end, float threshold);
 /** the batches' impulses back into the manifolds they were built from */
 void store_impulses(const ContactSolver &solver, const ContactConstraints &contact_constraints, Contacts &contacts, uint32_t first, uint32_t end);
 void release(ContactSolver &solver, TempAllocator &temp);

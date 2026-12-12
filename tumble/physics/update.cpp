@@ -638,7 +638,6 @@ struct SolveContext {
     uint32_t substeps;
     uint32_t push_passes;
     uint32_t relax_passes;
-    uint32_t restitution_passes;
     bool warm_starting;
 
     uint32_t read_motions;
@@ -714,7 +713,7 @@ static void execute_solve_block(void *context, uint32_t kind, const stage_runner
             contact_solver::relax(contacts, block.first, block.end, solve.inv_substep_time);
             break;
         case STAGE_RESTITUTION:
-            contact_solver::apply_restitution(contacts, block.first, block.end, solve.inv_substep_time, settings.min_velocity_for_restitution);
+            contact_solver::apply_restitution(contacts, block.first, block.end, settings.min_velocity_for_restitution);
             break;
         case STAGE_STORE_IMPULSES: contact_solver::store_impulses(contacts, world.contact_constraints, world.contacts, block.first, block.end); break;
         default: break;
@@ -740,9 +739,7 @@ static void run_solve_stages(void *context, stage_runner::Runner &runner) {
         }
     }
     solve.timer->finish(solve.world->profile.solve_substeps);
-    for (uint32_t pass = 0; pass < solve.restitution_passes; pass++) {
-        for (uint32_t i = 0; i < solve.restitution_count; i++) stage_runner::run(runner, solve.restitution[i]);
-    }
+    for (uint32_t i = 0; i < solve.restitution_count; i++) stage_runner::run(runner, solve.restitution[i]);
     stage_runner::run(runner, solve.store_impulses);
 }
 
@@ -856,7 +853,6 @@ static void add_group_stages(BlockPool &pool, SolveContext &solve, const Contact
     solve_context.substeps = substeps;
     solve_context.push_passes = solver_settings.push_passes;
     solve_context.relax_passes = solver_settings.relax_passes;
-    solve_context.restitution_passes = solver_settings.restitution_passes;
     solve_context.warm_starting = warm_start_ratio > 0.0f;
 
     stage_runner::Block *body_blocks = pool.blocks + pool.count;

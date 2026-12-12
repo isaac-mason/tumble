@@ -44,8 +44,6 @@ struct WorldSettings {
         uint32_t push_passes = 1;
         bool warm_starting = true;
         uint32_t substeps = 4;
-        /** passes over the contacts after the substeps that turn closing speed above min_velocity_for_restitution into bounce */
-        uint32_t restitution_passes = 2;
         /** contact stiffness, capped at an eighth of the substep rate */
         float contact_hertz = 30.0f;
         float contact_damping_ratio = 10.0f;

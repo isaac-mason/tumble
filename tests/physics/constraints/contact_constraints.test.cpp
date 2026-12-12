@@ -208,6 +208,35 @@ void test_contact_constraints_restitution_bounces_less_gravity(TestCtx &ctx) {
     release_contact_scene(scene);
 }
 
+void test_contact_constraints_restitution_only_changes_eligible_lanes(TestCtx &ctx) {
+    ContactScene scene = make_contact_scene();
+    const BodyId ground = add_ground(scene);
+    const float speeds[] = {1.0f, 0.5f, 5.0f, 5.0f};
+    BodyId balls[4];
+    begin_contact_step(scene);
+    for (uint32_t i = 0; i < 4; i++) {
+        balls[i] = add_ball(scene, {.restitution = i == 2 ? 0.0f : 0.5f});
+        bodies::state(scene.world->bodies, *bodies::get(scene.world->bodies, balls[i])).linear_velocity = vec3f::make(0, -speeds[i], 0);
+        ContactManifold patch = ball_manifold();
+        if (i == 3) patch.relative_contact_points_on_b[0] = vec3f::make(0, 0.01f, 0);
+        CHECK(ctx, add_contact(scene, ground, balls[i], patch));
+    }
+    begin_contact_solve(scene);
+    CHECK(ctx, scene.solver.batches.length == 1);
+    push_contacts(scene, 1000.0f);
+    for (BodyId ball : balls) {
+        bodies::state(scene.world->bodies, *bodies::get(scene.world->bodies, ball)).linear_velocity = vec3f::make(2, -0.25f, 0);
+    }
+    contact_solver::apply_restitution(scene.solver, 0, scene.solver.batches.length, 1.0f);
+    for (uint32_t i = 0; i < 4; i++) {
+        const Vec3f v = rigid_body::get_linear_velocity(*scene.world, balls[i]);
+        CHECK_NEAR(ctx, vec3f::x(v), 2.0f, 1e-6f);
+        CHECK_NEAR(ctx, vec3f::y(v), i == 0 ? 0.5f : -0.25f, 1e-6f);
+    }
+    end_contact_solve(scene);
+    release_contact_scene(scene);
+}
+
 void test_contact_constraints_speculative_contact_allows_closing_the_gap(TestCtx &ctx) {
     ContactScene scene = make_contact_scene();
     const BodyId ground = add_ground(scene);

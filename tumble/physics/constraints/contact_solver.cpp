@@ -340,7 +340,6 @@ void fill_batch(ContactBatch &batch, ContactPointBlock *points, const LaneInput 
         block.normal_mass = v4f::bit_and(inverse_or_zero(normal_k), mask);
         block.normal_impulse = v4f::bit_and(v4f::mul(lambda, warm), mask);
         block.total_normal_impulse = zero;
-        block.restitution_impulse = zero;
         block.relative_velocity = zero;
         block.base_separation = v4f::bit_and(v4f::sub(separation, dot(sub(anchor_b, anchor_a), normal)), mask);
 
@@ -984,6 +983,7 @@ void fill_batches(ContactSolver &solver, uint32_t first, uint32_t end) {
                 v4f::add(v4f::mul(point.normal_mass, v4f::add(v4f::mul(mass_scale, vn), bias)), v4f::mul(impulse_scale, point.normal_impulse));
             const V128 impulse = v4f::max(v4f::neg(negative_impulse), v4f::neg(point.normal_impulse));
             point.normal_impulse = v4f::add(point.normal_impulse, impulse);
+            point.total_normal_impulse = v4f::add(point.total_normal_impulse, point.normal_impulse);
 
             linear_normal_velocity = v4f::add(linear_normal_velocity, v4f::mul(inv_mass, impulse));
             manifold_impulse = v4f::add(manifold_impulse, impulse);
@@ -1088,44 +1088,33 @@ void fill_batches(ContactSolver &solver, uint32_t first, uint32_t end) {
     });
 }
 
-[[gnu::noinline]] void apply_restitution(ContactSolver &solver, uint32_t first, uint32_t end, float inv_substep_time, float threshold) {
+[[gnu::noinline]] void apply_restitution(ContactSolver &solver, uint32_t first, uint32_t end, float threshold) {
     const V128 zero = v4f::zero();
-    const V128 inv_h = v4f::splat(inv_substep_time);
     const V128 negative_threshold = v4f::splat(-threshold);
     for_each_batch(solver, first, end, [&]<StaticBody STATIC>(const ContactBatch &batch) {
         const V128 bouncy = v4f::gt(batch.restitution, zero);
         if (!v4f::any_true(bouncy)) return;
         BodyLanes a, b;
         gather_bodies<STATIC>(solver.states, batch, a, b);
-        const BatchMotion motion = gather_motion<STATIC>(batch, solver.states);
         const WSym inv_inertia_a = load_sym(batch.inv_inertia_a);
         const WSym inv_inertia_b = load_sym(batch.inv_inertia_b);
         const W3 normal = load3(batch.normal);
-        const MovedNormal moved = moved_normal<STATIC>(motion, normal);
         for (uint32_t p = 0; p < batch.num_points; p++) {
             ContactPointBlock &point = solver.points[batch.first_point + p];
             const W3 anchor_a = load3(point.anchor_a);
             const W3 anchor_b = load3(point.anchor_b);
-            const V128 separation = current_separation(moved, anchor_a, anchor_b, point.base_separation);
-            const V128 normal_mass = v4f::select(point.normal_mass, zero, bouncy);
-            const V128 compression_impulse = v4f::sub(point.total_normal_impulse, point.restitution_impulse);
-            const V128 armed = v4f::bit_and(v4f::bit_and(bouncy, v4f::lt(point.relative_velocity, negative_threshold)), v4f::gt(compression_impulse, zero));
-            const V128 speculative_bias = v4f::max(zero, v4f::mul(separation, inv_h));
-            const V128 bias = v4f::select(v4f::mul(batch.restitution, point.relative_velocity), speculative_bias, armed);
+            const V128 fast = v4f::le(point.relative_velocity, negative_threshold);
+            const V128 hit = v4f::gt(point.total_normal_impulse, zero);
+            const V128 normal_mass = v4f::bit_and(point.normal_mass, v4f::bit_and(bouncy, v4f::bit_and(fast, hit)));
+            const V128 bias = v4f::mul(batch.restitution, point.relative_velocity);
 
             const W3 velocity_a = add(a.linear, cross(a.angular, anchor_a));
             const W3 velocity_b = add(b.linear, cross(b.angular, anchor_b));
             const V128 vn = dot(sub(velocity_b, velocity_a), normal);
             const V128 negative_impulse = v4f::mul(normal_mass, v4f::add(vn, bias));
             const V128 total = v4f::max(v4f::sub(point.normal_impulse, negative_impulse), zero);
-            V128 impulse = v4f::sub(total, point.normal_impulse);
-            const V128 approach_impulse = v4f::min(v4f::max(v4f::neg(v4f::mul(normal_mass, vn)), zero), v4f::max(impulse, zero));
-            const V128 allowance = v4f::sub(v4f::mul(batch.restitution, v4f::add(compression_impulse, approach_impulse)), point.restitution_impulse);
-            const V128 max_impulse = v4f::add(approach_impulse, v4f::max(allowance, zero));
-            impulse = v4f::select(v4f::min(impulse, max_impulse), impulse, armed);
-
-            point.normal_impulse = v4f::add(point.normal_impulse, impulse);
-            point.restitution_impulse = v4f::add(point.restitution_impulse, v4f::sub(impulse, approach_impulse));
+            const V128 impulse = v4f::sub(total, point.normal_impulse);
+            point.normal_impulse = total;
             point.total_normal_impulse = v4f::add(point.total_normal_impulse, impulse);
 
             const W3 linear = scale(normal, impulse);

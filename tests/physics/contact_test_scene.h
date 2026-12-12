@@ -170,10 +170,7 @@ inline void solve_contact_velocities(ContactScene &scene, uint32_t iterations) {
     begin_contact_solve(scene);
     warm_start_contacts(scene);
     solve_contacts(scene, iterations);
-    for (uint32_t i = 0; i < scene.world->settings.solver.restitution_passes; i++) {
-        contact_solver::apply_restitution(scene.solver, 0, scene.solver.batches.length, 1.0f / CONTACT_SCENE_DELTA_TIME,
-                                          scene.world->settings.solver.min_velocity_for_restitution);
-    }
+    contact_solver::apply_restitution(scene.solver, 0, scene.solver.batches.length, scene.world->settings.solver.min_velocity_for_restitution);
     end_contact_solve(scene);
 }
 

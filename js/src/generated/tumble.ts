@@ -7,7 +7,7 @@
 import type { Instance } from '../module.js';
 
 /** fnv-1a of the description the manifest produced; the wasm carries the same and the loader refuses a mismatch. */
-export const SCHEMA_HASH = 0x41419b20;
+export const SCHEMA_HASH = 0xb9380c79;
 /** bytes of scratch the loader allocates for value params: the most any one call needs. */
 export const SCRATCH_BYTES = 416;
 
@@ -1173,13 +1173,12 @@ export type SolverSettings = {
     pushPasses: number;
     warmStarting: boolean;
     substeps: number;
-    restitutionPasses: number;
     contactHertz: number;
     contactDampingRatio: number;
     contactPushMaxVelocity: number;
 };
 export const SolverSettings = {
-    size: 36,
+    size: 32,
     create(): SolverSettings {
         return {
             minVelocityForRestitution: 0,
@@ -1187,7 +1186,6 @@ export const SolverSettings = {
             pushPasses: 0,
             warmStarting: false,
             substeps: 0,
-            restitutionPasses: 0,
             contactHertz: 0,
             contactDampingRatio: 0,
             contactPushMaxVelocity: 0,
@@ -1201,10 +1199,9 @@ export const SolverSettings = {
         out.pushPasses = mem.u32[(address + 8) >> 2]!;
         out.warmStarting = mem.u8[address + 12]! !== 0;
         out.substeps = mem.u32[(address + 16) >> 2]!;
-        out.restitutionPasses = mem.u32[(address + 20) >> 2]!;
-        out.contactHertz = mem.f32[(address + 24) >> 2]!;
-        out.contactDampingRatio = mem.f32[(address + 28) >> 2]!;
-        out.contactPushMaxVelocity = mem.f32[(address + 32) >> 2]!;
+        out.contactHertz = mem.f32[(address + 20) >> 2]!;
+        out.contactDampingRatio = mem.f32[(address + 24) >> 2]!;
+        out.contactPushMaxVelocity = mem.f32[(address + 28) >> 2]!;
         return out;
     },
     /** writes the value at a byte address of the wasm's memory. */
@@ -1215,10 +1212,9 @@ export const SolverSettings = {
         mem.u32[(address + 8) >> 2] = value.pushPasses;
         mem.u8[address + 12] = value.warmStarting ? 1 : 0;
         mem.u32[(address + 16) >> 2] = value.substeps;
-        mem.u32[(address + 20) >> 2] = value.restitutionPasses;
-        mem.f32[(address + 24) >> 2] = value.contactHertz;
-        mem.f32[(address + 28) >> 2] = value.contactDampingRatio;
-        mem.f32[(address + 32) >> 2] = value.contactPushMaxVelocity;
+        mem.f32[(address + 20) >> 2] = value.contactHertz;
+        mem.f32[(address + 24) >> 2] = value.contactDampingRatio;
+        mem.f32[(address + 28) >> 2] = value.contactPushMaxVelocity;
     },
     /** writes it at a byte offset of any buffer (little-endian), laid out as in the wasm's memory. */
     writeTo(view: DataView, offset: number, value: SolverSettings): void {
@@ -1227,10 +1223,9 @@ export const SolverSettings = {
         view.setUint32(offset + 8, value.pushPasses, true);
         view.setUint8(offset + 12, value.warmStarting ? 1 : 0);
         view.setUint32(offset + 16, value.substeps, true);
-        view.setUint32(offset + 20, value.restitutionPasses, true);
-        view.setFloat32(offset + 24, value.contactHertz, true);
-        view.setFloat32(offset + 28, value.contactDampingRatio, true);
-        view.setFloat32(offset + 32, value.contactPushMaxVelocity, true);
+        view.setFloat32(offset + 20, value.contactHertz, true);
+        view.setFloat32(offset + 24, value.contactDampingRatio, true);
+        view.setFloat32(offset + 28, value.contactPushMaxVelocity, true);
     },
     /** reads it at a byte offset of any buffer (little-endian) into out, and returns out. */
     readFrom(out: SolverSettings, view: DataView, offset: number): SolverSettings {
@@ -1239,10 +1234,9 @@ export const SolverSettings = {
         out.pushPasses = view.getUint32(offset + 8, true);
         out.warmStarting = view.getUint8(offset + 12) !== 0;
         out.substeps = view.getUint32(offset + 16, true);
-        out.restitutionPasses = view.getUint32(offset + 20, true);
-        out.contactHertz = view.getFloat32(offset + 24, true);
-        out.contactDampingRatio = view.getFloat32(offset + 28, true);
-        out.contactPushMaxVelocity = view.getFloat32(offset + 32, true);
+        out.contactHertz = view.getFloat32(offset + 20, true);
+        out.contactDampingRatio = view.getFloat32(offset + 24, true);
+        out.contactPushMaxVelocity = view.getFloat32(offset + 28, true);
         return out;
     },
 };
@@ -6599,7 +6593,7 @@ export type WorldSettingsValue = {
     ccd: CcdSettings;
 };
 export const WorldSettings = {
-    size: 208,
+    size: 192,
     align: 16,
     /** byte offset of each field, for hot paths that read the views directly. */
     offset: {
@@ -6607,8 +6601,8 @@ export const WorldSettings = {
         gravityEnabled: 80,
         narrowphase: 84,
         solver: 112,
-        sleeping: 148,
-        ccd: 160,
+        sleeping: 144,
+        ccd: 156,
     },
     createValue(): WorldSettingsValue {
         return {
@@ -6640,17 +6634,16 @@ export const WorldSettings = {
         view.setUint32(offset + 120, value.solver.pushPasses, true);
         view.setUint8(offset + 124, value.solver.warmStarting ? 1 : 0);
         view.setUint32(offset + 128, value.solver.substeps, true);
-        view.setUint32(offset + 132, value.solver.restitutionPasses, true);
-        view.setFloat32(offset + 136, value.solver.contactHertz, true);
-        view.setFloat32(offset + 140, value.solver.contactDampingRatio, true);
-        view.setFloat32(offset + 144, value.solver.contactPushMaxVelocity, true);
-        view.setUint8(offset + 148, value.sleeping.allowSleeping ? 1 : 0);
-        view.setFloat32(offset + 152, value.sleeping.timeBeforeSleep, true);
-        view.setFloat32(offset + 156, value.sleeping.pointVelocitySleepThreshold, true);
-        view.setFloat32(offset + 160, value.ccd.linearCastThreshold, true);
-        view.setFloat32(offset + 164, value.ccd.linearCastMaxPenetration, true);
-        view.setFloat32(offset + 168, value.ccd.maxPenetration, true);
-        view.setFloat32(offset + 172, value.ccd.manifoldTolerance, true);
+        view.setFloat32(offset + 132, value.solver.contactHertz, true);
+        view.setFloat32(offset + 136, value.solver.contactDampingRatio, true);
+        view.setFloat32(offset + 140, value.solver.contactPushMaxVelocity, true);
+        view.setUint8(offset + 144, value.sleeping.allowSleeping ? 1 : 0);
+        view.setFloat32(offset + 148, value.sleeping.timeBeforeSleep, true);
+        view.setFloat32(offset + 152, value.sleeping.pointVelocitySleepThreshold, true);
+        view.setFloat32(offset + 156, value.ccd.linearCastThreshold, true);
+        view.setFloat32(offset + 160, value.ccd.linearCastMaxPenetration, true);
+        view.setFloat32(offset + 164, value.ccd.maxPenetration, true);
+        view.setFloat32(offset + 168, value.ccd.manifoldTolerance, true);
     },
     /** reads it at a byte offset of any buffer (little-endian) into out, and returns out. */
     readFrom(out: WorldSettingsValue, view: DataView, offset: number): WorldSettingsValue {
@@ -6671,17 +6664,16 @@ export const WorldSettings = {
         out.solver.pushPasses = view.getUint32(offset + 120, true);
         out.solver.warmStarting = view.getUint8(offset + 124) !== 0;
         out.solver.substeps = view.getUint32(offset + 128, true);
-        out.solver.restitutionPasses = view.getUint32(offset + 132, true);
-        out.solver.contactHertz = view.getFloat32(offset + 136, true);
-        out.solver.contactDampingRatio = view.getFloat32(offset + 140, true);
-        out.solver.contactPushMaxVelocity = view.getFloat32(offset + 144, true);
-        out.sleeping.allowSleeping = view.getUint8(offset + 148) !== 0;
-        out.sleeping.timeBeforeSleep = view.getFloat32(offset + 152, true);
-        out.sleeping.pointVelocitySleepThreshold = view.getFloat32(offset + 156, true);
-        out.ccd.linearCastThreshold = view.getFloat32(offset + 160, true);
-        out.ccd.linearCastMaxPenetration = view.getFloat32(offset + 164, true);
-        out.ccd.maxPenetration = view.getFloat32(offset + 168, true);
-        out.ccd.manifoldTolerance = view.getFloat32(offset + 172, true);
+        out.solver.contactHertz = view.getFloat32(offset + 132, true);
+        out.solver.contactDampingRatio = view.getFloat32(offset + 136, true);
+        out.solver.contactPushMaxVelocity = view.getFloat32(offset + 140, true);
+        out.sleeping.allowSleeping = view.getUint8(offset + 144) !== 0;
+        out.sleeping.timeBeforeSleep = view.getFloat32(offset + 148, true);
+        out.sleeping.pointVelocitySleepThreshold = view.getFloat32(offset + 152, true);
+        out.ccd.linearCastThreshold = view.getFloat32(offset + 156, true);
+        out.ccd.linearCastMaxPenetration = view.getFloat32(offset + 160, true);
+        out.ccd.maxPenetration = view.getFloat32(offset + 164, true);
+        out.ccd.manifoldTolerance = view.getFloat32(offset + 168, true);
         return out;
     },
 
@@ -6716,17 +6708,17 @@ export const WorldSettings = {
     },
 
     readSleeping(out: SleepingSettings, worldSettings: WorldSettings): SleepingSettings {
-        return SleepingSettings.read(out, worldSettings + 148);
+        return SleepingSettings.read(out, worldSettings + 144);
     },
     writeSleeping(worldSettings: WorldSettings, value: SleepingSettings): void {
-        SleepingSettings.write(worldSettings + 148, value);
+        SleepingSettings.write(worldSettings + 144, value);
     },
 
     readCcd(out: CcdSettings, worldSettings: WorldSettings): CcdSettings {
-        return CcdSettings.read(out, worldSettings + 160);
+        return CcdSettings.read(out, worldSettings + 156);
     },
     writeCcd(worldSettings: WorldSettings, value: CcdSettings): void {
-        CcdSettings.write(worldSettings + 160, value);
+        CcdSettings.write(worldSettings + 156, value);
     },
 
     create(): WorldSettings {
@@ -6958,8 +6950,8 @@ export const RigidBody = {
     get(world: World, id: number): RigidBody | null {
         const mem = wasm.mem;
         const index = id & 0x7fffff;
-        if (index >= mem.u32[(world + 372) >> 2]!) return null;
-        const rigidBody = mem.u32[(mem.u32[(world + 368) >> 2]! >> 2) + index]!;
+        if (index >= mem.u32[(world + 356) >> 2]!) return null;
+        const rigidBody = mem.u32[(mem.u32[(world + 352) >> 2]! >> 2) + index]!;
         return mem.u32[rigidBody >> 2] === id ? (rigidBody as RigidBody) : null;
     },
 

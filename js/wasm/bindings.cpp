@@ -74,7 +74,6 @@ TUMBLE_BINDINGS {
         .field(FIELD(WorldSettings::Solver, push_passes))
         .field(FIELD(WorldSettings::Solver, warm_starting))
         .field(FIELD(WorldSettings::Solver, substeps))
-        .field(FIELD(WorldSettings::Solver, restitution_passes))
         .field(FIELD(WorldSettings::Solver, contact_hertz))
         .field(FIELD(WorldSettings::Solver, contact_damping_ratio))
         .field(FIELD(WorldSettings::Solver, contact_push_max_velocity));
