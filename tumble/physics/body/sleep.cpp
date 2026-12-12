@@ -131,7 +131,6 @@ void wake(World &world, RigidBody *body) {
 void sleep_into(Bodies &bodies, RigidBody *body, uint32_t set_index) {
     if (body->set_index != solver_set::AWAKE) return;
     solver_sets::move_body(bodies, *body, set_index);
-    bodies.deactivated_body_indices.push(body->index);
     notify_deactivated(bodies, *body);
 }
 

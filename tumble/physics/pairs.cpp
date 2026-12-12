@@ -11,6 +11,7 @@
 #include "tumble/physics/shapes/convex.h"
 #include "tumble/physics/shapes/shapes.h"
 #include "tumble/physics/world.h"
+#include "tumble/util/bits.h"
 #include "tumble/util/sort.h"
 
 TUMBLE_NAMESPACE_BEGIN
@@ -25,69 +26,12 @@ void mark_moved(Pairs &pairs, RigidBody &body) {
     body.in_move_set = true;
 }
 
-static constexpr uint32_t bit(bool value) { return value ? 1u : 0u; }
-
-// whether two bodies can ever collide given their motion types, sensor roles, and the kinematic-vs-non-dynamic opt-in
-// (independent of position, layer and group). two non-dynamic bodies (static-static, static-kinematic without opt-in,
-// ...) never can. shared by pair discovery (skip creating a dead contact) and emission (skip reporting) so the two can't
-// drift.
-static bool bodies_can_collide(uint32_t flags_a, uint32_t flags_b) {
-    if ((flags_a | flags_b) & (SWEEP_BODY_COLLIDES_KINEMATIC_VS_NON_DYNAMIC | SWEEP_BODY_DYNAMIC)) return true;
-    return ((flags_a & SWEEP_BODY_KINEMATIC) && (flags_b & SWEEP_BODY_SENSOR)) || ((flags_b & SWEEP_BODY_KINEMATIC) && (flags_a & SWEEP_BODY_SENSOR));
+static bool bodies_can_collide(const RigidBody &a, const RigidBody &b) {
+    if (a.motion_type == MotionType::DYNAMIC || b.motion_type == MotionType::DYNAMIC ||
+        a.collide_kinematic_vs_non_dynamic || b.collide_kinematic_vs_non_dynamic) return true;
+    return (a.motion_type == MotionType::KINEMATIC && b.sensor) || (b.motion_type == MotionType::KINEMATIC && a.sensor);
 }
 
-static uint32_t collide_flags(const RigidBody &body) {
-    return (body.motion_type == MotionType::DYNAMIC ? SWEEP_BODY_DYNAMIC : 0u) | (body.motion_type == MotionType::KINEMATIC ? SWEEP_BODY_KINEMATIC : 0u) |
-           (body.sensor ? SWEEP_BODY_SENSOR : 0u) | (body.collide_kinematic_vs_non_dynamic ? SWEEP_BODY_COLLIDES_KINEMATIC_VS_NON_DYNAMIC : 0u);
-}
-
-static Vec3f load_padded(const Float3 &a) {
-    return {v4f::load4(&a.x)};
-}
-
-static SweepBody sweep_body(const Bodies &bodies, const RigidBody &body) {
-    SweepBody record;
-    record.active_index = bodies::active_index(body);
-    record.flags = collide_flags(body) | (body.in_move_set ? SWEEP_BODY_MOVED : 0u);
-    if (body.broadphase_layer == -1) {
-        record.aabb_min = record.aabb_max = record.position = {};
-        record.convex_reach = -1.0f;
-        record.flags |= SWEEP_BODY_OUT_OF_BROADPHASE;
-    } else {
-        const BodySim &sim = bodies::sim(bodies, body);
-        vec3f::store(record.aabb_min, sim.aabb.min);
-        vec3f::store(record.aabb_max, sim.aabb.max);
-        vec3f::store(record.position, sim.position);
-        record.convex_reach = sim.convex_reach;
-    }
-    record.collision_groups = body.collision_groups;
-    record.collision_mask = body.collision_mask;
-    record.object_layer = body.object_layer;
-    record.shape_type_index = shapes::shape_type_index(body.shape->type);
-    return record;
-}
-
-/**
- * the emission predicate for the sweep: whether a persistent contact emits an (active_body, other_body) narrowphase
- * pair this step. layers, groups, the shared bodies_can_collide gate, and the active_index dedup.
- */
-struct SweepSettings {
-    const uint8_t *object_layer_pairs;
-    uint32_t object_layers;
-    float speculative_contact_distance;
-};
-
-static uint32_t should_report_pair(const SweepSettings &settings, const SweepBody &active_body, const SweepBody &other_body) {
-    // self-collision + deduplication: report only when the active body's place in the awake set is before the other's.
-    // sleeping and static bodies have INACTIVE_BODY_INDEX (the max value), so an active body always reports pairs with
-    // them; two active bodies report exactly once. bodies are woken only after the narrowphase, so the awake set is frozen
-    // while querying.
-    return bit(active_body.active_index < other_body.active_index) & bit(bodies_can_collide(active_body.flags, other_body.flags)) &
-           bit(settings.object_layer_pairs[active_body.object_layer * settings.object_layers + other_body.object_layer] == 1) &
-           bit(filter::should_pair_collide(active_body.collision_groups, active_body.collision_mask, other_body.collision_groups, other_body.collision_mask));
-}
-
-/** the sweep's keep test: body a's fat leaf grown by the speculative distance against body b's */
 static bool fat_leaves_overlap(const Broadphase &broadphase, const RigidBody &body_a, const RigidBody &body_b,
                                float speculative_contact_distance) {
     const AABox fat_a = broadphase::read_fat_bounds(broadphase, body_a);
@@ -104,17 +48,9 @@ static void keys_of_new_pairs(collections::Array<uint64_t> &keys, const collecti
         if (contacts.pair_contacts.get(key) != nullptr) continue;
         const RigidBody &body = *bodies.pool[found[i]];
         const RigidBody &other = *bodies.pool[found[i + 1]];
-        if (!bodies_can_collide(collide_flags(body), collide_flags(other))) continue;
+        if (!bodies_can_collide(body, other)) continue;
         if (!layers::object_layer_collides_with_object_layer(layers, body.object_layer, other.object_layer)) continue;
         keys.push(key.value);
-    }
-}
-
-static void build_sweep_bodies(World &world, uint32_t begin, uint32_t end) {
-    const Bodies &bodies = world.bodies;
-    SweepBody *records = world.pairs.sweep_bodies.data;
-    for (uint32_t i = begin; i < end; i++) {
-        if (bodies.sequences[i] != bodies::SLOT_FREE) records[i] = sweep_body(bodies, *bodies.pool[i]);
     }
 }
 
@@ -217,258 +153,140 @@ void add_found_pairs(Pairs &pairs, Contacts &contacts, Bodies &bodies, const Con
     }
 }
 
-/** every pair the narrowphase consumes, the more active body first */
-static void emit_colliding_pair(Pairs &pairs, uint32_t more_active, uint32_t less_active, int32_t contact_index) {
-    pairs.colliding_pairs.push({more_active, less_active, contact_index});
-}
-
-static uint32_t out_of_reach(const SweepBody &body_a, const SweepBody &body_b, float speculative_contact_distance) {
-    const float distance = (body_a.flags | body_b.flags) & SWEEP_BODY_SENSOR ? 0.0f : speculative_contact_distance;
-    const float reach = body_a.convex_reach + body_b.convex_reach + distance;
-    return bit(body_a.convex_reach >= 0.0f) & bit(body_b.convex_reach >= 0.0f) &
-           bit(shapes::pair_table[body_a.shape_type_index][body_b.shape_type_index] == convex::collide_pair_convex_vs_convex) &
-           bit(vec3f::squared_length(vec3f::subtract(load_padded(body_b.position), load_padded(body_a.position))) > reach * reach);
-}
-
-enum SweepAction : uint32_t {
-    SWEEP_KEEP,
-    SWEEP_EMIT_A_FIRST,
-    SWEEP_EMIT_B_FIRST,
-    SWEEP_DESTROY,
-    SWEEP_RECHECK,
-    SWEEP_UNLINK,
-};
-
-[[gnu::always_inline]] static inline uint32_t classify_contact(const SweepSettings &settings, bool has_manifolds, const SweepBody &body_a, const SweepBody &body_b) {
-    const bool active_a = body_a.active_index != sleep::INACTIVE_BODY_INDEX;
-    const bool active_b = body_b.active_index != sleep::INACTIVE_BODY_INDEX;
-    const bool moved = ((body_a.flags | body_b.flags) & SWEEP_BODY_MOVED) != 0;
-
-    // a contact between bodies that neither run nor moved keeps its manifolds: a sleeping body's contacts are solved from
-    // them the step it wakes
-    if (!active_a && !active_b && !moved) return SWEEP_KEEP;
-
-    if ((body_a.flags | body_b.flags) & SWEEP_BODY_OUT_OF_BROADPHASE) return SWEEP_DESTROY;
-
-    const bool a_leads = body_a.active_index <= body_b.active_index;
-    const SweepBody &more_active = a_leads ? body_a : body_b;
-    const SweepBody &less_active = a_leads ? body_b : body_a;
-
-    // the fat boxes hold the bodies' boxes, so boxes that overlap mean fat boxes that do; and fat boxes that overlapped when
-    // the contact was last kept still do while neither body's fat box has changed, which moves the body
-    const AABox more_box = {load_padded(more_active.aabb_min), load_padded(more_active.aabb_max)};
-    const AABox less_box = {load_padded(less_active.aabb_min), load_padded(less_active.aabb_max)};
-    const uint32_t overlapping = bit(aabox::intersects(aabox::expand_by_margin(more_box, settings.speculative_contact_distance), less_box));
-    if (!overlapping && moved) return SWEEP_RECHECK;
-
-    const uint32_t reported = overlapping & should_report_pair(settings, more_active, less_active);
-    const uint32_t beyond_reach = reported & bit(!has_manifolds) & out_of_reach(body_a, body_b, settings.speculative_contact_distance);
-    const uint32_t emitted = reported & ~beyond_reach;
-
-    // bodies that overlap and neither run keep their manifolds even when one moved
-    const uint32_t kept_asleep = overlapping & bit(!active_a) & bit(!active_b);
-    const uint32_t dropped = ~reported & ~kept_asleep & 1u;
-    return emitted * (SWEEP_EMIT_A_FIRST + bit(!a_leads)) + dropped * SWEEP_UNLINK;
-}
-
-static void apply_sweep_action(Pairs &pairs, Contacts &contacts, const Broadphase &broadphase, Bodies &bodies, Islands &islands,
-                               float speculative_contact_distance, WorldEvents &events, int32_t contact_index, uint32_t action) {
-    const uint64_t contact_bodies = contacts.contact_bodies[(uint32_t)contact_index];
-    const uint32_t index_a = (uint32_t)contact_bodies;
-    const uint32_t index_b = (uint32_t)(contact_bodies >> 32);
-    switch (action) {
-        case SWEEP_KEEP:
-            return;
-        case SWEEP_EMIT_A_FIRST:
-            emit_colliding_pair(pairs, index_a, index_b, contact_index);
-            return;
-        case SWEEP_EMIT_B_FIRST:
-            emit_colliding_pair(pairs, index_b, index_a, contact_index);
-            return;
-        case SWEEP_DESTROY:
-            contacts::destroy_contact(contacts, bodies, islands, contact_index, events, false);
-            return;
-        case SWEEP_RECHECK:
-            if (!fat_leaves_overlap(broadphase, *bodies.pool[index_a], *bodies.pool[index_b], speculative_contact_distance)) {
-                contacts::destroy_contact(contacts, bodies, islands, contact_index, events, false);
-                return;
-            }
-            break;
-        default:
-            break;
+static void activate_contacts(Contacts &contacts, const RigidBody &body) {
+    int32_t key = body.head_pair_key;
+    while (key != contacts::INVALID_CONTACT_KEY) {
+        const uint32_t slot = (uint32_t)contacts::edge_contact(key);
+        contacts.awake_contacts[slot / 32] |= 1u << (slot & 31);
+        key = contacts.contacts[slot].edges[contacts::edge_side(key)].next;
     }
-    islands::unlink_contact(islands, contacts, contact_index);
-    if (contacts.contact_has_manifolds[(uint32_t)contact_index]) contacts::clear_manifolds(events.contact_ends, contacts, contacts.contacts[(uint32_t)contact_index], events, false);
 }
 
-static void sweep_contact(Pairs &pairs, Contacts &contacts, const Broadphase &broadphase, const Layers &layers, Bodies &bodies,
-                          Islands &islands, float speculative_contact_distance, WorldEvents &events, int32_t contact_index) {
-    const uint64_t contact_bodies = contacts.contact_bodies[(uint32_t)contact_index];
-    const SweepBody body_a = sweep_body(bodies, *bodies.pool[(uint32_t)contact_bodies]);
-    const SweepBody body_b = sweep_body(bodies, *bodies.pool[(uint32_t)(contact_bodies >> 32)]);
-    const SweepSettings settings = {layers.object_layer_pairs.data, layers.object_layers, speculative_contact_distance};
-    const uint32_t action = classify_contact(settings, contacts.contact_has_manifolds[(uint32_t)contact_index] != 0, body_a, body_b);
-    apply_sweep_action(pairs, contacts, broadphase, bodies, islands, speculative_contact_distance, events, contact_index, action);
-}
-
-constexpr uint32_t SWEEP_ACTION_SHIFT = 29;
-
-struct SweepContext {
-    World *world;
-    const SweepBody *records;
-    SweepSettings settings;
-};
-
-static void classify_slots(SweepOutput &out, const SweepContext &sweep, uint32_t begin, uint32_t end) {
-    World &world = *sweep.world;
-    const Contacts &contacts = world.contacts;
-    const uint32_t num_slots = contacts.contacts.length;
-    const uint64_t *contact_bodies = contacts.contact_bodies.data;
-    const uint8_t *has_manifolds = contacts.contact_has_manifolds.data;
-    const SweepBody *records = sweep.records;
-    out.emitted.reserve(end - begin);
-    out.actions.reserve(end - begin);
-    Pairs::CollidingPair *emitted = out.emitted.data;
-    uint32_t *queued = out.actions.data;
-    uint32_t emitted_count = 0;
-    uint32_t queued_count = 0;
-    for (uint32_t slot = begin; slot < end; slot++) {
-        if (slot + 8 < num_slots && contact_bodies[slot + 8] != contacts::FREE_CONTACT_BODIES) {
-            __builtin_prefetch(&records[(uint32_t)contact_bodies[slot + 8]]);
-            __builtin_prefetch(&records[(uint32_t)(contact_bodies[slot + 8] >> 32)]);
-        }
-        const uint64_t pair = contact_bodies[slot];
-        if (pair == contacts::FREE_CONTACT_BODIES) continue;
-        const uint32_t index_a = (uint32_t)pair;
-        const uint32_t index_b = (uint32_t)(pair >> 32);
-        const uint32_t action = classify_contact(sweep.settings, has_manifolds[slot] != 0, records[index_a], records[index_b]);
-        const bool b_first = action == SWEEP_EMIT_B_FIRST;
-        emitted[emitted_count] = {b_first ? index_b : index_a, b_first ? index_a : index_b, (int32_t)slot};
-        emitted_count += (action - SWEEP_EMIT_A_FIRST) < 2u;
-        queued[queued_count] = slot | (action << SWEEP_ACTION_SHIFT);
-        queued_count += action >= SWEEP_DESTROY;
-    }
-    out.emitted.length = emitted_count;
-
-    const IslandLinks *contact_islands = contacts.contact_islands.data;
-    uint32_t kept = 0;
-    for (uint32_t i = 0; i < queued_count; i++) {
-        const uint32_t slot = queued[i] & ((1u << SWEEP_ACTION_SHIFT) - 1);
-        uint32_t action = queued[i] >> SWEEP_ACTION_SHIFT;
-        if (action == SWEEP_RECHECK) {
-            const uint64_t pair = contact_bodies[slot];
-            const bool overlap = fat_leaves_overlap(world.broadphase, *world.bodies.pool[(uint32_t)pair], *world.bodies.pool[(uint32_t)(pair >> 32)],
-                                                    sweep.settings.speculative_contact_distance);
-            action = overlap ? SWEEP_UNLINK : SWEEP_DESTROY;
-        }
-        const bool nothing_to_unlink = contact_islands[slot].island == islands::NONE && has_manifolds[slot] == 0;
-        if (action == SWEEP_UNLINK && nothing_to_unlink) continue;
-        queued[kept++] = slot | (action << SWEEP_ACTION_SHIFT);
-    }
-    out.actions.length = kept;
-}
-
-static void sweep_slots(World &world, float speculative_contact_distance) {
+static void gather_awake_words(World &world) {
+    Bodies &bodies = world.bodies;
+    Contacts &contacts = world.contacts;
     Pairs &pairs = world.pairs;
-    collections::Array<SweepBody> &records = pairs.sweep_bodies;
-    records.reserve(world.bodies.pool.length);
-    records.length = world.bodies.pool.length;
-    build_sweep_bodies(world, 0, records.length);
-    SweepContext sweep = {&world, records.data, {world.settings.layers.object_layer_pairs.data, world.settings.layers.object_layers, speculative_contact_distance}};
-    auto outputs = parallel_for_outputs(world.sweep_outputs, world, world.contacts.contacts.length, 20,
-        [&](SweepOutput &out, uint32_t begin, uint32_t end, uint32_t) { classify_slots(out, sweep, begin, end); });
+    for (uint32_t i = 0; i < bodies.woken_body_indices.length; i++) {
+        activate_contacts(contacts, *bodies.pool[bodies.woken_body_indices[i]]);
+    }
+    bodies.woken_body_indices.length = 0;
+    for (uint32_t i = 0; i < pairs.moved.length; i++) {
+        const RigidBody &body = *bodies.pool[pairs.moved[i]];
+        if (!bodies::is_active(body)) activate_contacts(contacts, body);
+    }
+    pairs.changes.resize(contacts.awake_contacts.length);
+    pairs.awake_words.length = 0;
+    for (uint32_t word = 0; word < contacts.awake_contacts.length; word++) {
+        if (contacts.awake_contacts[word] != 0) pairs.awake_words.push(word);
+    }
+}
+
+static bool out_of_reach(const RigidBody &a, const RigidBody &b, const BodySim &sim_a, const BodySim &sim_b, float distance) {
+    if (sim_a.convex_reach < 0.0f || sim_b.convex_reach < 0.0f) return false;
+    const float reach = sim_a.convex_reach + sim_b.convex_reach + (a.sensor || b.sensor ? 0.0f : distance);
+    return vec3f::squared_length(vec3f::subtract(sim_b.position, sim_a.position)) > reach * reach &&
+           shapes::pair_fn(a.shape->type, b.shape->type) == convex::collide_pair_convex_vs_convex;
+}
+
+static void sweep_words(SweepOutput &out, World &world, float distance, uint32_t begin, uint32_t end) {
+    Contacts &contacts = world.contacts;
+    const Bodies &bodies = world.bodies;
+    const Layers &layers = world.settings.layers;
+    out.emitted.length = 0;
+    for (uint32_t i = begin; i < end; i++) {
+        const uint32_t word = world.pairs.awake_words[i];
+        uint32_t awake = contacts.awake_contacts[word];
+        Pairs::ContactChanges changes = {};
+        for (uint32_t pending = awake; pending != 0; pending &= pending - 1) {
+            const uint32_t lane = bits::count_trailing_zeros(pending);
+            const uint32_t mask = 1u << lane;
+            const uint32_t slot = 32 * word + lane;
+            const uint64_t pair = contacts.contact_bodies[slot];
+            const RigidBody &a = *bodies.pool[(uint32_t)pair];
+            const RigidBody &b = *bodies.pool[(uint32_t)(pair >> 32)];
+            const bool asleep = !bodies::is_active(a) && !bodies::is_active(b);
+            const bool moved = a.in_move_set || b.in_move_set;
+            if (asleep) {
+                awake &= ~mask;
+                if (!moved) continue;
+            }
+            if (a.broadphase_layer == -1 || b.broadphase_layer == -1) {
+                changes.destroy |= mask;
+                continue;
+            }
+            const bool a_first = bodies::active_index(a) <= bodies::active_index(b);
+            const RigidBody &first = a_first ? a : b;
+            const RigidBody &second = a_first ? b : a;
+            const BodySim &sim_a = bodies::sim(bodies, first);
+            const BodySim &sim_b = bodies::sim(bodies, second);
+            const bool overlap = aabox::intersects(aabox::expand_by_margin(sim_a.aabb, distance), sim_b.aabb);
+            if (!overlap && moved && !fat_leaves_overlap(world.broadphase, a, b, distance)) {
+                changes.destroy |= mask;
+                continue;
+            }
+            if (overlap && asleep) continue;
+            if (!overlap || !bodies_can_collide(first, second) ||
+                !layers::object_layer_collides_with_object_layer(layers, first.object_layer, second.object_layer) ||
+                !filter::should_pair_collide(first.collision_groups, first.collision_mask, second.collision_groups, second.collision_mask)) {
+                if (contacts.contact_has_manifolds[slot] || contacts.contact_islands[slot].island != islands::NONE) changes.clear |= mask;
+                continue;
+            }
+            if (!contacts.contact_has_manifolds[slot] && out_of_reach(first, second, sim_a, sim_b, distance)) continue;
+            out.emitted.push({first.index, second.index, (int32_t)slot});
+        }
+        contacts.awake_contacts[word] = awake;
+        world.pairs.changes[word] = changes;
+    }
+}
+
+void sweep_pairs(World &world, float speculative_contact_distance) {
+    Pairs &pairs = world.pairs;
+    gather_awake_words(world);
+    auto outputs = parallel_for_outputs(world.sweep_outputs, world, pairs.awake_words.length, 1,
+        [&](SweepOutput &out, uint32_t begin, uint32_t end, uint32_t) { sweep_words(out, world, speculative_contact_distance, begin, end); });
     pairs.colliding_pairs.swap(outputs[0].emitted);
     for (uint32_t b = 1; b < outputs.length; b++) {
         const auto &emitted = outputs[b].emitted;
         pairs.colliding_pairs.reserve(pairs.colliding_pairs.length + emitted.length);
         for (uint32_t i = 0; i < emitted.length; i++) pairs.colliding_pairs.data[pairs.colliding_pairs.length++] = emitted.data[i];
     }
-    for (uint32_t b = 0; b < outputs.length; b++) {
-        const auto &queued = outputs[b].actions;
-        for (uint32_t i = 0; i < queued.length; i++) {
-            apply_sweep_action(pairs, world.contacts, world.broadphase, world.bodies, world.islands, speculative_contact_distance, world.events,
-                               (int32_t)(queued[i] & ((1u << SWEEP_ACTION_SHIFT) - 1)), queued[i] >> SWEEP_ACTION_SHIFT);
-        }
-    }
+    for (uint32_t i = 0; i < pairs.moved.length; i++) world.bodies.pool[pairs.moved[i]]->in_move_set = false;
+    pairs.moved.length = 0;
 }
 
-static void sweep_body_contacts(Pairs &pairs, Contacts &contacts, const Broadphase &broadphase, const Layers &layers, Bodies &bodies,
-                                Islands &islands, float speculative_contact_distance, WorldEvents &events, uint32_t body_index) {
-    if (bodies.sequences[body_index] == bodies::SLOT_FREE) return;
-    int32_t key = bodies.pool[body_index]->head_pair_key;
-    while (key != contacts::INVALID_CONTACT_KEY) {
-        const int32_t contact_index = contacts::edge_contact(key);
-        Contacts::Contact &contact = contacts.contacts[(uint32_t)contact_index];
-        key = contact.edges[contacts::edge_side(key)].next;
-        if (contact.sweep_stamp == pairs.sweep_stamp) continue;
-        contact.sweep_stamp = pairs.sweep_stamp;
-        sweep_contact(pairs, contacts, broadphase, layers, bodies, islands, speculative_contact_distance, events, contact_index);
-    }
-}
-
-void sweep_pairs(World &world, float speculative_contact_distance) {
+void apply_contact_changes(World &world) {
     Pairs &pairs = world.pairs;
     Contacts &contacts = world.contacts;
-    const Broadphase &broadphase = world.broadphase;
-    const Layers &layers = world.settings.layers;
-    Bodies &bodies = world.bodies;
-    Islands &islands = world.islands;
-    WorldEvents &events = world.events;
-
-    collections::Array<uint32_t> &moved = pairs.moved;
-
-    // moved flags stay set through the sweep: the step-invariant skip below reads them. the discovery batch is consumed
-    // (flags cleared, entries dequeued) after the sweep.
-    const uint32_t discovered_count = moved.length;
-
-    collections::Array<uint32_t> &deactivated = bodies.deactivated_body_indices;
-    uint32_t swept_edge_count = 0;
-    for (uint32_t i = 0; i < bodies::awake_count(bodies); i++) swept_edge_count += bodies::awake_body(bodies, i).pair_count;
-    for (uint32_t i = 0; i < discovered_count; i++) swept_edge_count += bodies.pool[moved[i]]->pair_count;
-    for (uint32_t i = 0; i < deactivated.length; i++) swept_edge_count += bodies.pool[deactivated[i]]->pair_count;
-    if (swept_edge_count < contacts.contact_count) {
-        pairs.sweep_stamp++;
-        for (uint32_t i = 0; i < bodies::awake_count(bodies); i++) {
-            sweep_body_contacts(pairs, contacts, broadphase, layers, bodies, islands, speculative_contact_distance, events,
-                               bodies::awake_sims(bodies)[i].body_index);
-        }
-        for (uint32_t i = 0; i < discovered_count; i++) {
-            sweep_body_contacts(pairs, contacts, broadphase, layers, bodies, islands, speculative_contact_distance, events, moved[i]);
-        }
-        for (uint32_t i = 0; i < deactivated.length; i++) {
-            sweep_body_contacts(pairs, contacts, broadphase, layers, bodies, islands, speculative_contact_distance, events, deactivated[i]);
-        }
-    } else {
-        const uint32_t num_slots = contacts.contacts.length;
-        const uint64_t *contact_bodies = contacts.contact_bodies.data;
-        if (bodies.pool.length <= num_slots) {
-            sweep_slots(world, speculative_contact_distance);
-        } else {
-            for (uint32_t slot = 0; slot < num_slots; slot++) {
-                if (slot + 8 < num_slots && contact_bodies[slot + 8] != contacts::FREE_CONTACT_BODIES) {
-                    __builtin_prefetch(bodies.pool[(uint32_t)contact_bodies[slot + 8]]);
-                    __builtin_prefetch(bodies.pool[(uint32_t)(contact_bodies[slot + 8] >> 32)]);
-                }
-                if (slot + 4 < num_slots && contact_bodies[slot + 4] != contacts::FREE_CONTACT_BODIES) {
-                    __builtin_prefetch(&bodies::sim(bodies, *bodies.pool[(uint32_t)contact_bodies[slot + 4]]).aabb);
-                    __builtin_prefetch(&bodies::sim(bodies, *bodies.pool[(uint32_t)(contact_bodies[slot + 4] >> 32)]).aabb);
-                }
-                if (contact_bodies[slot] == contacts::FREE_CONTACT_BODIES) continue;
-                sweep_contact(pairs, contacts, broadphase, layers, bodies, islands, speculative_contact_distance, events, (int32_t)slot);
+    uint32_t read = 0;
+    for (uint32_t i = 0; i < pairs.awake_words.length; i++) {
+        const uint32_t word = pairs.awake_words[i];
+        const auto &changes = pairs.changes[word];
+        uint32_t pending = changes.destroy | changes.clear | changes.started | changes.stopped | changes.ends;
+        while (pending != 0) {
+            const uint32_t lane = bits::count_trailing_zeros(pending);
+            const uint32_t mask = 1u << lane;
+            const uint32_t slot = 32 * word + lane;
+            pending &= pending - 1;
+            if (changes.destroy & mask) {
+                contacts::destroy_contact(contacts, world.bodies, world.islands, (int32_t)slot, world.events, false);
+                continue;
             }
+            if (changes.started & mask) islands::link_contact(world, (int32_t)slot);
+            if ((changes.stopped | changes.clear) & mask) islands::unlink_contact(world.islands, contacts, (int32_t)slot);
+            if (changes.clear & mask) contacts::clear_manifolds(world.events.contact_ends, contacts, contacts.contacts[slot], world.events, false);
+            while (read < pairs.end_slots.length && pairs.end_slots[read] == slot) world.events.contact_ends.push(pairs.stale_ends[read++]);
         }
     }
-    deactivated.length = 0;
-
-    // consume the move set: clear the discovery batch's flags and dequeue it
-    for (uint32_t i = 0; i < discovered_count; i++) bodies.pool[moved[i]]->in_move_set = false;
-    moved.length = 0;
+    TUMBLE_ASSERT(read == pairs.stale_ends.length);
+    pairs.stale_ends.length = 0;
+    pairs.end_slots.length = 0;
 }
 
 void find_colliding_pairs(World &world, float speculative_contact_distance) {
     discover_pairs(world, speculative_contact_distance);
     add_found_pairs(world.pairs, world.contacts, world.bodies, world.constraints);
     sweep_pairs(world, speculative_contact_distance);
+    apply_contact_changes(world);
 }
 
 }  // namespace pairs

@@ -364,9 +364,6 @@ static void concatenate(collections::Array<T> &destination, collections::Array<T
 static void concatenate_outputs(World &world, CollideOutput &output) {
     concatenate(world.contact_constraints.rows, output.contacts.rows);
     concatenate(world.events.contact_begins, output.contacts.contact_begins);
-    concatenate(world.pairs.wake_contacts, output.wake_contacts);
-    concatenate(world.pairs.touch_changes, output.touch_changes);
-    concatenate(world.events.contact_ends, output.contact_ends);
 }
 
 /**
@@ -408,7 +405,9 @@ static void collide_pairs(CollideOutput &output, World &world, NarrowphaseScratc
             output.rejected_contacts.push(contact_index);
             continue;
         }
+        const uint32_t first_end = output.contact_ends.length;
         const bool constrained = collide_contact(output, world, scratch, contact_index, body_a, body_b);
+        for (uint32_t e = first_end; e < output.contact_ends.length; e++) output.end_slots.push((uint32_t)contact_index);
         if (constrained && wakes_a_body(*body_a, *body_b)) output.wake_contacts.push(contact_index);
         if (changes_touching(world.contacts, contact_index, *body_a, *body_b, constrained)) {
             output.touch_changes.push((contact_index << 1) | (constrained ? 1 : 0));
@@ -420,18 +419,35 @@ static void collide_pairs(CollideOutput &output, World &world, NarrowphaseScratc
 [[gnu::noinline]] static void collide(World &world) {
     if (world.delta_time <= 0.0f) return;
     world.pairs.wake_contacts.length = 0;
-    world.pairs.touch_changes.length = 0;
     const uint32_t pair_count = world.pairs.colliding_pairs.length;
     if (world.workers.length > 1) contacts::reserve_for_pairs(world.contacts, pair_count);
     auto outputs = parallel_for_outputs(world.collide_outputs, world, pair_count, COLLIDE_MIN_RANGE,
         [&](CollideOutput &out, uint32_t begin, uint32_t end, uint32_t worker) {
             collide_pairs(out, world, world.workers[worker].narrowphase, begin, end);
         });
-    for (uint32_t b = 0; b < outputs.length; b++) concatenate_outputs(world, outputs[b]);
+    Pairs &pairs = world.pairs;
     for (uint32_t b = 0; b < outputs.length; b++) {
-        auto &rejected = outputs[b].rejected_contacts;
-        for (uint32_t i = 0; i < rejected.length; i++) remove_rejected_pair(world, world.events.contact_ends, rejected[i]);
-        rejected.length = 0;
+        auto &out = outputs[b];
+        concatenate_outputs(world, out);
+        concatenate(pairs.wake_contacts, out.wake_contacts);
+        for (uint32_t i = 0; i < out.touch_changes.length; i++) {
+            const uint32_t change = (uint32_t)out.touch_changes[i];
+            const uint32_t slot = change >> 1;
+            auto &bits = pairs.changes[slot / 32];
+            (change & 1 ? bits.started : bits.stopped) |= 1u << (slot & 31);
+        }
+        out.touch_changes.length = 0;
+        for (uint32_t i = 0; i < out.rejected_contacts.length; i++) {
+            const uint32_t slot = (uint32_t)out.rejected_contacts[i];
+            pairs.changes[slot / 32].clear |= 1u << (slot & 31);
+        }
+        out.rejected_contacts.length = 0;
+        for (uint32_t i = 0; i < out.end_slots.length; i++) {
+            const uint32_t slot = out.end_slots[i];
+            pairs.changes[slot / 32].ends |= 1u << (slot & 31);
+        }
+        concatenate(pairs.end_slots, out.end_slots);
+        concatenate(pairs.stale_ends, out.contact_ends);
     }
 }
 
@@ -478,6 +494,7 @@ static void add_woken_contacts(World &world, WorkerContext &worker, uint32_t &re
         }
     }
     concatenate_outputs(world, output);
+    concatenate(world.events.contact_ends, output.contact_ends);
 }
 
 /**
@@ -492,8 +509,7 @@ static void add_woken_contacts(World &world, WorkerContext &worker, uint32_t &re
         const Contacts::Contact &contact = world.contacts.contacts[(uint32_t)wake_contacts[i]];
         wake_dynamic_bodies(world, *world.bodies.pool[(uint32_t)contact.body_index[0]], *world.bodies.pool[(uint32_t)contact.body_index[1]]);
     }
-    const collections::Array<int32_t> &touch_changes = world.pairs.touch_changes;
-    for (uint32_t i = 0; i < touch_changes.length; i++) set_touching(world, touch_changes[i] >> 1, (touch_changes[i] & 1) != 0);
+    pairs::apply_contact_changes(world);
     add_woken_contacts(world, world.workers[0], first_woken);
 }
 

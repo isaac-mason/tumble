@@ -31,6 +31,7 @@ struct CollideOutput {
     collections::Array<int32_t> touch_changes;
     /** the manifolds that began and were removed, as the contact end events */
     collections::Array<ContactEndEvent> contact_ends;
+    collections::Array<uint32_t> end_slots;
     /** the contacts whose body pair the listener rejected: removed once every worker is done */
     collections::Array<int32_t> rejected_contacts;
 };
@@ -84,8 +85,6 @@ struct PairsOutput {
 struct SweepOutput {
     /** the pairs its range of the sweep emits */
     collections::Array<Pairs::CollidingPair> emitted;
-    /** the contact slots of its range that the sweep acts on, with the action above bit 29 */
-    collections::Array<uint32_t> actions;
 };
 
 /** what one worker of the collide, the finish, the ccd sweep and the pair finding writes besides the bodies and contacts it owns */

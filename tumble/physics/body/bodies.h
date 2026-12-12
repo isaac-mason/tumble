@@ -33,8 +33,7 @@ struct Bodies {
     collections::Array<uint32_t> free_indices;
     /** the solver sets holding every body's sim: the static, disabled and awake sets, then the sleeping sets */
     SolverSets sets;
-    /** the bodies put to sleep since the pair discovery last looked, by body index */
-    collections::Array<uint32_t> deactivated_body_indices;
+    collections::Array<uint32_t> woken_body_indices;
     /** the empty shape removed bodies hold, so a free slot keeps no reference to a shape it was given. made on first remove */
     Ref<Shape> pooled_body_shape;
     /** told of every body joining or leaving the awake set (sleep::wake and sleep::sleep); null for none. the caller's */

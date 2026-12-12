@@ -52,6 +52,7 @@ void move_body(Bodies &bodies, RigidBody &body, uint32_t set_index) {
     const BodySim sim = bodies::sim(bodies, body);
     remove_body(bodies, body);
     add_body(bodies, body, set_index, sim);
+    if (set_index == solver_set::AWAKE) bodies.woken_body_indices.push(body.index);
 }
 
 }  // namespace solver_sets

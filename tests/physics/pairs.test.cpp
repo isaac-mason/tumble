@@ -196,6 +196,15 @@ void test_pairs_cluster_records_and_events(TestCtx &ctx) {
     CHECK(ctx, world.contacts.contact_count == 3 && world.pairs.colliding_pairs.length == 3);
     for (uint32_t i = 0; i < world.pairs.colliding_pairs.length; i++) CHECK(ctx, world.pairs.colliding_pairs[i].contact_index == records[i]);
 
+    BodyId sleepers[5];
+    for (uint32_t i = 0; i < 5; i++) sleepers[i] = add_body(world, shape, layer, {30, 0, 0});
+    find_pairs(world);
+    for (uint32_t i = 0; i < 5; i++) rigid_body::sleep(world, sleepers[i]);
+    find_pairs(world);
+    find_pairs(world);
+    CHECK(ctx, world.pairs.colliding_pairs.length == 3);
+    for (uint32_t i = 0; i < 3; i++) CHECK(ctx, world.pairs.colliding_pairs[i].contact_index == records[i]);
+
     release_world(world);
     shape = nullptr;
 }
@@ -253,12 +262,12 @@ void test_pairs_persist_through_sleep(TestCtx &ctx) {
     rigid_body::sleep(world, a);
     rigid_body::sleep(world, b);
     find_pairs(world);
-    CHECK(ctx, world.pairs.colliding_pairs.length == 0 && world.contacts.contact_count == 1 && world.pairs.colliding_pairs.length == 0);
+    CHECK(ctx, world.pairs.colliding_pairs.length == 0 && world.contacts.contact_count == 1 && world.contacts.awake_contacts[0] == 0);
 
     // waking one (without moving it) re-emits the persisted pair
     rigid_body::wake(world, a);
     find_pairs(world);
-    CHECK(ctx, world.pairs.colliding_pairs.length == 1 && world.pairs.colliding_pairs.length == 1);
+    CHECK(ctx, world.pairs.colliding_pairs.length == 1 && world.contacts.awake_contacts[0] == 1);
 
     release_world(world);
     shape = nullptr;

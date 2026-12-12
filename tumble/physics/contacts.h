@@ -92,8 +92,6 @@ struct Contacts {
         /** a's id is at most b's: a consistent order per pair */
         BodyId body_id_a;
         BodyId body_id_b;
-        /** Pairs::sweep_stamp of the last sweep that visited it */
-        uint32_t sweep_stamp;
         /** Contacts::frame_stamp of the last step whose collide handled it */
         uint32_t collided_frame;
         /** the graph colour it was solved in, kept while still free for both bodies and while it has manifolds; contacts::NO_COLOUR for none */
@@ -115,6 +113,7 @@ struct Contacts {
     collections::Array<Contact> contacts;
     /** each contact's body_index[0] in the low half and body_index[1] in the high, contacts::FREE_CONTACT_BODIES on a free contact */
     collections::Array<uint64_t> contact_bodies;
+    collections::Array<uint32_t> awake_contacts;
     /**
      * each contact's island of the two dynamic bodies it makes constraints between, in its list of contacts; none when it makes
      * none, or a body is not dynamic
