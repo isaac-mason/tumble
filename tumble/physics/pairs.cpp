@@ -82,18 +82,34 @@ static bool fat_leaves_overlap(const Broadphase &broadphase, const RigidBody &bo
 struct PairQuery {
     collections::Array<uint64_t> &keys;
     const World &world;
+    static constexpr uint32_t PREFETCH_DISTANCE = 4;
+    BodyPairKey pending[PREFETCH_DISTANCE] = {};
+    uint32_t next = 0;
 };
 
-static void visit_pair(void *context, uint32_t a, uint32_t b) {
-    auto &query = *static_cast<PairQuery *>(context);
+static void probe_pair(PairQuery &query, BodyPairKey key) {
     const World &world = query.world;
-    const BodyPairKey key = contacts::pair_key(a, b);
-    if (world.contacts.pair_contacts.get(key) != nullptr) return;
-    const RigidBody &body = *world.bodies.pool[a];
-    const RigidBody &other = *world.bodies.pool[b];
+    if (key.value == 0 || world.contacts.pair_contacts.get(key) != nullptr) return;
+    const RigidBody &body = *world.bodies.pool[(uint32_t)(key.value >> 32)];
+    const RigidBody &other = *world.bodies.pool[(uint32_t)key.value];
     if (!bodies_can_collide(collide_flags(body), collide_flags(other))) return;
     if (!layers::object_layer_collides_with_object_layer(world.settings.layers, body.object_layer, other.object_layer)) return;
     query.keys.push(key.value);
+}
+
+static void visit_pair(void *context, uint32_t a, uint32_t b) {
+    auto &query = *static_cast<PairQuery *>(context);
+    const BodyPairKey key = contacts::pair_key(a, b);
+    const auto &map = query.world.contacts.pair_contacts;
+    if (map.capacity != 0) __builtin_prefetch(&map.slots[hash_of(key) & (map.capacity - 1)]);
+    const uint32_t index = query.next++ % PairQuery::PREFETCH_DISTANCE;
+    const BodyPairKey previous = query.pending[index];
+    query.pending[index] = key;
+    probe_pair(query, previous);
+}
+
+static void finish_query(PairQuery &query) {
+    for (const BodyPairKey key : query.pending) probe_pair(query, key);
 }
 
 static void build_sweep_bodies(World &world, uint32_t begin, uint32_t end) {
@@ -116,6 +132,7 @@ static void discover_walks(uint32_t begin, uint32_t end, uint32_t worker_index, 
     quad_tree::PairVisitor visitor = {visit_pair, &query};
     const uint32_t walks = world.pairs.walks.length;
     for (uint32_t walk = begin; walk < end && walk < walks; walk++) quad_tree::run_pair_walk(visitor, world.pairs.walks[walk], discover.margin);
+    finish_query(query);
     if (end > walks) {
         const uint32_t first = begin > walks ? (begin - walks) * discover.record_block : 0;
         const uint32_t last = (end - walks) * discover.record_block;
@@ -158,6 +175,7 @@ static void collect_jobs(World &world, float margin) {
             quad_tree::split_pair_walk(pending, visitor, walk, margin);
         }
     }
+    finish_query(query);
 }
 
 void discover_pairs(World &world, float margin) {
