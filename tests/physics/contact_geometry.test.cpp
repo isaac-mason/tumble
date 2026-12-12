@@ -234,3 +234,35 @@ void test_contact_geometry_slide_across_material_seam(TestCtx &ctx) {
     CHECK(ctx, kept && crossed);
     release_world_scene(scene);
 }
+
+void test_contact_geometry_changing_mesh_triangle_drops_friction_and_twist(TestCtx &ctx) {
+    for (int mesh_first = 0; mesh_first < 2; ++mesh_first) {
+        WorldScene scene = make_world_scene(ctx, configure_warm_start_probe);
+        World &world = *scene.world;
+        const float vertices[] = {-2, 0, -2, 2, 0, -2, 2, 0, 2, -2, 0, 2};
+        const uint32_t indices[] = {0, 3, 2, 0, 2, 1};
+        Shape *mesh = triangle_mesh::create({.positions = vertices, .num_positions = 4, .indices = indices, .num_indices = 6});
+        if (mesh_first) add_body(scene, mesh, MotionType::STATIC, {0, 0, 0});
+        const BodyId body = add_body(scene, box::create({.half_extents = vec3f::splat(0.25f)}), MotionType::DYNAMIC, {-1, 0.25f, 0});
+        if (!mesh_first) add_body(scene, mesh, MotionType::STATIC, {0, 0, 0});
+        step_world(world);
+        const auto &rows = world.contact_constraints.rows;
+        CHECK(ctx, rows.length == 1);
+        if (rows.length == 1) {
+            Manifold &old = contact_constraints::row_manifold(world.contacts, rows[0]);
+            old.friction_impulse_1 = 1.0f;
+            old.friction_impulse_2 = 2.0f;
+            old.twist_impulse = 3.0f;
+        }
+        rigid_body::set_position(world, body, vec3f::make(1, 0.25f, 0), false);
+        step_world(world);
+        CHECK(ctx, rows.length == 1);
+        if (rows.length == 1) {
+            const Manifold &fresh = contact_constraints::row_manifold(world.contacts, rows[0]);
+            CHECK(ctx, fresh.friction_impulse_1 == 0 && fresh.friction_impulse_2 == 0 && fresh.twist_impulse == 0);
+            CHECK(ctx, vec3f::exact_equals(rigid_body::get_linear_velocity(world, body), vec3f::zero()));
+            CHECK(ctx, vec3f::exact_equals(rigid_body::get_angular_velocity(world, body), vec3f::zero()));
+        }
+        release_world_scene(scene);
+    }
+}
