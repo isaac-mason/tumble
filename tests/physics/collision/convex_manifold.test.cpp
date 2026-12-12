@@ -274,3 +274,138 @@ void test_convex_manifold_polytopes_after_a_cache_miss_match_a_cold_search(TestC
     for (Shape *shape : shapes_made) release_ref(shape);
     polytope::destroy(box_polytope);
 }
+
+static bool make_prism(Polytope &p, uint32_t sides) {
+    constexpr uint32_t limit = polytope::MAX_VERTICES / 2;
+    Float3 vertices[2 * limit];
+    Float4 planes[limit + 2];
+    uint32_t counts[limit + 2], rings[6 * limit];
+    counts[0] = counts[1] = sides;
+    planes[0] = {0, -1, 0, 0.5f};
+    planes[1] = {0, 1, 0, 0.5f};
+    const float step = 2 * scalar::PI / (float)sides;
+    for (uint32_t i = 0; i < sides; ++i) {
+        const float angle = step * (float)i;
+        vertices[i] = {scalar::cos(angle), -0.5f, scalar::sin(angle)};
+        vertices[sides + i] = {vertices[i].x, 0.5f, vertices[i].z};
+        rings[i] = i;
+        rings[sides + i] = 2 * sides - 1 - i;
+        const uint32_t next = (i + 1) % sides;
+        uint32_t *side = rings + 2 * sides + 4 * i;
+        side[0] = i;
+        side[1] = sides + i;
+        side[2] = sides + next;
+        side[3] = next;
+        counts[i + 2] = 4;
+        planes[i + 2] = {scalar::cos(angle + 0.5f * step), 0, scalar::sin(angle + 0.5f * step), scalar::cos(0.5f * step)};
+    }
+    return polytope::create(p, vertices, 2 * sides, counts, rings, sides + 2, planes, {});
+}
+
+static SatCache exhaustive_sat(const Polytope &a, const Polytope &b, const Mat4f &xf) {
+    using namespace vec3f;
+    using convex_manifold::Axis;
+    SatCache best = convex_manifold::create_sat_cache();
+    best.separation = -scalar::INF;
+    Vec3f pa[polytope::MAX_VERTICES], pb[polytope::MAX_VERTICES];
+    for (uint32_t i = 0; i < a.vertex_count; ++i) pa[i] = load(a.points[i]);
+    for (uint32_t j = 0; j < b.vertex_count; ++j) pb[j] = mat4f::multiply_vec3(xf, load(b.points[j]));
+
+    const auto project = [&](Vec3f n, Axis type, uint32_t i, uint32_t j) {
+        uint32_t ia = 0, ib = 0;
+        for (uint32_t k = 1; k < a.vertex_count; ++k) if (dot(pa[k], n) > dot(pa[ia], n)) ia = k;
+        for (uint32_t k = 1; k < b.vertex_count; ++k) if (dot(pb[k], n) < dot(pb[ib], n)) ib = k;
+        const float gap = dot(pb[ib], n) - dot(pa[ia], n);
+        if (gap <= best.separation) return;
+        if (type == Axis::EDGE_PAIR) {
+            if (scalar::abs(dot(subtract(pa[ia], pa[a.edges[i].origin]), n)) > 1e-6f ||
+                scalar::abs(dot(subtract(pb[ib], pb[b.edges[j].origin]), n)) > 1e-6f) return;
+        }
+        best = {gap, type, 0, (uint16_t)(type == Axis::FACE_B ? ia : i), (uint16_t)(type == Axis::FACE_A ? ib : j)};
+    };
+    for (uint32_t i = 0; i < a.face_count; ++i) {
+        const Float4 &p = a.planes[i];
+        project(make(p.x, p.y, p.z), Axis::FACE_A, i, 0);
+    }
+    for (uint32_t j = 0; j < b.face_count; ++j) {
+        const Float4 &p = b.planes[j];
+        project(negate(mat4f::multiply3x3_vec(xf, make(p.x, p.y, p.z))), Axis::FACE_B, 0, j);
+    }
+    for (uint32_t j = 0; j < b.half_edge_count; j += 2) {
+        const Vec3f eb = subtract(pb[b.edges[j + 1].origin], pb[b.edges[j].origin]);
+        for (uint32_t i = 0; i < a.half_edge_count; i += 2) {
+            const Vec3f ea = subtract(pa[a.edges[i + 1].origin], pa[a.edges[i].origin]);
+            const Vec3f n = normalize(cross(ea, eb));
+            if (squared_length(n) == 0) continue;
+            project(n, Axis::EDGE_PAIR, i, j);
+            project(negate(n), Axis::EDGE_PAIR, i, j);
+        }
+    }
+    return best;
+}
+
+void test_convex_manifold_grazing_prisms_match_exhaustive_projections(TestCtx &ctx) {
+    using namespace vec3f;
+    Polytope prism, box;
+    CHECK(ctx, make_prism(prism, 3));
+    polytope::create_box(box, {1.5f, 0.5f, 2.0f});
+    const auto compare = [&](const Polytope &a, const Polytope &b, const Mat4f &xf) {
+        const SatCache expected = exhaustive_sat(a, b, xf);
+        SatCache actual = convex_manifold::create_sat_cache();
+        LocalManifold m;
+        convex_manifold::collide_polytopes(m, a, b, xf, SPECULATIVE, actual);
+        CHECK(ctx, actual.type == expected.type && actual.index_a == expected.index_a && actual.index_b == expected.index_b);
+        CHECK_NEAR(ctx, actual.separation, expected.separation, 2e-6f);
+        CHECK(ctx, (m.count == 0) == (expected.separation > SPECULATIVE));
+        return m;
+    };
+    const float angles[] = {0.003f, 0.006f, 0.012f};
+    const float gaps[] = {0.015f, 0.01999f, 0.02001f};
+    for (float angle : angles) {
+        for (float gap : gaps) {
+            const Mat4f edge_pose = mat4f::from_rotation_translation_scale(axis_angle(axis_x(), angle), make(2 + gap, 0, 0), make(-1, 1, -1));
+            const LocalManifold edge = compare(prism, prism, edge_pose);
+            if (gap < SPECULATIVE) {
+                CHECK(ctx, edge.count == 1);
+                CHECK(ctx, near3(edge.points[0].point, 1 + gap * 0.5f, 0, 0, convex_manifold::LINEAR_SLOP));
+            }
+
+            const float height = 0.5f + 0.5f * (scalar::cos(angle) + scalar::sin(angle)) + gap;
+            const Mat4f face_pose = mat4f::from_rotation_translation(axis_angle(axis_z(), angle), make(0.75f, height, 0));
+            const LocalManifold face = compare(box, prism, face_pose);
+            if (gap >= SPECULATIVE) continue;
+            CHECK(ctx, face.count == 4);
+            const Vec3f tip = mat4f::multiply_vec3(face_pose, load(prism.points[0]));
+            for (uint32_t i = 1; i <= 2; ++i) {
+                const Vec3f corner = mat4f::multiply_vec3(face_pose, load(prism.points[i]));
+                const Vec3f clipped = lerp(corner, tip, (1.5f - x(corner)) / (x(tip) - x(corner)));
+                const Vec3f expected[] = {corner, clipped};
+                for (Vec3f point : expected) {
+                    const float separation = y(point) - 0.5f;
+                    const Vec3f midpoint = with_y(point, y(point) - 0.5f * separation);
+                    bool found = false;
+                    for (uint32_t k = 0; k < face.count; ++k) {
+                        if (near3(face.points[k].point, midpoint, 2e-6f) && scalar::abs(face.points[k].separation - separation) < 2e-6f) found = true;
+                    }
+                    CHECK(ctx, found);
+                }
+            }
+        }
+    }
+    const uint32_t side_counts[] = {5, 10, 13};
+    for (uint32_t sides : side_counts) {
+        Polytope wide;
+        CHECK(ctx, make_prism(wide, sides));
+        const Mat4f pose = mat4f::from_rotation_translation_scale(axis_angle(axis_x(), 0.003f), make(2.01999f, 0, 0), make(-1, 1, -1));
+        const LocalManifold edge = compare(wide, wide, pose);
+        CHECK(ctx, edge.count == 1);
+        SatCache cache = convex_manifold::create_sat_cache();
+        LocalManifold face;
+        convex_manifold::collide_polytopes(face, wide, box, at(0, 0.99f, 0), SPECULATIVE, cache);
+        CHECK(ctx, face.count == 4);
+        CHECK(ctx, cache.type == convex_manifold::Axis::FACE_B && cache.index_a == sides && cache.index_b == 3);
+        polytope::destroy(wide);
+    }
+    polytope::destroy(box);
+    polytope::destroy(prism);
+}
