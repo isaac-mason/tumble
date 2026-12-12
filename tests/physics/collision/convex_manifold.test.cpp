@@ -409,3 +409,47 @@ void test_convex_manifold_grazing_prisms_match_exhaustive_projections(TestCtx &c
     polytope::destroy(box);
     polytope::destroy(prism);
 }
+
+void test_convex_manifold_clips_the_full_ring_regardless_of_first_edge(TestCtx &ctx) {
+    const uint32_t sizes[] = {64, 73, 128};
+    for (uint32_t sides : sizes) {
+        Polytope a, b;
+        CHECK(ctx, make_prism(a, sides));
+        CHECK(ctx, make_prism(b, sides));
+        const Mat4f pose = mat4f::from_rotation_translation(axis_angle(vec3f::axis_y(), scalar::PI / (float)sides), vec3f::make(0, 0.99f, 0));
+        LocalManifold first = {};
+        for (uint32_t trial = 0; trial < 4; ++trial) {
+            SatCache cache = convex_manifold::create_sat_cache();
+            LocalManifold m;
+            convex_manifold::collide_polytopes(m, a, b, pose, SPECULATIVE, cache);
+            CHECK(ctx, m.count == 4);
+            CHECK_NEAR(ctx, cache.separation, -0.01f, 1e-6f);
+            for (uint32_t i = 0; i < m.count; ++i) {
+                const Float3 &p = m.points[i].point;
+                CHECK_NEAR(ctx, p.y, 0.495f, 1e-6f);
+                CHECK(ctx, p.x * p.x + p.z * p.z > 0.99f);
+            }
+            if (m.count == 4) {
+                const Vec3f ab = vec3f::subtract(vec3f::load(m.points[1].point), vec3f::load(m.points[0].point));
+                const Vec3f cd = vec3f::subtract(vec3f::load(m.points[3].point), vec3f::load(m.points[2].point));
+                CHECK(ctx, 0.5f * vec3f::length(vec3f::cross(ab, cd)) > 1.7f);
+            }
+            if (trial == 0) first = m;
+            else CHECK(ctx, same_manifold(first, m));
+            for (uint32_t i = 0; i < sides / 4; ++i) {
+                a.face_edge[1] = a.edges[a.face_edge[1]].next;
+                b.face_edge[0] = b.edges[b.face_edge[0]].next;
+            }
+        }
+        const Float3 floor[] = {{-4, -0.49f, -4}, {0, -0.49f, 4}, {4, -0.49f, -4}};
+        SatCache cache = convex_manifold::create_sat_cache();
+        LocalManifold m;
+        convex_manifold::collide_triangle_and_polytope(m, floor, a, SPECULATIVE, cache);
+        CHECK(ctx, m.count == convex_manifold::MAX_TRIANGLE_POINTS);
+        Vec3f center = vec3f::zero();
+        for (uint32_t i = 0; i < m.count; ++i) center = vec3f::add(center, vec3f::load(m.points[i].point));
+        CHECK(ctx, scalar::abs(vec3f::x(center)) < 0.5f && scalar::abs(vec3f::z(center)) < 0.5f);
+        polytope::destroy(a);
+        polytope::destroy(b);
+    }
+}

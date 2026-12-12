@@ -17,7 +17,8 @@ namespace {
 
 constexpr float PARALLEL_EDGE_TOLERANCE = 0.005f;
 constexpr float CROSSING_TOLERANCE = 0.1f;
-constexpr uint32_t MAX_CLIP_POINTS = 64;
+constexpr int MAX_CLIP_POINTS = 2 * polytope::MAX_VERTICES;
+constexpr int MAX_TRIANGLE_CLIP_POINTS = polytope::MAX_VERTICES + 3;
 constexpr int NULL_INDEX = -1;
 
 struct V3 {
@@ -403,13 +404,16 @@ int find_incident_face(const Polytope &p, V3 ref_normal, int vertex_index) {
     return dot(plane_at(p, face1).normal, ref_normal) < dot(plane_at(p, face2).normal, ref_normal) ? face1 : face2;
 }
 
-int clip_polygon(ClipVertex *out, int capacity, const ClipVertex *polygon, int count, PlaneV clip_plane, int edge) {
+template <int Capacity>
+int clip_polygon(ClipVertex *out, const ClipVertex *polygon, int count, PlaneV clip_plane, int edge) {
     const ClipVertex *vertex1 = &polygon[count - 1];
     float distance1 = plane_separation(clip_plane, vertex1->position);
     int out_count = 0;
-    for (int index = 0; index < count && out_count <= capacity - 2; ++index) {
+    for (int index = 0; index < count; ++index) {
         const ClipVertex *vertex2 = &polygon[index];
         const float distance2 = plane_separation(clip_plane, vertex2->position);
+        const bool crosses = (distance1 > 0.0f) != (distance2 > 0.0f);
+        if (out_count + (distance2 <= 0.0f) + crosses > Capacity) return 0;
         if (distance2 <= 0.0f) {
             if (distance1 > 0.0f) {
                 const float fraction = distance1 / (distance1 - distance2);
@@ -531,8 +535,17 @@ void reduce_points(LocalManifold &manifold, ClipPoint *points, int count, float 
     manifold.count = (uint32_t)kept_count;
 }
 
+int first_face_edge(const Polytope &p, int face) {
+    const int start = p.face_edge[face];
+    int first = start;
+    for (int i = p.edges[start].next; i != start; i = p.edges[i].next) {
+        if (p.edges[i].origin < p.edges[first].origin) first = i;
+    }
+    return first;
+}
+
 int build_polygon(ClipVertex *out, const Xf &transform, const Polytope &p, int face) {
-    const int first = p.face_edge[face];
+    const int first = first_face_edge(p, face);
     int edge_index = first;
     int count = 0;
     do {
@@ -542,7 +555,7 @@ int build_polygon(ClipVertex *out, const Xf &transform, const Polytope &p, int f
         vertex.pair = make_pair(OWNER_B, edge_index, OWNER_B, next_index);
         out[count++] = vertex;
         edge_index = next_index;
-    } while (edge_index != first && count < (int)MAX_CLIP_POINTS);
+    } while (edge_index != first);
     return count;
 }
 
@@ -557,13 +570,13 @@ bool build_face_a_contact(LocalManifold &manifold, const Polytope &a, const Poly
     ClipVertex *input = buffer1;
     ClipVertex *output = buffer2;
 
-    const int first = a.face_edge[ref_face];
+    const int first = first_face_edge(a, ref_face);
     int edge_index = first;
     do {
         const int next_index = a.edges[edge_index].next;
         const V3 vertex1 = point_at(a, a.edges[edge_index].origin);
         const V3 binormal = cross(edge_tangent(a, edge_index), ref_plane.normal);
-        point_count = clip_polygon(output, (int)MAX_CLIP_POINTS, input, point_count, plane_from_normal_and_point(binormal, vertex1), edge_index);
+        point_count = clip_polygon<MAX_CLIP_POINTS>(output, input, point_count, plane_from_normal_and_point(binormal, vertex1), edge_index);
         ClipVertex *swap = output;
         output = input;
         input = swap;
@@ -573,8 +586,6 @@ bool build_face_a_contact(LocalManifold &manifold, const Polytope &a, const Poly
         }
         edge_index = next_index;
     } while (edge_index != first);
-
-    if (point_count > (int)MAX_CLIP_POINTS) point_count = (int)MAX_CLIP_POINTS;
 
     ClipPoint points[MAX_CLIP_POINTS];
     float min_separation = FLT_MAX;
@@ -1509,12 +1520,33 @@ SeparatingAxis query_triangle_and_polytope_edges(const TriangleData &t, const Po
     return result;
 }
 
+float store_triangle_points(LocalManifold &manifold, const ClipVertex *polygon, int count, PlaneV plane, bool project) {
+    int deepest = 0;
+    float min_separation = FLT_MAX;
+    for (int i = 0; i < count; ++i) {
+        const float separation = plane_separation(plane, polygon[i].position);
+        if (separation < min_separation) {
+            min_separation = separation;
+            deepest = i;
+        }
+    }
+    manifold.count = count > (int)MAX_TRIANGLE_POINTS ? MAX_TRIANGLE_POINTS : (uint32_t)count;
+    for (uint32_t i = 0; i < manifold.count; ++i) {
+        const uint32_t index = count > (int)MAX_TRIANGLE_POINTS ? (deepest + i * count / manifold.count) % count : i;
+        const ClipVertex &vertex = polygon[index];
+        const float separation = plane_separation(plane, vertex.position);
+        const V3 point = project ? mul_sub(vertex.position, separation, plane.normal) : vertex.position;
+        set_point(manifold, i, point, separation, feature_id(project ? flip_pair(vertex.pair) : vertex.pair));
+    }
+    return min_separation;
+}
+
 float collide_polytope_face(LocalManifold &manifold, const TriangleData &t, const Polytope &p, SeparatingAxis query, SatCache &cache,
                             float speculative_distance) {
     clear(manifold);
     const PlaneV ref_plane = plane_at(p, query.index_b);
 
-    ClipVertex buffer1[MAX_CLIP_POINTS], buffer2[MAX_CLIP_POINTS];
+    ClipVertex buffer1[MAX_TRIANGLE_CLIP_POINTS], buffer2[MAX_TRIANGLE_CLIP_POINTS];
     buffer1[0] = {t.v[0], make_pair(OWNER_B, 2, OWNER_B, 0)};
     buffer1[1] = {t.v[1], make_pair(OWNER_B, 0, OWNER_B, 1)};
     buffer1[2] = {t.v[2], make_pair(OWNER_B, 1, OWNER_B, 2)};
@@ -1522,13 +1554,13 @@ float collide_polytope_face(LocalManifold &manifold, const TriangleData &t, cons
     ClipVertex *input = buffer1;
     ClipVertex *output = buffer2;
 
-    const int first = p.face_edge[query.index_b];
+    const int first = first_face_edge(p, query.index_b);
     int edge_index = first;
     do {
         const int next_index = p.edges[edge_index].next;
         const V3 vertex1 = point_at(p, p.edges[edge_index].origin);
         const V3 binormal = cross(edge_tangent(p, edge_index), ref_plane.normal);
-        point_count = clip_polygon(output, (int)MAX_CLIP_POINTS, input, point_count, plane_from_normal_and_point(binormal, vertex1), edge_index);
+        point_count = clip_polygon<MAX_TRIANGLE_CLIP_POINTS>(output, input, point_count, plane_from_normal_and_point(binormal, vertex1), edge_index);
         if (point_count < 3) {
             cache = create_sat_cache();
             return query.separation;
@@ -1539,14 +1571,7 @@ float collide_polytope_face(LocalManifold &manifold, const TriangleData &t, cons
         edge_index = next_index;
     } while (edge_index != first);
 
-    if (point_count > (int)MAX_TRIANGLE_POINTS) point_count = (int)MAX_TRIANGLE_POINTS;
-    float min_separation = FLT_MAX;
-    for (int i = 0; i < point_count; ++i) {
-        const float separation = plane_separation(ref_plane, input[i].position);
-        min_separation = scalar::min(min_separation, separation);
-        set_point(manifold, (uint32_t)i, mul_sub(input[i].position, separation, ref_plane.normal), separation,
-                  feature_id(flip_pair(input[i].pair)));
-    }
+    const float min_separation = store_triangle_points(manifold, input, point_count, ref_plane, true);
 
     if (min_separation > speculative_distance) {
         clear(manifold);
@@ -1554,7 +1579,6 @@ float collide_polytope_face(LocalManifold &manifold, const TriangleData &t, cons
         return min_separation;
     }
 
-    manifold.count = (uint32_t)point_count;
     manifold.normal = f3(neg(ref_plane.normal));
     manifold.points_on_b = true;
     manifold.triangle_feature = TriangleFeature::POLYTOPE_FACE;
@@ -1571,9 +1595,9 @@ float collide_triangle_face(LocalManifold &manifold, const TriangleData &t, cons
     const PlaneV ref_plane = t.plane;
     const int inc_face = find_incident_face(p, ref_plane.normal, query.index_b);
 
-    ClipVertex buffer1[2 * MAX_CLIP_POINTS], buffer2[2 * MAX_CLIP_POINTS];
+    ClipVertex buffer1[MAX_TRIANGLE_CLIP_POINTS], buffer2[MAX_TRIANGLE_CLIP_POINTS];
     int point_count = 0;
-    const int first = p.face_edge[inc_face];
+    const int first = first_face_edge(p, inc_face);
     int edge_index = first;
     do {
         const int next_index = p.edges[edge_index].next;
@@ -1581,13 +1605,13 @@ float collide_triangle_face(LocalManifold &manifold, const TriangleData &t, cons
         buffer1[point_count] = {point, make_pair(OWNER_B, edge_index, OWNER_B, next_index)};
         point_count++;
         edge_index = next_index;
-    } while (edge_index != first && point_count < 2 * (int)MAX_CLIP_POINTS);
+    } while (edge_index != first);
 
     ClipVertex *input = buffer1;
     ClipVertex *output = buffer2;
     for (int i = 0; i < 3 && point_count > 0; ++i) {
         const V3 side_normal = normalize(cross(t.e[i], ref_plane.normal));
-        point_count = clip_polygon(output, 2 * (int)MAX_CLIP_POINTS, input, point_count, plane_from_normal_and_point(side_normal, t.v[i]), i);
+        point_count = clip_polygon<MAX_TRIANGLE_CLIP_POINTS>(output, input, point_count, plane_from_normal_and_point(side_normal, t.v[i]), i);
         ClipVertex *swap = output;
         output = input;
         input = swap;
@@ -1598,13 +1622,7 @@ float collide_triangle_face(LocalManifold &manifold, const TriangleData &t, cons
         return FLT_MAX;
     }
 
-    if (point_count > (int)MAX_TRIANGLE_POINTS) point_count = (int)MAX_TRIANGLE_POINTS;
-    float min_separation = FLT_MAX;
-    for (int i = 0; i < point_count; ++i) {
-        const float separation = plane_separation(ref_plane, input[i].position);
-        min_separation = scalar::min(min_separation, separation);
-        set_point(manifold, (uint32_t)i, input[i].position, separation, feature_id(input[i].pair));
-    }
+    const float min_separation = store_triangle_points(manifold, input, point_count, ref_plane, false);
 
     if (min_separation >= speculative_distance) {
         clear(manifold);
@@ -1612,7 +1630,6 @@ float collide_triangle_face(LocalManifold &manifold, const TriangleData &t, cons
         return min_separation;
     }
 
-    manifold.count = (uint32_t)point_count;
     manifold.normal = f3(ref_plane.normal);
     manifold.points_on_b = true;
     manifold.triangle_feature = TriangleFeature::FACE;
@@ -2194,9 +2211,9 @@ void collide_plane_and_capsule(LocalManifold &out, Float4 plane, const CapsuleGe
 void collide_plane_and_polytope(LocalManifold &out, Float4 plane, const Polytope &polytope, float speculative_distance) {
     clear(out);
     const PlaneV p = {{plane.x, plane.y, plane.z}, plane.w};
-    ClipPoint points[MAX_CLIP_POINTS];
+    ClipPoint points[polytope::MAX_VERTICES];
     int count = 0;
-    for (uint32_t i = 0; i < polytope.vertex_count && count < (int)MAX_CLIP_POINTS; i++) {
+    for (uint32_t i = 0; i < polytope.vertex_count; i++) {
         const V3 vertex = point_at(polytope, (int)i);
         const float separation = plane_separation(p, vertex);
         if (separation > speculative_distance) continue;
