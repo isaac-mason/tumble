@@ -1,35 +1,16 @@
 #include "tumble_thread_pool/thread_pool.h"
 
 #include <atomic>
-#include <chrono>
-#include <condition_variable>
-#include <mutex>
-#include <new>
+#include <semaphore>
 #include <thread>
-
-#if defined(_MSC_VER)
-#include <intrin.h>
-#endif
 
 TUMBLE_NAMESPACE_BEGIN
 
 namespace {
 
-constexpr uint32_t SLOT_COUNT = 128;
-constexpr int64_t SPIN_NANOSECONDS = 100000;
-constexpr uint32_t SPINS_BEFORE_YIELD = 1024;
+constexpr uint32_t SLOT_COUNT = 256;
 
 enum SlotState : uint32_t { FREE, WRITING, PENDING, CLAIMED, COMPLETE };
-
-inline void relax() {
-#if defined(_MSC_VER)
-    _mm_pause();
-#elif defined(__x86_64__) || defined(__i386__)
-    __builtin_ia32_pause();
-#elif defined(__aarch64__)
-    asm volatile("yield");
-#endif
-}
 
 }  // namespace
 
@@ -43,10 +24,8 @@ struct ThreadPool {
     Slot slots[SLOT_COUNT];
     std::atomic<uint32_t> cursor{0};
     std::atomic<uint32_t> pending{0};
-    std::atomic<uint32_t> sleepers{0};
     std::atomic<bool> stopping{false};
-    std::mutex mutex;
-    std::condition_variable wake;
+    std::counting_semaphore<> wake{0};
     std::thread threads[MAX_WORKER_COUNT - 1];
     uint32_t thread_count = 0;
 };
@@ -68,24 +47,11 @@ bool run_one(ThreadPool &pool) {
     return false;
 }
 
-bool spin_for_work(const ThreadPool &pool) {
-    const auto start = std::chrono::steady_clock::now();
-    for (uint32_t i = 0;; i++) {
-        if (pool.pending.load(std::memory_order_acquire) != 0) return true;
-        if (pool.stopping.load(std::memory_order_relaxed)) return true;
-        if ((i & 31u) == 31u && std::chrono::steady_clock::now() - start > std::chrono::nanoseconds(SPIN_NANOSECONDS)) return false;
-        relax();
-    }
-}
-
 void worker_main(ThreadPool *pool) {
-    while (!pool->stopping.load(std::memory_order_acquire)) {
-        if (run_one(*pool)) continue;
-        if (spin_for_work(*pool)) continue;
-        std::unique_lock<std::mutex> lock(pool->mutex);
-        pool->sleepers.fetch_add(1);
-        pool->wake.wait(lock, [pool] { return pool->stopping.load() || pool->pending.load() != 0; });
-        pool->sleepers.fetch_sub(1);
+    for (;;) {
+        pool->wake.acquire();
+        if (pool->stopping.load(std::memory_order_acquire)) return;
+        while (run_one(*pool)) {}
     }
 }
 
@@ -103,11 +69,8 @@ ThreadPool *create(uint32_t worker_count) {
 }
 
 void destroy(ThreadPool *pool) {
-    {
-        std::lock_guard<std::mutex> lock(pool->mutex);
-        pool->stopping.store(true);
-    }
-    pool->wake.notify_all();
+    pool->stopping.store(true, std::memory_order_release);
+    pool->wake.release(pool->thread_count);
     for (uint32_t i = 0; i < pool->thread_count; i++) pool->threads[i].join();
     delete pool;
 }
@@ -131,10 +94,7 @@ void *enqueue_task(Task task, void *task_context, void *user_context) {
         slot.task_context = task_context;
         pool.pending.fetch_add(1);
         slot.state.store(PENDING, std::memory_order_release);
-        if (pool.sleepers.load() != 0) {
-            std::lock_guard<std::mutex> lock(pool.mutex);
-            pool.wake.notify_one();
-        }
+        if (pool.thread_count != 0) pool.wake.release();
         return &slot;
     }
     task(task_context);
@@ -144,13 +104,8 @@ void *enqueue_task(Task task, void *task_context, void *user_context) {
 void finish_task(void *task_handle, void *user_context) {
     ThreadPool &pool = *static_cast<ThreadPool *>(user_context);
     ThreadPool::Slot &slot = *static_cast<ThreadPool::Slot *>(task_handle);
-    for (uint32_t spins = 0; slot.state.load(std::memory_order_acquire) != COMPLETE;) {
-        if (run_one(pool)) continue;
-        relax();
-        if (++spins >= SPINS_BEFORE_YIELD) {
-            std::this_thread::yield();
-            spins = 0;
-        }
+    while (slot.state.load(std::memory_order_acquire) != COMPLETE) {
+        if (!run_one(pool)) std::this_thread::yield();
     }
     slot.state.store(FREE, std::memory_order_release);
 }

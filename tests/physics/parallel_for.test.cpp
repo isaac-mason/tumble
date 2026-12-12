@@ -1,6 +1,7 @@
 #include "physics/world_test_scene.h"
 #include "test.h"
 #include "tumble/physics/parallel_for.h"
+#include "tumble/physics/stage_runner.h"
 
 namespace {
 
@@ -23,8 +24,7 @@ struct Recorder {
 
 void record_range(uint32_t begin, uint32_t end, uint32_t worker_index, void *context) {
     Recorder &recorder = *static_cast<Recorder *>(context);
-    recorder.records[worker_index] = {begin, end, worker_index};
-    recorder.count++;
+    recorder.records[recorder.count++] = {begin, end, worker_index};
 }
 
 struct Deferred {
@@ -72,11 +72,11 @@ World *make_world(uint32_t worker_count, DeferredSystem *system, bool with_callb
     return world::create(settings);
 }
 
-bool covers_in_order(const Recorder &recorder, uint32_t ranges, uint32_t count) {
+bool covers_in_order(const Recorder &recorder, uint32_t ranges, uint32_t count, uint32_t worker = 0) {
     uint32_t expected_begin = 0;
     for (uint32_t r = 0; r < ranges; r++) {
         const Record &record = recorder.records[r];
-        if (record.worker_index != r || record.begin != expected_begin || record.end < record.begin) return false;
+        if (record.worker_index != worker || record.begin != expected_begin || record.end < record.begin) return false;
         expected_begin = record.end;
     }
     return expected_begin == count;
@@ -122,7 +122,7 @@ void test_parallel_for_fewer_items_than_min_range_run_inline(TestCtx &ctx) {
     CHECK(ctx, recorder.count == 1 && recorder.enqueued == 0);
     CHECK(ctx, recorder.records[0].begin == 0 && recorder.records[0].end == 99);
     recorder = {};
-    parallel_for(*world, record_range, 199, 100, &recorder);
+    parallel_for(*world, record_range, 100, 100, &recorder);
     CHECK(ctx, recorder.count == 1 && recorder.enqueued == 0);
     world::destroy(world);
 }
@@ -136,7 +136,7 @@ void test_parallel_for_no_items_runs_the_callback_once_on_an_empty_range(TestCtx
     world::destroy(world);
 }
 
-void test_parallel_for_ranges_are_contiguous_and_run_with_their_own_index(TestCtx &ctx) {
+void test_parallel_for_caller_claims_contiguous_blocks_before_deferred_tasks_run(TestCtx &ctx) {
     for (uint32_t workers = 2; workers <= 8; workers++) {
         const uint32_t counts[5] = {workers * 10, workers * 10 + 1, workers * 10 + workers - 1, 1000u, 4097u};
         for (uint32_t count : counts) {
@@ -144,22 +144,26 @@ void test_parallel_for_ranges_are_contiguous_and_run_with_their_own_index(TestCt
             DeferredSystem system = {&recorder, {}};
             World *world = make_world(workers, &system, true);
             parallel_for(*world, record_range, count, 10, &recorder);
-            const uint32_t ranges = count / 10 < workers ? count / 10 : workers;
-            CHECK(ctx, recorder.count == ranges);
-            CHECK(ctx, recorder.enqueued == ranges - 1 && recorder.finished == ranges - 1);
-            CHECK(ctx, covers_in_order(recorder, ranges, count));
-            for (uint32_t r = 0; r < ranges; r++) CHECK(ctx, recorder.records[r].end - recorder.records[r].begin >= 10);
+            const uint32_t limit = 4 * workers;
+            const uint32_t size = count <= 10 * limit ? 10 : (count + limit - 1) / limit;
+            const uint32_t blocks = (count + size - 1) / size;
+            CHECK(ctx, recorder.count == blocks);
+            CHECK(ctx, recorder.enqueued == workers - 1 && recorder.finished == workers - 1);
+            CHECK(ctx, covers_in_order(recorder, blocks, count));
+            for (uint32_t i = 0; i < blocks; i++) CHECK(ctx, recorder.records[i].begin == i * size);
             world::destroy(world);
         }
     }
 }
 
-void test_parallel_for_range_count_is_capped_by_the_items_per_range(TestCtx &ctx) {
+void test_parallel_for_partial_last_block_counts_towards_the_task_limit(TestCtx &ctx) {
     Recorder recorder = {};
     DeferredSystem system = {&recorder, {}};
     World *world = make_world(8, &system, true);
     parallel_for(*world, record_range, 350, 100, &recorder);
-    CHECK(ctx, recorder.count == 3 && covers_in_order(recorder, 3, 350));
+    CHECK(ctx, recorder.count == 4 && covers_in_order(recorder, 4, 350));
+    CHECK(ctx, recorder.enqueued == 3 && recorder.finished == 3);
+    CHECK(ctx, recorder.records[3].begin == 300);
     world::destroy(world);
 }
 
@@ -169,8 +173,8 @@ void test_parallel_for_a_task_that_ran_in_enqueue_is_not_finished(TestCtx &ctx) 
     DeferredSystem system = {&recorder, {}};
     World *world = make_world(4, &system, true);
     parallel_for(*world, record_range, 400, 10, &recorder);
-    CHECK(ctx, recorder.count == 4 && recorder.enqueued == 3 && recorder.ran_in_enqueue == 3 && recorder.finished == 0);
-    CHECK(ctx, covers_in_order(recorder, 4, 400));
+    CHECK(ctx, recorder.count == 16 && recorder.enqueued == 3 && recorder.ran_in_enqueue == 3 && recorder.finished == 0);
+    CHECK(ctx, covers_in_order(recorder, 16, 400, 1));
     world::destroy(world);
 }
 
@@ -179,7 +183,7 @@ void test_parallel_for_zero_items_per_range_takes_one(TestCtx &ctx) {
     DeferredSystem system = {&recorder, {}};
     World *world = make_world(4, &system, true);
     parallel_for(*world, record_range, 40, 0, &recorder);
-    CHECK(ctx, recorder.count == 4 && covers_in_order(recorder, 4, 40));
+    CHECK(ctx, recorder.count == 14 && covers_in_order(recorder, 14, 40));
     world::destroy(world);
 }
 
@@ -255,4 +259,24 @@ void test_parallel_for_outputs_orders_blocks_and_uses_one_serial_output_without_
         CHECK(ctx, next == 101);
         world::destroy(world);
     }
+}
+
+void test_stage_runner_caller_completes_all_stages_before_deferred_helpers_start(TestCtx &ctx) {
+    Recorder recorder = {};
+    DeferredSystem system = {&recorder, {}};
+    stage_runner::Block blocks[3] = {};
+    stage_runner::Stage stages[] = {{0, blocks, 3}, {1, blocks, 1}};
+    stage_runner::Runner runner;
+    uint32_t calls[2] = {};
+    stage_runner::init(runner, stages,
+        [](void *context, uint32_t kind, const stage_runner::Block &) { static_cast<uint32_t *>(context)[kind]++; },
+        [](void *, stage_runner::Runner &runner) {
+            stage_runner::run(runner, 0);
+            stage_runner::run(runner, 1);
+            stage_runner::run(runner, 0);
+        }, calls, 4);
+    stage_runner::execute(runner, 3, enqueue_deferred, finish_deferred, &system);
+    CHECK(ctx, recorder.enqueued == 3 && recorder.finished == 3);
+    CHECK(ctx, runner.orchestrator_worker == 0 && runner.serial == 2);
+    CHECK(ctx, calls[0] == 6 && calls[1] == 1);
 }

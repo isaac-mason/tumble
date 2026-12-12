@@ -22,7 +22,7 @@ namespace thread_pool {
 
 /**
  * a pool of `worker_count` workers, clamped to 1..MAX_WORKER_COUNT: the thread that steps is one and the pool starts the other
- * worker_count - 1. idle threads spin briefly for work, then sleep until some is enqueued
+ * worker_count - 1.
  */
 ThreadPool *create(uint32_t worker_count);
 /** joins the threads. no step may be running over it */

@@ -48,7 +48,7 @@ struct BodyStage {
     float substep_time;
 };
 
-constexpr uint32_t COLLIDE_MIN_RANGE = 64;
+constexpr uint32_t COLLIDE_MIN_RANGE = 20;
 
 static void read_motion_range(uint32_t begin, uint32_t end, uint32_t, void *context) {
     const BodyStage &stage = *static_cast<const BodyStage *>(context);
@@ -515,7 +515,7 @@ static void integrate_positions_range(uint32_t begin, uint32_t end, uint32_t, vo
     }
 }
 
-static constexpr uint32_t FINISH_MIN_RANGE = 256;
+static constexpr uint32_t FINISH_MIN_RANGE = 16;
 
 static void finish_range(FinishOutput &out, World &world, const BodyState *states, uint32_t begin, uint32_t end) {
     collections::Array<BodySim> &sims = bodies::awake_sims(world.bodies);
@@ -617,12 +617,9 @@ enum SolveStageKind : uint32_t {
     STAGE_STORE_IMPULSES,
 };
 
-constexpr uint32_t BLOCKS_PER_WORKER = 4;
-constexpr uint32_t MIN_WORK_PER_WORKER = 128;
-constexpr uint32_t MIN_BODIES_PER_BLOCK = 64;
-constexpr uint32_t MIN_JOINTS_PER_BLOCK = 8;
+constexpr uint32_t MIN_BODIES_PER_BLOCK = 32;
+constexpr uint32_t MIN_JOINTS_PER_BLOCK = 4;
 constexpr uint32_t MIN_BATCHES_PER_BLOCK = 4;
-constexpr uint32_t MIN_PREPARE_BATCHES_PER_BLOCK = 8;
 constexpr uint32_t GROUP_COUNT = contact_solver::GRAPH_GROUP_COUNT;
 constexpr uint32_t STAGE_CAPACITY = 4 * GROUP_COUNT + 8;
 
@@ -665,7 +662,6 @@ struct BlockPool {
     stage_runner::Stage stages[STAGE_CAPACITY];
     uint32_t stage_count;
     uint32_t max_blocks;
-    uint32_t largest_stage;
 
     stage_runner::Block *add_block(uint32_t first, uint32_t end, uint32_t joint_first, uint32_t joint_end) {
         stage_runner::Block &block = blocks[count++];
@@ -675,12 +671,11 @@ struct BlockPool {
 
     uint32_t add_stage(uint32_t kind, stage_runner::Block *first_block, uint32_t block_count) {
         stages[stage_count] = {kind, first_block, block_count};
-        if (block_count > largest_stage) largest_stage = block_count;
         return stage_count++;
     }
 
     uint32_t block_size(uint32_t items, uint32_t min_items) const {
-        return items <= min_items * max_blocks ? min_items : (items + max_blocks - 1) / max_blocks;
+        return parallel_for_detail::block_size(items, min_items, max_blocks);
     }
 
     uint32_t add_even_blocks(uint32_t items, uint32_t min_items) {
@@ -751,7 +746,6 @@ static void run_solve_stages(void *context, stage_runner::Runner &runner) {
     stage_runner::run(runner, solve.store_impulses);
 }
 
-/** a group's blocks: its batches and joints as one block when it is the overflow group or small, else the batches in blocks that keep a contact's batches together, then the joints in blocks */
 static void add_group_stages(BlockPool &pool, SolveContext &solve, const ContactSolver &contacts, uint32_t group, uint32_t joint_first, uint32_t joint_end) {
     const uint32_t batch_first = contacts.group_batch_start[group];
     const uint32_t batch_end = contacts.group_batch_start[group + 1];
@@ -761,7 +755,7 @@ static void add_group_stages(BlockPool &pool, SolveContext &solve, const Contact
 
     stage_runner::Block *first_block = pool.blocks + pool.count;
     uint32_t contact_blocks = 0;
-    if (group == 0 || pool.max_blocks == 1 || (batch_count <= MIN_BATCHES_PER_BLOCK && joint_count <= MIN_JOINTS_PER_BLOCK)) {
+    if (group == 0 || pool.max_blocks == 1) {
         pool.add_block(batch_first, batch_end, joint_first, joint_end);
         contact_blocks = batch_count > 0 ? 1 : 0;
     } else {
@@ -840,12 +834,9 @@ static void add_group_stages(BlockPool &pool, SolveContext &solve, const Contact
     contact_solver::prepare(contacts, world, warm_start_ratio, contact_softness, static_softness, world.settings.narrowphase.speculative_contact_distance);
 
     const WorldSettings::Tasks &tasks = world.settings.tasks;
-    const bool threaded = world.workers.length > 1 && tasks.enqueue_task != nullptr && tasks.finish_task != nullptr;
     const uint32_t batch_count = contacts.batches.length;
-    const uint32_t work = batch_count + 2 * enabled_joints + active_body_count / 16;
-    const uint32_t workers_with_work = work / MIN_WORK_PER_WORKER > 0 ? work / MIN_WORK_PER_WORKER : 1;
-    const uint32_t worker_count = threaded ? (world.workers.length < workers_with_work ? world.workers.length : workers_with_work) : 1;
-    const uint32_t max_blocks = worker_count > 1 ? BLOCKS_PER_WORKER * worker_count : 1;
+    const uint32_t worker_count = parallel_for_detail::worker_count(world);
+    const uint32_t max_blocks = parallel_for_detail::max_blocks(worker_count);
     const uint32_t block_capacity = (3 + 2 * GROUP_COUNT) * max_blocks + GROUP_COUNT + 4;
     collections::Span<stage_runner::Block> blocks = temp_allocator::allocate_span<stage_runner::Block>(world.temp_allocator, block_capacity);
 
@@ -879,7 +870,7 @@ static void add_group_stages(BlockPool &pool, SolveContext &solve, const Contact
     solve_context.prepare_joint_rows = pool.add_stage(STAGE_PREPARE_JOINT_ROWS, joint_blocks, joint_block_count);
 
     stage_runner::Block *batch_blocks = pool.blocks + pool.count;
-    const uint32_t batch_block_count = pool.add_even_blocks(batch_count, MIN_PREPARE_BATCHES_PER_BLOCK);
+    const uint32_t batch_block_count = pool.add_even_blocks(batch_count, MIN_BATCHES_PER_BLOCK);
     solve_context.fill_batches = pool.add_stage(STAGE_FILL_BATCHES, batch_blocks, batch_block_count);
     solve_context.store_impulses = pool.add_stage(STAGE_STORE_IMPULSES, batch_blocks, batch_block_count);
 
@@ -889,11 +880,10 @@ static void add_group_stages(BlockPool &pool, SolveContext &solve, const Contact
 
     stage_runner::Runner runner;
     stage_runner::init(runner, pool.stages, execute_solve_block, run_solve_stages, &solve_context, worker_count);
-    const uint32_t helpers = (pool.largest_stage < worker_count ? pool.largest_stage : worker_count) - 1;
-    if (helpers == 0) {
+    if (worker_count == 1) {
         run_solve_stages(&solve_context, runner);
     } else {
-        stage_runner::execute(runner, helpers, tasks.enqueue_task, tasks.finish_task, tasks.user_task_context);
+        stage_runner::execute(runner, worker_count - 1, tasks.enqueue_task, tasks.finish_task, tasks.user_task_context);
     }
     temp_allocator::free_span(world.temp_allocator, blocks);
 

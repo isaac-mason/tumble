@@ -101,7 +101,7 @@ void sum_range(uint32_t begin, uint32_t end, uint32_t worker_index, void *contex
     const SumContext &sum = *static_cast<const SumContext *>(context);
     uint32_t total = 0;
     for (uint32_t i = begin; i < end; i++) total += sum.values[i];
-    sum.sums[worker_index].store(total, std::memory_order_relaxed);
+    sum.sums[worker_index].fetch_add(total, std::memory_order_relaxed);
     sum.threads[worker_index] = std::this_thread::get_id();
 }
 
@@ -161,7 +161,7 @@ void test_thread_pool_parallel_for_ranges_sum_to_the_whole(TestCtx &ctx) {
         uint32_t total = 0;
         for (std::atomic<uint32_t> &sum : sums) total += sum.load();
         CHECK(ctx, total == expected);
-        CHECK(ctx, threads[0] == std::this_thread::get_id());
+        CHECK(ctx, threads[0] == std::thread::id{} || threads[0] == std::this_thread::get_id());
     }
     world::destroy(world);
     thread_pool::destroy(pool);

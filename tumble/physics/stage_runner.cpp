@@ -1,5 +1,11 @@
 #include "tumble/physics/stage_runner.h"
 
+#if defined(_WIN32)
+#include <windows.h>
+#elif defined(__APPLE__) || defined(__unix__)
+#include <sched.h>
+#endif
+
 TUMBLE_NAMESPACE_BEGIN
 
 namespace stage_runner {
@@ -7,13 +13,22 @@ namespace stage_runner {
 namespace {
 
 constexpr uint64_t EXIT = ~0ull;
-constexpr uint32_t IDLE_SPIN_LIMIT = 1u << 20;
 
 inline void pause() {
 #if defined(__aarch64__)
     __asm__ __volatile__("yield");
 #elif defined(__x86_64__) || defined(__i386__)
     __builtin_ia32_pause();
+#endif
+}
+
+inline void yield_thread() {
+#if defined(_WIN32)
+    SwitchToThread();
+#elif defined(__APPLE__) || defined(__unix__)
+    sched_yield();
+#else
+    pause();
 #endif
 }
 
@@ -43,15 +58,19 @@ uint32_t take_blocks(const Runner &runner, const Stage &stage, uint32_t serial, 
 
 void help(Runner &runner, uint32_t worker) {
     uint64_t last = 0;
-    uint32_t idle = 0;
     for (;;) {
-        const uint64_t published = __atomic_load_n(&runner.published, __ATOMIC_ACQUIRE);
-        if (published == last) {
-            if (++idle > IDLE_SPIN_LIMIT) return;
-            pause();
-            continue;
+        uint64_t published;
+        uint32_t spins = 0;
+        while ((published = __atomic_load_n(&runner.published, __ATOMIC_ACQUIRE)) == last) {
+            if (spins > 5) {
+                yield_thread();
+                spins = 0;
+            } else {
+                pause();
+                pause();
+                spins++;
+            }
         }
-        idle = 0;
         if (published == EXIT) return;
         const uint32_t taken = take_blocks(runner, runner.stages[(uint32_t)published], (uint32_t)(published >> 32), worker);
         if (taken != 0) __atomic_fetch_add(&runner.completed, taken, __ATOMIC_RELEASE);
