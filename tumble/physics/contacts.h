@@ -100,6 +100,7 @@ struct Contacts {
         uint32_t colour;
         /** a shape of the pair can give more than one manifold */
         bool multi_manifold;
+        bool pair_rejected;
         /** its entry in Contacts::leaf_caches, -1 for none */
         int32_t leaf_cache_index;
         /** its manifolds, the first manifold_count of the block of 1 << manifold_class at manifold_block */
@@ -172,6 +173,7 @@ inline int32_t find_contact(const Contacts &contacts, uint32_t body_index_a, uin
 
 /** the contact of the pair, or INVALID_CONTACT_KEY */
 int32_t find_contact(const Contacts &contacts, const RigidBody &body_a, const RigidBody &body_b);
+bool rejects_pair(Contacts &contacts, const WorldEvents &events, const RigidBody &body_a, const RigidBody &body_b, int32_t contact_index);
 /**
  * unlinks and frees the contact, out of its island too, its manifolds reported removed to `events` now, or queued for the
  * next step's flush when `queue_events` is set (body removal)

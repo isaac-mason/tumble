@@ -51,6 +51,7 @@ void reinsert_body(Broadphase &broadphase, const Bodies &bodies, RigidBody *body
 
 /** the body's fat box: the box its leaf holds, which the persistent pairs key on */
 AABox read_fat_bounds(const Broadphase &broadphase, const RigidBody &body);
+void set_cast_bounds(Broadphase &broadphase, const RigidBody &body, AABox bounds);
 
 /** finds bodies with aabbs that intersect the given ray */
 void cast_ray(const Broadphase &broadphase, const Bodies &bodies, const Rayf &ray, const Filter &query_filter,

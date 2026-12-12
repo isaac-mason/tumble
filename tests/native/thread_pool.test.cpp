@@ -1,6 +1,7 @@
 #include <atomic>
 #include <thread>
 
+#include "physics/ccd_scene.h"
 #include "physics/collide_scene.h"
 #include "physics/finish_scene.h"
 #include "physics/pairs_scene.h"
@@ -422,4 +423,14 @@ void test_thread_pool_block_outputs_merge_in_item_order(TestCtx &ctx) {
     CHECK(ctx, outputs.length == 16 && next == 999);
     world::destroy(world);
     thread_pool::destroy(pool);
+}
+
+void test_thread_pool_ccd_candidates_and_impacts_match_one_worker(TestCtx &ctx) {
+    const uint32_t reference = ccd_scene::run(ctx, {});
+    const uint32_t counts[] = {2, 7};
+    for (uint32_t count : counts) {
+        ThreadPool *pool = thread_pool::create(count);
+        CHECK(ctx, ccd_scene::run(ctx, pool_tasks(*pool, count)) == reference);
+        thread_pool::destroy(pool);
+    }
 }

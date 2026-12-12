@@ -1,3 +1,4 @@
+#include "physics/ccd_scene.h"
 #include "tumble/physics/ccd.h"
 #include "tumble/physics/shapes/compound.h"
 #include "physics/event_log.h"
@@ -158,14 +159,17 @@ void test_ccd_contact_creates_contact(TestCtx &ctx) {
 
     step_world(*scene.world);
 
-    CHECK(ctx, step_events(*scene.world).pairs.length == 0);
+    const auto &pairs = step_events(*scene.world).pairs;
+    CHECK(ctx, pairs.length == 1 && pairs[0].body_id_a == wall && pairs[0].body_id_b == bullet);
     CHECK(ctx, step_events(*scene.world).contacts_added.length == 1);
     CHECK(ctx, contacts::find_contact(scene.world->contacts, *bodies::get(scene.world->bodies, wall), *bodies::get(scene.world->bodies, bullet)) != contacts::INVALID_CONTACT_KEY);
     CHECK(ctx, pair_contact_count(*scene.world, wall, bullet) == 1);
     CHECK(ctx, vec3f::x(rigid_body::get_position(*scene.world, bullet)) < 0.0f);
 
-    // the next step keeps the contact through the usual sweep
+    BodyContactData data;
+    CHECK(ctx, rigid_body::get_contact_data(&data, 1, *scene.world, bullet) == 0);
     step_world(*scene.world);
+    CHECK(ctx, rigid_body::get_contact_data(&data, 1, *scene.world, bullet) == 1 && data.num_points > 0);
     CHECK(ctx, contacts::find_contact(scene.world->contacts, *bodies::get(scene.world->bodies, wall), *bodies::get(scene.world->bodies, bullet)) != contacts::INVALID_CONTACT_KEY);
     CHECK(ctx, vec3f::x(rigid_body::get_position(*scene.world, bullet)) < 0.0f);
     release_world_scene(scene);
@@ -393,4 +397,13 @@ void test_ccd_linear_cast_target_below_its_threshold_still_shortens_the_sweep(Te
     CHECK_NEAR(ctx, vec3f::x(rigid_body::get_position(*scene.world, a)), 1.0f, 0.005f);
     CHECK(ctx, vec3f::x(rigid_body::get_linear_velocity(*scene.world, a)) > 59.0f);
     release_world_scene(scene);
+}
+
+void test_ccd_candidates_and_impacts_are_identical_across_workers(TestCtx &ctx) {
+    const uint32_t reference = ccd_scene::run(ctx, {});
+    WorldSettings::Tasks tasks;
+    tasks.worker_count = 3;
+    tasks.enqueue_task = collide_scene::run_task_now;
+    tasks.finish_task = collide_scene::finish_task_that_ran;
+    CHECK(ctx, ccd_scene::run(ctx, tasks) == reference);
 }

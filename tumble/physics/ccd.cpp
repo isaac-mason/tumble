@@ -63,22 +63,47 @@ static void calculate_body_motion(Vec3f &out, const Bodies &bodies, const RigidB
     out = vec3f::zero();
 }
 
-/** one ccd body's sweep through the broadphase: the visitor's and the cast collector's state, and the earliest hit */
 struct CCDSweep {
     World *world;
-    CCD::Body *ccd_body;
+    WorkerContext *worker;
+    uint32_t ccd_index;
+    const CCD::Body *ccd_body;
     RigidBody *body_a;
     const RigidBody *body_b;
     float delta_time;
     CastShapeSettings cast_settings;
-    /** the earliest hit, with the faces the manifold needs */
+    bool can_skip_hit;
     CastShapeHit hit;
+    CCDHit candidate;
 };
 
-/** the cast collector: keeps the hit that, with the penetration allowance, comes earliest */
+static void collect_hit(CCDSweep &sweep) {
+    const CastShapeHit &hit = sweep.hit;
+    CCDHit &candidate = sweep.candidate;
+    ContactManifold &m = sweep.worker->narrowphase.ccd_manifold;
+    m.base_offset = bodies::sim(sweep.world->bodies, *sweep.body_a).center_of_mass_position;
+    manifold::manifold_between_two_faces(m, hit.point_a, hit.point_b, hit.penetration_axis, sweep.world->settings.ccd.manifold_tolerance,
+                                         hit.face_a, hit.face_b);
+    candidate.sub_shape_id_a = hit.sub_shape_id_a;
+    candidate.sub_shape_id_b = hit.sub_shape_id_b;
+    candidate.penetration = hit.penetration_depth;
+    candidate.num_points = m.num_contact_points < manifold::MAX_CONTACT_POINTS ? m.num_contact_points : manifold::MAX_CONTACT_POINTS;
+    for (uint32_t i = 0; i < candidate.num_points; i++) {
+        vec3f::store(candidate.points_a[i], manifold::get_world_space_contact_point_on_a(m, i));
+        vec3f::store(candidate.points_b[i], manifold::get_world_space_contact_point_on_b(m, i));
+    }
+    candidate.contact_point = hit.point_b;
+    if (m.num_contact_points > 1) {
+        Vec3f average = vec3f::zero();
+        for (uint32_t j = 0; j < m.num_contact_points; j++) average = vec3f::add(average, m.relative_contact_points_on_b[j]);
+        candidate.contact_point = vec3f::add(m.base_offset, vec3f::scale(average, 1.0f / (float)m.num_contact_points));
+    }
+    sweep.worker->ccd_hits.push(candidate);
+}
+
 static void ccd_add_hit(CastShapeCollector &collector, const CastShapeHit &hit) {
     CCDSweep &sweep = *static_cast<CCDSweep *>(collector.context);
-    CCD::Body &ccd_body = *sweep.ccd_body;
+    const CCD::Body &ccd_body = *sweep.ccd_body;
     const float fraction = hit.fraction;
 
     const Vec3f normal = vec3f::normalize(hit.penetration_axis);
@@ -89,15 +114,15 @@ static void ccd_add_hit(CastShapeCollector &collector, const CastShapeHit &hit) 
     if (denominator <= allowance) return;
     const float fraction_plus_slop = fraction + allowance / denominator;
 
-    // only the earliest hit
-    if (fraction_plus_slop >= ccd_body.fraction_plus_slop) return;
+    if (fraction_plus_slop >= collector.early_out_fraction) return;
 
     cast_shape::copy_hit(sweep.hit, hit);
-
-    ccd_body.hit_body_index = sweep.body_b->index;
-    ccd_body.fraction = fraction;
-    ccd_body.fraction_plus_slop = fraction_plus_slop;
-    ccd_body.contact_normal = normal;
+    CCDHit &candidate = sweep.candidate;
+    candidate.ccd_index = sweep.ccd_index;
+    candidate.body_index = sweep.body_b->index;
+    candidate.fraction = fraction;
+    candidate.fraction_plus_slop = fraction_plus_slop;
+    candidate.normal = normal;
 
     // the cast assumed body b still; a linear cast body b has not moved yet, so the hit moves with it to the impact
     Vec3f body_b_motion;
@@ -110,21 +135,15 @@ static void ccd_add_hit(CastShapeCollector &collector, const CastShapeHit &hit) 
         for (uint32_t i = 0; i < sweep.hit.face_b.num_vertices; i++) sweep.hit.face_b.vertices[i] = vec3f::add(sweep.hit.face_b.vertices[i], body_b_motion);
     }
 
-    ContactSettings &settings = ccd_body.contact_settings;
-    contact_constraints::combine_materials(settings, sweep.world->contact_constraints, *sweep.body_a,
-                                           shapes::get_shape_material(sweep.body_a->shape, hit.sub_shape_id_a), *sweep.body_b,
-                                           shapes::get_shape_material(sweep.body_b->shape, hit.sub_shape_id_b));
-    // ccd supports no sensors; the scales stay 1
-    settings.is_sensor = false;
-
-    collector.early_out_fraction = fraction_plus_slop;
+    if (sweep.can_skip_hit) collect_hit(sweep);
+    else collector.early_out_fraction = fraction_plus_slop;
 }
 
 /** a body the swept bounds reach: the filters, a ray test against its bounds, then the shape cast */
 static void visit_ccd_body(BodyVisitor *visitor, const RigidBody *body_b) {
     CCDSweep &sweep = *static_cast<CCDSweep *>(visitor->context);
     World &world = *sweep.world;
-    CCD::Body &ccd_body = *sweep.ccd_body;
+    const CCD::Body &ccd_body = *sweep.ccd_body;
     RigidBody &body_a = *sweep.body_a;
 
     if (body_a.index == body_b->index) return;
@@ -146,13 +165,11 @@ static void visit_ccd_body(BodyVisitor *visitor, const RigidBody *body_b) {
 
     if (vec3f::squared_length(relative_displacement) < ccd_body.linear_cast_threshold_sq) return;
 
-    // a ray from a's position along the relative displacement against b's bounds grown by a's half extent. the ray's
-    // length is 1, so the slab values and the cap are both sweep fractions
     const BodySim &sim_a = bodies::sim(world.bodies, body_a);
     const BodySim &sim_b = bodies::sim(world.bodies, *body_b);
     const Vec3f extent = vec3f::scale(aabox::size(sim_a.aabb), 0.5f);
     const AABox expanded = aabox::expand_by_extents(sim_b.aabb, extent);
-    const Rayf ray = {sim_a.position, relative_displacement, 1.0f};
+    const Rayf ray = {aabox::center(sim_a.aabb), relative_displacement, 1.0f};
     if (!cast_utils::ray_hits_box3(ray, expanded)) return;
 
     sweep.body_b = body_b;
@@ -173,62 +190,44 @@ static void visit_ccd_body(BodyVisitor *visitor, const RigidBody *body_b) {
     visitor->early_out_fraction = scalar::min(visitor->early_out_fraction, collector.early_out_fraction);
 }
 
-/**
- * the contact of a ccd hit: the combined material, and the contact under the pair (made when the broadphase never found
- * it), told to the contact listener. false when the listener rejects it
- */
-static bool on_ccd_contact_added(World &world, WorkerContext &worker, RigidBody &body_a, RigidBody &body_b, const ContactManifold &contact_manifold,
-                                 ContactSettings &contact_settings) {
-    contact_constraints::combine_materials(contact_settings, world.contact_constraints, body_a,
-                                           shapes::get_shape_material(body_a.shape, contact_manifold.sub_shape_id_a), body_b,
-                                           shapes::get_shape_material(body_b.shape, contact_manifold.sub_shape_id_b));
-    contact_settings.is_sensor = body_a.sensor || body_b.sensor;
+static bool report_hit(ContactSettings &settings, World &world, RigidBody &body_a, RigidBody &body_b, const CCDHit &hit) {
+    const bool swap = body_a.id > body_b.id;
+    RigidBody &a = swap ? body_b : body_a;
+    RigidBody &b = swap ? body_a : body_b;
+    int32_t index = contacts::find_contact(world.contacts, a, b);
+    if (index == contacts::INVALID_CONTACT_KEY) index = contacts::create_contact(world.contacts, a, b);
+    if (contacts::rejects_pair(world.contacts, world.events, a, b, index)) return false;
 
-    // the contact keeps body a's id at most b's, as add_contact_constraint orders them
-    RigidBody *ordered_a = &body_a;
-    RigidBody *ordered_b = &body_b;
-    const ContactManifold *ordered_manifold = &contact_manifold;
-    ContactManifold &swapped = worker.narrowphase.ccd_swapped;
-    if (body_a.id > body_b.id) {
-        ordered_a = &body_b;
-        ordered_b = &body_a;
-        swapped = contact_manifold;
-        manifold::swap_shapes(swapped);
-        ordered_manifold = &swapped;
-    }
+    Contacts::Contact &contact = world.contacts.contacts[(uint32_t)index];
+    const SubShapeId sub_a = swap ? hit.sub_shape_id_b : hit.sub_shape_id_a;
+    const SubShapeId sub_b = swap ? hit.sub_shape_id_a : hit.sub_shape_id_b;
+    Manifold *record = contacts::find_manifold(world.contacts, contact, sub_a, sub_b);
+    Manifold reported = {};
+    reported.sub_shape_id_a = sub_a;
+    reported.sub_shape_id_b = sub_b;
+    reported.accepted = record && record->accepted;
+    reported.began = record && record->began;
+    const int32_t material_a = shapes::get_shape_material(a.shape, sub_a);
+    const int32_t material_b = shapes::get_shape_material(b.shape, sub_b);
+    contact_constraints::combine_materials(settings, world.contact_constraints, a, material_a, b, material_b);
+    if (!contact_constraints::report_manifold(world.events.contact_begins, world.events, reported, settings, index, a, b, material_a, material_b,
+                                              swap ? vec3f::negate(hit.normal) : hit.normal, hit.penetration, hit.num_points,
+                                              swap ? hit.points_b : hit.points_a, swap ? hit.points_a : hit.points_b)) return false;
 
-    // ccd can hit a pair the broadphase never found: a real contact implies a real overlapping pair, and the next sweep
-    // keeps the contact if the fat bounds overlap or destroys it through the usual cascade
-    int32_t contact_index = contacts::find_contact(world.contacts, *ordered_a, *ordered_b);
-    if (contact_index == contacts::INVALID_CONTACT_KEY) contact_index = contacts::create_contact(world.contacts, *ordered_a, *ordered_b);
-    Contacts::Contact &contact = world.contacts.contacts[(uint32_t)contact_index];
-
-    Manifold *record = contacts::find_manifold(world.contacts, contact, ordered_manifold->sub_shape_id_a, ordered_manifold->sub_shape_id_b);
-    if (record == nullptr) record = contacts::add_manifold(world.contacts, contact, ordered_manifold->sub_shape_id_a, ordered_manifold->sub_shape_id_b);
+    if (!record) record = contacts::add_manifold(world.contacts, contact, sub_a, sub_b);
+    record->accepted = reported.accepted;
+    record->began = reported.began;
     record->last_processed_frame = world.contacts.frame_stamp;
-
-    const uint32_t num_points = ordered_manifold->num_contact_points < manifold::MAX_CONTACT_POINTS ? ordered_manifold->num_contact_points : manifold::MAX_CONTACT_POINTS;
-    Float3 points_a[manifold::MAX_CONTACT_POINTS];
-    Float3 points_b[manifold::MAX_CONTACT_POINTS];
-    for (uint32_t i = 0; i < num_points; i++) {
-        vec3f::store(points_a[i], manifold::get_world_space_contact_point_on_a(*ordered_manifold, i));
-        vec3f::store(points_b[i], manifold::get_world_space_contact_point_on_b(*ordered_manifold, i));
+    if (settings.is_sensor) return false;
+    if (swap) {
+        const float inv_mass_scale = settings.inv_mass_scale_1;
+        settings.inv_mass_scale_1 = settings.inv_mass_scale_2;
+        settings.inv_mass_scale_2 = inv_mass_scale;
+        const float inv_inertia_scale = settings.inv_inertia_scale_1;
+        settings.inv_inertia_scale_1 = settings.inv_inertia_scale_2;
+        settings.inv_inertia_scale_2 = inv_inertia_scale;
     }
-    const bool kept = contact_constraints::report_manifold(
-        world.events.contact_begins, world.events, *record, contact_settings, contact_index, *ordered_a, *ordered_b,
-        shapes::get_shape_material(ordered_a->shape, ordered_manifold->sub_shape_id_a),
-        shapes::get_shape_material(ordered_b->shape, ordered_manifold->sub_shape_id_b), ordered_manifold->world_space_normal,
-        ordered_manifold->penetration_depth, num_points, points_a, points_b);
-
-    if (&body_a != ordered_a) {
-        const float inv_mass_scale = contact_settings.inv_mass_scale_1;
-        contact_settings.inv_mass_scale_1 = contact_settings.inv_mass_scale_2;
-        contact_settings.inv_mass_scale_2 = inv_mass_scale;
-        const float inv_inertia_scale = contact_settings.inv_inertia_scale_1;
-        contact_settings.inv_inertia_scale_1 = contact_settings.inv_inertia_scale_2;
-        contact_settings.inv_inertia_scale_2 = inv_inertia_scale;
-    }
-    return kept;
+    return true;
 }
 
 struct CCDHitRange {
@@ -251,7 +250,10 @@ static void find_ccd_range(uint32_t begin, uint32_t end, uint32_t worker_index, 
     WorkerContext &worker = world.workers[worker_index];
     Filter &body_filter = worker.ccd_filter;
 
-    CCDSweep sweep;
+    CCDSweep sweep = {};
+    sweep.worker = &worker;
+    const ContactListener *listener = world.events.listener;
+    sweep.can_skip_hit = events::reports_contacts(world.events) || (listener && listener->on_body_pair_validate);
     sweep.world = &world;
     sweep.delta_time = find.delta_time;
     sweep.cast_settings = cast_shape::default_settings();
@@ -263,44 +265,25 @@ static void find_ccd_range(uint32_t begin, uint32_t end, uint32_t worker_index, 
         CCD::Body &ccd_body = world.ccd.ccd_bodies[i];
         RigidBody &body_a = *world.bodies.pool[ccd_body.body_index];
 
-        const AABox swept_aabb = ccd::compute_swept_aabb(bodies::sim(world.bodies, body_a), ccd_body.delta_position);
-
+        const AABox &bounds = bodies::sim(world.bodies, body_a).aabb;
+        const uint32_t first = worker.ccd_hits.length;
+        sweep.ccd_index = i;
         sweep.ccd_body = &ccd_body;
         sweep.body_a = &body_a;
 
         BodyVisitor visitor = body_visitor::create(visit_ccd_body, &sweep);
-        visitor.early_out_fraction = ccd_body.fraction_plus_slop;
+        visitor.early_out_fraction = 1.0f;
+        visitor.cast_fat_leaves = true;
 
         filter::set_from_layer(body_filter, world.settings.layers, body_a.object_layer, body_a.collision_groups, body_a.collision_mask);
-        broadphase::cast_aabb(world.broadphase, world.bodies, swept_aabb, ccd_body.delta_position, body_filter, visitor);
-
-        if (ccd_body.fraction_plus_slop >= 1.0f) continue;
-
-        const CastShapeHit &hit = sweep.hit;
-        CCDHit ccd_hit;
-        ccd_hit.ccd_index = i;
-
-        ContactManifold &contact_manifold = ccd_hit.manifold;
-        manifold::reset(contact_manifold);
-        contact_manifold.base_offset = bodies::sim(world.bodies, body_a).center_of_mass_position;
-        manifold::manifold_between_two_faces(contact_manifold, hit.point_a, hit.point_b, hit.penetration_axis,
-                                             world.settings.ccd.manifold_tolerance, hit.face_a, hit.face_b);
-        contact_manifold.sub_shape_id_a = hit.sub_shape_id_a;
-        contact_manifold.sub_shape_id_b = hit.sub_shape_id_b;
-        contact_manifold.penetration_depth = hit.penetration_depth;
-        contact_manifold.world_space_normal = ccd_body.contact_normal;
-
-        if (contact_manifold.num_contact_points > 1) {
-            Vec3f average = vec3f::make(0.0f, 0.0f, 0.0f);
-            for (uint32_t j = 0; j < contact_manifold.num_contact_points; j++) {
-                average = vec3f::add(average, contact_manifold.relative_contact_points_on_b[j]);
-            }
-            average = vec3f::scale(average, 1.0f / (float)contact_manifold.num_contact_points);
-            ccd_hit.contact_point = vec3f::add(contact_manifold.base_offset, average);
-        } else {
-            ccd_hit.contact_point = hit.point_b;
+        broadphase::cast_aabb(world.broadphase, world.bodies, bounds, ccd_body.delta_position, body_filter, visitor);
+        if (visitor.early_out_fraction < 1.0f) collect_hit(sweep);
+        auto &hits = worker.ccd_hits;
+        if (hits.length > first + 1) {
+            sort::insertion_sort(hits.data + first, hits.data + hits.length, [](const CCDHit &a, const CCDHit &b) {
+                return a.fraction_plus_slop < b.fraction_plus_slop;
+            });
         }
-        worker.ccd_hits.push(ccd_hit);
     }
 }
 
@@ -319,21 +302,20 @@ static void find_ccd_blocks(uint32_t begin, uint32_t end, uint32_t worker, void 
 }
 
 static void apply_ccd_hits(World &world, const collections::Array<CCDHit> &hits, uint32_t begin, uint32_t end) {
-    WorkerContext &first_worker = world.workers[0];
     for (uint32_t i = begin; i < end; i++) {
-        const CCDHit &ccd_hit = hits[i];
-        CCD::Body &ccd_body = world.ccd.ccd_bodies[ccd_hit.ccd_index];
-        RigidBody &body_a = *world.bodies.pool[ccd_body.body_index];
-        RigidBody &body_b = *world.bodies.pool[ccd_body.hit_body_index];
-
-        const bool kept = on_ccd_contact_added(world, first_worker, body_a, body_b, ccd_hit.manifold, ccd_body.contact_settings);
-
-        if (!kept || ccd_body.contact_settings.is_sensor) {
-            ccd_body.fraction_plus_slop = 1.0f;
-            ccd_body.hit_body_index = ~0u;
-        } else {
-            ccd_body.contact_point = ccd_hit.contact_point;
-        }
+        const CCDHit &hit = hits[i];
+        CCD::Body &body = world.ccd.ccd_bodies[hit.ccd_index];
+        if (body.hit_body_index != ~0u) continue;
+        RigidBody &a = *world.bodies.pool[body.body_index];
+        RigidBody &b = *world.bodies.pool[hit.body_index];
+        ContactSettings settings = {};
+        if (!report_hit(settings, world, a, b, hit)) continue;
+        body.hit_body_index = hit.body_index;
+        body.fraction = hit.fraction;
+        body.fraction_plus_slop = hit.fraction_plus_slop;
+        body.contact_normal = hit.normal;
+        body.contact_point = hit.contact_point;
+        body.contact_settings = settings;
     }
 }
 
@@ -341,7 +323,7 @@ static void apply_ccd_hits(World &world, const collections::Array<CCDHit> &hits,
  * each ccd body's earliest hit along its displacement, after velocity integration. the sweeps only read the world, so they
  * run over the workers; the contacts of the hits are made and told to the listener after them, in ccd body order
  */
-[[gnu::noinline]] void find_contacts(World &world, float delta_time) {
+static void sweep_bodies(World &world, float delta_time) {
     CCDFindContext find = {nullptr, &world, delta_time};
     const uint32_t count = world.ccd.ccd_bodies.length;
     if (world.workers.length == 1 || count <= CCD_BLOCK_SIZE || !world.settings.tasks.enqueue_task || !world.settings.tasks.finish_task) {
@@ -361,6 +343,30 @@ static void apply_ccd_hits(World &world, const collections::Array<CCDHit> &hits,
     }
     for (uint32_t w = 0; w < world.workers.length; w++) world.workers[w].ccd_hits.length = 0;
     temp_allocator::free(world.temp_allocator, find.ranges, blocks);
+}
+
+struct CastBounds {
+    RigidBody *body;
+    AABox original;
+};
+
+[[gnu::noinline]] void find_contacts(World &world, float delta_time) {
+    const auto bodies = world.ccd.ccd_bodies;
+    CastBounds *changed = temp_allocator::allocate<CastBounds>(world.temp_allocator, bodies.length);
+    uint32_t count = 0;
+    for (uint32_t i = 0; i < bodies.length; i++) {
+        RigidBody &body = *world.bodies.pool[bodies[i].body_index];
+        Vec3f displacement;
+        calculate_body_motion(displacement, world.bodies, body, delta_time);
+        const AABox swept = compute_swept_aabb(bodies::sim(world.bodies, body), displacement);
+        const AABox original = broadphase::read_fat_bounds(world.broadphase, body);
+        if (aabox::contains(original, swept)) continue;
+        changed[count++] = {&body, original};
+        broadphase::set_cast_bounds(world.broadphase, body, swept);
+    }
+    sweep_bodies(world, delta_time);
+    for (uint32_t i = 0; i < count; i++) broadphase::set_cast_bounds(world.broadphase, *changed[i].body, changed[i].original);
+    temp_allocator::free(world.temp_allocator, changed, bodies.length);
 }
 
 /** the world inverse inertia of a dynamic body at its rotation, scaled by a contact's inverse inertia scale */
@@ -516,7 +522,10 @@ void sort_bodies(CCD &ccd, TempAllocator &temp) {
             // response. we still only move to the impact, the last position known to be free
             if (ccd_body_b == nullptr || ccd_body_b->fraction >= ccd_body.fraction) {
                 // woken first: its velocity lives in its state, which only an awake body has
-                if (bodies::is_sleeping(body_b)) sleep::wake(world, &body_b);
+                if (body_b.motion_type == MotionType::DYNAMIC) {
+                    sleep::wake(world, &body_b);
+                    world.islands.list[body_b.island.island].awake_stamp = world.islands.stamp;
+                }
                 apply_ccd(world, ccd_body, body_a, body_b);
             }
         }

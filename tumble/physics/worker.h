@@ -19,9 +19,7 @@ struct NarrowphaseScratch {
     PairScratch pair;
     /** room for a convex pair's scaled polytopes */
     PolytopeScratch polytopes[2];
-    /** a ccd hit's manifold, and the same turned to the order of its contact's bodies */
     ContactManifold ccd_manifold;
-    ContactManifold ccd_swapped;
 };
 
 struct CollideOutput {
@@ -56,11 +54,19 @@ struct FinishOutput {
     uint32_t num_sleepy = 0;
 };
 
-/** a ccd body's earliest hit, its manifold clipped, to become a contact once every body is swept */
 struct CCDHit {
     uint32_t ccd_index;
+    uint32_t body_index;
+    float fraction;
+    float fraction_plus_slop;
+    Vec3f normal;
     Vec3f contact_point;
-    ContactManifold manifold;
+    SubShapeId sub_shape_id_a;
+    SubShapeId sub_shape_id_b;
+    float penetration;
+    uint32_t num_points;
+    Float3 points_a[manifold::MAX_CONTACT_POINTS];
+    Float3 points_b[manifold::MAX_CONTACT_POINTS];
 };
 
 struct PairsOutput {

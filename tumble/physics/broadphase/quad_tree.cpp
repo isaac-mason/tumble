@@ -168,6 +168,19 @@ static uint32_t child_slot(const QuadTree::Node &parent, uint32_t index) {
     return 0;
 }
 
+void set_cast_bounds(QuadTree &tree, const RigidBody &body, AABox bounds) {
+    uint32_t index, child;
+    get_body_location(body, index, child);
+    for (;;) {
+        QuadTree::Node &node = tree.nodes[index];
+        set_child_bounds(node, child, bounds);
+        if (node.parent_node_index == INVALID_NODE_INDEX) break;
+        bounds = get_node_bounds(node);
+        child = child_slot(tree.nodes[node.parent_node_index], index);
+        index = node.parent_node_index;
+    }
+}
+
 static void widen_and_mark_moved(QuadTree &tree, uint32_t index, uint32_t child_index, const AABox &new_bounds, bool widening) {
     for (;;) {
         QuadTree::Node &node = tree.nodes[index];
@@ -1210,9 +1223,11 @@ static void cast_walk(const Bodies &bodies, const QuadTree &tree, const SlabRay 
         const QuadTree::NodeId id = stack[top];
         if (is_body(id)) {
             const RigidBody *body = bodies.pool[id];
-            const float entry = filter_body(query_filter, body)
-                                    ? slab_entry(ray, v4f::sub(bodies::sim(bodies, *body).aabb.min.v, expand), v4f::add(bodies::sim(bodies, *body).aabb.max.v, expand))
-                                    : scalar::INF;
+            float entry = scalar::INF;
+            if (filter_body(query_filter, body)) {
+                const AABox &box = bodies::sim(bodies, *body).aabb;
+                entry = visitor.cast_fat_leaves ? fractions[top] : slab_entry(ray, v4f::sub(box.min.v, expand), v4f::add(box.max.v, expand));
+            }
             if (entry != scalar::INF) {
                 visitor.fraction = entry;
                 visitor.visit(&visitor, body);

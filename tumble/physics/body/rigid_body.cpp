@@ -505,6 +505,7 @@ uint32_t get_contact_data(BodyContactData *out, uint32_t capacity, const World &
         const Manifold *manifolds = contacts::manifolds_of(contacts, contact);
         for (uint32_t m = 0; m < contact.manifold_count && count < capacity; m++) {
             const Manifold &manifold = manifolds[m];
+            if (manifold.point_count == 0) continue;
             BodyContactData &data = out[count++];
             const Vec3f normal = vec3f::load(manifold.normal);
             data.other_body_id = side == 0 ? contact.body_id_b : contact.body_id_a;

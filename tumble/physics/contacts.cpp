@@ -133,6 +133,25 @@ static void release_block(Contacts &contacts, uint32_t manifold_class, uint32_t 
     contacts.free_manifold_blocks[manifold_class].push(block);
 }
 
+static PairEvent make_pair_event(const RigidBody &more_active, const RigidBody &less_active, int32_t contact_index) {
+    const bool swap = more_active.motion_type > less_active.motion_type ||
+                      (more_active.motion_type == less_active.motion_type && less_active.id < more_active.id);
+    const RigidBody &a = swap ? less_active : more_active;
+    const RigidBody &b = swap ? more_active : less_active;
+    return {a.index, b.index, a.id, b.id, a.user_data, b.user_data, contact_index};
+}
+
+bool rejects_pair(Contacts &contacts, const WorldEvents &events, const RigidBody &body_a, const RigidBody &body_b, int32_t contact_index) {
+    Contacts::Contact &contact = contacts.contacts[(uint32_t)contact_index];
+    if (contact.collided_frame != contacts.frame_stamp) {
+        contact.collided_frame = contacts.frame_stamp;
+        ContactListener *listener = events.listener;
+        contact.pair_rejected = listener && listener->on_body_pair_validate &&
+                                !listener->on_body_pair_validate(*listener, make_pair_event(body_a, body_b, contact_index));
+    }
+    return contact.pair_rejected;
+}
+
 int32_t create_contact(Contacts &contacts, RigidBody &body_a_in, RigidBody &body_b_in) {
     RigidBody &body_a = body_a_in.id <= body_b_in.id ? body_a_in : body_b_in;
     RigidBody &body_b = &body_a == &body_a_in ? body_b_in : body_a_in;

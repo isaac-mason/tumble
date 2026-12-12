@@ -93,6 +93,10 @@ void reinsert_body(Broadphase &broadphase, const Bodies &bodies, RigidBody *body
     add_body(broadphase, bodies, body, layers);
 }
 
+void set_cast_bounds(Broadphase &broadphase, const RigidBody &body, AABox bounds) {
+    quad_tree::set_cast_bounds(tree_of(broadphase, body), body, bounds);
+}
+
 AABox read_fat_bounds(const Broadphase &broadphase, const RigidBody &body) {
     return quad_tree::read_body_bounds(tree_of(broadphase, body), body);
 }

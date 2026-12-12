@@ -242,23 +242,9 @@ static bool get_contacts_from_cache(CollideOutput &output, World &world, const R
     return true;
 }
 
-static PairEvent make_pair_event(const RigidBody &more_active, const RigidBody &less_active, int32_t contact_index) {
-    const bool swap = more_active.motion_type > less_active.motion_type ||
-                      (more_active.motion_type == less_active.motion_type && less_active.id < more_active.id);
-    const RigidBody &a = swap ? less_active : more_active;
-    const RigidBody &b = swap ? more_active : less_active;
-    return {a.index, b.index, a.id, b.id, a.user_data, b.user_data, contact_index};
-}
-
 static bool wakes_a_body(const RigidBody &body_a, const RigidBody &body_b) {
     return (body_a.motion_type == MotionType::DYNAMIC && bodies::is_sleeping(body_a)) ||
            (body_b.motion_type == MotionType::DYNAMIC && bodies::is_sleeping(body_b));
-}
-
-static bool rejects_pair(const World &world, const RigidBody &body_a, const RigidBody &body_b, int32_t contact_index) {
-    ContactListener *listener = world.events.listener;
-    if (listener == nullptr || listener->on_body_pair_validate == nullptr) return false;
-    return !listener->on_body_pair_validate(*listener, make_pair_event(body_a, body_b, contact_index));
 }
 
 /** the pair a listener rejected has no contacts this step: its island link and manifolds are removed, the ends pushed to `ends` */
@@ -287,7 +273,6 @@ static void reindex_rows(collections::Array<ContactRow> &rows, const Contacts &c
  */
 static bool collide_contact(CollideOutput &output, World &world, NarrowphaseScratch &scratch, int32_t contact_index, RigidBody *body_a, RigidBody *body_b) {
     Contacts::Contact &contact = world.contacts.contacts[(uint32_t)contact_index];
-    contact.collided_frame = world.contacts.frame_stamp;
 
     // body a has the higher motion type (dynamic trumps kinematic), so the collision runs in the space of a moving body,
     // which avoids accuracy problems testing a very large static object against a small dynamic one; the lower id
@@ -419,7 +404,7 @@ static void collide_pairs(CollideOutput &output, World &world, NarrowphaseScratc
         const int32_t contact_index = colliding_pairs[i].contact_index;
         RigidBody *body_a = world.bodies.pool[colliding_pairs[i].body_index_a];
         RigidBody *body_b = world.bodies.pool[colliding_pairs[i].body_index_b];
-        if (rejects_pair(world, *body_a, *body_b, contact_index)) {
+        if (contacts::rejects_pair(world.contacts, world.events, *body_a, *body_b, contact_index)) {
             output.rejected_contacts.push(contact_index);
             continue;
         }
@@ -483,7 +468,7 @@ static void add_woken_contacts(World &world, WorkerContext &worker, uint32_t &re
 
             RigidBody &body_a = *world.bodies.pool[(uint32_t)contact.body_index[0]];
             RigidBody &body_b = *world.bodies.pool[(uint32_t)contact.body_index[1]];
-            if (rejects_pair(world, body_a, body_b, contact_index)) {
+            if (contacts::rejects_pair(world.contacts, world.events, body_a, body_b, contact_index)) {
                 remove_rejected_pair(world, output.contact_ends, contact_index);
                 continue;
             }

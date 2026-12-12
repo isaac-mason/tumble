@@ -27,6 +27,7 @@ struct BodyVisitor {
     float fraction;
     BodyVisitFn visit;
     void *context;
+    bool cast_fat_leaves = false;
 };
 
 namespace body_visitor {
