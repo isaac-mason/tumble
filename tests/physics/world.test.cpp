@@ -30,7 +30,7 @@ void test_world_create_copies_settings_and_destroy_frees(TestCtx &ctx) {
     CHECK(ctx, layers::object_layer_collides_with_object_layer(world->settings.layers, moving, not_moving));
     CHECK(ctx, !layers::object_layer_collides_with_object_layer(world->settings.layers, not_moving, not_moving));
     CHECK(ctx, world->broadphase.trees.length == 4);
-    CHECK(ctx, world->previous_time_step == 0.0f && world->delta_time == 0.0f);
+    CHECK(ctx, world->delta_time == 0.0f);
 
     // bodies, contacts, constraints and events in use, then every part freed
     Ref<Shape> floor_shape = box::create({.half_extents = vec3f::make(5.0f, 0.5f, 5.0f)});

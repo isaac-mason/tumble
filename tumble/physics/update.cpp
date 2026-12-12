@@ -647,7 +647,6 @@ struct SolveContext {
     BodyStage body_stage;
     const JointContext *joint_context;
     const Constraints::JointRef *joints;
-    const uint32_t *group_joint_start;
     float inv_substep_time;
     bool warm_start_contacts;
 
@@ -799,7 +798,6 @@ static void add_group_stages(BlockPool &pool, SolveContext &solve, const Contact
 
     const WorldSettings::Solver &solver_settings = world.settings.solver;
     const float warm_start_ratio = solver_settings.warm_starting ? 1.0f : 0.0f;
-    world.previous_time_step = delta_time;
 
     const uint32_t substeps = solver_settings.substeps > 0 ? solver_settings.substeps : 1;
     const float substep_time = delta_time / (float)substeps;
@@ -864,7 +862,6 @@ static void add_group_stages(BlockPool &pool, SolveContext &solve, const Contact
     solve_context.body_stage = {&world, motions, states, substep_time};
     solve_context.joint_context = &joint_context;
     solve_context.joints = joints_by_group.data;
-    solve_context.group_joint_start = group_joint_start;
     solve_context.inv_substep_time = inv_substep_time;
     solve_context.substeps = substeps;
     solve_context.push_passes = solver_settings.push_passes;

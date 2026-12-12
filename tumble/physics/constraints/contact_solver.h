@@ -117,8 +117,6 @@ BodyState *prepare_states(Bodies &bodies);
 /** the states as prepare_states leaves them but for those of the awake bodies, whose motion the caller clears */
 BodyState *reserve_states(Bodies &bodies);
 void begin_colouring(ContactSolver &solver, TempAllocator &temp, const Bodies &bodies);
-uint32_t colour_group(ContactSolver &solver, const RigidBody &body_a, const RigidBody &body_b);
-/** as above, from the bodies a joint's prepare found, a slot at or past the active bodies being no active body */
 uint32_t colour_group(ContactSolver &solver, const JointBody &body_a, const JointBody &body_b);
 /**
  * the batches for the step's rows, built from their manifolds: the manifolds' points and impulses are what the batches

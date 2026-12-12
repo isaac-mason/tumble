@@ -31,7 +31,6 @@ World *create(const WorldSettings &settings) {
     world->events = events::create_events();
     world->step_index = 0;
     world->delta_time = 0.0f;
-    world->previous_time_step = 0.0f;
     return world;
 }
 

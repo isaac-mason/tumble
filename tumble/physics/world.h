@@ -57,8 +57,6 @@ struct World {
     uint32_t step_index;
     /** the step in flight */
     float delta_time;
-    /** the step before's, for the warm start ratio */
-    float previous_time_step;
     bool stepping = false;
     StepProfile profile = {};
     TempAllocator split_allocator;

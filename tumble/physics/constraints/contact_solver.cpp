@@ -630,16 +630,6 @@ void begin_colouring(ContactSolver &solver, TempAllocator &temp, const Bodies &b
     for (uint32_t i = 0; i < solver.body_colours.length; i++) solver.body_colours[i] = 0;
 }
 
-struct ColourRigidBody {
-    MotionType motion_type;
-    uint32_t active_index;
-};
-
-uint32_t colour_group(ContactSolver &solver, const RigidBody &body_a, const RigidBody &body_b) {
-    return group_of(assign_colour(solver.body_colours.data, ColourRigidBody{body_a.motion_type, bodies::active_index(body_a)},
-                                  ColourRigidBody{body_b.motion_type, bodies::active_index(body_b)}));
-}
-
 struct ColourBody {
     MotionType motion_type;
     uint32_t active_index;
