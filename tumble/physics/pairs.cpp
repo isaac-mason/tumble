@@ -363,7 +363,7 @@ void apply_contact_changes(World &world) {
     for (uint32_t i = 0; i < pairs.awake_words.length; i++) {
         const uint32_t word = pairs.awake_words[i];
         const auto &changes = pairs.changes[word];
-        uint32_t pending = changes.destroy | changes.clear | changes.started | changes.stopped | changes.ends;
+        uint32_t pending = changes.destroy | changes.clear | changes.stopped | changes.ends;
         while (pending != 0) {
             const uint32_t lane = bits::count_trailing_zeros(pending);
             const uint32_t mask = 1u << lane;
@@ -373,10 +373,15 @@ void apply_contact_changes(World &world) {
                 contacts::destroy_contact(contacts, world.bodies, world.islands, (int32_t)slot, world.events, false);
                 continue;
             }
-            if (changes.started & mask) islands::link_contact(world, (int32_t)slot);
             if ((changes.stopped | changes.clear) & mask) islands::unlink_contact(world.islands, contacts, (int32_t)slot);
             if (changes.clear & mask) contacts::clear_manifolds(world.events.contact_ends, contacts, contacts.contacts[slot], world.events, false);
             while (read < pairs.end_slots.length && pairs.end_slots[read] == slot) world.events.contact_ends.push(pairs.stale_ends[read++]);
+        }
+    }
+    for (uint32_t i = 0; i < pairs.awake_words.length; i++) {
+        const uint32_t word = pairs.awake_words[i];
+        for (uint32_t pending = pairs.changes[word].started; pending != 0; pending &= pending - 1) {
+            islands::link_contact(world, (int32_t)(32 * word + bits::count_trailing_zeros(pending)));
         }
     }
     TUMBLE_ASSERT(read == pairs.stale_ends.length);

@@ -75,7 +75,7 @@ for (const body of first.bodies) {
         }
     }
 }
-if (hash !== 0xbc63abb9) throw new Error(`the pile hashes to 0x${hash.toString(16)}, natively 0xbc63abb9`);
+if (hash !== 0x78338644) throw new Error(`the pile hashes to 0x${hash.toString(16)}, natively 0x78338644`);
 
 destroyWorld(first.world);
 destroyWorld(second.world);

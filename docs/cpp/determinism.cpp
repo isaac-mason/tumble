@@ -6,7 +6,7 @@
 using namespace tumble;
 
 /** the pile's hash, the same natively, in the wasm, and through the js package */
-static constexpr uint32_t PILE_HASH = 0xbc63abb9u;
+static constexpr uint32_t PILE_HASH = 0x78338644u;
 
 static constexpr int PILE_BODIES = 21;
 

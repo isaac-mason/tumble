@@ -375,3 +375,23 @@ void test_graph_overflow_persists_until_the_constraint_leaves(TestCtx &ctx) {
     for (const auto &colour : world.islands.graph.colours) CHECK(ctx, colour.contacts.length == 0);
     release_contact_scene(scene);
 }
+
+void test_graph_begins_reuse_colours_released_in_the_same_step(TestCtx &ctx) {
+    ContactScene scene = make_contact_scene();
+    World &world = *scene.world;
+    const BodyId a = add_sphere(scene, MotionType::DYNAMIC, {0, 0, 0});
+    const BodyId b = add_sphere(scene, MotionType::DYNAMIC, {2, 0, 0});
+    const BodyId c = add_sphere(scene, MotionType::DYNAMIC, {4, 0, 0});
+    const BodyId d = add_sphere(scene, MotionType::DYNAMIC, {6, 0, 0});
+    const uint32_t ab = contacts::create_contact(world.contacts, record_of(scene, a), record_of(scene, b));
+    const uint32_t ac = contacts::create_contact(world.contacts, record_of(scene, a), record_of(scene, c));
+    const uint32_t ad = touch(scene, a, d);
+    world.pairs.awake_words.push(0);
+    world.pairs.changes.resize(1);
+    world.pairs.changes[0].started = (1u << ab) | (1u << ac);
+    world.pairs.changes[0].stopped = 1u << ad;
+    pairs::apply_contact_changes(world);
+    CHECK(ctx, world.contacts.contacts[ad].colour == contacts::NO_COLOUR);
+    CHECK(ctx, world.contacts.contacts[ab].colour == 0 && world.contacts.contacts[ac].colour == 1);
+    release_contact_scene(scene);
+}
