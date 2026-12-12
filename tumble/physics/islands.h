@@ -41,8 +41,6 @@ struct Island {
     uint32_t constraint_remove_count = 0;
     /** Islands::stamp of the last step a body of it stayed awake in */
     uint32_t awake_stamp = 0;
-    /** Islands::stamp of the step that listed it to be split, so it is listed once */
-    uint32_t split_stamp = 0;
 };
 
 struct Islands {
@@ -53,8 +51,7 @@ struct Islands {
     uint32_t stamp;
     /** the dynamic bodies that ended the step ready to sleep */
     uint32_t num_sleepy;
-    /** the islands the step's end found a body ready to sleep in that may have come apart, in the order found */
-    collections::Array<uint32_t> split_candidates;
+    SplitCandidate split_candidate;
 };
 
 namespace islands {
@@ -92,18 +89,8 @@ bool sleep_body(World &world, RigidBody &body);
 
 /** the end of a step begins: no body found ready to sleep yet, no island to split */
 void begin_finish(Islands &islands);
-/**
- * a moved awake body's forces cleared and its sleep test advanced, which keeps its island awake or not, and the ready
- * body counted and its island listed in the output when it may have come apart. only the island's awake stamp is written
- * to the world, the same value by every body of it, so workers may finish their own bodies at once
- */
 void finish_body(FinishOutput &out, Islands &islands, RigidBody *body, BodySim &sim, const WorldSettings &settings, float delta_time);
-/** the output's ready bodies and islands to split taken into the islands, then emptied of them */
 void merge_finish(Islands &islands, FinishOutput &out);
-/**
- * splits each island the last step listed that has come apart, in id order, on a task beside the solve when the world has
- * workers and a task system, else here; the handle to finish before bodies are finished, or nullptr when it ran here or there was none
- */
 void *enqueue_split(World &world);
 /** puts to sleep each awake island no body kept awake */
 void sleep_islands(World &world);

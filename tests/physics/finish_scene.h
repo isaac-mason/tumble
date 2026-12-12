@@ -100,10 +100,11 @@ inline Trace run(const WorldSettings::Tasks &tasks) {
     uint32_t previous_sleeping = 0;
     for (uint32_t step = 0; step < STEP_COUNT; step++) {
         act(scene, step);
-        trace.split_candidates += world.islands.split_candidates.length;
+        if (world.islands.split_candidate.island_id != islands::NONE) trace.split_candidates++;
         step_world(world);
         Hash hash;
         collide_scene::hash_world(hash, world);
+        hash.word(world.islands.split_candidate.island_id);
         collide_scene::hash_events(hash, world);
         hash.word(world.ccd.ccd_bodies.length);
         trace.ccd_bodies += world.ccd.ccd_bodies.length;

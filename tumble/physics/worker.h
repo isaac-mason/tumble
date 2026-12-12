@@ -8,6 +8,7 @@
 #include "tumble/physics/constraints/contact_constraints.h"
 #include "tumble/physics/events.h"
 #include "tumble/physics/filter.h"
+#include "tumble/physics/island_links.h"
 #include "tumble/physics/manifold/manifold.h"
 #include "tumble/physics/pairs.h"
 #include "tumble/physics/shapes/convex.h"
@@ -46,11 +47,15 @@ struct CCDMove {
     Quatf rotated;
 };
 
+struct SplitCandidate {
+    uint32_t island_id = islands::NONE;
+    float sleep_time = 0.0f;
+};
+
 struct FinishOutput {
     collections::Array<FinishMove> moves;
     collections::Array<CCDMove> ccd_moves;
-    /** the islands of bodies ready to sleep that may have come apart, listed once per body */
-    collections::Array<uint32_t> split_candidates;
+    SplitCandidate split_candidate;
     uint32_t num_sleepy = 0;
 };
 

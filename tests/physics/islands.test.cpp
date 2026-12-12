@@ -282,3 +282,41 @@ void test_islands_sleeping_joint_follows_static_anchor_becoming_kinematic(TestCt
     CHECK(ctx, islands::validate(world));
     release_contact_scene(scene);
 }
+
+void test_islands_sleeping_singleton_clears_pending_split(TestCtx &ctx) {
+    ContactScene scene = make_contact_scene();
+    World &world = *scene.world;
+    world.settings.gravity = vec3f::zero();
+    BodyId body = add_sphere(scene, MotionType::DYNAMIC, {0.0f, 0.0f, 0.0f});
+    BodyId anchor = add_sphere(scene, MotionType::STATIC, {2.0f, 0.0f, 0.0f});
+    const ConstraintId id = point_constraint::create(world, body, anchor, {});
+    CHECK(ctx, constraints::remove(world, id));
+    bodies::sim(world.bodies, record_of(scene, body)).motion.sleep_test_timer = world.settings.sleeping.time_before_sleep;
+    step_world(world);
+    CHECK(ctx, rigid_body::is_sleeping(world, body));
+    CHECK(ctx, world.islands.split_candidate.island_id == islands::NONE);
+    release_contact_scene(scene);
+}
+
+void test_islands_merging_away_a_split_candidate_cancels_the_task(TestCtx &ctx) {
+    ContactScene scene = make_contact_scene();
+    World &world = *scene.world;
+    world.settings.gravity = vec3f::zero();
+    BodyId a = add_sphere(scene, MotionType::DYNAMIC, {0.0f, 0.0f, 0.0f});
+    BodyId b = add_sphere(scene, MotionType::DYNAMIC, {2.0f, 0.0f, 0.0f});
+    BodyId c = add_sphere(scene, MotionType::DYNAMIC, {4.0f, 0.0f, 0.0f});
+    BodyId d = add_sphere(scene, MotionType::DYNAMIC, {6.0f, 0.0f, 0.0f});
+    untouch(scene, touch(scene, a, b));
+    point_constraint::create(world, c, d, {});
+    bodies::sim(world.bodies, record_of(scene, a)).motion.sleep_test_timer = world.settings.sleeping.time_before_sleep;
+    step_world(world);
+    const uint32_t candidate = record_of(scene, a).island.island;
+    CHECK(ctx, world.islands.split_candidate.island_id == candidate && same_island(scene, a, b));
+    point_constraint::create(world, c, b, {});
+    CHECK(ctx, record_of(scene, a).island.island != candidate && world.islands.split_candidate.island_id == islands::NONE);
+    BodyId other = add_sphere(scene, MotionType::DYNAMIC, {8.0f, 0.0f, 0.0f});
+    CHECK(ctx, record_of(scene, other).island.island == candidate);
+    step_world(world);
+    CHECK(ctx, same_island(scene, a, b) && islands::validate(world));
+    release_contact_scene(scene);
+}
