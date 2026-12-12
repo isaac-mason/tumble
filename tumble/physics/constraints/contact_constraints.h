@@ -46,6 +46,7 @@ struct ContactRow {
     uint32_t manifold_class;
     uint32_t manifold_block;
     uint8_t point_count;
+    StaticBody static_body;
 };
 
 // the solver's rows, one per manifold that is solved this step, a contact's together in the order the narrowphase made

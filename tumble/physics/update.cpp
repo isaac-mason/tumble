@@ -44,6 +44,7 @@ struct BodyMotion {
 struct BodyStage {
     World *world;
     BodyMotion *motions;
+    contact_solver::SolverBody *solver_bodies;
     BodyState *states;
     float substep_time;
 };
@@ -64,6 +65,7 @@ static void read_motion_range(uint32_t begin, uint32_t end, uint32_t, void *cont
         const BodySim &sim = sims[i];
         const RigidBody *body = world.bodies.pool[sim.body_index];
         const MotionProperties &mp = sim.motion;
+        contact_solver::read_body(stage.solver_bodies[i], mp, body->motion_type);
         BodyMotion &motion = motions[i];
         const bool dynamic = body->motion_type == MotionType::DYNAMIC;
         motion.accelerates = dynamic;
@@ -847,7 +849,7 @@ struct TreeRebuild {
     solve_context.timer = &timer;
     solve_context.world = &world;
     solve_context.contacts = &contacts;
-    solve_context.body_stage = {&world, motions, states, substep_time};
+    solve_context.body_stage = {&world, motions, contacts.bodies.data, states, substep_time};
     solve_context.joint_context = &joint_context;
     solve_context.inv_substep_time = inv_substep_time;
     solve_context.substeps = substeps;

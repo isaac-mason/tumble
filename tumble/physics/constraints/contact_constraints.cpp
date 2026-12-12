@@ -66,6 +66,7 @@ static float calculate_friction_bias(const ContactSettings &settings, Vec3f r_a,
 
 /** the row's combined materials and the bodies' inverse masses and inertia scales after the contact's scales */
 static void set_row_settings(ContactRow &row, const Bodies &bodies, const RigidBody &body_a, const RigidBody &body_b, const ContactSettings &settings) {
+    row.static_body = body_a.motion_type == MotionType::STATIC ? StaticBody::A : body_b.motion_type == MotionType::STATIC ? StaticBody::B : StaticBody::NONE;
     row.friction = settings.combined_friction;
     row.restitution = settings.combined_restitution;
     row.inv_mass_a = body_a.motion_type == MotionType::DYNAMIC ? bodies::sim(bodies, body_a).motion.inv_mass * settings.inv_mass_scale_1 : 0.0f;
@@ -411,7 +412,9 @@ void stamp_rows(collections::Array<ContactRow> &rows, Contacts &contacts, uint32
     if (first == end) return;
     const uint32_t index = rows[first].contact_index;
     const Contacts::Contact &contact = contacts.contacts[index];
-    contacts.row_ranges[index] = {first, end - first};
+    static_assert(contacts::MANIFOLD_CLASS_COUNT <= 16);
+    TUMBLE_ASSERT(end - first <= UINT16_MAX);
+    contacts.row_ranges[index] = {first, (uint16_t)(end - first), rows[first].point_count, rows[first].static_body};
     for (uint32_t r = first; r < end; r++) {
         ContactRow &row = rows[r];
         TUMBLE_ASSERT(row.contact_index == index);

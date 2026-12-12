@@ -15,19 +15,6 @@ TUMBLE_NAMESPACE_BEGIN
 
 namespace contact_solver {
 
-/** a body as contact prepare reads it */
-struct SolverBody {
-    /** the world inverse inertia, zero unless dynamic: its xx, xy and xz, then its yy, yz and zz */
-    Vec3f inv_inertia_x;
-    Vec3f inv_inertia_yz;
-    MotionType motion_type;
-    /** sleep::INACTIVE_BODY_INDEX when not in the awake set */
-    uint32_t active_index;
-    bool translation_locked;
-    /** the body's place in the solver's states */
-    uint32_t slot;
-};
-
 struct ContactEntry {
     uint32_t first_row;
     uint32_t type_index;
@@ -233,23 +220,6 @@ inline W3 inverse_rotate(const WQuat &q, const W3 &a) {
 inline V128 inverse_or_zero(V128 k) { return v4f::select(v4f::div(v4f::splat(1.0f), k), v4f::zero(), v4f::gt(k, v4f::zero())); }
 
 
-SolverBody read_body(const Bodies &bodies, const RigidBody &body) {
-    const BodySim &sim = bodies::sim(bodies, body);
-    const bool dynamic = body.motion_type == MotionType::DYNAMIC;
-    const Mat4f inv_inertia = dynamic ? sim.motion.world_inverse_inertia : mat4f::zero();
-    SolverBody out;
-    out.inv_inertia_x = {v4f::shuffle2<0, 1, 4, 5>(v4f::shuffle2<0, 4, 0, 4>(inv_inertia.c[0], inv_inertia.c[1]), inv_inertia.c[2])};
-    out.inv_inertia_yz = {v4f::shuffle2<1, 5, 6, 6>(inv_inertia.c[1], inv_inertia.c[2])};
-    out.motion_type = body.motion_type;
-    out.active_index = bodies::active_index(body);
-    out.translation_locked = dynamic && (sim.motion.allowed_degrees_of_freedom & 0b111u) != 0b111u;
-    out.slot = out.active_index;
-    if (out.slot == sleep::INACTIVE_BODY_INDEX) {
-        out.slot = bodies::awake_count(bodies) + (body.motion_type == MotionType::STATIC ? 0 : 1);
-    }
-    return out;
-}
-
 template <typename T>
 inline V128 gather_scalar(const T *const values[4], float T::*field) {
     return v4f::make(values[0]->*field, values[1]->*field, values[2]->*field, values[3]->*field);
@@ -286,21 +256,23 @@ void fill_batch(ContactBatch &batch, ContactPointBlock *points, const ContactSol
     for (uint32_t lane = 0; lane < batch.lane_count; lane++) {
         const ContactRow &row = solver.rows[batch.row_index[lane]];
         const Manifold &manifold = contact_constraints::row_manifold(*solver.contacts, row);
-        const SolverBody &a = solver.bodies[row.body_index_a];
-        const SolverBody &b = solver.bodies[row.body_index_b];
+        const uint32_t slot_a = solver.awake_indices[row.body_index_a];
+        const uint32_t slot_b = solver.awake_indices[row.body_index_b];
+        batch.state_a[lane] = slot_a != sleep::INACTIVE_BODY_INDEX ? slot_a : solver.awake_count + (row.static_body != StaticBody::A);
+        batch.state_b[lane] = slot_b != sleep::INACTIVE_BODY_INDEX ? slot_b : solver.awake_count + (row.static_body != StaticBody::B);
+        const SolverBody &a = solver.bodies[batch.state_a[lane]];
+        const SolverBody &b = solver.bodies[batch.state_b[lane]];
         rows[lane] = &row;
         manifolds[lane] = &manifold;
         body_a[lane] = &a;
         body_b[lane] = &b;
         tangents[lane] = vec3f::normalized_perpendicular(vec3f::load(manifold.normal));
         valid[lane] = __builtin_bit_cast(float, ~0u);
-        batch.state_a[lane] = a.slot;
-        batch.state_b[lane] = b.slot;
-        if (a.motion_type == MotionType::DYNAMIC && a.slot < solver.awake_count) {
+        if (a.motion_type == MotionType::DYNAMIC) {
             batch.write_lanes |= 1u << lane;
             if (a.translation_locked) batch.translation_locked_lanes |= 1u << lane;
         }
-        if (b.motion_type == MotionType::DYNAMIC && b.slot < solver.awake_count) {
+        if (b.motion_type == MotionType::DYNAMIC) {
             batch.write_lanes |= 16u << lane;
             if (b.translation_locked) batch.translation_locked_lanes |= 16u << lane;
         }
@@ -431,21 +403,12 @@ void fill_batch(ContactBatch &batch, ContactPointBlock *points, const ContactSol
 constexpr uint32_t STATIC_BODY_KINDS = 3;
 constexpr uint32_t SINGLE_TYPES = manifold::MAX_CONTACT_POINTS * STATIC_BODY_KINDS;
 
-template <typename Body>
-StaticBody static_body_of(const Body &body_a, const Body &body_b) {
-    if (body_a.motion_type == MotionType::STATIC) return StaticBody::A;
-    if (body_b.motion_type == MotionType::STATIC) return StaticBody::B;
-    return StaticBody::NONE;
-}
-
 struct ColourTypes {
     uint32_t first_type;
     uint32_t type_count;
 };
 
-uint32_t get_or_create_type(ColourTypes &colour, TypeBatch *types, const ContactRow *rows, uint32_t count, StaticBody side) {
-    if (count == 1) return colour.first_type + (rows->point_count - 1) * STATIC_BODY_KINDS + (uint32_t)side;
-
+uint32_t multi_type(ColourTypes &colour, TypeBatch *types, const ContactRow *rows, uint32_t count, StaticBody side) {
     ManifoldLayout layout = {side, {}};
     uint32_t point_count = 0;
     for (uint32_t i = 0; i < count; i++) {
@@ -474,7 +437,7 @@ void add_to_bundle(ContactBatch *batches, TypeBatch &type, const ContactRow *row
         }
     }
     for (uint32_t i = first; i < first + type.row_count; i++) {
-        const uint32_t points = rows[i].point_count;
+        const uint32_t points = type.row_count == 1 ? type.point_count : rows[i].point_count;
         ContactBatch &batch = batches[start + position[points - 1]++];
         if (lane == 0) {
             batch.static_body = type.layout.side;
@@ -578,8 +541,11 @@ BodyState *prepare_states(Bodies &bodies) {
     ContactRow *rows = contact_constraints.rows.data;
 
     solver.awake_count = bodies::awake_count(bodies);
-    solver.bodies = temp_allocator::allocate_span<SolverBody>(temp, bodies.pool.length);
-    SolverBody *const table = solver.bodies.data;
+    solver.awake_indices = bodies.awake_indices.data;
+    solver.bodies = temp_allocator::allocate_span<SolverBody>(temp, solver.awake_count + 2);
+    solver.bodies[solver.awake_count] = {};
+    solver.bodies[solver.awake_count + 1] = {};
+    solver.bodies[solver.awake_count + 1].motion_type = MotionType::KINEMATIC;
     solver.entries = temp_allocator::allocate_span<ContactEntry>(temp, item_count);
     SolverSet &awake = bodies.sets.sets[solver_set::AWAKE];
     solver.states = awake.states.data;
@@ -592,19 +558,13 @@ BodyState *prepare_states(Bodies &bodies) {
     solver.inv_speculative_distance = speculative_distance > 0.0f ? 1.0f / speculative_distance : 0.0f;
 
     const ConstraintGraph &graph = world.islands.graph;
-    solver.type_batches = temp_allocator::allocate_span<TypeBatch>(temp, item_count + GRAPH_GROUP_COUNT * SINGLE_TYPES);
+    uint32_t capacity = item_count;
+    for (const auto &colour : graph.colours) {
+        capacity -= colour.contacts.length;
+        if (colour.contacts.length != 0) capacity += SINGLE_TYPES;
+    }
+    solver.type_batches = temp_allocator::allocate_span<TypeBatch>(temp, capacity);
     TypeBatch *types = solver.type_batches.data;
-    auto cached = temp_allocator::allocate_span<uint32_t>(temp, (bodies.pool.length + 31) / 32);
-    for (uint32_t i = 0; i < cached.length; i++) cached[i] = 0;
-    const auto body_for = [&](uint32_t index) -> const SolverBody & {
-        const uint32_t bit = 1u << (index % 32);
-        uint32_t &word = cached[index / 32];
-        if ((word & bit) == 0) {
-            table[index] = read_body(bodies, *bodies.pool[index]);
-            word |= bit;
-        }
-        return table[index];
-    };
     uint32_t num_entries = 0;
     uint32_t num_types = 0;
     uint32_t num_batches = 0;
@@ -623,16 +583,18 @@ BodyState *prepare_states(Bodies &bodies) {
         for (uint32_t i = 0; i < ids.length; i++) {
             const auto range = contacts.row_ranges[ids[i]];
             TUMBLE_ASSERT(range.count != 0 && range.first + range.count <= item_count && rows[range.first].contact_index == ids[i]);
-            const ContactRow &row = rows[range.first];
-            const SolverBody &a = body_for(row.body_index_a);
-            const SolverBody &b = body_for(row.body_index_b);
-            const StaticBody side = group == 0 ? StaticBody::NONE : static_body_of(a, b);
-            const uint32_t count = group == 0 ? 1 : range.count;
-            for (uint32_t r = range.first; r < range.first + range.count; r += count) {
-                const uint32_t type = get_or_create_type(colour, types, rows + r, count, side);
-                types[type].constraint_count++;
-                solver.entries[num_entries++] = {r, type};
+            if (group == 0) {
+                for (uint32_t r = range.first; r < range.first + range.count; r++) {
+                    const uint32_t type = colour.first_type + (rows[r].point_count - 1) * STATIC_BODY_KINDS;
+                    types[type].constraint_count++;
+                    solver.entries[num_entries++] = {r, type};
+                }
+                continue;
             }
+            const uint32_t type = range.count == 1 ? colour.first_type + (range.points - 1) * STATIC_BODY_KINDS + (uint32_t)range.side
+                                                   : multi_type(colour, types, rows + range.first, range.count, range.side);
+            types[type].constraint_count++;
+            solver.entries[num_entries++] = {range.first, type};
         }
         if (group == 0) first_wide = num_entries;
         num_types += colour.type_count;
@@ -645,7 +607,6 @@ BodyState *prepare_states(Bodies &bodies) {
             num_points += bundles * type.point_count;
         }
     }
-    temp_allocator::free_span(temp, cached);
     solver.group_batch_start[GRAPH_GROUP_COUNT] = num_batches;
     solver.batches = temp_allocator::allocate_span<ContactBatch>(temp, num_batches);
     solver.points = temp_allocator::allocate_span<ContactPointBlock>(temp, num_points);

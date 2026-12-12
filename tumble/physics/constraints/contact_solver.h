@@ -20,13 +20,25 @@ namespace contact_solver {
 
 constexpr uint32_t GRAPH_GROUP_COUNT = constraint_graph::COLOUR_COUNT;
 
-struct SolverBody;
+struct SolverBody {
+    Vec3f inv_inertia_x;
+    Vec3f inv_inertia_yz;
+    MotionType motion_type;
+    bool translation_locked;
+};
+
+inline void read_body(SolverBody &out, const MotionProperties &motion, MotionType type) {
+    const Mat4f &inertia = motion.world_inverse_inertia;
+    out.inv_inertia_x = {v4f::shuffle2<0, 1, 4, 5>(v4f::shuffle2<0, 4, 0, 4>(inertia.c[0], inertia.c[1]), inertia.c[2])};
+    out.inv_inertia_yz = {v4f::shuffle2<1, 5, 6, 6>(inertia.c[1], inertia.c[2])};
+    out.motion_type = type;
+    out.translation_locked = (motion.allowed_degrees_of_freedom & 0b111u) != 0b111u;
+}
+
 struct ContactEntry;
 struct TypeBatch;
 
 }  // namespace contact_solver
-
-enum class StaticBody : uint32_t { NONE, A, B };
 
 struct ContactBatch {
     uint32_t state_a[4];
@@ -86,7 +98,7 @@ struct ContactSolver {
     collections::Span<contact_solver::ContactEntry> entries;
     collections::Span<contact_solver::TypeBatch> type_batches;
     uint32_t awake_count;
-    /** by body index, the bodies of this step's contacts as prepare reads them */
+    const uint32_t *awake_indices;
     collections::Span<contact_solver::SolverBody> bodies;
     /** the awake set's states, then the still slot and the padding slot */
     BodyState *states;

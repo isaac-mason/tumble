@@ -20,6 +20,8 @@ TUMBLE_NAMESPACE_BEGIN
 
 struct Islands;
 
+enum class StaticBody : uint8_t { NONE, A, B };
+
 // a world's contacts: one per body pair that is near enough to collide, found from the move set, with the caches of its
 // narrowphase and a manifold for each pair of sub shapes touching. a contact chains into each of its bodies' pair
 // lists by edge keys
@@ -117,7 +119,9 @@ struct Contacts {
     collections::Array<uint32_t> awake_contacts;
     struct RowRange {
         uint32_t first;
-        uint32_t count;
+        uint16_t count;
+        uint8_t points;
+        StaticBody side;
     };
     collections::Array<RowRange> row_ranges;
     /**
