@@ -116,7 +116,15 @@ static void build_sweep_bodies(World &world, uint32_t begin, uint32_t end) {
     const Bodies &bodies = world.bodies;
     const BodySim *sims = bodies::awake_sims(bodies).data;
     SweepBody *records = world.pairs.sweep_bodies.data;
-    for (uint32_t i = begin; i < end; i++) records[i] = sweep_body(*bodies.pool[sims[i].body_index], sims[i]);
+    for (uint32_t i = begin; i < end; i++) {
+        if (i + 4 < end) {
+            const BodySim &sim = sims[i + 4];
+            __builtin_prefetch(&sim.aabb);
+            __builtin_prefetch(bodies.pool[sim.body_index]);
+            __builtin_prefetch(&bodies.pool[sim.body_index]->broadphase_node);
+        }
+        records[i] = sweep_body(*bodies.pool[sims[i].body_index], sims[i]);
+    }
 }
 
 struct DiscoverContext {
@@ -280,6 +288,15 @@ static void sweep_words(SweepOutput &out, World &world, float distance, uint32_t
             const uint32_t lane = bits::count_trailing_zeros(pending);
             const uint32_t mask = 1u << lane;
             const uint32_t slot = 32 * word + lane;
+            if (slot + 4 < contacts.contacts.length) {
+                const uint64_t ahead = contacts.contact_bodies[slot + 4];
+                if (ahead != contacts::FREE_CONTACT_BODIES) {
+                    const uint32_t ahead_a = indices[(uint32_t)ahead];
+                    const uint32_t ahead_b = indices[(uint32_t)(ahead >> 32)];
+                    if (ahead_a != sleep::INACTIVE_BODY_INDEX) __builtin_prefetch(records + ahead_a);
+                    if (ahead_b != sleep::INACTIVE_BODY_INDEX) __builtin_prefetch(records + ahead_b);
+                }
+            }
             const uint64_t pair = contacts.contact_bodies[slot];
             const uint32_t index_a = (uint32_t)pair;
             const uint32_t index_b = (uint32_t)(pair >> 32);
