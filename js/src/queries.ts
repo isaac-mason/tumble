@@ -91,6 +91,29 @@ function boundDone(collector: { earlyOutFraction: number }): boolean {
     return collector.earlyOutFraction <= -Low.UNBOUNDED_EARLY_OUT;
 }
 
+function collectHits<Hit extends { bodyIdB: BodyId }>(
+    collector: { earlyOutFraction: number; addHit(hit: Hit): void },
+    done: (collector: { earlyOutFraction: number }) => boolean,
+    bodyFilter: Filter['bodyFilter'],
+    count: number,
+    scratch: Pool<Hit>,
+    read: (hit: Hit, offset: number) => void,
+    start = 0,
+    stride = 1,
+): void {
+    const hits = scratch.hits;
+    const first = hits.length;
+    try {
+        for (let i = 0; i < count; i++) read(scratch.next(), start + i * stride);
+        for (let i = first; i < first + count && !done(collector); i++) {
+            const hit = hits[i]!;
+            if (bodyFilter === null || bodyFilter(hit.bodyIdB)) collector.addHit(hit);
+        }
+    } finally {
+        while (hits.length > first) hits.pop();
+    }
+}
+
 export type CastRaySettings = Low.CastRaySettings;
 
 export type CastRayHit = {
@@ -188,7 +211,7 @@ export function createAllCastRayCollector(): AllCastRayCollector {
     return new AllCastRayCollector();
 }
 
-const rayHit = Low.CastRayHit.create();
+const rayHits = new Pool(Low.CastRayHit.create);
 
 /** the ray from origin along the unit direction for length, its hits into the collector, which keeps any it had */
 export function castRay(
@@ -207,10 +230,7 @@ export function castRay(
     const count = Low.Query.castRay(world, kind, collector, settings, origin, direction, length, filter.layers, filter);
     Low.getWasm().check();
     const hits = Low.Query.castRayHits();
-    for (let i = 0; i < count && !rayDone(collector); i++) {
-        Low.CastRayHit.read(rayHit, hits + i * Low.CastRayHit.size);
-        if (bodyFilter === null || bodyFilter(rayHit.bodyIdB)) collector.addHit(rayHit);
-    }
+    collectHits(collector, rayDone, bodyFilter, count, rayHits, Low.CastRayHit.read, hits, Low.CastRayHit.size);
 }
 
 // cast shape
@@ -346,7 +366,7 @@ export function createAllCastShapeCollector(): AllCastShapeCollector {
     return new AllCastShapeCollector();
 }
 
-const shapeHit = Low.CastShapeHit.create();
+const shapeHits = new Pool(Low.CastShapeHit.create);
 
 /** the shape at the pose swept along the displacement, its hits into the collector, which keeps any it had */
 export function castShape(
@@ -378,10 +398,7 @@ export function castShape(
         filter,
     );
     Low.getWasm().check();
-    for (let i = 0; i < count && !boundDone(collector); i++) {
-        Low.Query.readCastShapeHit(shapeHit, i);
-        if (bodyFilter === null || bodyFilter(shapeHit.bodyIdB)) collector.addHit(shapeHit);
-    }
+    collectHits(collector, boundDone, bodyFilter, count, shapeHits, Low.Query.readCastShapeHit);
 }
 
 // collide shape
@@ -490,7 +507,7 @@ export function createAllCollideShapeCollector(): AllCollideShapeCollector {
     return new AllCollideShapeCollector();
 }
 
-const collideHit = Low.CollideShapeHit.create();
+const collideHits = new Pool(Low.CollideShapeHit.create);
 
 function collide(
     world: World,
@@ -521,10 +538,7 @@ function collide(
         filter,
     );
     Low.getWasm().check();
-    for (let i = 0; i < count && !boundDone(collector); i++) {
-        Low.Query.readCollideShapeHit(collideHit, i);
-        if (bodyFilter === null || bodyFilter(collideHit.bodyIdB)) collector.addHit(collideHit);
-    }
+    collectHits(collector, boundDone, bodyFilter, count, collideHits, Low.Query.readCollideShapeHit);
 }
 
 /** the shape at the pose against the world, its hits into the collector, which keeps any it had */
@@ -617,7 +631,7 @@ export function createAllCollidePointCollector(): AllCollidePointCollector {
     return new AllCollidePointCollector();
 }
 
-const pointHit = Low.CollidePointHit.create();
+const pointHits = new Pool(Low.CollidePointHit.create);
 
 /** the bodies whose shapes hold the point, into the collector, which keeps any it had */
 export function collidePoint(
@@ -634,8 +648,5 @@ export function collidePoint(
     const count = Low.Query.collidePoint(world, kind, settings, point, filter.layers, filter);
     Low.getWasm().check();
     const hits = Low.Query.collidePointHits();
-    for (let i = 0; i < count && !boundDone(collector); i++) {
-        Low.CollidePointHit.read(pointHit, hits + i * Low.CollidePointHit.size);
-        if (bodyFilter === null || bodyFilter(pointHit.bodyIdB)) collector.addHit(pointHit);
-    }
+    collectHits(collector, boundDone, bodyFilter, count, pointHits, Low.CollidePointHit.read, hits, Low.CollidePointHit.size);
 }

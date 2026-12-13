@@ -68,6 +68,30 @@ function releaseStack(stack: Stack): void {
 }
 
 describe('queries', () => {
+    test('a ray inside a body filter preserves the current and remaining outer hits', async () => {
+        const stack = await makeStack();
+        const { world } = stack;
+        const queryFilter = filter.create(world);
+        const settings = createDefaultCastRaySettings();
+        const outer = createAllCastRayCollector();
+        const inner = createAllCastRayCollector();
+        const expected = createAllCastRayCollector();
+        castRay(world, expected, settings, [0, 10, 0], DOWN, 20);
+        const asked: number[] = [];
+        queryFilter.bodyFilter = (body) => {
+            asked.push(body);
+            inner.reset();
+            castRay(world, inner, settings, [0, 2, 0], DOWN, 20);
+            expect(inner.hits).toHaveLength(2);
+            return body !== stack.lower;
+        };
+        castRay(world, outer, settings, [0, 10, 0], DOWN, 20, queryFilter);
+        expect(asked).toEqual(expected.hits.map((hit) => hit.bodyIdB));
+        expect(outer.hits).toEqual(expected.hits.filter((hit) => hit.bodyIdB !== stack.lower));
+        filter.destroy(queryFilter);
+        releaseStack(stack);
+    });
+
     test('a ray down the stack: the closest, any and every hit, closest first', async () => {
         const stack = await makeStack();
         const { world } = stack;
