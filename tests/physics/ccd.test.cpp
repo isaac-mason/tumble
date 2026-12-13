@@ -65,6 +65,22 @@ void test_ccd_fast_sphere_stopped_by_thin_wall(TestCtx &ctx) {
     release_world_scene(scene);
 }
 
+void test_ccd_stopped_body_drops_the_unused_sweep_before_pair_discovery(TestCtx &ctx) {
+    WorldScene scene = make_world_scene(ctx);
+    World &world = *scene.world;
+    const BodyId wall = add_thin_wall(scene);
+    const BodyId beyond = add_body(scene, sphere::create({.radius = 0.2f}), MotionType::STATIC, {2.0f, 0.0f, 0.0f});
+    const BodyId bullet = add_bullet(scene);
+    step_world(world);
+    CHECK(ctx, pair_contact_count(world, wall, bullet) == 1);
+    for (uint32_t i = 0; i < 3; i++) {
+        step_world(world);
+        CHECK(ctx, contacts::find_contact(world.contacts, *bodies::get(world.bodies, beyond), *bodies::get(world.bodies, bullet)) ==
+                       contacts::INVALID_CONTACT_KEY);
+    }
+    release_world_scene(scene);
+}
+
 void test_ccd_rotation_preserves_center_of_mass_trajectory(TestCtx &ctx) {
     WorldScene scene = make_world_scene(ctx);
     CompoundShapeSettings::Child child = {vec3f::make(0, 3, 0), quatf::identity(), sphere::create({.radius = 0.5f})};

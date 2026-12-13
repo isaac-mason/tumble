@@ -128,7 +128,7 @@ void remove(QuadTree &tree, RigidBody *body);
  */
 bool update(QuadTree &tree, const RigidBody *body, const BodySim &sim);
 /** whether the body has left its fat box; reads the tree only */
-bool prepare_move(AABox &fat_bounds, const QuadTree &tree, const RigidBody *body, const BodySim &sim, const AABox &bounds);
+bool prepare_move(AABox &fat_bounds, const QuadTree &tree, const RigidBody *body, const BodySim &sim, const AABox &bounds, bool force);
 /** the fat box of a body that escapes it replaced by the body's, the ancestors only marked: refit fits them before the tree is next read */
 void move_escaped(QuadTree &tree, const RigidBody *body, const AABox &fat_bounds);
 /** the body's leaf and its ancestors marked moved, its fat box kept, so the next pair finding queries it again */

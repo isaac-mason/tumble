@@ -517,14 +517,16 @@ static void integrate_positions_range(uint32_t begin, uint32_t end, uint32_t, vo
 
 static constexpr uint32_t FINISH_MIN_RANGE = 16;
 
-static void finish_bounds(FinishOutput &out, const World &world, const RigidBody *body, const BodySim &sim, const AABox &bounds) {
+static bool finish_bounds(FinishOutput &out, const World &world, const RigidBody *body, const BodySim &sim, const AABox &bounds, bool force) {
     AABox fat_bounds;
-    if (broadphase::prepare_move(fat_bounds, world.broadphase, body, sim, bounds)) out.escaped.push({body->index, fat_bounds});
+    if (!broadphase::prepare_move(fat_bounds, world.broadphase, body, sim, bounds, force)) return false;
+    out.escaped.push({body->index, fat_bounds});
+    return true;
 }
 
-static void finish_body(FinishOutput &out, World &world, RigidBody *body, BodySim &sim) {
+static void finish_body(FinishOutput &out, World &world, RigidBody *body, BodySim &sim, bool expanded_bounds) {
     rigid_body_step::derive_transform(*body, sim);
-    finish_bounds(out, world, body, sim, sim.aabb);
+    finish_bounds(out, world, body, sim, sim.aabb, expanded_bounds);
     islands::finish_body(out, world.islands, body, sim, world.settings, world.delta_time);
 }
 
@@ -548,16 +550,16 @@ static void finish_range(FinishOutput &out, World &world, const BodyState *state
                 cast.linear_cast_threshold_sq = threshold * threshold;
                 cast.max_penetration =
                     scalar::min(world.settings.ccd.max_penetration, world.settings.ccd.linear_cast_max_penetration * inner_radius);
-                out.ccd_bodies.push(cast);
                 rigid_body_step::derive_transform(*body, sim);
                 bodies::update_center_of_mass_position(*body, sim);
-                finish_bounds(out, world, body, sim, ccd::compute_swept_aabb(sim, displacement));
+                cast.expanded_bounds = finish_bounds(out, world, body, sim, ccd::compute_swept_aabb(sim, displacement), false);
+                out.ccd_bodies.push(cast);
                 continue;
             }
         }
 
         rigid_body_step::add_position_step(sim, displacement);
-        finish_body(out, world, body, sim);
+        finish_body(out, world, body, sim, false);
     }
 }
 
@@ -601,7 +603,7 @@ static void apply_finish(World &world, FinishOutput &out) {
                 RigidBody *body = world.bodies.pool[cast.body_index];
                 BodySim &sim = bodies::sim(world.bodies, *body);
                 if (cast.fraction == 1.0f) ccd::advance(sim, *body, cast);
-                finish_body(out, world, body, sim);
+                finish_body(out, world, body, sim, cast.expanded_bounds);
             }
         });
     for (uint32_t b = 0; b < outputs.length; b++) apply_finish(world, outputs[b]);

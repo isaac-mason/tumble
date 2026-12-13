@@ -24,6 +24,7 @@ struct CCD {
         uint32_t body_index;
         /** the body the sweep hit, or ~0u */
         uint32_t hit_body_index;
+        bool expanded_bounds;
         /** the step's displacement */
         Vec3f delta_position;
         Vec3f contact_normal;

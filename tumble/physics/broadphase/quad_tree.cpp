@@ -265,18 +265,18 @@ static void replace_leaf(QuadTree &tree, const RigidBody *body, const AABox &new
     tree.dirty = true;
 }
 
-bool prepare_move(AABox &fat_bounds, const QuadTree &tree, const RigidBody *body, const BodySim &sim, const AABox &bounds) {
+bool prepare_move(AABox &fat_bounds, const QuadTree &tree, const RigidBody *body, const BodySim &sim, const AABox &bounds, bool force) {
     if (body->broadphase_node == -1) return false;
     uint32_t node_index, child_index;
     get_body_location(*body, node_index, child_index);
-    if (aabox::contains(get_child_bounds(tree.nodes[node_index], child_index), bounds)) return false;
+    if (!force && aabox::contains(get_child_bounds(tree.nodes[node_index], child_index), bounds)) return false;
     fat_bounds = aabox::expand_by_margin(bounds, leaf_margin(tree, sim));
     return true;
 }
 
 bool update(QuadTree &tree, const RigidBody *body, const BodySim &sim) {
     AABox fat_bounds;
-    if (!prepare_move(fat_bounds, tree, body, sim, sim.aabb)) return false;
+    if (!prepare_move(fat_bounds, tree, body, sim, sim.aabb, false)) return false;
     replace_leaf(tree, body, fat_bounds, true);
     return true;
 }

@@ -23,6 +23,7 @@ namespace ccd {
 void reset_ccd_body(CCD::Body &ccd_body) {
     ccd_body.body_index = ~0u;
     ccd_body.hit_body_index = ~0u;
+    ccd_body.expanded_bounds = false;
     ccd_body.delta_position = vec3f::zero();
     ccd_body.contact_normal = vec3f::zero();
     ccd_body.contact_point = vec3f::zero();

@@ -72,9 +72,9 @@ bool update_body(Broadphase &broadphase, const RigidBody *body, const BodySim &s
     return quad_tree::update(tree_of(broadphase, *body), body, sim);
 }
 
-bool prepare_move(AABox &fat_bounds, const Broadphase &broadphase, const RigidBody *body, const BodySim &sim, const AABox &bounds) {
+bool prepare_move(AABox &fat_bounds, const Broadphase &broadphase, const RigidBody *body, const BodySim &sim, const AABox &bounds, bool force) {
     if (body->broadphase_node == -1 || body->broadphase_layer == -1) return false;
-    return quad_tree::prepare_move(fat_bounds, tree_of(broadphase, *body), body, sim, bounds);
+    return quad_tree::prepare_move(fat_bounds, tree_of(broadphase, *body), body, sim, bounds, force);
 }
 
 void move_escaped(Broadphase &broadphase, const RigidBody *body, const AABox &fat_bounds) {
