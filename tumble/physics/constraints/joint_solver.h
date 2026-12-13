@@ -183,7 +183,7 @@ inline Vec2Solve solve2(float k11, float k12, float k22, float b1, float b2) {
         return {inv_trace_squared * (k11 * b1 + k12 * b2), inv_trace_squared * (k12 * b1 + k22 * b2)};
     }
     const float inv_determinant = 1.0f / determinant;
-    return {inv_determinant * (k22 * b1 - k12 * b2), inv_determinant * (k11 * b2 - k12 * b1)};
+    return {inv_determinant * k22 * b1 - inv_determinant * k12 * b2, -inv_determinant * k12 * b1 + inv_determinant * k11 * b2};
 }
 
 inline Softness spring_softness(const SpringSettings &spring, float effective_mass, float substep_time) {
