@@ -119,11 +119,8 @@ export function getBounds(out: Box3, world: World, body: BodyId): boolean {
     return Low.RigidBody.getBounds(out, world, body);
 }
 
-/** kg; 0 for a static or kinematic body, or an id naming no body */
 export function getMass(world: World, body: BodyId): number {
-    const inverseMass = Low.RigidBody.getInverseMass(world, body);
-    // a float division, as the wasm's
-    return inverseMass > 0 ? Math.fround(1 / inverseMass) : 0;
+    return Low.RigidBody.getMass(world, body);
 }
 
 /** STATIC for an id naming no body */

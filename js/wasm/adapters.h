@@ -213,6 +213,7 @@ bool get_linear_velocity(tumble::Float3 &out, const tumble::World *world, tumble
 bool get_angular_velocity(tumble::Float3 &out, const tumble::World *world, tumble::BodyId id);
 bool get_bounds(tumble::Box3f &out, const tumble::World *world, tumble::BodyId id);
 float get_inverse_mass(const tumble::World *world, tumble::BodyId id);
+float get_mass(const tumble::World *world, tumble::BodyId id);
 /** a dynamic or kinematic body not awake; false too for an id naming no body */
 bool is_sleeping(const tumble::World *world, tumble::BodyId id);
 bool get_velocity_at_point(tumble::Float3 &out, const tumble::World *world, tumble::BodyId id, const tumble::Float3 &point);

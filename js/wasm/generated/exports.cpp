@@ -56,6 +56,7 @@ WASM_EXPORT bool tumble_rigid_body_get_linear_velocity(Float3 * out, const World
 WASM_EXPORT bool tumble_rigid_body_get_angular_velocity(Float3 * out, const World * world, uint32_t body) { return adapters::rigid_body::get_angular_velocity(*out, world, body); }
 WASM_EXPORT bool tumble_rigid_body_get_bounds(Box3f * out, const World * world, uint32_t body) { return adapters::rigid_body::get_bounds(*out, world, body); }
 WASM_EXPORT float tumble_rigid_body_get_inverse_mass(const World * world, uint32_t body) { return adapters::rigid_body::get_inverse_mass(world, body); }
+WASM_EXPORT float tumble_rigid_body_get_mass(const World * world, uint32_t body) { return adapters::rigid_body::get_mass(world, body); }
 WASM_EXPORT bool tumble_rigid_body_is_sleeping(const World * world, uint32_t body) { return adapters::rigid_body::is_sleeping(world, body); }
 WASM_EXPORT uint32_t tumble_rigid_body_read_contact_data(World * world, uint32_t body, uint32_t capacity) { return adapters::rigid_body::read_contact_data(world, body, capacity); }
 WASM_EXPORT const uint32_t * tumble_rigid_body_contact_data(const World * world) { return adapters::rigid_body::contact_data(world); }

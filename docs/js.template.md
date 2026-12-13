@@ -176,6 +176,8 @@ instead (see [Kinematic bodies](#kinematic-bodies)).
 
 ### Mass
 
+`rigidBody.getMass` returns the stored mass in kilograms for dynamic, kinematic and static bodies. It returns zero for a missing body.
+
 <Snippet source="../js/docs/bodies.ts" select="mass" />
 
 A triangle mesh has no volume, so it has no mass. A dynamic body with a mesh shape needs `massPropertiesOverride`.

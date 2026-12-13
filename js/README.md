@@ -410,6 +410,8 @@ rigidBody.addAngularImpulse(world, crate, [0, 0, 0]);
 
 ### Mass
 
+`rigidBody.getMass` returns the stored mass in kilograms for dynamic, kinematic and static bodies. It returns zero for a missing body.
+
 ```ts
 // set a mass and the inertia scales to it, or set the mass properties directly. a hollow mesh has no volume to give a mass
 const heavy = rigidBody.create(world, {

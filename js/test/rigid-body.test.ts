@@ -139,6 +139,20 @@ describe('rigid bodies', () => {
         releaseShape(crate);
     });
 
+    test('getMass returns the stored mass for every motion type', async () => {
+        const scene = await makeScene();
+        const shape = box.create({ halfExtents: [0.5, 0.5, 0.5] });
+        for (const motionType of [MotionType.STATIC, MotionType.KINEMATIC, MotionType.DYNAMIC]) {
+            const settings = { shape, objectLayer: scene.moving, motionType };
+            const computed = rigidBody.create(scene.world, settings);
+            const specified = rigidBody.create(scene.world, { ...settings, mass: 7 });
+            expect(rigidBody.getMass(scene.world, computed)).toBe(1000);
+            expect(rigidBody.getMass(scene.world, specified)).toBe(7);
+        }
+        releaseScene(scene);
+        releaseShape(shape);
+    });
+
     test('getTransform reads position and rotation together', async () => {
         const scene = await makeScene();
         const ball = sphere.create({ radius: 0.5 });

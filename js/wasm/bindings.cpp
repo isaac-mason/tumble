@@ -298,6 +298,7 @@ TUMBLE_BINDINGS {
     bind::fn(b, BIND(adapters::rigid_body::get_angular_velocity), names("out", "world", "body"));
     bind::fn(b, BIND(adapters::rigid_body::get_bounds), names("out", "world", "body"));
     bind::fn(b, BIND(adapters::rigid_body::get_inverse_mass), names("world", "body"));
+    bind::fn(b, BIND(adapters::rigid_body::get_mass), names("world", "body"));
     bind::fn(b, BIND(adapters::rigid_body::is_sleeping), names("world", "body"));
     bind::fn(b, BIND(adapters::rigid_body::read_contact_data), names("world", "body", "capacity"));
     bind::fn(b, BIND(adapters::rigid_body::contact_data), names("world"));

@@ -346,6 +346,10 @@ float get_inverse_mass(const tumble::World *world, BodyId id) {
     return is_live(world, id) ? tumble::rigid_body::get_inverse_mass(*world, id) : -1.0f;
 }
 
+float get_mass(const tumble::World *world, BodyId id) {
+    return is_live(world, id) ? tumble::rigid_body::get_mass(*world, id) : 0.0f;
+}
+
 bool is_sleeping(const tumble::World *world, BodyId id) { return is_live(world, id) && tumble::rigid_body::is_sleeping(*world, id); }
 
 int32_t get_material(const tumble::World *world, BodyId id, uint32_t sub_shape_id) {
