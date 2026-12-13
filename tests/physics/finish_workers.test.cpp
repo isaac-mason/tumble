@@ -88,11 +88,12 @@ void test_finish_workers_ccd_listener_hears_hits_in_sweep_order(TestCtx &ctx) {
             const RigidBody &body = *w.world->bodies.pool[cast.body_index];
             const BodySim &sim = bodies::sim(w.world->bodies, body);
             CHECK(ctx, sim.ccd_body_index == (int32_t)i);
-            CHECK_NEAR(ctx, vec3f::z(sim.position), vec3f::z(cast.delta_position) * cast.fraction_plus_slop, 1.0e-6f);
+            const CCD::Trajectory &path = w.world->ccd.trajectories[body.local_index];
+            CHECK_NEAR(ctx, vec3f::z(sim.position), vec3f::z(path.displacement) * path.stop, 1.0e-6f);
             CHECK_NEAR(ctx, vec3f::z(aabox::center(sim.aabb)), vec3f::z(sim.position), 1.0e-6f);
             const AABox fat = broadphase::read_fat_bounds(w.world->broadphase, body);
             CHECK(ctx, aabox::contains(fat, sim.aabb));
-            CHECK(ctx, cast.expanded_bounds);
+            CHECK(ctx, path.expanded_bounds);
             CHECK(ctx, aabox::contains(aabox::expand_by_margin(sim.aabb, 0.05f), fat));
             CHECK(ctx, !aabox::contains_point(fat, vec3f::make((float)i, 0.0f, 0.0f)));
             if (cast.hit_body_index == ~0u) continue;

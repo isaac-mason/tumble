@@ -20,23 +20,27 @@ struct World;
 // the bodies a step sweeps continuously, because they move further than a fraction of their inner radius
 
 struct CCD {
+    struct Trajectory {
+        Vec3f displacement;
+        float threshold;
+        float max_penetration;
+        float stop;
+        bool expanded_bounds;
+    };
+
     struct Body {
         uint32_t body_index;
         /** the body the sweep hit, or ~0u */
         uint32_t hit_body_index;
-        bool expanded_bounds;
-        /** the step's displacement */
-        Vec3f delta_position;
         Vec3f contact_normal;
         Vec3f contact_point;
         /** along the displacement, and the same with the penetration slop added */
         float fraction;
         float fraction_plus_slop;
-        float linear_cast_threshold_sq;
-        float max_penetration;
         ContactSettings contact_settings;
     };
 
+    collections::Span<Trajectory> trajectories;
     collections::Span<Body> ccd_bodies;
     uint32_t ccd_body_capacity;
     /** indices into ccd_bodies in time of impact order, so the records and every body's ccd_body_index stay put */
@@ -59,7 +63,6 @@ AABox compute_swept_aabb(const BodySim &sim, Vec3f displacement);
 
 void find_contacts(World &world);
 void sort_bodies(CCD &ccd, TempAllocator &temp);
-void advance(BodySim &sim, const RigidBody &body, const CCD::Body &cast);
 void resolve_contacts(World &world);
 
 }  // namespace ccd
