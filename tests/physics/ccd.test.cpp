@@ -460,6 +460,90 @@ void test_ccd_slow_linear_cast_target_contributes_velocity_from_its_final_pose(T
     release_world_scene(scene);
 }
 
+void test_ccd_equal_hits_are_independent_of_tree_order(TestCtx &ctx) {
+    auto run = [&](bool reverse) {
+        WorldScene scene = make_world_scene(ctx, gravity_off);
+        World &world = *scene.world;
+        const BodyId first = add_thin_wall(scene);
+        const BodyId second = add_thin_wall(scene);
+        rigid_body::set_restitution(world, second, 1.0f);
+        if (reverse) {
+            RigidBody *a = bodies::get(world.bodies, first);
+            RigidBody *b = bodies::get(world.bodies, second);
+            broadphase::remove_body(world.broadphase, a);
+            broadphase::remove_body(world.broadphase, b);
+            broadphase::add_body(world.broadphase, world.bodies, b, world.settings.layers);
+            broadphase::add_body(world.broadphase, world.bodies, a, world.settings.layers);
+        }
+        const BodyId bullet = ccd_scene::fire(scene, -2, 0, 300);
+        step_world(world);
+        const auto begins = world::contact_begin_events(world);
+        CHECK(ctx, begins.length == 1 && begins[0].body_id_a == first);
+        ccd_scene::Hash hash;
+        ccd_scene::trace(hash, world, bullet);
+        release_world_scene(scene);
+        return hash.value;
+    };
+    const uint32_t reference = run(false);
+    CHECK(ctx, run(true) == reference);
+}
+
+void test_ccd_equal_hits_prefer_the_lower_nested_sub_shape_id(TestCtx &ctx) {
+    WorldScene scene = make_world_scene(ctx, [](WorldSettings &settings) {
+        gravity_off(settings);
+        settings.ccd.max_penetration = 0.0f;
+    });
+    Shape *wall = box::create({.half_extents = vec3f::make(0.1f, 1, 1)});
+    auto pair = [](Shape *a, float x_a, Shape *b, float x_b) {
+        const CompoundShapeSettings::Child children[] = {
+            {vec3f::make(x_a, 0, 0), quatf::identity(), a},
+            {vec3f::make(x_b, 0, 0), quatf::identity(), b},
+        };
+        return compound::create({.children = children, .num_children = 2});
+    };
+    Shape *first = pair(wall, 6, wall, 0);
+    Shape *second = pair(wall, 0, wall, 6);
+    add_body(scene, pair(first, 0, second, 0), MotionType::STATIC, {0, 0, 0});
+    ccd_scene::fire(scene, -2, 0, 300);
+    step_world(*scene.world);
+    const auto begins = world::contact_begin_events(*scene.world);
+    SubShapeIdBuilder outer, inner;
+    sub_shape::push_index(outer, sub_shape::builder(), 1, 2);
+    sub_shape::push_index(inner, outer, 0, 2);
+    CHECK(ctx, begins.length == 1 && begins[0].sub_shape_id_a == inner.value);
+    release_world_scene(scene);
+}
+
+void test_ccd_approaching_target_beats_a_nearer_box_in_either_subtree(TestCtx &ctx) {
+    auto run = [&](bool target_in_subtree) {
+        WorldScene scene = make_world_scene(ctx, gravity_off);
+        World &world = *scene.world;
+        const BodyId owner = ccd_scene::fire(scene, -2, 0, 300);
+        const BodyId target = ccd_scene::fire(scene, 1.5f, 0, -300);
+        const BodyId far_a = add_body(scene, sphere::create({.radius = 0.2f}), MotionType::KINEMATIC, {10, 10, 10});
+        const BodyId far_b = add_body(scene, sphere::create({.radius = 0.2f}), MotionType::KINEMATIC, {10, 20, 10});
+        const BodyId wall = add_body(scene, box::create({.half_extents = vec3f::make(0.1f, 1, 1)}), MotionType::KINEMATIC, {0, 0, 0});
+        const BodyId order[] = {owner, target_in_subtree ? target : wall, far_a, far_b, target_in_subtree ? wall : target};
+        QuadTree &tree = world.broadphase.trees[world.settings.layers.object_layer_to_broadphase_layer[scene.moving]];
+        for (BodyId id : order) quad_tree::remove(tree, bodies::get(world.bodies, id));
+        tree = quad_tree::create();
+        for (BodyId id : order) {
+            RigidBody *body = bodies::get(world.bodies, id);
+            quad_tree::add(tree, body, bodies::sim(world.bodies, *body));
+        }
+        tree.dirty = false;
+        step_world(world);
+        const auto &cast = ccd_body_of(scene, *bodies::get(world.bodies, owner));
+        CHECK(ctx, cast.hit_body_index == body_id::index(target));
+        ccd_scene::Hash hash;
+        ccd_scene::trace(hash, world, owner);
+        release_world_scene(scene);
+        return hash.value;
+    };
+    const uint32_t reference = run(false);
+    CHECK(ctx, run(true) == reference);
+}
+
 void test_ccd_candidates_and_impacts_are_identical_across_workers(TestCtx &ctx) {
     const uint32_t reference = ccd_scene::run(ctx, {});
     WorldSettings::Tasks tasks;

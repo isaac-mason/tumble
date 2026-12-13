@@ -106,22 +106,36 @@ static bool validate_hit(CastShapeCollector &collector, CCDSweep &sweep, const C
     return listener->on_contact_validate(*listener, event);
 }
 
+static bool precedes_hit(const CCDSweep &sweep, const CastShapeHit &hit, float fraction_plus_slop) {
+    const CCD::Body &cast = *sweep.cast;
+    if (fraction_plus_slop != cast.fraction_plus_slop) return fraction_plus_slop < cast.fraction_plus_slop;
+    if (cast.hit_body_index == ~0u) return false;
+    const BodyId previous = sweep.world->bodies.pool[cast.hit_body_index]->id;
+    if (sweep.body_b->id != previous) return sweep.body_b->id < previous;
+    if (hit.sub_shape_id_a != sweep.hit.sub_shape_id_a) return hit.sub_shape_id_a < sweep.hit.sub_shape_id_a;
+    return hit.sub_shape_id_b < sweep.hit.sub_shape_id_b;
+}
+
+static float exclusive_fraction_limit(float fraction) {
+    return __builtin_bit_cast(float, __builtin_bit_cast(uint32_t, fraction) + 1u);
+}
+
 static void ccd_add_hit(CastShapeCollector &collector, const CastShapeHit &hit) {
     CCDSweep &sweep = *static_cast<CCDSweep *>(collector.context);
     CCD::Body &cast = *sweep.cast;
     const float fraction = hit.fraction;
-    if (fraction >= cast.fraction_plus_slop) return;
+    if (fraction > cast.fraction_plus_slop) return;
     const Vec3f normal = vec3f::normalize(hit.penetration_axis);
     const float denominator = vec3f::dot(normal, cast.displacement);
     if (denominator <= cast.max_penetration) return;
     const float fraction_plus_slop = fraction + cast.max_penetration / denominator;
-    if (!(fraction_plus_slop < cast.fraction_plus_slop) || !validate_hit(collector, sweep, hit, normal)) return;
+    if (!precedes_hit(sweep, hit, fraction_plus_slop) || !validate_hit(collector, sweep, hit, normal)) return;
 
     cast.hit_body_index = sweep.body_b->index;
     cast.fraction = fraction;
     cast.fraction_plus_slop = fraction_plus_slop;
     cast.contact_normal = normal;
-    collector.early_out_fraction = fraction_plus_slop;
+    collector.early_out_fraction = exclusive_fraction_limit(fraction_plus_slop);
     cast_shape::copy_hit(sweep.hit, hit);
     const Vec3f body_b_motion = vec3f::scale(sweep.target_displacement, fraction);
     if (vec3f::squared_length(body_b_motion) > 1.0e-12f) {
@@ -157,7 +171,7 @@ static void visit_ccd_body(BodyVisitor *visitor, const RigidBody *body_b) {
     const Vec3f extent = vec3f::scale(aabox::size(sim_a.aabb), 0.5f);
     const AABox expanded = aabox::expand_by_extents(sim_b.aabb, extent);
     const Rayf ray = {aabox::center(sim_a.aabb), direction, 1.0f};
-    if (cast_utils::ray_distance_to_box3(ray, expanded) > visitor->early_out_fraction) return;
+    if (cast_utils::ray_distance_to_box3(ray, expanded) > sweep.cast->fraction_plus_slop) return;
 
     sweep.body_b = body_b;
     sweep.pair_validated = false;
@@ -165,14 +179,16 @@ static void visit_ccd_body(BodyVisitor *visitor, const RigidBody *body_b) {
     collector.body_id_b = body_b->id;
     collector.custom_add_hit = ccd_add_hit;
     collector.context = &sweep;
-    collector.early_out_fraction = visitor->early_out_fraction;
+    collector.early_out_fraction = scalar::min(1.0f, exclusive_fraction_limit(sweep.cast->fraction_plus_slop));
 
     sweep.cast_settings.active_edge_movement_direction = direction;
 
     narrowphase::cast_shape_vs_shape(collector, sweep.cast_settings, body_a.shape, sub_shape::builder(), transform::make(sim_a.position, sim_a.quaternion),
                                      direction, body_b->shape, sub_shape::builder(), transform::make(sim_b.position, sim_b.quaternion));
 
-    visitor->early_out_fraction = sweep.cast->fraction_plus_slop;
+    if (body_b->motion_type == MotionType::STATIC && !cast_shape::should_early_out(collector)) {
+        visitor->early_out_fraction = collector.early_out_fraction;
+    }
 }
 
 static void report_hit(World &world, const CCDHit &hit) {
