@@ -341,3 +341,23 @@ void test_contact_events_get_contact_data_reads_the_touching_manifolds(TestCtx &
     CHECK(ctx, from_ground[0].other_body_id == box && vec3f::y(from_ground[0].normal) > 0.99f);
     release_world_scene(s.scene);
 }
+
+void test_contact_events_listener_controls_restitution_on_cached_and_fresh_rows(TestCtx &ctx) {
+    GroundScene scene = make_scene(ctx);
+    World &world = *scene.scene.world;
+    const BodyId ball = add_body(scene.scene, sphere::create({.radius = 0.5f}), MotionType::DYNAMIC, {0, 1.5f, 0});
+    EventLog &log = step_events(world);
+    log.change_contact = [](EventLog &events, const ContactEvent &, ContactSettings &settings) {
+        settings.combined_restitution = events.contacts_persisted.length == 0 ? 0.0f : 0.75f;
+    };
+    step(scene);
+    CHECK(ctx, log.contacts_added.length == 1 && world.contact_constraints.rows.length == 1);
+    const uint32_t index = world.contact_constraints.rows[0].contact_index;
+    CHECK(ctx, !world.contacts.row_ranges[index].has_restitution);
+    rigid_body::set_linear_velocity(world, ball, vec3f::make(0, -5, 0));
+    step(scene);
+    CHECK(ctx, log.contacts_persisted.length == 1 && world.contacts.row_ranges[index].has_restitution);
+    CHECK(ctx, vec3f::y(rigid_body::get_linear_velocity(world, ball)) > 3.0f);
+    CHECK(ctx, first_manifold(world, index).points[0].normal_impulse > 0.0f);
+    release_world_scene(scene.scene);
+}

@@ -572,6 +572,7 @@ BodyState *prepare_states(Bodies &bodies) {
     uint32_t first_wide = 0;
     for (uint32_t group = 0; group < GRAPH_GROUP_COUNT; group++) {
         solver.group_batch_start[group] = num_batches;
+        solver.group_has_restitution[group] = false;
         const auto &ids = graph.group(group).contacts;
         if (ids.length == 0) continue;
         ColourTypes colour = {num_types, SINGLE_TYPES};
@@ -582,6 +583,7 @@ BodyState *prepare_states(Bodies &bodies) {
         }
         for (uint32_t i = 0; i < ids.length; i++) {
             const auto range = contacts.row_ranges[ids[i]];
+            solver.group_has_restitution[group] |= range.has_restitution;
             TUMBLE_ASSERT(range.count != 0 && range.first + range.count <= item_count && rows[range.first].contact_index == ids[i]);
             if (group == 0) {
                 for (uint32_t r = range.first; r < range.first + range.count; r++) {

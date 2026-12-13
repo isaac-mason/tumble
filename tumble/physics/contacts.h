@@ -121,7 +121,8 @@ struct Contacts {
     struct RowRange {
         uint32_t first;
         uint16_t count;
-        uint8_t points;
+        uint8_t points : 7;
+        uint8_t has_restitution : 1;
         StaticBody side;
     };
     collections::Array<RowRange> row_ranges;

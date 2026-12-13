@@ -280,18 +280,6 @@ static bool collide_contact(CollideOutput &output, World &world, NarrowphaseScra
         body_b = temp;
     }
 
-    // a convex pair with no contacts whose shapes cannot reach each other has nothing to collide
-    {
-        const BodySim &sim_a = bodies::sim(world.bodies, *body_a);
-        const BodySim &sim_b = bodies::sim(world.bodies, *body_b);
-        if (contact.manifold_count == 0 && sim_a.convex_reach >= 0.0f && sim_b.convex_reach >= 0.0f &&
-            shapes::pair_fn(body_a->shape->type, body_b->shape->type) == convex::collide_pair_convex_vs_convex) {
-            const float speculative_distance = body_a->sensor || body_b->sensor ? 0.0f : world.settings.narrowphase.speculative_contact_distance;
-            const float reach = sim_a.convex_reach + sim_b.convex_reach + speculative_distance;
-            if (vec3f::squared_length(vec3f::subtract(sim_b.position, sim_a.position)) > reach * reach) return false;
-        }
-    }
-
     // the body pair contact cache: a pair that barely moved relative to itself since the last narrowphase reuses its
     // manifolds, skipping the collision (and the per step jitter of the penetration axis that perturbs friction in stacks)
     bool pair_handled = false;
@@ -787,7 +775,9 @@ static void add_group_stages(BlockPool &pool, SolveContext &solve, const Contact
     solve.warm_start[index] = pool.add_stage(STAGE_WARM_START, first_block, block_count);
     solve.push[index] = pool.add_stage(STAGE_PUSH, first_block, block_count);
     solve.relax[index] = pool.add_stage(STAGE_RELAX, first_block, block_count);
-    if (contact_blocks > 0) solve.restitution[solve.restitution_count++] = pool.add_stage(STAGE_RESTITUTION, first_block, contact_blocks);
+    if (contacts.group_has_restitution[group]) {
+        solve.restitution[solve.restitution_count++] = pool.add_stage(STAGE_RESTITUTION, first_block, contact_blocks);
+    }
 }
 
 struct TreeRebuild {

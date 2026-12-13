@@ -105,6 +105,7 @@ struct ContactSolver {
     /** the awake set's sims, by the same slots */
     const BodySim *sims;
     uint32_t group_batch_start[contact_solver::GRAPH_GROUP_COUNT + 1];
+    bool group_has_restitution[contact_solver::GRAPH_GROUP_COUNT];
     /** what the fill of the batches reads, set by prepare */
     const ContactRow *rows;
     Contacts *contacts;

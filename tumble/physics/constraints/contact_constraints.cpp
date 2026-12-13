@@ -317,10 +317,12 @@ void stamp_rows(collections::Array<ContactRow> &rows, Contacts &contacts, uint32
     const Contacts::Contact &contact = contacts.contacts[index];
     static_assert(contacts::MANIFOLD_CLASS_COUNT <= 16);
     TUMBLE_ASSERT(end - first <= UINT16_MAX);
-    contacts.row_ranges[index] = {first, (uint16_t)(end - first), rows[first].point_count, rows[first].static_body};
+    auto &range = contacts.row_ranges[index];
+    range = {first, (uint16_t)(end - first), rows[first].point_count, 0, rows[first].static_body};
     for (uint32_t r = first; r < end; r++) {
         ContactRow &row = rows[r];
         TUMBLE_ASSERT(row.contact_index == index);
+        range.has_restitution |= row.restitution > 0.0f;
         row.body_index_a = (uint32_t)contact.body_index[0];
         row.body_index_b = (uint32_t)contact.body_index[1];
         row.manifold_class = contact.manifold_class;
