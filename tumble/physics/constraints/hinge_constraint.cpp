@@ -292,8 +292,8 @@ void solve(HingeConstraint &constraint, const JointContext &context, bool use_bi
             const float lower = friction ? -constraint.max_friction_torque * context.substep_time : min_impulse;
             const float upper = friction ? constraint.max_friction_torque * context.substep_time : max_impulse;
             const float old_impulse = constraint.motor_impulse;
-            constraint.motor_impulse = scalar::min(scalar::max(old_impulse - constraint.axial_mass * (axial_cdot - speed), lower), upper);
-            const float delta_impulse = constraint.motor_impulse - old_impulse;
+            const float delta_impulse = scalar::min(scalar::max(-constraint.axial_mass * (axial_cdot - speed), lower - old_impulse), upper - old_impulse);
+            constraint.motor_impulse = old_impulse + delta_impulse;
             axial_cdot += k * delta_impulse;
             axial_impulse += delta_impulse;
         }
