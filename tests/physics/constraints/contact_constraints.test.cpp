@@ -842,3 +842,23 @@ void test_contact_constraints_preserve_overflow_pair_and_manifold_order(TestCtx 
     end_contact_solve(scene);
     release_contact_scene(scene);
 }
+
+void test_contact_constraints_hook_cannot_disable_body_sensor(TestCtx &ctx) {
+    ContactScene scene = make_contact_scene();
+    const BodyId ground = add_ground(scene, {.sensor = true});
+    const BodyId ball = add_ball(scene);
+    step_events(*scene.world).change_contact = [](EventLog &, const ContactEvent &, ContactSettings &settings) {
+        settings.is_sensor = false;
+    };
+    bodies::state(scene.world->bodies, *bodies::get(scene.world->bodies, ball)).linear_velocity = vec3f::make(0.0f, -1.0f, 0.0f);
+    for (uint32_t i = 0; i < 2; i++) {
+        begin_contact_step(scene);
+        CHECK(ctx, !add_contact(scene, ground, ball, ball_manifold()));
+        CHECK(ctx, scene.world->contact_constraints.rows.length == 0);
+        const EventLog &log = step_events(*scene.world);
+        CHECK(ctx, i == 0 ? log.contacts_added.length == 1 : log.contacts_persisted.length == 1);
+        solve_contact_velocities(scene, 10);
+        CHECK_NEAR(ctx, vec3f::y(rigid_body::get_linear_velocity(*scene.world, ball)), -1.0f, 0.0f);
+    }
+    release_contact_scene(scene);
+}

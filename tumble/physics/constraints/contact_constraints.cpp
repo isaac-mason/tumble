@@ -169,9 +169,10 @@ struct ContactGeometry {
 static bool finish_row(ContactOutput &out, Manifold &record, const Bodies &bodies, int32_t contact_index, uint32_t manifold_index,
                        const RigidBody &body_a, const RigidBody &body_b, int32_t material_a, int32_t material_b,
                        const ContactGeometry &geometry, ContactSettings settings, WorldEvents &events) {
+    const bool body_sensor = settings.is_sensor;
     const bool kept = report_manifold(out.contact_begins, events, record, settings, contact_index, body_a, body_b, material_a, material_b,
                                       vec3f::load(record.normal), geometry.penetration, record.point_count, geometry.world_a, geometry.world_b);
-    if (!kept || settings.is_sensor || !has_dynamic_mass(body_a, body_b, settings)) {
+    if (!kept || body_sensor || settings.is_sensor || !has_dynamic_mass(body_a, body_b, settings)) {
         contacts::clear_impulses(record);
         return false;
     }
