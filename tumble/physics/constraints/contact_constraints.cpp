@@ -112,10 +112,10 @@ static ContactRow &push_row(collections::Array<ContactRow> &rows, int32_t contac
     return row;
 }
 
-static ContactEvent make_contact_event(int32_t contact_index, const RigidBody &body_a, const RigidBody &body_b,
-                                       SubShapeId sub_shape_id_a, SubShapeId sub_shape_id_b, int32_t material_id_a,
-                                       int32_t material_id_b, Vec3f normal, float penetration, uint32_t num_points,
-                                       const Float3 *points_a, const Float3 *points_b) {
+ContactEvent make_contact_event(int32_t contact_index, const RigidBody &body_a, const RigidBody &body_b,
+                                SubShapeId sub_shape_id_a, SubShapeId sub_shape_id_b, int32_t material_id_a,
+                                int32_t material_id_b, Vec3f normal, float penetration, uint32_t num_points,
+                                const Float3 *points_a, const Float3 *points_b) {
     ContactEvent event;
     event.contact_index = contact_index;
     event.body_index_a = body_a.index;
@@ -145,11 +145,11 @@ static ContactEvent make_contact_event(int32_t contact_index, const RigidBody &b
 
 bool report_manifold(collections::Array<ContactBeginEvent> &contact_begins, WorldEvents &events, Manifold &record, ContactSettings &contact_settings,
                      int32_t contact_index, const RigidBody &body_a, const RigidBody &body_b, int32_t material_id_a, int32_t material_id_b,
-                     Vec3f normal, float penetration, uint32_t num_points, const Float3 *points_a, const Float3 *points_b) {
+                     Vec3f normal, float penetration, uint32_t num_points, const Float3 *points_a, const Float3 *points_b, bool validate) {
     if (events::reports_contacts(events)) {
         const ContactEvent event = make_contact_event(contact_index, body_a, body_b, record.sub_shape_id_a, record.sub_shape_id_b,
                                                       material_id_a, material_id_b, normal, penetration, num_points, points_a, points_b);
-        if (!events::report_contact(events, record.accepted, event, contact_settings)) return false;
+        if (!events::report_contact(events, record.accepted, event, contact_settings, validate)) return false;
     }
     record.accepted = true;
     if (!record.began && (body_a.observes_contacts || body_b.observes_contacts)) {

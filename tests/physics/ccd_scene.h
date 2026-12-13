@@ -41,17 +41,17 @@ inline void trace(Hash &hash, const World &world, BodyId id) {
     }
 }
 
-inline void approaching(TestCtx &ctx, Hash &hash, const WorldSettings::Tasks &tasks) {
+inline void approaching_outside_each_others_cast(TestCtx &ctx, Hash &hash, const WorldSettings::Tasks &tasks) {
     for (int reverse = 0; reverse < 2; reverse++) {
         WorldScene scene = make_scene(tasks);
         World &world = *scene.world;
         BodyId first = reverse ? fire(scene, 3, 0, -300) : fire(scene, -3, 0, 120);
         BodyId second = reverse ? fire(scene, -3, 0, 120) : fire(scene, 3, 0, -300);
         step_world(world);
-        CHECK(ctx, world::contact_begin_events(world).length == 1);
-        CHECK_NEAR(ctx, vec3f::x(rigid_body::get_linear_velocity(world, first)), -90, 0.2f);
-        CHECK_NEAR(ctx, vec3f::x(rigid_body::get_linear_velocity(world, second)), -90, 0.2f);
-        CHECK_NEAR(ctx, vec3f::x(rigid_body::get_position(world, reverse ? second : first)), -1.4f, 0.025f);
+        CHECK(ctx, world::contact_begin_events(world).length == 0);
+        CHECK_NEAR(ctx, vec3f::x(rigid_body::get_linear_velocity(world, first)), reverse ? -299.75f : 119.90f, 0.01f);
+        CHECK_NEAR(ctx, vec3f::x(rigid_body::get_linear_velocity(world, second)), reverse ? 119.90f : -299.75f, 0.01f);
+        CHECK_NEAR(ctx, vec3f::x(rigid_body::get_position(world, reverse ? second : first)), -1.0f, 0.002f);
         trace(hash, world, first);
         trace(hash, world, second);
         release_world_scene(scene);
@@ -155,26 +155,20 @@ inline void obstacles(TestCtx &ctx, Hash &hash, const WorldSettings::Tasks &task
     step_world(world);
     const auto begins = world::contact_begin_events(world);
     const bool blocks = policy == NONE || policy == PASS;
-    const uint32_t stride = policy == SENSOR ? 2 : 1;
-    CHECK(ctx, begins.length == stride * count);
+    const bool sensor_cancels_cast = policy == SENSOR;
+    CHECK(ctx, begins.length == count);
     CHECK(ctx, listener.near_pairs == (policy == NONE ? 0 : count));
     CHECK(ctx, listener.added.length == (policy == NONE ? 0 : begins.length));
     for (uint32_t i = 0; i < count; i++) {
         BodyId id = bullets[i];
-        CHECK_NEAR(ctx, vec3f::x(rigid_body::get_position(world, id)), blocks ? -0.3f : 1.7f, 0.025f);
-        CHECK_NEAR(ctx, vec3f::x(rigid_body::get_linear_velocity(world, id)), 0, 0.1f);
+        CHECK_NEAR(ctx, vec3f::x(rigid_body::get_position(world, id)), sensor_cancels_cast ? 3.0f : blocks ? -0.3f : 1.7f, 0.025f);
+        CHECK_NEAR(ctx, vec3f::x(rigid_body::get_linear_velocity(world, id)), sensor_cancels_cast ? 299.75f : 0.0f, 0.1f);
         BodyContactData data[2];
         CHECK(ctx, rigid_body::get_contact_data(data, 2, world, id) == 0);
         if (policy == REJECT_PAIR || policy == REJECT_MANIFOLD) CHECK(ctx, pair_contact_count(world, near, id) == 0);
-        for (uint32_t j = 0; j < stride; j++) {
-            const uint32_t k = j * count + i;
-            const BodyId obstacle = blocks || (policy == SENSOR && j == 0) ? near : far;
-            CHECK(ctx, k < begins.length && begins[k].body_id_a == obstacle);
-            uint32_t matches = 0;
-            for (uint32_t n = 0; n < begins.length; n++) matches += begins[n].body_id_a == obstacle && begins[n].body_id_b == id;
-            CHECK(ctx, matches == 1);
-            if (policy != NONE) CHECK(ctx, k < listener.added.length && listener.added[k] == obstacle);
-        }
+        const BodyId obstacle = blocks || sensor_cancels_cast ? near : far;
+        CHECK(ctx, i < begins.length && begins[i].body_id_a == obstacle && begins[i].body_id_b == id);
+        if (policy != NONE) CHECK(ctx, i < listener.added.length && listener.added[i] == obstacle);
         trace(hash, world, id);
     }
     release_world_scene(scene);
@@ -192,7 +186,7 @@ inline void unblocked(TestCtx &ctx, Hash &hash, const WorldSettings::Tasks &task
     world::set_contact_listener(world, &listener);
     step_world(world);
     const CCD::Body &body = world.ccd.ccd_bodies[0];
-    CHECK(ctx, body.fraction == 1 && body.fraction_plus_slop == 1 && body.hit_body_index == ~0u);
+    CHECK(ctx, (policy == SENSOR ? body.fraction < 1 : body.fraction == 1) && body.fraction_plus_slop == 1 && body.hit_body_index == ~0u);
     CHECK(ctx, vec3f::x(rigid_body::get_position(world, bullet)) > 2.9f);
     CHECK(ctx, world::contact_begin_events(world).length == (policy == SENSOR ? 1u : 0u));
     BodyContactData data;
@@ -207,7 +201,7 @@ inline void unblocked(TestCtx &ctx, Hash &hash, const WorldSettings::Tasks &task
 inline uint32_t run(TestCtx &ctx, const WorldSettings::Tasks &tasks) {
     dispatch::init();
     Hash hash;
-    approaching(ctx, hash, tasks);
+    approaching_outside_each_others_cast(ctx, hash, tasks);
     offset(ctx, hash, tasks);
     late_impact(ctx, hash, tasks);
     const Policy policies[] = {NONE, PASS, REJECT_PAIR, REJECT_MANIFOLD, SENSOR};

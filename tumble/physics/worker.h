@@ -53,11 +53,6 @@ struct FinishOutput {
 
 struct CCDHit {
     uint32_t ccd_index;
-    uint32_t body_index;
-    float fraction;
-    float fraction_plus_slop;
-    Vec3f normal;
-    Vec3f contact_point;
     SubShapeId sub_shape_id_a;
     SubShapeId sub_shape_id_b;
     float penetration;

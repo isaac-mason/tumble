@@ -26,21 +26,13 @@ BodyId add_thin_wall(WorldScene &scene) {
 
 }  // namespace
 
-void test_ccd_reset_and_swept_aabb(TestCtx &ctx) {
+void test_ccd_reset(TestCtx &ctx) {
     CCD::Body ccd_body;
     ccd_body.fraction = 0.3f;
     ccd_body.contact_settings.inv_mass_scale_1 = 0.0f;
     ccd::reset_ccd_body(ccd_body);
     CHECK(ctx, ccd_body.hit_body_index == ~0u && ccd_body.fraction == 1.0f && ccd_body.fraction_plus_slop == 1.0f);
     CHECK(ctx, ccd_body.contact_settings.inv_mass_scale_1 == 1.0f && ccd_body.contact_settings.combined_friction == 0.0f);
-
-    // the union of the start bounds and the same moved by the displacement
-    BodySim body = {};
-    body.aabb = aabox::make(vec3f::make(-1.0f, -2.0f, -3.0f), vec3f::make(1.0f, 2.0f, 3.0f));
-    Box3f swept;
-    aabox::store(swept, ccd::compute_swept_aabb(body, vec3f::make(4.0f, -1.0f, 0.5f)));
-    CHECK(ctx, swept.min.x == -1.0f && swept.min.y == -3.0f && swept.min.z == -3.0f);
-    CHECK(ctx, swept.max.x == 5.0f && swept.max.y == 2.0f && swept.max.z == 3.5f);
 }
 
 
@@ -99,7 +91,7 @@ void test_ccd_rotation_preserves_center_of_mass_trajectory(TestCtx &ctx) {
     release_world_scene(scene);
 }
 
-void test_ccd_starting_overlap_uses_remaining_penetration_allowance(TestCtx &ctx) {
+void test_ccd_starting_overlap_gets_the_full_penetration_allowance(TestCtx &ctx) {
     WorldScene scene = make_world_scene(ctx, [](WorldSettings &settings) {
         // Isolate the sweep from the discrete contact solver.
         settings.gravity_enabled = false;
@@ -111,41 +103,34 @@ void test_ccd_starting_overlap_uses_remaining_penetration_allowance(TestCtx &ctx
     step_world(*scene.world);
     CHECK(ctx, scene.world->ccd.ccd_bodies.length == 1);
     if (scene.world->ccd.ccd_bodies.length == 1) {
-        const float allowed = scene.world->ccd.trajectories[bodies::get(scene.world->bodies, bullet)->local_index].max_penetration;
-        CHECK(ctx, vec3f::x(rigid_body::get_position(*scene.world, bullet)) <= -0.3f + scalar::max(0.015f, allowed) + 1.0e-4f);
+        const CCD::Body &cast = scene.world->ccd.ccd_bodies[0];
+        CHECK(ctx, cast.fraction == 0.0f);
+        CHECK_NEAR(ctx, vec3f::x(rigid_body::get_position(*scene.world, bullet)), -0.285f + cast.max_penetration, 1.0e-4f);
     }
     release_world_scene(scene);
 }
 
-void test_ccd_starting_overlap_compares_closing_travel_with_unspent_allowance(TestCtx &ctx) {
-    for (int stop = 0; stop < 2; stop++) {
-        const float x = stop ? -0.285f : -0.298f;
+void test_ccd_starting_overlap_ignores_travel_below_the_full_allowance(TestCtx &ctx) {
+    for (int deep = 0; deep < 2; deep++) {
+        const float x = deep ? -0.285f : -0.298f;
         WorldScene scene = make_world_scene(ctx, [](WorldSettings &settings) {
             settings.gravity_enabled = false;
             settings.solver.relax_passes = 0;
             settings.solver.push_passes = 0;
         });
         World &world = *scene.world;
-        const BodyId wall = add_thin_wall(scene);
+        add_thin_wall(scene);
         const BodyId bullet = add_bullet(scene, x);
         rigid_body::set_linear_velocity(world, bullet, vec3f::make(0.9f, 0, 0));
         step_world(world);
         CHECK(ctx, world.ccd.ccd_bodies.length == 1);
         if (world.ccd.ccd_bodies.length == 1) {
             const CCD::Body &cast = world.ccd.ccd_bodies[0];
-            const CCD::Trajectory &path = world.ccd.trajectories[bodies::get(world.bodies, bullet)->local_index];
-            const float travel = vec3f::x(path.displacement);
-            const float limit = -0.3f + path.max_penetration;
-            CHECK(ctx, travel < path.max_penetration);
-            CHECK(ctx, (x + travel > limit) == (stop != 0));
-            if (stop) {
-                CHECK(ctx, cast.hit_body_index == bodies::get(world.bodies, wall)->index);
-                CHECK(ctx, cast.fraction == 0.0f);
-                CHECK_NEAR(ctx, vec3f::x(rigid_body::get_position(world, bullet)), limit, 1.0e-4f);
-            } else {
-                CHECK(ctx, cast.hit_body_index == ~0u);
-                CHECK_NEAR(ctx, vec3f::x(rigid_body::get_position(world, bullet)), x + travel, 1.0e-5f);
-            }
+            const float travel = vec3f::x(cast.displacement);
+            CHECK(ctx, travel < cast.max_penetration);
+            CHECK(ctx, (x + travel > -0.3f + cast.max_penetration) == (deep != 0));
+            CHECK(ctx, cast.hit_body_index == ~0u);
+            CHECK_NEAR(ctx, vec3f::x(rigid_body::get_position(world, bullet)), x + travel, 1.0e-5f);
         }
         release_world_scene(scene);
     }
@@ -185,7 +170,7 @@ void test_ccd_contact_reported_on_impact_step(TestCtx &ctx) {
     release_world_scene(scene);
 }
 
-void test_ccd_target_enters_path_after_bullet_has_passed(TestCtx &ctx) {
+void test_ccd_kinematic_plate_intercepts_at_its_final_pose(TestCtx &ctx) {
     WorldScene scene = make_world_scene(ctx);
     // a kinematic plate whose bottom face starts at y = 0.245, above the bullet, and ends at y = 0.185, inside its path
     const BodyId plate = add_body(scene, box::create({.half_extents = vec3f::make(0.1f, 0.5f, 5.0f)}), MotionType::KINEMATIC, {0.0f, 0.745f, 0.0f});
@@ -195,8 +180,8 @@ void test_ccd_target_enters_path_after_bullet_has_passed(TestCtx &ctx) {
     step_world(*scene.world);
 
     CHECK(ctx, vec3f::y(rigid_body::get_position(*scene.world, plate)) - 0.5f < 0.2f);
-    CHECK(ctx, vec3f::x(rigid_body::get_position(*scene.world, bullet)) > 2.9f);
-    CHECK(ctx, step_events(*scene.world).contacts_added.length == 0);
+    CHECK(ctx, vec3f::x(rigid_body::get_position(*scene.world, bullet)) < 0.0f);
+    CHECK(ctx, step_events(*scene.world).contacts_added.length == 1);
     release_world_scene(scene);
 }
 
@@ -306,21 +291,56 @@ const CCD::Body &ccd_body_of(const WorldScene &scene, const RigidBody &body) {
 
 }  // namespace
 
-void test_ccd_body_hit_earlier_by_another_ccd_body_travels_only_to_the_impact(TestCtx &ctx) {
+void test_ccd_blocked_cast_inside_the_leaf_does_not_mark_a_move(TestCtx &ctx) {
+    WorldScene scene = make_world_scene(ctx, gravity_off);
+    World &world = *scene.world;
+    const BodyId wall = add_thin_wall(scene);
+    const BodyId bullet = add_linear_cast_sphere(scene, 1.0f, -1.125f, 0.0f, 300.0f);
+    const RigidBody &body = *bodies::get(world.bodies, bullet);
+    const AABox before = broadphase::read_fat_bounds(world.broadphase, body);
+    step_world(world);
+    const AABox after = broadphase::read_fat_bounds(world.broadphase, body);
+    CHECK(ctx, pair_contact_count(world, wall, bullet) == 1);
+    CHECK_NEAR(ctx, vec3f::x(rigid_body::get_position(world, bullet)), -1.08f, 0.0001f);
+    CHECK(ctx, aabox::contains(before, bodies::sim(world.bodies, body).aabb));
+    CHECK(ctx, vec3f::exact_equals(before.min, after.min) && vec3f::exact_equals(before.max, after.max));
+    CHECK(ctx, !body.in_move_set);
+    release_world_scene(scene);
+}
+
+void test_ccd_sees_a_dynamic_target_after_it_escapes_its_initial_leaf(TestCtx &ctx) {
+    for (int reverse = 0; reverse < 2; reverse++) {
+        WorldScene scene = make_world_scene(ctx, gravity_off);
+        World &world = *scene.world;
+        auto target = [&]() {
+            return add_body(scene, sphere::create({.radius = 0.2f}), MotionType::DYNAMIC, {0, 3, 0});
+        };
+        const BodyId first = reverse ? target() : add_bullet(scene);
+        const BodyId second = reverse ? add_bullet(scene) : target();
+        const BodyId b = reverse ? first : second;
+        const BodyId a = reverse ? second : first;
+        rigid_body::set_linear_velocity(world, b, vec3f::make(0, -180, 0));
+        step_world(world);
+        CHECK(ctx, step_events(world).contacts_added.length == 1);
+        CHECK_NEAR(ctx, vec3f::x(rigid_body::get_position(world, a)), -0.38f, 0.001f);
+        CHECK_NEAR(ctx, vec3f::y(rigid_body::get_position(world, b)), 0.0f, 0.003f);
+        CHECK(ctx, vec3f::x(rigid_body::get_linear_velocity(world, b)) > 100.0f);
+        release_world_scene(scene);
+    }
+}
+
+void test_ccd_head_on_pair_misses_when_neither_cast_reaches_the_other_leaf(TestCtx &ctx) {
     WorldScene scene = make_world_scene(ctx);
-    // a sweeps b (the lower index does the pair) and b finds nothing, so a's hit is what shortens b's travel
     const BodyId a = add_linear_cast_sphere(scene, 0.2f, -3.0f, 0.0f, 300.0f);
     const BodyId b = add_linear_cast_sphere(scene, 0.2f, 3.0f, 0.0f, -300.0f);
 
     step_world(*scene.world);
 
-    // they meet at the origin, 5.6 of the 10 units closing: b stops at its side, not 5 units on through a
-    CHECK(ctx, ccd_body_of(scene, *bodies::get(scene.world->bodies, a)).hit_body_index == bodies::get(scene.world->bodies, b)->index);
-    CHECK_NEAR(ctx, vec3f::x(rigid_body::get_position(*scene.world, b)), 0.19f, 0.001f);
-    CHECK(ctx, vec3f::x(rigid_body::get_position(*scene.world, a)) < vec3f::x(rigid_body::get_position(*scene.world, b)));
-    // head on with equal masses and no restitution, the impulse stops both
-    CHECK(ctx, scalar::abs(vec3f::x(rigid_body::get_linear_velocity(*scene.world, a))) < 1.0f);
-    CHECK(ctx, scalar::abs(vec3f::x(rigid_body::get_linear_velocity(*scene.world, b))) < 1.0f);
+    CHECK(ctx, ccd_body_of(scene, *bodies::get(scene.world->bodies, a)).hit_body_index == ~0u);
+    CHECK(ctx, ccd_body_of(scene, *bodies::get(scene.world->bodies, b)).hit_body_index == ~0u);
+    CHECK(ctx, vec3f::x(rigid_body::get_position(*scene.world, a)) > 1.99f);
+    CHECK(ctx, vec3f::x(rigid_body::get_position(*scene.world, b)) < -1.99f);
+    CHECK(ctx, step_events(*scene.world).contacts_added.length == 0);
     release_world_scene(scene);
 }
 
@@ -333,14 +353,14 @@ void test_ccd_target_stopped_earlier_against_something_else_takes_no_response(Te
 
     step_world(*scene.world);
     const auto &events = step_events(*scene.world).contacts_added;
-    CHECK(ctx, events.length == 2 && events[0].body_id_a == b && events[0].body_id_b == wall &&
-               events[1].body_id_a == a && events[1].body_id_b == wall);
+    CHECK(ctx, events.length == 2 && events[0].body_id_a == a && events[0].body_id_b == b &&
+               events[1].body_id_a == b && events[1].body_id_b == wall);
     CHECK(ctx, ccd_body_of(scene, *bodies::get(scene.world->bodies, b)).hit_body_index == bodies::get(scene.world->bodies, wall)->index);
-    CHECK(ctx, ccd_body_of(scene, *bodies::get(scene.world->bodies, a)).hit_body_index == bodies::get(scene.world->bodies, wall)->index);
-    // b resolved first and stopped at the wall; a's hit on b's swept path never happened, so b is not pushed on
-    CHECK_NEAR(ctx, vec3f::x(rigid_body::get_position(*scene.world, b)), -0.6f, 0.05f);
+    CHECK(ctx, ccd_body_of(scene, *bodies::get(scene.world->bodies, a)).hit_body_index == bodies::get(scene.world->bodies, b)->index);
+    CHECK_NEAR(ctx, vec3f::x(rigid_body::get_position(*scene.world, b)), -0.58f, 0.001f);
+    CHECK_NEAR(ctx, vec3f::x(rigid_body::get_position(*scene.world, a)), -1.23f, 0.01f);
     CHECK(ctx, scalar::abs(vec3f::x(rigid_body::get_linear_velocity(*scene.world, b))) < 1.0f);
-    CHECK(ctx, scalar::abs(vec3f::x(rigid_body::get_linear_velocity(*scene.world, a))) < 1.0f);
+    CHECK(ctx, vec3f::x(rigid_body::get_linear_velocity(*scene.world, a)) > 479.0f);
     release_world_scene(scene);
 }
 
@@ -387,7 +407,7 @@ void test_ccd_contact_with_bodies_swapped_negates_normal_and_swaps_materials(Tes
     release_world_scene(scene);
 }
 
-void test_ccd_bodies_resolved_out_of_creation_order_find_their_targets_records(TestCtx &ctx) {
+void test_ccd_independent_wall_hit_survives_a_head_on_miss(TestCtx &ctx) {
     WorldScene scene = make_world_scene(ctx);
     // a and b converge as above; c, created last, hits its own wall first and sorts ahead of both
     const BodyId a = add_linear_cast_sphere(scene, 0.2f, -3.0f, 0.0f, 300.0f);
@@ -397,17 +417,16 @@ void test_ccd_bodies_resolved_out_of_creation_order_find_their_targets_records(T
 
     step_world(*scene.world);
     const auto &events = step_events(*scene.world).contacts_added;
-    CHECK(ctx, events.length == 2 && events[0].body_id_a == c && events[1].body_id_a == a);
+    CHECK(ctx, events.length == 1 && events[0].body_id_a == c);
     CHECK(ctx, ccd_body_of(scene, *bodies::get(scene.world->bodies, a)).body_index == bodies::get(scene.world->bodies, a)->index);
     CHECK(ctx, ccd_body_of(scene, *bodies::get(scene.world->bodies, b)).body_index == bodies::get(scene.world->bodies, b)->index);
     CHECK(ctx, ccd_body_of(scene, *bodies::get(scene.world->bodies, c)).body_index == bodies::get(scene.world->bodies, c)->index);
     CHECK_NEAR(ctx, vec3f::x(rigid_body::get_position(*scene.world, c)), -0.3f, 0.025f);
-    CHECK_NEAR(ctx, vec3f::x(rigid_body::get_position(*scene.world, b)), 0.19f, 0.001f);
-    CHECK(ctx, vec3f::x(rigid_body::get_position(*scene.world, a)) < vec3f::x(rigid_body::get_position(*scene.world, b)));
+    CHECK(ctx, vec3f::x(rigid_body::get_position(*scene.world, a)) > vec3f::x(rigid_body::get_position(*scene.world, b)));
     release_world_scene(scene);
 }
 
-void test_ccd_grazing_contact_uses_the_discrete_targets_integrated_path(TestCtx &ctx) {
+void test_ccd_grazing_contact_uses_the_discrete_targets_final_pose(TestCtx &ctx) {
     WorldScene scene = make_world_scene(ctx);
     // a small a keeps its allowed penetration (a quarter of its radius) small, so the grazing hit is kept
     const BodyId a = add_linear_cast_sphere(scene, 0.02f, 0.0f, 0.0f, 15.0f);
@@ -418,14 +437,14 @@ void test_ccd_grazing_contact_uses_the_discrete_targets_integrated_path(TestCtx 
 
     const CCD::Body &ccd_body_a = ccd_body_of(scene, *bodies::get(scene.world->bodies, a));
     CHECK(ctx, ccd_body_a.hit_body_index == bodies::get(scene.world->bodies, b)->index);
-    CHECK_NEAR(ctx, ccd_body_a.fraction, 0.4032f, 0.001f);
-    CHECK_NEAR(ctx, vec3f::y(ccd_body_a.contact_normal), 0.9387f, 0.001f);
+    CHECK_NEAR(ctx, ccd_body_a.fraction, 0.8235f, 0.001f);
+    CHECK_NEAR(ctx, vec3f::y(ccd_body_a.contact_normal), 0.9903f, 0.001f);
     const Vec3f relative_velocity = vec3f::subtract(rigid_body::get_linear_velocity(*scene.world, b), rigid_body::get_linear_velocity(*scene.world, a));
     CHECK_NEAR(ctx, vec3f::dot(relative_velocity, ccd_body_a.contact_normal), 0.0f, 5e-4f);
     release_world_scene(scene);
 }
 
-void test_ccd_linear_cast_target_below_its_threshold_uses_its_integrated_path(TestCtx &ctx) {
+void test_ccd_slow_linear_cast_target_contributes_velocity_from_its_final_pose(TestCtx &ctx) {
     WorldScene scene = make_world_scene(ctx);
     const BodyId a = add_linear_cast_sphere(scene, 0.1f, 0.0f, 0.0f, 60.0f);
     const BodyId b = add_linear_cast_sphere(scene, 1.0f, 2.03f, 0.0f, 2.4f);
@@ -435,10 +454,9 @@ void test_ccd_linear_cast_target_below_its_threshold_uses_its_integrated_path(Te
     const RigidBody &target = *bodies::get(scene.world->bodies, b);
     const CCD::Body &cast = ccd_body_of(scene, *bodies::get(scene.world->bodies, a));
     CHECK(ctx, bodies::sim(scene.world->bodies, target).ccd_body_index == -1);
-    CHECK_NEAR(ctx, vec3f::x(rigid_body::get_position(*scene.world, b)), 2.03f + 0.04f * (0.95f / 0.96f), 0.0001f);
-    CHECK(ctx, cast.hit_body_index == target.index);
-    CHECK_NEAR(ctx, cast.fraction, 0.93f / 0.96f, 0.001f);
-    CHECK(ctx, vec3f::x(rigid_body::get_position(*scene.world, a)) < 1.0f);
+    CHECK_NEAR(ctx, vec3f::x(rigid_body::get_position(*scene.world, b)), 2.07f, 0.0001f);
+    CHECK(ctx, cast.hit_body_index == ~0u && cast.fraction == 1.0f);
+    CHECK_NEAR(ctx, vec3f::x(rigid_body::get_position(*scene.world, a)), 1.0f, 0.001f);
     release_world_scene(scene);
 }
 
@@ -451,7 +469,7 @@ void test_ccd_candidates_and_impacts_are_identical_across_workers(TestCtx &ctx) 
     CHECK(ctx, ccd_scene::run(ctx, tasks) == reference);
 }
 
-void test_ccd_overtaking_in_either_creation_order(TestCtx &ctx) {
+void test_ccd_overtaking_only_hits_when_the_rear_body_owns_the_lower_id(TestCtx &ctx) {
     dispatch::init();
     for (int reverse = 0; reverse < 2; reverse++) {
         WorldScene scene = ccd_scene::make_scene({});
@@ -461,20 +479,52 @@ void test_ccd_overtaking_in_either_creation_order(TestCtx &ctx) {
         const BodyId front = reverse ? second : first;
         const BodyId rear = reverse ? first : second;
         step_world(world);
-        CHECK(ctx, world::contact_begin_events(world).length == 1);
-        CHECK_NEAR(ctx, vec3f::x(rigid_body::get_position(world, front)), 0.405f, 0.001f);
-        CHECK_NEAR(ctx, vec3f::x(rigid_body::get_position(world, rear)), 0.025f, 0.001f);
-        CHECK_NEAR(ctx, vec3f::x(rigid_body::get_linear_velocity(world, front)), 179.85f, 0.01f);
-        CHECK_NEAR(ctx, vec3f::x(rigid_body::get_linear_velocity(world, rear)), 179.85f, 0.01f);
+        const bool rear_casts = rear < front;
+        CHECK(ctx, world::contact_begin_events(world).length == (rear_casts ? 1u : 0u));
+        CHECK_NEAR(ctx, vec3f::x(rigid_body::get_position(world, front)), rear_casts ? 0.4f : 1.0f, 0.001f);
+        CHECK_NEAR(ctx, vec3f::x(rigid_body::get_position(world, rear)), rear_casts ? 0.02f : 2.9974f, 0.001f);
+        CHECK_NEAR(ctx, vec3f::x(rigid_body::get_linear_velocity(world, front)), rear_casts ? 179.85f : 59.95f, 0.01f);
+        CHECK_NEAR(ctx, vec3f::x(rigid_body::get_linear_velocity(world, rear)), rear_casts ? 179.85f : 299.75f, 0.01f);
         release_world_scene(scene);
     }
 }
 
-void test_ccd_glancing_impact_is_invariant_under_common_translation(TestCtx &ctx) {
+void test_ccd_ownership_uses_the_id_including_the_reused_slots_sequence(TestCtx &ctx) {
+    WorldScene scene = make_world_scene(ctx, gravity_off);
+    World &world = *scene.world;
+    const BodyId removed = add_bullet(scene);
+    const BodyId rear = add_bullet(scene);
+    CHECK(ctx, rigid_body::remove(world, removed));
+    const BodyId front = add_linear_cast_sphere(scene, 0.2f, 0, 0, 60);
+    CHECK(ctx, body_id::index(front) < body_id::index(rear) && rear < front);
+    step_world(world);
+    CHECK(ctx, ccd_body_of(scene, *bodies::get(world.bodies, rear)).hit_body_index == body_id::index(front));
+    CHECK_NEAR(ctx, vec3f::x(rigid_body::get_position(world, front)), 0.4f, 0.001f);
+    release_world_scene(scene);
+}
+
+void test_ccd_earlier_cast_cancels_a_later_wall_response_after_both_callbacks(TestCtx &ctx) {
+    WorldScene scene = make_world_scene(ctx, gravity_off);
+    World &world = *scene.world;
+    const BodyId rear = add_bullet(scene);
+    const BodyId front = add_linear_cast_sphere(scene, 0.2f, -1.5f, 0, 120);
+    const BodyId wall = add_thin_wall(scene);
+    step_world(world);
+    const auto &events = step_events(world).contacts_added;
+    CHECK(ctx, events.length == 2 && events[0].body_id_a == rear && events[0].body_id_b == front &&
+               events[1].body_id_a == front && events[1].body_id_b == wall);
+    const CCD::Body &a = ccd_body_of(scene, *bodies::get(world.bodies, rear));
+    const CCD::Body &b = ccd_body_of(scene, *bodies::get(world.bodies, front));
+    CHECK(ctx, b.hit_body_index == ~0u && b.fraction > a.fraction && b.fraction_plus_slop == a.fraction);
+    CHECK_NEAR(ctx, vec3f::x(rigid_body::get_position(world, front)), -1.43333f, 0.001f);
+    CHECK_NEAR(ctx, vec3f::x(rigid_body::get_linear_velocity(world, front)), 209.825f, 0.01f);
+    release_world_scene(scene);
+}
+
+void test_ccd_glancing_hit_needs_the_owners_cast_to_reach_the_target_leaf(TestCtx &ctx) {
     dispatch::init();
     const uint32_t steps[] = {1u, 4u, 8u};
     for (uint32_t substeps : steps) {
-        Vec3f velocity[2][2], spin[2][2];
         for (int run = 0; run < 4; run++) {
             WorldScene scene = ccd_scene::make_scene({});
             World &world = *scene.world;
@@ -492,28 +542,25 @@ void test_ccd_glancing_impact_is_invariant_under_common_translation(TestCtx &ctx
                 rigid_body::set_linear_velocity(world, ids[k], vec3f::make(k ? -60.0f : 180.0f, translation, 0));
             }
             step_world(world);
-            CHECK(ctx, world::contact_begin_events(world).length == 1);
-            for (int k = 0; k < 2; k++) {
-                const Vec3f v = vec3f::subtract(rigid_body::get_linear_velocity(world, ids[k]), vec3f::make(0, translation, 0));
-                const Vec3f w = rigid_body::get_angular_velocity(world, ids[k]);
-                const int order = run & 1;
-                if (run < 2) {
-                    velocity[order][k] = v;
-                    spin[order][k] = w;
-                }
-                if (run != 0) {
-                    const int reference = run == 1 ? 0 : order;
-                    const float tolerance = run == 1 ? 0.02f : 0.002f;
-                    CHECK_NEAR(ctx, vec3f::distance(v, velocity[reference][k]), 0.0f, tolerance);
-                    CHECK_NEAR(ctx, vec3f::distance(w, spin[reference][k]), 0.0f, tolerance);
-                }
+            const bool reaches = ids[0] < ids[1];
+            CHECK(ctx, world::contact_begin_events(world).length == (reaches ? 1u : 0u));
+            const CCD::Body &fast = ccd_body_of(scene, *bodies::get(world.bodies, ids[0]));
+            CHECK(ctx, (fast.hit_body_index != ~0u) == reaches);
+            if (reaches) {
+                CHECK_NEAR(ctx, fast.fraction, 0.3719f, 0.001f);
+                CHECK_NEAR(ctx, vec3f::y(fast.contact_normal), 0.2f / 0.55f, 0.001f);
+                const float hit_y = translation * WORLD_TEST_DELTA_TIME * fast.fraction;
+                CHECK_NEAR(ctx, vec3f::y(fast.contact_point), hit_y + 0.2f * vec3f::y(fast.contact_normal), 0.001f);
+            } else {
+                CHECK_NEAR(ctx, vec3f::x(rigid_body::get_linear_velocity(world, ids[0])), 180.0f, 0.001f);
+                CHECK_NEAR(ctx, vec3f::x(rigid_body::get_linear_velocity(world, ids[1])), -60.0f, 0.001f);
             }
             release_world_scene(scene);
         }
     }
 }
 
-void test_ccd_later_incoming_hit_cannot_extend_a_committed_stop(TestCtx &ctx) {
+void test_ccd_second_incoming_cast_misses_the_targets_original_leaf(TestCtx &ctx) {
     dispatch::init();
     for (int second = 0; second < 2; second++) {
         WorldScene scene = ccd_scene::make_scene({});
@@ -535,14 +582,14 @@ void test_ccd_later_incoming_hit_cannot_extend_a_committed_stop(TestCtx &ctx) {
         const auto begins = world::contact_begin_events(world);
         CHECK(ctx, begins.length == 1);
         CHECK(ctx, begins.length && begins[0].body_id_a == a && begins[0].body_id_b == b);
-        CHECK_NEAR(ctx, vec3f::y(rigid_body::get_position(world, b)), 0.204f, 0.001f);
-        CHECK_NEAR(ctx, vec3f::x(rigid_body::get_linear_velocity(world, b)), 149.875f, 0.05f);
+        CHECK_NEAR(ctx, vec3f::y(rigid_body::get_position(world, b)), 0.200f, 0.001f);
+        CHECK_NEAR(ctx, vec3f::x(rigid_body::get_linear_velocity(world, b)), 66.61f, 0.1f);
         if (second) CHECK_NEAR(ctx, vec3f::x(rigid_body::get_linear_velocity(world, c)), -299.75f, 0.05f);
         release_world_scene(scene);
     }
 }
 
-void test_ccd_impact_time_precedes_penetration_allowance_in_candidate_order(TestCtx &ctx) {
+void test_ccd_two_incoming_casts_can_overwrite_the_targets_travel(TestCtx &ctx) {
     dispatch::init();
     WorldScene scene = ccd_scene::make_scene({});
     World &world = *scene.world;
@@ -551,10 +598,30 @@ void test_ccd_impact_time_precedes_penetration_allowance_in_candidate_order(Test
     const BodyId target = ccd_scene::fire(scene, 0, 0, 60);
     step_world(world);
     const auto begins = world::contact_begin_events(world);
-    CHECK(ctx, begins.length == 1 && begins[0].body_id_a == slow && begins[0].body_id_b == target);
-    CHECK_NEAR(ctx, vec3f::x(rigid_body::get_position(world, target)), 0.44f, 0.001f);
-    CHECK_NEAR(ctx, vec3f::x(rigid_body::get_linear_velocity(world, target)), 74.9375f, 0.05f);
-    CHECK_NEAR(ctx, vec3f::x(rigid_body::get_linear_velocity(world, fast)), -239.8f, 0.05f);
+    CHECK(ctx, begins.length == 2 && begins[0].body_id_a == fast && begins[0].body_id_b == target &&
+               begins[1].body_id_a == slow && begins[1].body_id_b == target);
+    const CCD::Body &b = ccd_body_of(scene, *bodies::get(world.bodies, target));
+    CHECK(ctx, b.fraction == 1.0f && b.fraction_plus_slop == ccd_body_of(scene, *bodies::get(world.bodies, fast)).fraction);
+    CHECK_NEAR(ctx, vec3f::x(rigid_body::get_position(world, target)), 0.42f, 0.001f);
+    CHECK_NEAR(ctx, vec3f::x(rigid_body::get_linear_velocity(world, target)), -82.43f, 0.05f);
+    CHECK_NEAR(ctx, vec3f::x(rigid_body::get_linear_velocity(world, slow)), 74.94f, 0.05f);
+    release_world_scene(scene);
+}
+
+void test_ccd_adjusted_fraction_orders_impulses_while_cast_order_orders_callbacks(TestCtx &ctx) {
+    WorldScene scene = make_world_scene(ctx, gravity_off);
+    World &world = *scene.world;
+    const BodyId slow = add_linear_cast_sphere(scene, 0.2f, -0.6f, 0, 30);
+    const BodyId fast = add_linear_cast_sphere(scene, 0.2f, 2.5f, 0, -300);
+    const BodyId target = add_body(scene, sphere::create({.radius = 0.2f}), MotionType::DYNAMIC, {0, 0, 0});
+    step_world(world);
+    const auto &events = step_events(world).contacts_added;
+    CHECK(ctx, events.length == 2 && events[0].body_id_a == slow && events[1].body_id_a == fast);
+    const CCD::Body &a = ccd_body_of(scene, *bodies::get(world.bodies, slow));
+    const CCD::Body &b = ccd_body_of(scene, *bodies::get(world.bodies, fast));
+    CHECK(ctx, a.fraction < b.fraction && a.fraction_plus_slop > b.fraction_plus_slop);
+    CHECK_NEAR(ctx, vec3f::x(rigid_body::get_linear_velocity(world, fast)), -149.875f, 0.01f);
+    CHECK_NEAR(ctx, vec3f::x(rigid_body::get_linear_velocity(world, target)), -59.95f, 0.01f);
     release_world_scene(scene);
 }
 
@@ -590,7 +657,7 @@ void test_ccd_surface_velocity_does_not_change_the_impact_impulse(TestCtx &ctx) 
     }
 }
 
-void test_ccd_separating_impact_point_gets_no_attractive_impulse(TestCtx &ctx) {
+void test_ccd_separating_impact_point_still_solves_the_normal_constraint(TestCtx &ctx) {
     WorldScene scene = make_world_scene(ctx, gravity_off);
     World &world = *scene.world;
     add_body(scene, box::create({.half_extents = vec3f::make(0.05f, 0.2f, 1.0f)}), MotionType::STATIC, {0, 2, 0});
@@ -608,7 +675,7 @@ void test_ccd_separating_impact_point_gets_no_attractive_impulse(TestCtx &ctx) {
     rigid_body::set_angular_velocity(world, id, vec3f::make(0, 0, 36));
     step_world(world);
     CHECK(ctx, step_events(world).contacts_added.length == 1);
-    CHECK_NEAR(ctx, vec3f::x(rigid_body::get_linear_velocity(world, id)), 48.0f, 0.001f);
-    CHECK_NEAR(ctx, vec3f::z(rigid_body::get_angular_velocity(world, id)), 36.0f, 0.001f);
+    CHECK(ctx, vec3f::x(rigid_body::get_linear_velocity(world, id)) > 48.0f);
+    CHECK(ctx, vec3f::z(rigid_body::get_angular_velocity(world, id)) < 36.0f);
     release_world_scene(scene);
 }

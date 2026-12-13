@@ -136,8 +136,6 @@ After adding bodies in bulk, call `updateWorld(world, undefined, 0)` to rebuild 
 
 <Snippet source="../js/docs/world.ts" select="fixed-step" />
 
-A continuously cast body can end inside what it hits by up to `settings.ccd.maxPenetration`, which is 2 cm.
-
 ### Materials
 
 <Snippet source="../js/docs/world.ts" select="materials" />
@@ -200,6 +198,14 @@ is not dynamic.
 <Snippet source="../js/docs/bodies.ts" select="kinematic" />
 
 ### Continuous collision detection
+
+Each fast, non-sensor dynamic body with linear casting enabled sweeps along its own displacement. When both bodies
+cast, only the one with the lower body ID checks the pair. Two fast bodies can pass through each other if that sweep
+misses the other body's starting bounds.
+
+The cast allows up to `settings.ccd.maxPenetration` of additional travel along the contact normal, 2 cm by default.
+A listener can reject a candidate during validation to let the cast keep searching. Turning the selected contact into
+a sensor cancels the response and lets the body travel the full step without checking for a farther obstacle.
 
 <Snippet source="../js/docs/bodies.ts" select="ccd" />
 

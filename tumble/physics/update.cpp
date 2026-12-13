@@ -47,13 +47,11 @@ struct BodyStage {
     contact_solver::SolverBody *solver_bodies;
     BodyState *states;
     float substep_time;
-    bool has_linear_cast = false;
 };
 
 constexpr uint32_t COLLIDE_MIN_RANGE = 20;
 
 static void read_motion_range(BodyStage &stage, uint32_t begin, uint32_t end) {
-    bool has_linear_cast = false;
     const World &world = *stage.world;
     BodyMotion *motions = stage.motions;
     const float substep_time = stage.substep_time;
@@ -68,7 +66,6 @@ static void read_motion_range(BodyStage &stage, uint32_t begin, uint32_t end) {
         contact_solver::read_body(stage.solver_bodies[i], mp, body->motion_type);
         BodyMotion &motion = motions[i];
         const bool dynamic = body->motion_type == MotionType::DYNAMIC;
-        has_linear_cast |= dynamic && !body->sensor && mp.motion_quality == MotionQuality::LINEAR_CAST;
         motion.accelerates = dynamic;
         motion.max_linear_velocity = dynamic ? mp.max_linear_velocity : scalar::INF;
         motion.max_angular_velocity = dynamic ? mp.max_angular_velocity : scalar::INF;
@@ -86,7 +83,6 @@ static void read_motion_range(BodyStage &stage, uint32_t begin, uint32_t end) {
             motion.angular_acceleration = motion_properties::multiply_world_space_inverse_inertia_by_vector(mp, sim.quaternion, vec3f::load(mp.torque));
         }
     }
-    if (has_linear_cast) __atomic_store_n(&stage.has_linear_cast, true, __ATOMIC_RELAXED);
 }
 
 /** integrates forces into velocities (a = F/m + g, v += a dt), applies damping and the velocity clamps and the dof masks */
@@ -514,16 +510,10 @@ static void integrate_positions_range(const BodyStage &stage, uint32_t begin, ui
 
 static constexpr uint32_t FINISH_MIN_RANGE = 16;
 
-static bool finish_bounds(FinishOutput &out, const World &world, const RigidBody *body, const BodySim &sim, const AABox &bounds, bool force) {
-    AABox fat_bounds;
-    if (!broadphase::prepare_move(fat_bounds, world.broadphase, body, sim, bounds, force)) return false;
-    out.escaped.push({body->index, fat_bounds});
-    return true;
-}
-
-static void finish_body(FinishOutput &out, World &world, RigidBody *body, BodySim &sim, bool expanded_bounds) {
+static void finish_body(FinishOutput &out, World &world, RigidBody *body, BodySim &sim) {
     rigid_body_step::derive_transform(*body, sim);
-    finish_bounds(out, world, body, sim, sim.aabb, expanded_bounds);
+    AABox fat_bounds;
+    if (broadphase::prepare_move(fat_bounds, world.broadphase, body, sim)) out.escaped.push({body->index, fat_bounds});
     islands::finish_body(out, world.islands, body, sim, world.settings, world.delta_time);
 }
 
@@ -536,27 +526,23 @@ static void finish_range(FinishOutput &out, World &world, const BodyState *state
         sim.quaternion = quatf::normalize(quatf::multiply(states[i].rotation, sim.quaternion));
         bodies::refresh_world_inverse_inertia(*body, sim);
 
-        if (world.ccd.trajectories.length == 0) {
-            rigid_body_step::add_position_step(sim, displacement);
-            finish_body(out, world, body, sim, false);
-            continue;
+        if (sim.motion.motion_quality == MotionQuality::LINEAR_CAST && body->motion_type == MotionType::DYNAMIC && !body->sensor) {
+            const float radius = shapes::get_shape_inner_radius(body->shape);
+            const float threshold = world.settings.ccd.linear_cast_threshold * radius;
+            if (vec3f::squared_length(displacement) > threshold * threshold) {
+                rigid_body_step::derive_transform(*body, sim);
+                CCD::Body cast;
+                ccd::reset_ccd_body(cast);
+                cast.body_index = body->index;
+                cast.displacement = displacement;
+                cast.threshold_sq = threshold * threshold;
+                cast.max_penetration = scalar::min(world.settings.ccd.max_penetration, world.settings.ccd.linear_cast_max_penetration * radius);
+                out.ccd_bodies.push(cast);
+                continue;
+            }
         }
-
-        rigid_body_step::derive_transform(*body, sim);
-        CCD::Trajectory &path = world.ccd.trajectories[i];
-        path.displacement = displacement;
-        const float radius = shapes::get_shape_inner_radius(body->shape);
-        path.threshold = world.settings.ccd.linear_cast_threshold * radius;
-        path.max_penetration = scalar::min(world.settings.ccd.max_penetration, world.settings.ccd.linear_cast_max_penetration * radius);
-        path.stop = 1.0f;
-        path.expanded_bounds = finish_bounds(out, world, body, sim, ccd::compute_swept_aabb(sim, displacement), false);
-        if (sim.motion.motion_quality == MotionQuality::LINEAR_CAST && body->motion_type == MotionType::DYNAMIC && !body->sensor &&
-            vec3f::squared_length(displacement) > path.threshold * path.threshold) {
-            CCD::Body cast;
-            ccd::reset_ccd_body(cast);
-            cast.body_index = body->index;
-            out.ccd_bodies.push(cast);
-        }
+        rigid_body_step::add_position_step(sim, displacement);
+        finish_body(out, world, body, sim);
     }
 }
 
@@ -573,16 +559,20 @@ static void apply_finish(World &world, FinishOutput &out) {
 [[gnu::noinline]] static void finish_positions(World &world, const BodyState *states) {
     auto outputs = parallel_for_outputs(world.finish_outputs, world, bodies::awake_count(world.bodies), FINISH_MIN_RANGE,
         [&](FinishOutput &out, uint32_t begin, uint32_t end, uint32_t) { finish_range(out, world, states, begin, end); });
+    uint32_t count = 0;
+    for (uint32_t b = 0; b < outputs.length; b++) count += outputs[b].ccd_bodies.length;
     auto &casts = world.ccd.ccd_bodies;
+    casts = temp_allocator::allocate_span<CCD::Body>(world.temp_allocator, count);
+    uint32_t offset = 0;
     for (uint32_t b = 0; b < outputs.length; b++) {
         auto &out = outputs[b];
         if (out.ccd_bodies.length) {
-            util::copy(casts.data + casts.length, out.ccd_bodies.data, out.ccd_bodies.length * sizeof(CCD::Body));
+            util::copy(casts.data + offset, out.ccd_bodies.data, out.ccd_bodies.length * sizeof(CCD::Body));
             for (uint32_t i = 0; i < out.ccd_bodies.length; i++) {
                 RigidBody &body = *world.bodies.pool[out.ccd_bodies[i].body_index];
-                bodies::sim(world.bodies, body).ccd_body_index = (int32_t)(casts.length + i);
+                bodies::sim(world.bodies, body).ccd_body_index = (int32_t)(offset + i);
             }
-            casts.length += out.ccd_bodies.length;
+            offset += out.ccd_bodies.length;
             out.ccd_bodies.length = 0;
         }
         apply_finish(world, out);
@@ -591,17 +581,15 @@ static void apply_finish(World &world, FinishOutput &out) {
 }
 
 [[gnu::noinline]] static void finish_ccd(World &world) {
-    const auto paths = world.ccd.trajectories;
-    if (!paths.length) return;
-    auto outputs = parallel_for_outputs(world.finish_outputs, world, paths.length, FINISH_MIN_RANGE,
+    const auto casts = world.ccd.ccd_bodies;
+    if (!casts.length) return;
+    auto outputs = parallel_for_outputs(world.finish_outputs, world, casts.length, FINISH_MIN_RANGE,
         [&](FinishOutput &out, uint32_t begin, uint32_t end, uint32_t) {
             for (uint32_t i = begin; i < end; i++) {
-                BodySim &sim = bodies::awake_sims(world.bodies)[i];
-                RigidBody *body = world.bodies.pool[sim.body_index];
-                const CCD::Trajectory &path = paths[i];
-                rigid_body_step::add_position_step(sim, vec3f::scale(path.displacement, path.stop));
-                finish_body(out, world, body, sim, path.expanded_bounds);
-                if (path.stop < 1.0f) sleep::reset_sleep_timer(world.bodies, *body);
+                const CCD::Body &cast = casts[i];
+                RigidBody *body = world.bodies.pool[cast.body_index];
+                finish_body(out, world, body, bodies::sim(world.bodies, *body));
+                if (cast.fraction_plus_slop < 1.0f) sleep::reset_sleep_timer(world.bodies, *body);
             }
         });
     for (uint32_t b = 0; b < outputs.length; b++) apply_finish(world, outputs[b]);
@@ -809,9 +797,6 @@ static void add_group_stages(BlockPool &pool, SolveContext &solve, const Contact
     JointContext joint_context = {nullptr, bodies::awake_count(world.bodies), substep_time, inv_substep_time,
                                   solver_settings.warm_starting};
 
-    world.ccd.ccd_body_capacity = bodies::awake_count(world.bodies);
-    world.ccd.ccd_bodies = {temp_allocator::allocate<CCD::Body>(world.temp_allocator, world.ccd.ccd_body_capacity), 0};
-
     const uint32_t active_body_count = bodies::awake_count(world.bodies);
     BodyState *states = contact_solver::reserve_states(world.bodies);
     BodyMotion *motions = temp_allocator::allocate<BodyMotion>(world.temp_allocator, active_body_count);
@@ -889,14 +874,12 @@ static void add_group_stages(BlockPool &pool, SolveContext &solve, const Contact
     task_dispatch::join(world, tree_task);
     islands::begin_finish(world.islands);
     temp_allocator::free(world.temp_allocator, motions, active_body_count);
-    if (__atomic_load_n(&solve_context.body_stage.has_linear_cast, __ATOMIC_RELAXED))
-        world.ccd.trajectories = temp_allocator::allocate_span<CCD::Trajectory>(world.temp_allocator, active_body_count);
     finish_positions(world, states);
     timer.finish(world.profile.finish_positions);
 
-    const auto ranges = ccd::find_contacts(world);
+    ccd::find_contacts(world);
     timer.finish(world.profile.ccd_find);
-    ccd::resolve_contacts(world, ranges);
+    ccd::resolve_contacts(world);
     timer.finish(world.profile.ccd_sort_resolve);
 
     finish_ccd(world);

@@ -1276,6 +1276,14 @@ for (int i = 1; i <= 60; i++) {
 
 ### Continuous collision detection
 
+Each fast, non-sensor dynamic body with linear casting enabled sweeps along its own displacement. When both bodies
+cast, only the one with the lower body ID checks the pair. Two fast bodies can pass through each other if that sweep
+misses the other body's starting bounds.
+
+The cast allows up to `settings.ccd.max_penetration` of additional travel along the contact normal, 2 cm by default.
+A listener can reject a candidate during validation to let the cast keep searching. Turning the selected contact into
+a sensor cancels the response and lets the body travel the full step without checking for a farther obstacle.
+
 ```cpp
 // a small fast body can pass through a thin one between two steps. linear casting sweeps
 // it, so it stops at what it would hit. this costs more

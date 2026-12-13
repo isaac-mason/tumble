@@ -6,6 +6,7 @@
 #include "tumble/math/transform.h"
 #include "tumble/math/vec3f.h"
 #include "tumble/physics/body/motion_properties.h"
+#include "tumble/physics/body/rigid_body_step.h"
 #include "tumble/physics/body/sleep.h"
 #include "tumble/physics/collision/cast_utils.h"
 #include "tumble/physics/collision/narrowphase.h"
@@ -22,6 +23,9 @@ namespace ccd {
 
 void reset_ccd_body(CCD::Body &ccd_body) {
     ccd_body.body_index = ~0u;
+    ccd_body.displacement = vec3f::zero();
+    ccd_body.threshold_sq = 0.0f;
+    ccd_body.max_penetration = 0.0f;
     ccd_body.hit_body_index = ~0u;
     ccd_body.contact_normal = vec3f::zero();
     ccd_body.contact_point = vec3f::zero();
@@ -36,41 +40,28 @@ void clear(CCD &ccd, Bodies &bodies, TempAllocator &temp) {
         const RigidBody &body = *bodies.pool[ccd.ccd_bodies[i].body_index];
         if (body.set_index != solver_set::NONE) bodies::sim(bodies, body).ccd_body_index = -1;
     }
-    temp_allocator::free_span(temp, ccd.trajectories);
-    ccd.trajectories = {};
-    temp_allocator::free(temp, ccd.ccd_bodies.data, ccd.ccd_body_capacity);
+    temp_allocator::free_span(temp, ccd.ccd_bodies);
     ccd.ccd_bodies = {};
-    ccd.ccd_body_capacity = 0;
-}
-
-AABox compute_swept_aabb(const BodySim &sim, Vec3f displacement) {
-    const AABox aabb = sim.aabb;
-    return aabox::union_(aabb, {vec3f::add(aabb.min, displacement), vec3f::add(aabb.max, displacement)});
 }
 
 struct CCDSweep {
     World *world;
-    WorkerContext *worker;
-    uint32_t ccd_index;
-    const CCD::Trajectory *path;
+    CCD::Body *cast;
     RigidBody *body_a;
     const RigidBody *body_b;
     Vec3f target_displacement;
-    Vec3f relative_displacement;
-    float max_penetration;
     CastShapeSettings cast_settings;
-    bool can_skip_hit;
     CastShapeHit hit;
-    CCDHit candidate;
 };
 
-static void collect_hit(CCDSweep &sweep) {
+static void collect_hit(WorkerContext &worker, CCDSweep &sweep, uint32_t index) {
     const CastShapeHit &hit = sweep.hit;
-    CCDHit &candidate = sweep.candidate;
-    ContactManifold &m = sweep.worker->narrowphase.ccd_manifold;
+    ContactManifold &m = worker.narrowphase.ccd_manifold;
     m.base_offset = bodies::sim(sweep.world->bodies, *sweep.body_a).center_of_mass_position;
     manifold::manifold_between_two_faces(m, hit.point_a, hit.point_b, hit.penetration_axis, sweep.world->settings.ccd.manifold_tolerance,
                                          hit.face_a, hit.face_b);
+    CCDHit candidate = {};
+    candidate.ccd_index = index;
     candidate.sub_shape_id_a = hit.sub_shape_id_a;
     candidate.sub_shape_id_b = hit.sub_shape_id_b;
     candidate.penetration = hit.penetration_depth;
@@ -79,52 +70,77 @@ static void collect_hit(CCDSweep &sweep) {
         vec3f::store(candidate.points_a[i], manifold::get_world_space_contact_point_on_a(m, i));
         vec3f::store(candidate.points_b[i], manifold::get_world_space_contact_point_on_b(m, i));
     }
-    candidate.contact_point = vec3f::scale(vec3f::add(hit.point_a, hit.point_b), 0.5f);
+    sweep.cast->contact_point = hit.point_b;
     if (m.num_contact_points > 1) {
         Vec3f sum = vec3f::zero();
-        for (uint32_t j = 0; j < m.num_contact_points; j++)
-            sum = vec3f::add(sum, vec3f::add(m.relative_contact_points_on_a[j], m.relative_contact_points_on_b[j]));
-        candidate.contact_point = vec3f::add(m.base_offset, vec3f::scale(sum, 0.5f / (float)m.num_contact_points));
+        for (uint32_t j = 0; j < m.num_contact_points; j++) sum = vec3f::add(sum, m.relative_contact_points_on_b[j]);
+        sweep.cast->contact_point = vec3f::add(m.base_offset, vec3f::scale(sum, 1.0f / (float)m.num_contact_points));
     }
-    sweep.worker->ccd_hits.push(candidate);
+    worker.ccd_hits.push(candidate);
+}
+
+static int32_t contact_index(World &world, RigidBody &a, RigidBody &b) {
+    const int32_t index = contacts::find_contact(world.contacts, a, b);
+    return index == contacts::INVALID_CONTACT_KEY ? contacts::create_contact(world.contacts, a, b) : index;
+}
+
+static bool validate_hit(CastShapeCollector &collector, CCDSweep &sweep, const CastShapeHit &hit, Vec3f normal) {
+    World &world = *sweep.world;
+    ContactListener *listener = world.events.listener;
+    if (!listener || (!listener->on_body_pair_validate && !listener->on_contact_validate)) return true;
+    RigidBody &target = *world.bodies.pool[sweep.body_b->index];
+    const bool swap = sweep.body_a->id > target.id;
+    RigidBody &a = swap ? target : *sweep.body_a;
+    RigidBody &b = swap ? *sweep.body_a : target;
+    const int32_t index = contact_index(world, a, b);
+    if (contacts::rejects_pair(world.contacts, world.events, a, b, index)) {
+        cast_shape::force_early_out(collector);
+        return false;
+    }
+    if (!listener->on_contact_validate) return true;
+    const SubShapeId sub_a = swap ? hit.sub_shape_id_b : hit.sub_shape_id_a;
+    const SubShapeId sub_b = swap ? hit.sub_shape_id_a : hit.sub_shape_id_b;
+    Float3 point_a, point_b;
+    vec3f::store(point_a, swap ? hit.point_b : hit.point_a);
+    vec3f::store(point_b, swap ? hit.point_a : hit.point_b);
+    const ContactEvent event = contact_constraints::make_contact_event(index, a, b, sub_a, sub_b,
+        shapes::get_shape_material(a.shape, sub_a), shapes::get_shape_material(b.shape, sub_b),
+        swap ? vec3f::negate(normal) : normal, hit.penetration_depth, 1, &point_a, &point_b);
+    return listener->on_contact_validate(*listener, event);
 }
 
 static void ccd_add_hit(CastShapeCollector &collector, const CastShapeHit &hit) {
     CCDSweep &sweep = *static_cast<CCDSweep *>(collector.context);
+    CCD::Body &cast = *sweep.cast;
     const float fraction = hit.fraction;
-
+    if (fraction >= cast.fraction_plus_slop) return;
     const Vec3f normal = vec3f::normalize(hit.penetration_axis);
+    const float denominator = vec3f::dot(normal, cast.displacement);
+    if (denominator <= cast.max_penetration) return;
+    const float fraction_plus_slop = fraction + cast.max_penetration / denominator;
+    if (!(fraction_plus_slop < cast.fraction_plus_slop) || !validate_hit(collector, sweep, hit, normal)) return;
 
-    // A cast starting in contact has already spent part of its penetration allowance.
-    const float denominator = vec3f::dot(normal, sweep.relative_displacement);
-    const float allowance = fraction == 0.0f ? scalar::max(0.0f, sweep.max_penetration - hit.penetration_depth) : sweep.max_penetration;
-    if (denominator <= allowance) return;
-    const float fraction_plus_slop = fraction + allowance / denominator;
-
-    if (fraction_plus_slop >= 1.0f || fraction >= collector.early_out_fraction) return;
-
+    cast.hit_body_index = sweep.body_b->index;
+    cast.fraction = fraction;
+    cast.fraction_plus_slop = fraction_plus_slop;
+    cast.contact_normal = normal;
+    collector.early_out_fraction = fraction_plus_slop;
     cast_shape::copy_hit(sweep.hit, hit);
-    CCDHit &candidate = sweep.candidate;
-    candidate.ccd_index = sweep.ccd_index;
-    candidate.body_index = sweep.body_b->index;
-    candidate.fraction = fraction;
-    candidate.fraction_plus_slop = fraction_plus_slop;
-    candidate.normal = normal;
-
-    // the cast assumed body b still; a linear cast body b has not moved yet, so the hit moves with it to the impact
     const Vec3f body_b_motion = vec3f::scale(sweep.target_displacement, fraction);
-    if (!vec3f::exact_equals(body_b_motion, vec3f::zero())) {
+    if (vec3f::squared_length(body_b_motion) > 1.0e-12f) {
         sweep.hit.point_a = vec3f::add(sweep.hit.point_a, body_b_motion);
         sweep.hit.point_b = vec3f::add(sweep.hit.point_b, body_b_motion);
         for (uint32_t i = 0; i < sweep.hit.face_a.num_vertices; i++) sweep.hit.face_a.vertices[i] = vec3f::add(sweep.hit.face_a.vertices[i], body_b_motion);
         for (uint32_t i = 0; i < sweep.hit.face_b.num_vertices; i++) sweep.hit.face_b.vertices[i] = vec3f::add(sweep.hit.face_b.vertices[i], body_b_motion);
     }
-
-    collect_hit(sweep);
-    if (!sweep.can_skip_hit && sweep.body_b->motion_type != MotionType::DYNAMIC) collector.early_out_fraction = fraction;
 }
 
-/** a body the swept bounds reach: the filters, a ray test against its bounds, then the shape cast */
+static Vec3f body_motion(const World &world, const RigidBody &body, const BodySim &sim) {
+    if (body.motion_type == MotionType::DYNAMIC && sim.motion.motion_quality == MotionQuality::LINEAR_CAST)
+        return vec3f::scale(bodies::linear_velocity(world.bodies, body), world.delta_time);
+    return vec3f::zero();
+}
+
 static void visit_ccd_body(BodyVisitor *visitor, const RigidBody *body_b) {
     CCDSweep &sweep = *static_cast<CCDSweep *>(visitor->context);
     World &world = *sweep.world;
@@ -132,30 +148,19 @@ static void visit_ccd_body(BodyVisitor *visitor, const RigidBody *body_b) {
 
     if (body_a.index == body_b->index) return;
 
-    // two ccd bodies: the lower body index does the pair
-    const int32_t ccd_body_b_index = bodies::sim(world.bodies, *body_b).ccd_body_index;
-    if (ccd_body_b_index >= 0 && body_a.index > body_b->index) return;
-
-    if (!filter::should_pair_collide(body_a.collision_groups, body_a.collision_mask, body_b->collision_groups, body_b->collision_mask)) return;
-    if (!constraints::should_bodies_collide(world.constraints, body_a, *body_b)) return;
-
-    // ccd supports no sensors
-    if (body_b->sensor) return;
-
-    const uint32_t target_index = bodies::active_index(*body_b);
-    const CCD::Trajectory *target = target_index < world.ccd.trajectories.length ? &world.ccd.trajectories[target_index] : nullptr;
-    sweep.target_displacement = target ? target->displacement : vec3f::zero();
-    sweep.relative_displacement = vec3f::subtract(sweep.path->displacement, sweep.target_displacement);
-    const float threshold = ccd_body_b_index >= 0 ? scalar::min(sweep.path->threshold, target->threshold) : sweep.path->threshold;
-    if (vec3f::squared_length(sweep.relative_displacement) < threshold * threshold) return;
-    sweep.max_penetration = ccd_body_b_index >= 0 ? scalar::min(sweep.path->max_penetration, target->max_penetration) : sweep.path->max_penetration;
-
-    const BodySim &sim_a = bodies::sim(world.bodies, body_a);
     const BodySim &sim_b = bodies::sim(world.bodies, *body_b);
+    if (sim_b.ccd_body_index >= 0 && body_a.id > body_b->id) return;
+    if (!filter::should_pair_collide(body_a.collision_groups, body_a.collision_mask, body_b->collision_groups, body_b->collision_mask)) return;
+    if (!constraints::should_bodies_collide(world.constraints, body_a, *body_b) || body_b->sensor) return;
+
+    sweep.target_displacement = body_motion(world, *body_b, sim_b);
+    const Vec3f direction = vec3f::subtract(sweep.cast->displacement, sweep.target_displacement);
+    if (vec3f::squared_length(direction) < sweep.cast->threshold_sq) return;
+    const BodySim &sim_a = bodies::sim(world.bodies, body_a);
     const Vec3f extent = vec3f::scale(aabox::size(sim_a.aabb), 0.5f);
     const AABox expanded = aabox::expand_by_extents(sim_b.aabb, extent);
-    const Rayf ray = {aabox::center(sim_a.aabb), sweep.relative_displacement, 1.0f};
-    if (!cast_utils::ray_hits_box3(ray, expanded)) return;
+    const Rayf ray = {aabox::center(sim_a.aabb), direction, 1.0f};
+    if (cast_utils::ray_distance_to_box3(ray, expanded) > visitor->early_out_fraction) return;
 
     sweep.body_b = body_b;
     CastShapeCollector collector = cast_shape::create_collector(CollectorKind::CUSTOM);
@@ -164,45 +169,40 @@ static void visit_ccd_body(BodyVisitor *visitor, const RigidBody *body_b) {
     collector.context = &sweep;
     collector.early_out_fraction = visitor->early_out_fraction;
 
-    sweep.cast_settings.collide_with_backfaces_triangles = world.settings.narrowphase.collide_with_backfaces;
-    sweep.cast_settings.collide_only_with_active_edges = world.settings.narrowphase.collide_only_with_active_edges;
-    sweep.cast_settings.active_edge_movement_direction = sweep.relative_displacement;
+    sweep.cast_settings.active_edge_movement_direction = direction;
 
     narrowphase::cast_shape_vs_shape(collector, sweep.cast_settings, body_a.shape, sub_shape::builder(), transform::make(sim_a.position, sim_a.quaternion),
-                                     sweep.relative_displacement, body_b->shape, sub_shape::builder(), transform::make(sim_b.position, sim_b.quaternion));
+                                     direction, body_b->shape, sub_shape::builder(), transform::make(sim_b.position, sim_b.quaternion));
 
-    visitor->early_out_fraction = scalar::min(visitor->early_out_fraction, collector.early_out_fraction);
+    visitor->early_out_fraction = sweep.cast->fraction_plus_slop;
 }
 
-static bool report_hit(ContactSettings &settings, World &world, RigidBody &body_a, RigidBody &body_b, const CCDHit &hit) {
+static void report_hit(World &world, const CCDHit &hit) {
+    CCD::Body &cast = world.ccd.ccd_bodies[hit.ccd_index];
+    RigidBody &body_a = *world.bodies.pool[cast.body_index];
+    RigidBody &body_b = *world.bodies.pool[cast.hit_body_index];
     const bool swap = body_a.id > body_b.id;
     RigidBody &a = swap ? body_b : body_a;
     RigidBody &b = swap ? body_a : body_b;
-    int32_t index = contacts::find_contact(world.contacts, a, b);
-    if (index == contacts::INVALID_CONTACT_KEY) index = contacts::create_contact(world.contacts, a, b);
-    if (contacts::rejects_pair(world.contacts, world.events, a, b, index)) return false;
-
+    const int32_t index = contact_index(world, a, b);
     Contacts::Contact &contact = world.contacts.contacts[(uint32_t)index];
     const SubShapeId sub_a = swap ? hit.sub_shape_id_b : hit.sub_shape_id_a;
     const SubShapeId sub_b = swap ? hit.sub_shape_id_a : hit.sub_shape_id_b;
     Manifold *record = contacts::find_manifold(world.contacts, contact, sub_a, sub_b);
-    Manifold reported = {};
-    reported.sub_shape_id_a = sub_a;
-    reported.sub_shape_id_b = sub_b;
-    reported.accepted = record && record->accepted;
-    reported.began = record && record->began;
+    if (!record) record = contacts::add_manifold(world.contacts, contact, sub_a, sub_b);
+    record->last_processed_frame = world.contacts.frame_stamp;
     const int32_t material_a = shapes::get_shape_material(a.shape, sub_a);
     const int32_t material_b = shapes::get_shape_material(b.shape, sub_b);
+    ContactSettings &settings = cast.contact_settings;
     contact_constraints::combine_materials(settings, world.contact_constraints, a, material_a, b, material_b);
-    if (!contact_constraints::report_manifold(world.events.contact_begins, world.events, reported, settings, index, a, b, material_a, material_b,
-                                              swap ? vec3f::negate(hit.normal) : hit.normal, hit.penetration, hit.num_points,
-                                              swap ? hit.points_b : hit.points_a, swap ? hit.points_a : hit.points_b)) return false;
-
-    if (!record) record = contacts::add_manifold(world.contacts, contact, sub_a, sub_b);
-    record->accepted = reported.accepted;
-    record->began = reported.began;
-    record->last_processed_frame = world.contacts.frame_stamp;
-    if (settings.is_sensor) return false;
+    contact_constraints::report_manifold(world.events.contact_begins, world.events, *record, settings, index, a, b, material_a, material_b,
+                                         swap ? vec3f::negate(cast.contact_normal) : cast.contact_normal, hit.penetration, hit.num_points,
+                                         swap ? hit.points_b : hit.points_a, swap ? hit.points_a : hit.points_b, false);
+    if (settings.is_sensor) {
+        cast.fraction_plus_slop = 1.0f;
+        cast.hit_body_index = ~0u;
+        return;
+    }
     if (swap) {
         const float inv_mass_scale = settings.inv_mass_scale_1;
         settings.inv_mass_scale_1 = settings.inv_mass_scale_2;
@@ -211,7 +211,6 @@ static bool report_hit(ContactSettings &settings, World &world, RigidBody &body_
         settings.inv_inertia_scale_1 = settings.inv_inertia_scale_2;
         settings.inv_inertia_scale_2 = inv_inertia_scale;
     }
-    return true;
 }
 
 static constexpr uint32_t CCD_MIN_RANGE = 4;
@@ -223,22 +222,20 @@ static void find_ccd_range(HitRange &range, World &world, uint32_t begin, uint32
     Filter &body_filter = worker.ccd_filter;
 
     CCDSweep sweep = {};
-    sweep.worker = &worker;
-    const ContactListener *listener = world.events.listener;
-    sweep.can_skip_hit = events::reports_contacts(world.events) || (listener && listener->on_body_pair_validate);
     sweep.world = &world;
     sweep.cast_settings = cast_shape::default_settings();
     sweep.cast_settings.collect_faces = true;
     sweep.cast_settings.return_deepest_point = true;
     sweep.cast_settings.collide_with_backfaces_convex = false;
+    sweep.cast_settings.collide_with_backfaces_triangles = false;
+    sweep.cast_settings.collide_only_with_active_edges = world.settings.narrowphase.collide_only_with_active_edges;
 
     for (uint32_t i = begin; i < end; i++) {
         CCD::Body &ccd_body = world.ccd.ccd_bodies[i];
         RigidBody &body_a = *world.bodies.pool[ccd_body.body_index];
 
         const AABox &bounds = bodies::sim(world.bodies, body_a).aabb;
-        sweep.ccd_index = i;
-        sweep.path = &world.ccd.trajectories[body_a.local_index];
+        sweep.cast = &ccd_body;
         sweep.body_a = &body_a;
 
         BodyVisitor visitor = body_visitor::create(visit_ccd_body, &sweep);
@@ -246,16 +243,25 @@ static void find_ccd_range(HitRange &range, World &world, uint32_t begin, uint32
         visitor.cast_fat_leaves = true;
 
         filter::set_from_layer(body_filter, world.settings.layers, body_a.object_layer, body_a.collision_groups, body_a.collision_mask);
-        broadphase::cast_aabb(world.broadphase, world.bodies, bounds, sweep.path->displacement, body_filter, visitor);
+        broadphase::cast_aabb(world.broadphase, world.bodies, bounds, ccd_body.displacement, body_filter, visitor);
+        if (ccd_body.hit_body_index != ~0u) collect_hit(worker, sweep, i);
     }
     range.end = worker.ccd_hits.length;
 }
 
-[[gnu::noinline]] collections::Span<HitRange> find_contacts(World &world) {
+[[gnu::noinline]] void find_contacts(World &world) {
     const uint32_t count = world.ccd.ccd_bodies.length;
-    if (!count) return {};
-    return parallel_for_outputs(world.ccd_outputs, world, count, CCD_MIN_RANGE,
+    if (!count) return;
+    const ContactListener *listener = world.events.listener;
+    const bool validates = listener && (listener->on_body_pair_validate || listener->on_contact_validate);
+    const auto ranges = parallel_for_outputs(world.ccd_outputs, world, count, validates ? count : CCD_MIN_RANGE,
         [&](HitRange &range, uint32_t begin, uint32_t end, uint32_t worker) { find_ccd_range(range, world, begin, end, worker); });
+    for (uint32_t r = 0; r < ranges.length; r++) {
+        const HitRange &range = ranges[r];
+        const auto &hits = world.workers[range.worker].ccd_hits;
+        for (uint32_t i = range.begin; i < range.end; i++) report_hit(world, hits[i]);
+    }
+    for (uint32_t w = 0; w < world.workers.length; w++) world.workers[w].ccd_hits.length = 0;
 }
 
 /** the world inverse inertia of a dynamic body at its rotation, scaled by a contact's inverse inertia scale */
@@ -277,19 +283,14 @@ static void resolve_ccd_contact(World &world, const CCD::Body &ccd_body, RigidBo
 
     const Vec3f contact_point = ccd_body.contact_point;
     const Vec3f contact_normal = ccd_body.contact_normal;
-    const auto paths = world.ccd.trajectories;
-    const Vec3f center_a = vec3f::scale_and_add(sim_a.center_of_mass_position, paths[body_a.local_index].displacement, ccd_body.fraction);
-    const uint32_t target_index = bodies::active_index(body_b);
-    const Vec3f center_b = target_index < paths.length ?
-        vec3f::scale_and_add(sim_b.center_of_mass_position, paths[target_index].displacement, ccd_body.fraction) : sim_b.center_of_mass_position;
+    const Vec3f center_a = vec3f::scale_and_add(sim_a.center_of_mass_position, ccd_body.displacement, ccd_body.fraction);
     const Vec3f r1_plus_u = vec3f::subtract(contact_point, center_a);
-    const Vec3f r2 = vec3f::subtract(contact_point, center_b);
+    const Vec3f r2 = vec3f::subtract(contact_point, sim_b.center_of_mass_position);
 
     const Vec3f v1 = bodies::get_velocity_at_point_com(bodies, body_a, r1_plus_u);
     const Vec3f v2 = TYPE_B != MotionType::STATIC ? bodies::get_velocity_at_point_com(bodies, body_b, r2) : vec3f::zero();
     const Vec3f relative_velocity = vec3f::subtract(v2, v1);
     const float normal_velocity = vec3f::dot(relative_velocity, contact_normal);
-    if (normal_velocity >= 0.0f) return;
 
     const ContactSettings &settings = ccd_body.contact_settings;
 
@@ -355,7 +356,10 @@ static void resolve_ccd_contact(World &world, const CCD::Body &ccd_body, RigidBo
 }
 
 static void apply_ccd(World &world, const CCD::Body &ccd_body, RigidBody &body_a, RigidBody &body_b) {
-    if (body_a.motion_type != MotionType::DYNAMIC) return;
+    if (body_b.motion_type == MotionType::DYNAMIC) {
+        sleep::wake(world, &body_b);
+        world.islands.list[body_b.island.island].awake_stamp = world.islands.stamp;
+    }
     switch (body_b.motion_type) {
         case MotionType::STATIC: resolve_ccd_contact<MotionType::STATIC>(world, ccd_body, body_a, body_b); break;
         case MotionType::KINEMATIC: resolve_ccd_contact<MotionType::KINEMATIC>(world, ccd_body, body_a, body_b); break;
@@ -363,62 +367,40 @@ static void apply_ccd(World &world, const CCD::Body &ccd_body, RigidBody &body_a
     }
 }
 
-static void commit_hit(World &world, const CCDHit &hit) {
-    CCD::Body &cast = world.ccd.ccd_bodies[hit.ccd_index];
-    RigidBody &a = *world.bodies.pool[cast.body_index];
-    RigidBody &b = *world.bodies.pool[hit.body_index];
-    const auto paths = world.ccd.trajectories;
-    CCD::Trajectory &path = paths[a.local_index];
-    if (path.stop < 1.0f) return;
-    const uint32_t target_index = bodies::active_index(b);
-    CCD::Trajectory *target = b.motion_type == MotionType::DYNAMIC && target_index < paths.length ? &paths[target_index] : nullptr;
-    if (target && target->stop < 1.0f) return;
-
-    ContactSettings settings = {};
-    if (!report_hit(settings, world, a, b, hit)) return;
-    cast.hit_body_index = hit.body_index;
-    cast.fraction = hit.fraction;
-    cast.fraction_plus_slop = hit.fraction_plus_slop;
-    cast.contact_normal = hit.normal;
-    cast.contact_point = hit.contact_point;
-    cast.contact_settings = settings;
-
-    path.stop = hit.fraction_plus_slop;
-    if (target) target->stop = path.stop;
-    if (b.motion_type == MotionType::DYNAMIC) {
-        sleep::wake(world, &b);
-        world.islands.list[b.island.island].awake_stamp = world.islands.stamp;
-    }
-    apply_ccd(world, cast, a, b);
-}
-
-struct HitReference {
+struct CastReference {
     uint64_t key;
-    const CCDHit *hit;
+    CCD::Body *cast;
 };
 
-[[gnu::noinline]] void resolve_contacts(World &world, collections::Span<HitRange> ranges) {
-    uint32_t count = 0;
-    for (uint32_t i = 0; i < ranges.length; i++) count += ranges[i].end - ranges[i].begin;
+[[gnu::noinline]] void resolve_contacts(World &world) {
+    const auto casts = world.ccd.ccd_bodies;
+    if (!casts.length) return;
     TempAllocator &temp = world.temp_allocator;
-    auto hits = temp_allocator::allocate_span<HitReference>(temp, count);
-    auto scratch = temp_allocator::allocate_span<HitReference>(temp, count);
-    uint32_t ordinal = 0;
-    for (uint32_t r = 0; r < ranges.length; r++) {
-        const HitRange &range = ranges[r];
-        const auto &source = world.workers[range.worker].ccd_hits;
-        for (uint32_t i = range.begin; i < range.end; i++) {
-            const CCDHit &hit = source[i];
-            const uint64_t time = __builtin_bit_cast(uint32_t, hit.fraction);
-            hits[ordinal] = {(time << 32) | ordinal, &hit};
-            ordinal++;
-        }
+    auto order = temp_allocator::allocate_span<CastReference>(temp, casts.length);
+    auto scratch = temp_allocator::allocate_span<CastReference>(temp, casts.length);
+    for (uint32_t i = 0; i < casts.length; i++) {
+        CCD::Body &cast = casts[i];
+        const uint64_t time = __builtin_bit_cast(uint32_t, cast.fraction_plus_slop);
+        order[i] = {(time << 32) | world.bodies.pool[cast.body_index]->id, &cast};
     }
-    const HitReference *sorted = sort::radix_sort_by(hits.data, scratch.data, count, [](const HitReference &ref) { return ref.key; });
-    for (uint32_t i = 0; i < count; i++) commit_hit(world, *sorted[i].hit);
-    for (uint32_t w = 0; w < world.workers.length; w++) world.workers[w].ccd_hits.length = 0;
+    const CastReference *sorted = sort::radix_sort_by(order.data, scratch.data, casts.length, [](const CastReference &ref) { return ref.key; });
+    for (uint32_t i = 0; i < casts.length; i++) {
+        const CCD::Body &cast = *sorted[i].cast;
+        RigidBody &a = *world.bodies.pool[cast.body_index];
+        if (cast.hit_body_index != ~0u) {
+            RigidBody &b = *world.bodies.pool[cast.hit_body_index];
+            const int32_t index = bodies::sim(world.bodies, b).ccd_body_index;
+            CCD::Body *other = index >= 0 ? &casts[(uint32_t)index] : nullptr;
+            if (other && other->fraction > cast.fraction) {
+                other->hit_body_index = ~0u;
+                other->fraction_plus_slop = cast.fraction;
+            }
+            if (!other || other->fraction >= cast.fraction) apply_ccd(world, cast, a, b);
+        }
+        rigid_body_step::add_position_step(bodies::sim(world.bodies, a), vec3f::scale(cast.displacement, cast.fraction_plus_slop));
+    }
     temp_allocator::free_span(temp, scratch);
-    temp_allocator::free_span(temp, hits);
+    temp_allocator::free_span(temp, order);
 }
 
 }  // namespace ccd

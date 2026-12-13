@@ -380,6 +380,14 @@ A triangle mesh has no volume, so it has no mass. A dynamic body with a mesh sha
 
 ### Continuous collision detection
 
+Each fast, non-sensor dynamic body with linear casting enabled sweeps along its own displacement. When both bodies
+cast, only the one with the lower body ID checks the pair. Two fast bodies can pass through each other if that sweep
+misses the other body's starting bounds.
+
+The cast allows up to `settings.ccd.max_penetration` of additional travel along the contact normal, 2 cm by default.
+A listener can reject a candidate during validation to let the cast keep searching. Turning the selected contact into
+a sensor cancels the response and lets the body travel the full step without checking for a farther obstacle.
+
 <Snippet source="./cpp/bodies.cpp" select="ccd" />
 
 <ExamplesTable ids="example_continuous_collision_detection" />

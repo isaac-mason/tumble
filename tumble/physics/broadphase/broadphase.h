@@ -43,7 +43,7 @@ Rebuild next_rebuild(Broadphase &broadphase, const Bodies &bodies);
 /** updates a body's aabb in the broadphase; returns true iff the body escaped its fat leaf aabb */
 bool update_body(Broadphase &broadphase, const RigidBody *body, const BodySim &sim);
 /** whether the body has left its fat leaf aabb; reads the tree only, so workers may ask for their own bodies at once */
-bool prepare_move(AABox &fat_bounds, const Broadphase &broadphase, const RigidBody *body, const BodySim &sim, const AABox &bounds, bool force);
+bool prepare_move(AABox &fat_bounds, const Broadphase &broadphase, const RigidBody *body, const BodySim &sim);
 /** the fat leaf aabb of a body that escapes replaced, the tree's ancestors left for refit */
 void move_escaped(Broadphase &broadphase, const RigidBody *body, const AABox &fat_bounds);
 /** the body's leaf marked moved without changing its fat box: the next pair finding looks for its overlaps again */

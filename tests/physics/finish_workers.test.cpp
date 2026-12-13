@@ -60,7 +60,7 @@ void test_finish_workers_the_scene_uses_finish_blocks_and_runs_ccd_on_a_later_wo
     release_world_scene(scene.world_scene);
 }
 
-void test_finish_workers_ccd_listener_hears_hits_in_impact_order(TestCtx &ctx) {
+void test_finish_workers_ccd_listener_hears_hits_in_cast_order(TestCtx &ctx) {
     struct Listener : ContactListener {
         collections::Array<uint32_t> bullets;
     };
@@ -88,27 +88,23 @@ void test_finish_workers_ccd_listener_hears_hits_in_impact_order(TestCtx &ctx) {
             const RigidBody &body = *w.world->bodies.pool[cast.body_index];
             const BodySim &sim = bodies::sim(w.world->bodies, body);
             CHECK(ctx, sim.ccd_body_index == (int32_t)i);
-            const CCD::Trajectory &path = w.world->ccd.trajectories[body.local_index];
-            CHECK_NEAR(ctx, vec3f::z(sim.position), vec3f::z(path.displacement) * path.stop, 1.0e-6f);
+            CHECK_NEAR(ctx, vec3f::z(sim.position), vec3f::z(cast.displacement) * cast.fraction_plus_slop, 1.0e-6f);
             CHECK_NEAR(ctx, vec3f::z(aabox::center(sim.aabb)), vec3f::z(sim.position), 1.0e-6f);
             const AABox fat = broadphase::read_fat_bounds(w.world->broadphase, body);
             CHECK(ctx, aabox::contains(fat, sim.aabb));
-            CHECK(ctx, path.expanded_bounds);
             CHECK(ctx, aabox::contains(aabox::expand_by_margin(sim.aabb, 0.05f), fat));
             CHECK(ctx, !aabox::contains_point(fat, vec3f::make((float)i, 0.0f, 0.0f)));
             if (cast.hit_body_index == ~0u) continue;
             hit++;
         }
         CHECK(ctx, hit == listener.bullets.length);
-        float previous = -1.0f;
         int32_t ordinal = -1;
         for (uint32_t i = 0; i < listener.bullets.length; i++) {
             const RigidBody &body = *w.world->bodies.pool[listener.bullets[i]];
             const int32_t index = bodies::sim(w.world->bodies, body).ccd_body_index;
             const CCD::Body &cast = bodies[(uint32_t)index];
             CHECK(ctx, cast.hit_body_index != ~0u);
-            CHECK(ctx, cast.fraction > previous || (cast.fraction == previous && index > ordinal));
-            previous = cast.fraction;
+            CHECK(ctx, index > ordinal);
             ordinal = index;
         }
         release_world_scene(w);

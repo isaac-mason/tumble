@@ -131,9 +131,9 @@ inline bool reports_contacts(const WorldEvents &events) {
 }
 
 /** false when the listener rejects the contact; the settings as its added or persisted hook left them */
-inline bool report_contact(WorldEvents &events, bool persisted, const ContactEvent &contact, ContactSettings &settings) {
+inline bool report_contact(WorldEvents &events, bool persisted, const ContactEvent &contact, ContactSettings &settings, bool validate = true) {
     ContactListener &listener = *events.listener;
-    if (listener.on_contact_validate != nullptr && !listener.on_contact_validate(listener, contact)) return false;
+    if (validate && listener.on_contact_validate != nullptr && !listener.on_contact_validate(listener, contact)) return false;
     const OnContactAdded hook = persisted ? listener.on_contact_persisted : listener.on_contact_added;
     if (hook != nullptr) hook(listener, contact, settings);
     return true;
