@@ -32,8 +32,8 @@ void clear(PairScratch &scratch) {
     scratch.group_ends.length = 0;
 }
 
-void add_manifold(PairScratch &scratch, Vec3f normal, uint32_t first_point, uint32_t point_count, SubShapeId sub_shape_id_a,
-                  SubShapeId sub_shape_id_b) {
+static void add_manifold(PairScratch &scratch, Vec3f normal, uint32_t first_point, uint32_t point_count, SubShapeId sub_shape_id_a,
+                         SubShapeId sub_shape_id_b) {
     PairManifold manifold;
     vec3f::store(manifold.normal, normal);
     manifold.first_point = first_point;
@@ -41,16 +41,6 @@ void add_manifold(PairScratch &scratch, Vec3f normal, uint32_t first_point, uint
     manifold.sub_shape_id_a = sub_shape_id_a;
     manifold.sub_shape_id_b = sub_shape_id_b;
     scratch.manifolds.push(manifold);
-}
-
-void add_manifold(PairContext &context, Vec3f normal, const PairPoint *points, uint32_t count, SubShapeId sub_shape_id_a,
-                  SubShapeId sub_shape_id_b) {
-    PairScratch &scratch = *context.scratch;
-    const uint32_t first = scratch.points.length;
-    for (uint32_t i = 0; i < count; i++) scratch.points.push(points[i]);
-    if (count > manifold::MAX_CONTACT_POINTS) reduce_points(scratch.points.data + first, count, normal, normal);
-    scratch.points.length = first + count;
-    add_manifold(scratch, normal, first, count, sub_shape_id_a, sub_shape_id_b);
 }
 
 namespace {

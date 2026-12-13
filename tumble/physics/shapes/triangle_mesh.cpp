@@ -411,7 +411,6 @@ static void for_each_leaf_index(const Shape *shape, const AABox &bounds, LeafInd
 struct CastSphereContext {
     CastShapeCollector *collector;
     const CastShapeSettings *settings;
-    const Shape *sphere_shape;
     const TriangleMeshShape::Data *data;
     SubShapeId sub_shape_id_a;
     const SubShapeIdBuilder *sub_shape_id_b;
@@ -486,7 +485,6 @@ void cast_sphere_vs_triangle_mesh(CastShapeCollector &collector, const CastShape
     CastSphereContext context;
     context.collector = &collector;
     context.settings = &settings;
-    context.sphere_shape = shape_a;
     context.data = &data;
     context.sub_shape_id_a = sub_shape_id_a.value;
     context.sub_shape_id_b = &sub_shape_id_b;

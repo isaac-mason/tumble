@@ -139,18 +139,6 @@ PairContext create(PairScratch &scratch, Vec3f base);
 void clear(PairScratch &scratch);
 
 /**
- * a manifold of `points`, relative to the context's base (body a's origin) with the shapes' features as their feature ids,
- * matched to the last step's by sub shape ids and feature ids; `normal` is unit, in the world, from a to b. cut to four points
- * when there are more
- */
-void add_manifold(PairContext &context, Vec3f normal, const PairPoint *points, uint32_t count, SubShapeId sub_shape_id_a,
-                  SubShapeId sub_shape_id_b);
-
-/** a manifold of the points from `first_point`, made of the pair's convex shapes: matched by its sub shape ids */
-void add_manifold(PairScratch &scratch, Vec3f normal, uint32_t first_point, uint32_t point_count, SubShapeId sub_shape_id_a,
-                  SubShapeId sub_shape_id_b);
-
-/**
  * a convex pair's manifold, in a's frame, as a manifold of the pair: its points the midpoints between the surfaces,
  * `a_in_world` taking them out of a's frame
  */

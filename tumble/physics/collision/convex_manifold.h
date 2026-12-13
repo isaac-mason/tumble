@@ -14,7 +14,6 @@ TUMBLE_NAMESPACE_BEGIN
 
 namespace convex_manifold {
 
-constexpr uint32_t MAX_POINTS = 4;
 /** a triangle face clipped by a polytope face keeps up to this many points, for the caller to reduce */
 constexpr uint32_t MAX_TRIANGLE_POINTS = 16;
 constexpr float LINEAR_SLOP = 0.005f;
