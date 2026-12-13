@@ -1,3 +1,4 @@
+#include "physics/validate_islands.h"
 #include "physics/leaf_cache_scene.h"
 #include "tumble/physics/constraints/point_constraint.h"
 

@@ -45,7 +45,6 @@ bool init(uint32_t heap_begin) {
 
 uint32_t abi_version() { return runtime::abi_version(); }
 uint32_t schema_hash() { return runtime::schema_hash(); }
-float simd_check() { return runtime::simd_check(); }
 uint32_t error() { return (uint32_t)util::error(); }
 void error_clear() { util::error_clear(); }
 void *alloc_bytes(uint32_t bytes) { return util::alloc_bytes(bytes); }

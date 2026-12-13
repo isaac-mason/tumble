@@ -1,3 +1,4 @@
+#include "physics/shapes/bvh_stats.h"
 #include "tumble/physics/shapes/utils/triangle_mesh_builder.h"
 
 #include "tumble/math/scalar.h"
@@ -499,7 +500,7 @@ void test_triangle_mesh_builder_flat_grid(TestCtx &ctx) {
     // the default settings: a center-split bvh, at most 8 triangles a leaf, the root over the grid
     const Box3f &root = data->nodes[0].bounds;
     CHECK(ctx, root.min.x == 0 && root.min.y == 0 && root.max.x == (float)SIDE && root.max.y == (float)SIDE && root.max.z == 0);
-    const TriangleMeshBvhStats stats = triangle_mesh_bvh::stats(data->nodes, data->node_count);
+    const BvhStats stats = bvh_stats(data->nodes, data->node_count);
     CHECK(ctx, stats.node_count == data->node_count && stats.leaf_count >= TRIANGLES / 8);
 
     triangle_mesh_data::destroy(data);

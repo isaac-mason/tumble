@@ -1,3 +1,4 @@
+#include "physics/validate_islands.h"
 #include "tumble/physics/islands.h"
 
 #include "contact_test_scene.h"

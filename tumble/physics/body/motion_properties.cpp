@@ -391,24 +391,6 @@ void add_angular_velocity(const MotionProperties &motion_properties, BodyState &
     set_angular_velocity(motion_properties, state, vec3f::add(state.angular_velocity, velocity_delta));
 }
 
-void add_linear_velocity_step(const MotionProperties &motion_properties, BodyState &state, Vec3f linear_velocity_change) {
-    const Vec3f velocity = vec3f::add(state.linear_velocity, linear_velocity_change);
-    state.linear_velocity = apply_translation_dof_constraint(velocity, motion_properties.allowed_degrees_of_freedom);
-}
-
-void sub_linear_velocity_step(const MotionProperties &motion_properties, BodyState &state, Vec3f linear_velocity_change) {
-    const Vec3f velocity = vec3f::subtract(state.linear_velocity, linear_velocity_change);
-    state.linear_velocity = apply_translation_dof_constraint(velocity, motion_properties.allowed_degrees_of_freedom);
-}
-
-void add_angular_velocity_step(BodyState &state, Vec3f angular_velocity_change) {
-    state.angular_velocity = vec3f::add(state.angular_velocity, angular_velocity_change);
-}
-
-void sub_angular_velocity_step(BodyState &state, Vec3f angular_velocity_change) {
-    state.angular_velocity = vec3f::subtract(state.angular_velocity, angular_velocity_change);
-}
-
 void scale_to_mass(MotionProperties &motion_properties, float new_mass) {
     // the body must have finite mass to scale, and the new mass must be positive
     TUMBLE_ASSERT(motion_properties.inv_mass > 0.0f);
@@ -458,37 +440,6 @@ Vec3f multiply_world_space_inverse_inertia_by_vector(const MotionProperties &mot
 
     // mask out rows of DOFs that are not allowed
     return keep_axes(mat4f::multiply3x3_vec(rotation, local), allowed_rotation_axis);
-}
-
-void apply_gyroscopic_force(const MotionProperties &motion_properties, BodyState &state, Quatf body_quaternion, float delta_time) {
-    // calculate local space inertia tensor (a diagonal in local space); avoid dividing by zero, inertia in an axis
-    // with no inverse inertia is zero
-    const Vec3f inv_inertia = motion_properties.inv_inertia_diagonal;
-    const V128 reciprocal = v4f::div(v4f::splat(1.0f), inv_inertia.v);
-    const Vec3f local_inertia = {v4f::select(v4f::zero(), reciprocal, v4f::eq(inv_inertia.v, v4f::zero()))};
-
-    // calculate local space angular momentum
-    const Quatf inertia_space_to_world_space = quatf::multiply(body_quaternion, motion_properties.inertia_rotation);
-    const Vec3f local_angular_velocity =
-        vec3f::transform_quat(state.angular_velocity, quatf::conjugate(inertia_space_to_world_space));
-    const Vec3f local_momentum = vec3f::multiply(local_inertia, local_angular_velocity);  // L = I w
-
-    // the gyroscopic force applies a torque: T = -w x I w = -w x L
-    // calculate the new angular momentum by applying the gyroscopic force
-    Vec3f new_local_momentum = vec3f::scale_and_add(local_momentum, vec3f::cross(local_angular_velocity, local_momentum), -delta_time);
-
-    // make sure the new magnitude is the same as the old one to avoid introducing energy into the system due to the euler step
-    const float new_local_momentum_len_sq = vec3f::squared_length(new_local_momentum);
-    if (new_local_momentum_len_sq > 0.0f) {
-        const float old_local_momentum_len_sq = vec3f::squared_length(local_momentum);
-        new_local_momentum = vec3f::scale(new_local_momentum, scalar::sqrt(old_local_momentum_len_sq / new_local_momentum_len_sq));
-    } else {
-        new_local_momentum = vec3f::zero();
-    }
-
-    // convert back to world space angular velocity: w = I^-1 L
-    const Vec3f new_local_angular_velocity = vec3f::multiply(inv_inertia, new_local_momentum);
-    state.angular_velocity = vec3f::transform_quat(new_local_angular_velocity, inertia_space_to_world_space);
 }
 
 }  // namespace motion_properties

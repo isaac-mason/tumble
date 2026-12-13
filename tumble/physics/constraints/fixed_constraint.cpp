@@ -15,11 +15,6 @@ TUMBLE_NAMESPACE_BEGIN
 
 namespace fixed_constraint {
 
-
-[[maybe_unused]] static bool is_body_live(const Bodies &bodies, uint32_t index) {
-    return index < bodies.pool.length && bodies.pool[index] != nullptr && bodies.sequences[index] != bodies::SLOT_FREE;
-}
-
 static void zero_impulses(FixedConstraint &constraint) {
     constraint.linear_impulse = vec3f::zero();
     constraint.angular_impulse = vec3f::zero();

@@ -1,3 +1,4 @@
+#include "physics/body/axis_angle_step.h"
 #include "tumble/math/quatf.h"
 #include "tumble/math/vec3f.h"
 #include "tumble/physics/body/dof.h"
@@ -39,20 +40,20 @@ void test_rigid_body_step_rotation(TestCtx &ctx) {
     // a quarter turn about z in one step, composed on the left of the current rotation
     BodySim body = make_sim(dof::DOF_ALL);
     Quatf &q = body.quaternion;
-    rigid_body_step::add_rotation_step(body, vec3f::make(0.0f, 0.0f, scalar::PI * 0.5f));
+    rotate_by_axis_angle(body, vec3f::make(0.0f, 0.0f, scalar::PI * 0.5f));
     Vec3f x_axis = vec3f::transform_quat(vec3f::make(1.0f, 0.0f, 0.0f), q);
     CHECK(ctx, vec3f::distance(x_axis, vec3f::make(0.0f, 1.0f, 0.0f)) < 1e-5f);
     CHECK_NEAR(ctx, quat_length(q), 1.0f, 1e-6f);
 
     // then a quarter turn about x, applied in world space: the rotated x axis (now y) goes to z
-    rigid_body_step::add_rotation_step(body, vec3f::make(scalar::PI * 0.5f, 0.0f, 0.0f));
+    rotate_by_axis_angle(body, vec3f::make(scalar::PI * 0.5f, 0.0f, 0.0f));
     x_axis = vec3f::transform_quat(vec3f::make(1.0f, 0.0f, 0.0f), q);
     CHECK(ctx, vec3f::distance(x_axis, vec3f::make(0.0f, 0.0f, 1.0f)) < 1e-5f);
 
     // a step at or under 1e-6 rad is no step at all
     const Quatf tilted = axis_angle(vec3f::axis_y(), 0.3f);
     q = tilted;
-    rigid_body_step::add_rotation_step(body, vec3f::make(1e-7f, 0.0f, 0.0f));
+    rotate_by_axis_angle(body, vec3f::make(1e-7f, 0.0f, 0.0f));
     CHECK(ctx, same_bits(q, tilted));
 }
 

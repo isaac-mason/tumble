@@ -46,20 +46,4 @@ void build(collections::Array<BvhNode> &out, collections::Array<CompoundShape::C
 
 }  // namespace static_compound_bvh
 
-struct StaticCompoundBvhStats {
-    uint32_t node_count;
-    uint32_t leaf_count;
-    uint32_t min_depth;
-    uint32_t max_depth;
-    float avg_depth;
-    uint32_t total_children;
-};
-
-namespace static_compound_bvh {
-
-/** compute depth statistics of the bvh tree */
-StaticCompoundBvhStats stats(const BvhNode *nodes, uint32_t node_count);
-
-}  // namespace static_compound_bvh
-
 TUMBLE_NAMESPACE_END

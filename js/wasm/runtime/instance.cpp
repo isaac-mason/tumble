@@ -1,6 +1,5 @@
 #include "wasm/runtime/instance.h"
 
-#include "tumble/math/simd.h"
 #include "tumble/util/alloc.h"
 #include "tumble/util/assert.h"
 #include "tumble/util/error.h"
@@ -30,12 +29,6 @@ bool init(uint32_t heap_begin) {
 uint32_t abi_version() { return 1; }
 
 uint32_t schema_hash() { return SCHEMA_HASH; }
-
-float simd_check() {
-    const float a[3] = {1.0f, 2.0f, 3.0f};
-    const V128 v = v4f::load3(a);
-    return v4f::dot3(v, v);
-}
 
 }  // namespace runtime
 

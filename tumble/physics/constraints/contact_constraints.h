@@ -60,8 +60,7 @@ struct ContactConstraints {
 };
 
 /**
- * what the contacts of one worker made, in the order made. a worker takes a contiguous range of the colliding pairs, so
- * the workers' outputs in worker order are the whole in pair order
+ * each block covers a contiguous range of pairs. concatenating its outputs in block order preserves pair order
  */
 struct ContactOutput {
     collections::Array<ContactRow> rows;

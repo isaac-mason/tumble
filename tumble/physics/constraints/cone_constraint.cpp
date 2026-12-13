@@ -16,11 +16,6 @@ TUMBLE_NAMESPACE_BEGIN
 
 namespace cone_constraint {
 
-
-[[maybe_unused]] static bool is_body_live(const Bodies &bodies, uint32_t index) {
-    return index < bodies.pool.length && bodies.pool[index] != nullptr && bodies.sequences[index] != bodies::SLOT_FREE;
-}
-
 static void zero_impulses(ConeConstraint &constraint) {
     constraint.linear_impulse = vec3f::zero();
     constraint.swing_impulse = 0.0f;

@@ -52,19 +52,4 @@ void build(collections::Array<BvhNode> &out, TriangleMeshShape::Data &data, cons
 
 }  // namespace triangle_mesh_bvh
 
-struct TriangleMeshBvhStats {
-    uint32_t node_count;
-    uint32_t leaf_count;
-    uint32_t min_depth;
-    uint32_t max_depth;
-    float avg_depth;
-};
-
-namespace triangle_mesh_bvh {
-
-/** compute depth statistics of the bvh tree, useful for performance analysis */
-TriangleMeshBvhStats stats(const BvhNode *nodes, uint32_t node_count);
-
-}  // namespace triangle_mesh_bvh
-
 TUMBLE_NAMESPACE_END

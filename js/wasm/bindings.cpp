@@ -36,7 +36,6 @@ TUMBLE_BINDINGS {
     bind::fn(b, BIND(adapters::wasm::init), names("heapBegin"), GROWS);
     bind::fn(b, BIND(adapters::wasm::abi_version));
     bind::fn(b, BIND(adapters::wasm::schema_hash));
-    bind::fn(b, BIND(adapters::wasm::simd_check));
     bind::fn(b, BIND(adapters::wasm::error));
     bind::fn(b, BIND(adapters::wasm::error_clear));
     bind::fn(b, BIND(adapters::wasm::alloc_bytes), names("bytes"), GROWS);

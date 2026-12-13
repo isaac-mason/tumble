@@ -114,9 +114,6 @@ ConvexHullBuilder::Result initialize(ConvexHullBuilder &builder, int32_t max_ver
 /** the number of distinct vertices the hull's faces use. */
 int32_t get_num_vertices_used(const ConvexHullBuilder &builder);
 
-/** whether the hull has a face whose vertices are `indices`, in this cyclic order. */
-bool contains_face(const ConvexHullBuilder &builder, const int32_t *indices, uint32_t num_indices);
-
 /**
  * center of mass and volume of the hull, summing tetrahedra from each face's triangle fan to the
  * average face centroid. with no volume the center is that average.

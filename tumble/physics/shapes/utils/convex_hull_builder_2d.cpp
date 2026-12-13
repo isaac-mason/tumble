@@ -270,24 +270,6 @@ ConvexHullBuilder2D::Result initialize(ConvexHullBuilder2D &builder, int32_t idx
     return result;
 }
 
-bool validate_edges(const ConvexHullBuilder2D &builder) {
-    if (builder.first_edge == -1) return builder.num_edges == 0;
-
-    const collections::Array<ConvexHullBuilder2D::Edge> &pool = builder.edge_pool;
-    int32_t count = 0;
-    int32_t edge = builder.first_edge;
-    do {
-        const int32_t next = pool[edge].next_edge;
-        const int32_t prev = pool[edge].prev_edge;
-        if (next == -1 || prev == -1) return false;
-        if (pool[next].prev_edge != edge || pool[prev].next_edge != edge) return false;
-        count++;
-        edge = next;
-    } while (edge != builder.first_edge);
-
-    return count == builder.num_edges;
-}
-
 }  // namespace convex_hull_builder_2d
 
 TUMBLE_NAMESPACE_END

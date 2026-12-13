@@ -14,11 +14,6 @@ TUMBLE_NAMESPACE_BEGIN
 
 namespace distance_constraint {
 
-
-[[maybe_unused]] static bool is_body_live(const Bodies &bodies, uint32_t index) {
-    return index < bodies.pool.length && bodies.pool[index] != nullptr && bodies.sequences[index] != bodies::SLOT_FREE;
-}
-
 static void zero_impulses(DistanceConstraint &constraint) {
     constraint.impulse = 0.0f;
     constraint.lower_impulse = 0.0f;

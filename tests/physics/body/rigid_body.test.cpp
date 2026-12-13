@@ -1,3 +1,4 @@
+#include "physics/body/axis_angle_step.h"
 #include "tumble/util/error.h"
 #include "tumble/math/mat4f.h"
 #include "tumble/math/quatf.h"
@@ -452,7 +453,7 @@ void test_rigid_body_move_kinematic(TestCtx &ctx) {
     const Vec3f angular_step = vec3f::scale(rigid_body::get_angular_velocity(*f.world, body), dt);
     BodySim &sim = sim_of(f, body);
     rigid_body_step::add_position_step(sim, linear_step);
-    rigid_body_step::add_rotation_step(sim, angular_step);
+    rotate_by_axis_angle(sim, angular_step);
     rigid_body_step::derive_transform(record_of(f, body), sim);
     CHECK(ctx, vec3f::distance(rigid_body::get_position(*f.world, body), target_position) < 1e-4f);
     CHECK(ctx, scalar::abs(quatf::dot(rigid_body::get_quaternion(*f.world, body), target_quaternion)) > 1.0f - 1e-5f);

@@ -1,3 +1,4 @@
+#include "physics/shapes/bvh_stats.h"
 #include "tumble/physics/shapes/utils/triangle_mesh_bvh.h"
 #include "tumble/math/aabox.h"
 
@@ -276,7 +277,7 @@ void test_triangle_mesh_bvh_grid(TestCtx &ctx) {
             check_queries(ctx, tree, *data);
 
             // a full binary tree: one fewer internal node than leaves
-            const TriangleMeshBvhStats stats = mesh_bvh::stats(tree.data, tree.length);
+            const BvhStats stats = bvh_stats(tree.data, tree.length);
             CHECK(ctx, stats.node_count == tree.length);
             CHECK(ctx, stats.leaf_count * 2 - 1 == stats.node_count);
             CHECK(ctx, (float)stats.min_depth <= stats.avg_depth && stats.avg_depth <= (float)stats.max_depth);
@@ -298,7 +299,7 @@ void test_triangle_mesh_bvh_small(TestCtx &ctx) {
     collections::Array<BvhNode> tree = {};
     mesh_bvh::build(tree, *empty, {});
     CHECK(ctx, tree.length == 0);
-    const TriangleMeshBvhStats empty_stats = mesh_bvh::stats(tree.data, tree.length);
+    const BvhStats empty_stats = bvh_stats(tree.data, tree.length);
     CHECK(ctx, empty_stats.node_count == 0 && empty_stats.leaf_count == 0 && empty_stats.max_depth == 0);
     triangle_mesh_data::destroy(empty);
 
@@ -313,7 +314,7 @@ void test_triangle_mesh_bvh_small(TestCtx &ctx) {
     CHECK(ctx, mesh_bvh::node_tri_start(tree.data, 0) == 0 && mesh_bvh::node_tri_count(tree.data, 0) == 1);
     const Box3f &bounds = tree[0].bounds;
     CHECK(ctx, bounds.min.x == 0 && bounds.min.y == 0 && bounds.min.z == 0 && bounds.max.x == 1 && bounds.max.y == 1 && bounds.max.z == 2);
-    const TriangleMeshBvhStats single_stats = mesh_bvh::stats(tree.data, tree.length);
+    const BvhStats single_stats = bvh_stats(tree.data, tree.length);
     CHECK(ctx, single_stats.node_count == 1 && single_stats.leaf_count == 1 && single_stats.max_depth == 0);
     triangle_mesh_data::destroy(single);
 

@@ -100,6 +100,19 @@ void record_visit(BodyVisitor *visitor, const RigidBody *body) {
     if (visits->fraction_of != nullptr) visitor->early_out_fraction = visits->fraction_of[body->index];
 }
 
+void visit_fat_leaves(BodyVisitor &visitor, const TreeScene &world, const AABox &box) {
+    struct Context {
+        BodyVisitor &visitor;
+        const Bodies &bodies;
+    } context = {visitor, world.physics->bodies};
+    quad_tree::PairVisitor pairs = {[](void *data, uint32_t, uint32_t body) {
+        auto &c = *static_cast<Context *>(data);
+        c.visitor.visit(&c.visitor, c.bodies.pool[body]);
+    }, &context};
+    const PairWalk walk = {PairWalk::MOVED_BODY, &world.tree, nullptr, world.tree.root_node, 0, box};
+    quad_tree::run_pair_walk(pairs, walk, 0.0f);
+}
+
 Visits *new_visits() {
     Visits *visits = util::alloc<Visits>(1);
     util::zero(visits, sizeof(Visits));
@@ -325,7 +338,7 @@ void test_quad_tree_queries(TestCtx &ctx) {
     quad_tree::intersect_aabb(world.physics->bodies, world.tree, gap, world.filter, visitor);
     CHECK(ctx, visits->total == 0);
     visitor = visitor_for(visits);
-    quad_tree::intersect_aabb_fat_leaves(world.physics->bodies, world.tree, gap, visitor);
+    visit_fat_leaves(visitor, world, gap);
     CHECK(ctx, visits->total == 1 && vec3f::x(aabb_of(*body_at(world, visits->first)).min) == 0.0f);
 
     // a point inside one box, and on the shared face of none (faces included)
@@ -483,7 +496,7 @@ void test_quad_tree_agrees_with_brute_force(TestCtx &ctx) {
         const AABox region = aabox::make(vec3f::make(x, 0, z), vec3f::make(x + 12.0f, 20.0f, z + 12.0f));
         check([&](BodyVisitor &v) { quad_tree::intersect_aabb(world.physics->bodies, world.tree, region, world.filter, v); },
               [&](const RigidBody &b) { return boxes_overlap(aabb_of(b), region); });
-        check([&](BodyVisitor &v) { quad_tree::intersect_aabb_fat_leaves(world.physics->bodies, world.tree, region, v); },
+        check([&](BodyVisitor &v) { visit_fat_leaves(v, world, region); },
               [&](const RigidBody &b) { return boxes_overlap(quad_tree::read_body_bounds(world.tree, b), region); });
         const Rayf ray = {vec3f::make(x, 40.0f, z), vec3f::make(0.36f, -0.8f, 0.48f), 60.0f};
         check([&](BodyVisitor &v) { quad_tree::cast_ray(world.physics->bodies, world.tree, ray, world.filter, v); },

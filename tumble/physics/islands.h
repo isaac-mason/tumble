@@ -92,9 +92,6 @@ void *enqueue_split(World &world);
 /** puts to sleep each awake island no body kept awake */
 void sleep_islands(World &world);
 
-/** whether every island's lists, set and links agree with its bodies, contacts and joints, for tests */
-bool validate(World &world);
-
 }  // namespace islands
 
 TUMBLE_NAMESPACE_END

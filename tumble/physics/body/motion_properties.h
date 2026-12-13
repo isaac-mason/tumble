@@ -94,12 +94,6 @@ void add_linear_velocity(const MotionProperties &motion_properties, BodyState &s
 /** clamped */
 void add_angular_velocity(const MotionProperties &motion_properties, BodyState &state, Vec3f velocity_delta);
 
-/** the solver's steps; locked translation axes zeroed */
-void add_linear_velocity_step(const MotionProperties &motion_properties, BodyState &state, Vec3f linear_velocity_change);
-void sub_linear_velocity_step(const MotionProperties &motion_properties, BodyState &state, Vec3f linear_velocity_change);
-void add_angular_velocity_step(BodyState &state, Vec3f angular_velocity_change);
-void sub_angular_velocity_step(BodyState &state, Vec3f angular_velocity_change);
-
 /** to a new mass (> 0), the inertia kept proportional to mass */
 void scale_to_mass(MotionProperties &motion_properties, float new_mass);
 
@@ -113,9 +107,6 @@ Vec3f apply_rotation_dof_constraint(Vec3f angular_velocity, uint32_t allowed_dof
 
 /** by the world space inverse inertia without forming it, the dof constraints applied */
 Vec3f multiply_world_space_inverse_inertia_by_vector(const MotionProperties &motion_properties, Quatf body_quaternion, Vec3f vector);
-
-/** the torque T = -w x (I w) that makes spinning bodies tumble (the tennis racket theorem) */
-void apply_gyroscopic_force(const MotionProperties &motion_properties, BodyState &state, Quatf body_quaternion, float delta_time);
 
 }  // namespace motion_properties
 

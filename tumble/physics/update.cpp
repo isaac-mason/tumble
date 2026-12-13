@@ -52,8 +52,7 @@ struct BodyStage {
 
 constexpr uint32_t COLLIDE_MIN_RANGE = 20;
 
-static void read_motion_range(uint32_t begin, uint32_t end, uint32_t, void *context) {
-    BodyStage &stage = *static_cast<BodyStage *>(context);
+static void read_motion_range(BodyStage &stage, uint32_t begin, uint32_t end) {
     bool has_linear_cast = false;
     const World &world = *stage.world;
     BodyMotion *motions = stage.motions;
@@ -91,8 +90,7 @@ static void read_motion_range(uint32_t begin, uint32_t end, uint32_t, void *cont
 }
 
 /** integrates forces into velocities (a = F/m + g, v += a dt), applies damping and the velocity clamps and the dof masks */
-static void acceleration_integration_range(uint32_t begin, uint32_t end, uint32_t, void *context) {
-    const BodyStage &stage = *static_cast<const BodyStage *>(context);
+static void acceleration_integration_range(const BodyStage &stage, uint32_t begin, uint32_t end) {
     const BodyMotion *motions = stage.motions;
     BodyState *states = stage.states;
     const float delta_time = stage.substep_time;
@@ -498,8 +496,7 @@ static void add_woken_contacts(World &world, WorkerContext &worker, uint32_t &re
 }
 
 /** integrates velocities into each body's motion this step, which finish_positions moves it by */
-static void integrate_positions_range(uint32_t begin, uint32_t end, uint32_t, void *context) {
-    const BodyStage &stage = *static_cast<const BodyStage *>(context);
+static void integrate_positions_range(const BodyStage &stage, uint32_t begin, uint32_t end) {
     const BodyMotion *motions = stage.motions;
     BodyState *states = stage.states;
     const float substep_time = stage.substep_time;
@@ -698,7 +695,7 @@ static void execute_solve_block(void *context, uint32_t kind, const stage_runner
     const WorldSettings::Solver &settings = world.settings.solver;
     const collections::Span<const Constraints::JointRef> joints = {solve.joint_refs.data + block.joint_first, block.joint_end - block.joint_first};
     switch (kind) {
-        case STAGE_READ_MOTIONS: read_motion_range(block.first, block.end, 0, &solve.body_stage); break;
+        case STAGE_READ_MOTIONS: read_motion_range(solve.body_stage, block.first, block.end); break;
         case STAGE_PREPARE_JOINT_ROWS:
             for (uint32_t i = block.first; i < block.end; i++) {
                 const ConstraintId id = world.bodies.sets.sets[solver_set::AWAKE].joints[i];
@@ -711,7 +708,7 @@ static void execute_solve_block(void *context, uint32_t kind, const stage_runner
             }
             break;
         case STAGE_FILL_BATCHES: contact_solver::fill_batches(contacts, block.first, block.end); break;
-        case STAGE_INTEGRATE_VELOCITIES: acceleration_integration_range(block.first, block.end, 0, &solve.body_stage); break;
+        case STAGE_INTEGRATE_VELOCITIES: acceleration_integration_range(solve.body_stage, block.first, block.end); break;
         case STAGE_WARM_START:
             constraints::warm_start_joints(joints, *solve.joint_context);
             if (solve.warm_start_contacts) contact_solver::warm_start(contacts, block.first, block.end);
@@ -720,7 +717,7 @@ static void execute_solve_block(void *context, uint32_t kind, const stage_runner
             constraints::solve_joints(joints, *solve.joint_context, true);
             contact_solver::push(contacts, block.first, block.end, solve.inv_substep_time, settings.contact_push_max_velocity);
             break;
-        case STAGE_INTEGRATE_POSITIONS: integrate_positions_range(block.first, block.end, 0, &solve.body_stage); break;
+        case STAGE_INTEGRATE_POSITIONS: integrate_positions_range(solve.body_stage, block.first, block.end); break;
         case STAGE_RELAX:
             constraints::solve_joints(joints, *solve.joint_context, false);
             contact_solver::relax(contacts, block.first, block.end, solve.inv_substep_time);

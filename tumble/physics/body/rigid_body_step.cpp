@@ -1,6 +1,5 @@
 #include "tumble/physics/body/rigid_body_step.h"
 
-#include "tumble/math/quatf.h"
 #include "tumble/math/vec3f.h"
 #include "tumble/physics/body/rigid_body.h"
 
@@ -23,22 +22,6 @@ static void move_center_of_mass(BodySim &sim, Vec3f moved) {
 
 void add_position_step(BodySim &sim, Vec3f linear_velocity_times_delta_time) {
     move_center_of_mass(sim, vec3f::add(sim.center_of_mass_position, linear_velocity_times_delta_time));
-}
-
-/** the body's rotation turned by the rotation vector, its length about its direction */
-static void rotate_by(BodySim &sim, Vec3f angular_velocity_times_delta_time) {
-    // the exact rotation, not the first-order R + 1/2 w R dt, which falls apart for a large step (a kinematic ragdoll
-    // driven to a new pose); normalized, or drift would make it stop being a rotation
-    const float len = vec3f::length(angular_velocity_times_delta_time);
-    if (len > 1.0e-6f) {
-        const Vec3f axis = vec3f::scale(angular_velocity_times_delta_time, 1.0f / len);
-        const Quatf rotation = quatf::set_axis_angle(axis, len);
-        sim.quaternion = quatf::normalize(quatf::multiply(rotation, sim.quaternion));
-    }
-}
-
-void add_rotation_step(BodySim &sim, Vec3f angular_velocity_times_delta_time) {
-    rotate_by(sim, angular_velocity_times_delta_time);
 }
 
 void derive_transform(const RigidBody &body, BodySim &sim) {

@@ -1,3 +1,4 @@
+#include "physics/validate_islands.h"
 #include "test.h"
 
 #include "physics/world_test_scene.h"

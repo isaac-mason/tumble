@@ -1,3 +1,4 @@
+#include "physics/validate_islands.h"
 #include "tumble/physics/update.h"
 #include "physics/event_log.h"
 

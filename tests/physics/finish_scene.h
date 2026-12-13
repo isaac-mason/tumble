@@ -1,5 +1,6 @@
 #pragma once
 
+#include "physics/validate_islands.h"
 #include "physics/collide_scene.h"
 
 namespace finish_scene {

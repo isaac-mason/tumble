@@ -14,11 +14,6 @@ TUMBLE_NAMESPACE_BEGIN
 
 namespace swing_twist_constraint {
 
-
-[[maybe_unused]] static bool is_body_live(const Bodies &bodies, uint32_t index) {
-    return index < bodies.pool.length && bodies.pool[index] != nullptr && bodies.sequences[index] != bodies::SLOT_FREE;
-}
-
 static void zero_motor_impulses(SwingTwistConstraint &constraint, uint32_t first, uint32_t last) {
     for (uint32_t i = first; i <= last; i++) {
         constraint.drive_impulses[i] = 0.0f;

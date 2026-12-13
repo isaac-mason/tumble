@@ -735,18 +735,6 @@ static SplatBox splat_box(const AABox &box) {
             v4f::splat(vec3f::x(box.max)), v4f::splat(vec3f::y(box.max)), v4f::splat(vec3f::z(box.max))};
 }
 
-void intersect_aabb_fat_leaves(const Bodies &bodies, const QuadTree &tree, const AABox &aabb, BodyVisitor &visitor) {
-    if (tree.num_bodies == 0) return;
-    const SplatBox s = splat_box(aabb);
-    const V128 min_x = s.min_x, min_y = s.min_y, min_z = s.min_z, max_x = s.max_x, max_y = s.max_y, max_z = s.max_z;
-    walk_tree(
-        tree, bodies, [&](const QuadTree::Node &node) { return overlap4(node, min_x, min_y, min_z, max_x, max_y, max_z); },
-        [&](const RigidBody *body) {
-            visitor.visit(&visitor, body);
-            return !visitor.should_exit;
-        });
-}
-
 void clear_moved(QuadTree &tree) {
     if (++tree.moved_stamp != 0) return;
     for (uint32_t i = 0; i < tree.nodes.length; i++) set_moved_lanes(tree, tree.nodes[i], 0);

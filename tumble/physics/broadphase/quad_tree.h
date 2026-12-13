@@ -145,9 +145,6 @@ AABox bounds(const QuadTree &tree);
 /** the body's fat box, from its slot */
 AABox read_body_bounds(const QuadTree &tree, const RigidBody &body);
 
-/** overlap walk against the fat boxes, no tight re-test and no filtering: the persistent pairs' discovery */
-void intersect_aabb_fat_leaves(const Bodies &bodies, const QuadTree &tree, const AABox &aabb, BodyVisitor &visitor);
-
 void intersect_aabb(const Bodies &bodies, const QuadTree &tree, const AABox &aabb, const Filter &query_filter, BodyVisitor &visitor);
 
 void intersect_point(const Bodies &bodies, const QuadTree &tree, Vec3f point, const Filter &query_filter, BodyVisitor &visitor);

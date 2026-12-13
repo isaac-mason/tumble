@@ -16,11 +16,6 @@ TUMBLE_NAMESPACE_BEGIN
 
 namespace six_dof_constraint {
 
-
-[[maybe_unused]] static bool is_body_live(const Bodies &bodies, uint32_t index) {
-    return index < bodies.pool.length && bodies.pool[index] != nullptr && bodies.sequences[index] != bodies::SLOT_FREE;
-}
-
 static float component(Vec3f v, uint32_t i) { return i == 0 ? vec3f::x(v) : (i == 1 ? vec3f::y(v) : vec3f::z(v)); }
 
 static void zero_axis_impulses(SixDOFConstraint &constraint, uint32_t axis) {

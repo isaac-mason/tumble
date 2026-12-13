@@ -52,9 +52,6 @@ ConvexHullBuilder2D create(const Vec3f *positions, uint32_t num_positions);
 ConvexHullBuilder2D::Result initialize(ConvexHullBuilder2D &builder, int32_t idx1, int32_t idx2, int32_t idx3, int32_t max_vertices, float tolerance,
                    collections::Array<int32_t> &out_edges);
 
-/** every edge is linked both ways and the count matches num_edges. */
-bool validate_edges(const ConvexHullBuilder2D &builder);
-
 }  // namespace convex_hull_builder_2d
 
 TUMBLE_NAMESPACE_END

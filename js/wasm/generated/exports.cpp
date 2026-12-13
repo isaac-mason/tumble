@@ -14,7 +14,6 @@ using namespace tumble;
 WASM_EXPORT bool tumble_wasm_init(uint32_t heapBegin) { return adapters::wasm::init(heapBegin); }
 WASM_EXPORT uint32_t tumble_wasm_abi_version() { return adapters::wasm::abi_version(); }
 WASM_EXPORT uint32_t tumble_wasm_schema_hash() { return adapters::wasm::schema_hash(); }
-WASM_EXPORT float tumble_wasm_simd_check() { return adapters::wasm::simd_check(); }
 WASM_EXPORT uint32_t tumble_wasm_error() { return adapters::wasm::error(); }
 WASM_EXPORT void tumble_wasm_error_clear() { adapters::wasm::error_clear(); }
 WASM_EXPORT void * tumble_wasm_alloc_bytes(uint32_t bytes) { return adapters::wasm::alloc_bytes(bytes); }

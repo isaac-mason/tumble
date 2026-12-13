@@ -47,7 +47,6 @@ namespace wasm {
 bool init(uint32_t heap_begin);
 uint32_t abi_version();
 uint32_t schema_hash();
-float simd_check();
 uint32_t error();
 void error_clear();
 void *alloc_bytes(uint32_t bytes);

@@ -1084,46 +1084,6 @@ int32_t get_num_vertices_used(const ConvexHullBuilder &builder) {
     return count;
 }
 
-bool contains_face(const ConvexHullBuilder &builder, const int32_t *indices, uint32_t num_indices) {
-    // loop through all faces
-    for (uint32_t i = 0; i < builder.faces.length; i++) {
-        const int32_t first_edge = face_at(builder, builder.faces[i]).first_edge;
-        if (first_edge == -1) continue;
-
-        // find if any index from indices appears in this face's first edge
-        int32_t first_index = -1;
-        for (uint32_t k = 0; k < num_indices; k++) {
-            if (indices[k] == edge_at(builder, first_edge).start_idx) {
-                first_index = (int32_t)k;
-                break;
-            }
-        }
-        if (first_index != -1) {
-            uint32_t matches = 0;
-            int32_t edge = first_edge;
-            uint32_t index_pos = (uint32_t)first_index;
-            do {
-                // check if index matches
-                if (indices[index_pos] != edge_at(builder, edge).start_idx) break;
-
-                // increment number of matches
-                matches++;
-
-                // next index in list of indices (circular)
-                index_pos++;
-                if (index_pos == num_indices) index_pos = 0;
-
-                // next edge
-                edge = edge_at(builder, edge).next_edge;
-            } while (edge != -1 && edge != first_edge);
-
-            if (matches == num_indices) return true;
-        }
-    }
-
-    return false;
-}
-
 void get_center_of_mass_and_volume(const ConvexHullBuilder &builder, Vec3f &out_center_of_mass, float &out_volume) {
     const Vec3f *positions = builder.positions;
 

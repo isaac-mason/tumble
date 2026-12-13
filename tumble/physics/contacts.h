@@ -148,7 +148,7 @@ struct Contacts {
      * sub_shape_id_b, began] each
      */
     collections::Array<uint32_t> pending_contact_removed;
-    /** incremented at the top of every step; a manifold is fresh this step iff last_processed_frame == frame_stamp */
+    /** a manifold is fresh on a positive-duration step when last_processed_frame == frame_stamp */
     uint32_t frame_stamp;
 };
 

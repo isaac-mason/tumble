@@ -1,3 +1,4 @@
+#include "physics/shapes/bvh_stats.h"
 #include "tumble/physics/shapes/static_compound.h"
 
 #include "tumble/math/mat4f.h"
@@ -142,7 +143,7 @@ void test_static_compound_bvh_structure(TestCtx &ctx) {
     Ref<Shape> shape = make_static(row, 10);
     const collections::Array<BvhNode> &tree = compound_data(shape).bvh;
 
-    const StaticCompoundBvhStats stats = static_compound_bvh::stats(tree.data, tree.length);
+    const BvhStats stats = bvh_stats(tree.data, tree.length);
     CHECK(ctx, stats.node_count == tree.length);
     CHECK(ctx, stats.leaf_count > 0);
     CHECK(ctx, stats.max_depth > 0);
@@ -174,12 +175,12 @@ void test_static_compound_bvh_structure(TestCtx &ctx) {
             for (uint32_t z = 0; z < 5; z++) lattice[x * 25 + y * 5 + z] = {vec3f::make((float)x * 3, (float)y * 3, (float)z * 3), quatf::identity(), s};
     Ref<Shape> cube = make_static(lattice, 125);
     const collections::Array<BvhNode> &cube_tree = compound_data(cube).bvh;
-    const StaticCompoundBvhStats cube_stats = static_compound_bvh::stats(cube_tree.data, cube_tree.length);
+    const BvhStats cube_stats = bvh_stats(cube_tree.data, cube_tree.length);
     CHECK(ctx, cube_stats.total_children == 125);
     CHECK(ctx, cube_stats.max_depth >= 3 && cube_stats.max_depth <= 20);
 
     // an empty tree
-    const StaticCompoundBvhStats none = static_compound_bvh::stats(nullptr, 0);
+    const BvhStats none = bvh_stats(nullptr, 0);
     CHECK(ctx, none.node_count == 0 && none.total_children == 0);
 
     shape = nullptr;
@@ -200,7 +201,7 @@ void test_static_compound_update(TestCtx &ctx) {
     static_compound::update(shape);
     CHECK(ctx, compound_data(shape).bvh.length >= original_nodes);
     CHECK_NEAR(ctx, vec3f::x(shape->aabb.max), 11.0f, 1e-5f);
-    CHECK(ctx, static_compound_bvh::stats(compound_data(shape).bvh.data, compound_data(shape).bvh.length).total_children == 2);
+    CHECK(ctx, bvh_stats(compound_data(shape).bvh.data, compound_data(shape).bvh.length).total_children == 2);
 
     shape = nullptr;
     s = nullptr;

@@ -13,11 +13,6 @@ TUMBLE_NAMESPACE_BEGIN
 
 namespace point_constraint {
 
-
-[[maybe_unused]] static bool is_body_live(const Bodies &bodies, uint32_t index) {
-    return index < bodies.pool.length && bodies.pool[index] != nullptr && bodies.sequences[index] != bodies::SLOT_FREE;
-}
-
 /** a record slot in the pool: the last freed one, else a new one at the end; ~0u (Error::QUOTA) when the pool is at its most */
 /** creates default point constraint */
 static PointConstraint make_point_constraint() {

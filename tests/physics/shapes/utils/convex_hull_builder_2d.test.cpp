@@ -7,6 +7,22 @@
 
 namespace hull_2d = convex_hull_builder_2d;
 
+static bool validate_edges(const ConvexHullBuilder2D &builder) {
+    if (builder.first_edge == -1) return builder.num_edges == 0;
+    const collections::Array<ConvexHullBuilder2D::Edge> &pool = builder.edge_pool;
+    int32_t count = 0;
+    int32_t edge = builder.first_edge;
+    do {
+        const int32_t next = pool[edge].next_edge;
+        const int32_t prev = pool[edge].prev_edge;
+        if (next == -1 || prev == -1) return false;
+        if (pool[next].prev_edge != edge || pool[prev].next_edge != edge) return false;
+        count++;
+        edge = next;
+    } while (edge != builder.first_edge);
+    return count == builder.num_edges;
+}
+
 static bool contains(const collections::Array<int32_t> &edges, int32_t index) {
     for (uint32_t i = 0; i < edges.length; i++) {
         if (edges[i] == index) return true;
@@ -66,7 +82,7 @@ void test_convex_hull_builder_2d_square(TestCtx &ctx) {
     CHECK(ctx, hull_2d::initialize(builder, 0, 1, 2, 0x7fffffff, 0.001f, edges) == ConvexHullBuilder2D::Result::SUCCESS);
     CHECK(ctx, edges.length == 4);
     for (int32_t i = 0; i < 4; i++) CHECK(ctx, contains(edges, i));
-    CHECK(ctx, hull_2d::validate_edges(builder));
+    CHECK(ctx, validate_edges(builder));
     CHECK(ctx, builder.num_edges == 4);
 
     edges.release();
@@ -89,13 +105,13 @@ void test_convex_hull_builder_2d_square_with_interior_points(TestCtx &ctx) {
     CHECK(ctx, hull_2d::initialize(builder, 4 + 8, 4 + 40, 4 + 12, 0x7fffffff, 0.001f, edges) == ConvexHullBuilder2D::Result::SUCCESS);
     const int32_t corners[4] = {0, 1, 2, 3};
     CHECK(ctx, is_rotation_of(edges, corners, 4));
-    CHECK(ctx, hull_2d::validate_edges(builder));
+    CHECK(ctx, validate_edges(builder));
     CHECK(ctx, hull_contains_all(points, 53, edges, 1e-6f));
 
     // a second build on the same builder reuses the freed edges and gives the same loop
     CHECK(ctx, hull_2d::initialize(builder, 0, 1, 2, 0x7fffffff, 0.001f, edges) == ConvexHullBuilder2D::Result::SUCCESS);
     CHECK(ctx, is_rotation_of(edges, corners, 4));
-    CHECK(ctx, hull_2d::validate_edges(builder));
+    CHECK(ctx, validate_edges(builder));
 
     edges.release();
 }
@@ -125,7 +141,7 @@ void test_convex_hull_builder_2d_collinear_points_keep_only_ends(TestCtx &ctx) {
     CHECK(ctx, hull_2d::initialize(builder, 0, 3, 1, 0x7fffffff, 0.001f, edges) == ConvexHullBuilder2D::Result::SUCCESS);
     const int32_t with_start[4] = {0, 3, 1, 2};
     CHECK(ctx, is_rotation_of(edges, with_start, 4));
-    CHECK(ctx, hull_2d::validate_edges(builder));
+    CHECK(ctx, validate_edges(builder));
 
     edges.release();
 }
@@ -141,7 +157,7 @@ void test_convex_hull_builder_2d_random_points(TestCtx &ctx) {
         collections::Array<int32_t> edges = {};
         CHECK(ctx, hull_2d::initialize(builder, 0, 1, 2, 0x7fffffff, 1e-4f, edges) == ConvexHullBuilder2D::Result::SUCCESS);
         CHECK(ctx, edges.length >= 3);
-        CHECK(ctx, hull_2d::validate_edges(builder));
+        CHECK(ctx, validate_edges(builder));
         CHECK(ctx, builder.num_edges == (int32_t)edges.length);
         CHECK(ctx, hull_contains_all(points, 300, edges, 1e-4f));
         CHECK(ctx, is_strictly_convex_ccw(points, edges));
@@ -167,7 +183,7 @@ void test_convex_hull_builder_2d_max_vertices(TestCtx &ctx) {
     collections::Array<int32_t> edges = {};
     CHECK(ctx, hull_2d::initialize(builder, 0, 5, 10, 5, 1e-4f, edges) == ConvexHullBuilder2D::Result::MAX_VERTICES_REACHED);
     CHECK(ctx, edges.length == 5);
-    CHECK(ctx, hull_2d::validate_edges(builder));
+    CHECK(ctx, validate_edges(builder));
     CHECK(ctx, is_strictly_convex_ccw(points, edges));
 
     CHECK(ctx, hull_2d::initialize(builder, 0, 5, 10, 100, 1e-4f, edges) == ConvexHullBuilder2D::Result::SUCCESS);
