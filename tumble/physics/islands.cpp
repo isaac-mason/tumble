@@ -446,7 +446,10 @@ bool sleep_body(World &world, RigidBody &body) {
 }
 
 void begin_finish(Islands &islands) {
-    islands.stamp++;
+    if (++islands.stamp == 0) {
+        islands.stamp = 1;
+        for (uint32_t i = 0; i < islands.list.length; i++) islands.list[i].awake_stamp = 0;
+    }
     islands.num_sleepy = 0;
     islands.split_candidate = {};
 }

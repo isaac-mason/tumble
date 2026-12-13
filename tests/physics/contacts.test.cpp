@@ -448,3 +448,31 @@ void test_contacts_lifecycle_under_found_pair(TestCtx &ctx) {
 
     release_scene(scene);
 }
+
+void test_contacts_stamp_wrap_revalidates_pairs_and_expires_sleeping_stamps(TestCtx &ctx) {
+    Scene scene = make_scene();
+    World &world = *scene.world;
+    make_body(scene, {0, -1, 0}, MotionType::STATIC);
+    const BodyId ball = make_body(scene, {0, 0.9f, 0});
+    world::step(world, 1.0f / 60.0f);
+    rigid_body::sleep(world, ball);
+    const uint32_t island = bodies::get(world.bodies, ball)->island.island;
+    CHECK(ctx, world.islands.list[island].awake_stamp == 1);
+    CHECK(ctx, world.contacts.contacts[0].manifold_count == 1);
+
+    world.contacts.frame_stamp = UINT32_MAX;
+    world.islands.stamp = UINT32_MAX;
+    make_body(scene, {10, 0, 0}, MotionType::STATIC);
+    make_body(scene, {10, 1.9f, 0});
+    step_events(world).reject_pair = [](EventLog &, const PairEvent &) { return true; };
+    world::step(world, 1.0f / 60.0f);
+
+    CHECK(ctx, step_events(world).pairs.length == 1);
+    CHECK(ctx, step_events(world).contacts_added.length == 0);
+    CHECK(ctx, world.contacts.frame_stamp == 1 && world.islands.stamp == 1);
+    CHECK(ctx, world.islands.list[island].awake_stamp == 0);
+    const Contacts::Contact &sleeping = world.contacts.contacts[0];
+    CHECK(ctx, sleeping.collided_frame == 0 && sleeping.manifold_count == 1);
+    CHECK(ctx, contacts::manifolds_of(world.contacts, sleeping)[0].last_processed_frame == 0);
+    release_scene(scene);
+}

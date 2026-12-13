@@ -136,8 +136,7 @@ static void acceleration_integration_range(uint32_t begin, uint32_t end, uint32_
 
     world.contact_constraints.rows.length = 0;
 
-    // a contact is fresh this step iff its last_processed_frame matches
-    world.contacts.frame_stamp++;
+    contacts::begin_step(world.contacts);
 }
 
 struct StepTimer {

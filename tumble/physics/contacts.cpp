@@ -37,6 +37,18 @@ static void queue_removed_event(Contacts &contacts, const Contacts::Contact &con
     pending.push(manifold.began ? 1u : 0u);
 }
 
+void begin_step(Contacts &contacts) {
+    if (++contacts.frame_stamp != 0) return;
+    contacts.frame_stamp = 1;
+    for (uint32_t i = 0; i < contacts.contacts.length; i++) {
+        Contacts::Contact &contact = contacts.contacts[i];
+        if (contact.body_index[0] == INVALID_CONTACT_KEY) continue;
+        contact.collided_frame = 0;
+        Manifold *records = manifolds_of(contacts, contact);
+        for (uint32_t j = 0; j < contact.manifold_count; j++) records[j].last_processed_frame = 0;
+    }
+}
+
 void flush_pending_contact_removed(Contacts &contacts, WorldEvents &events) {
     collections::Array<uint32_t> &pending = contacts.pending_contact_removed;
     if (pending.length == 0) return;

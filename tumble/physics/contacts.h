@@ -155,6 +155,7 @@ struct Contacts {
 namespace contacts {
 
 Contacts create();
+void begin_step(Contacts &contacts);
 
 /** a contact index and a side (0 = body a's edge, 1 = body b's) packed into one key */
 inline int32_t edge_key(int32_t contact_index, int32_t side) { return (contact_index << 1) | side; }
