@@ -48,3 +48,22 @@ void test_pairs_workers_the_scene_finds_on_a_later_worker_and_sweeps_in_blocks(T
     CHECK(ctx, many.found_on_a_later_worker);
     CHECK(ctx, many.used_sweep_blocks);
 }
+
+void test_pairs_workers_plan_for_one_worker_without_both_callbacks(TestCtx &ctx) {
+    dispatch::init();
+    auto planned_walks = [](WorldSettings::Tasks tasks) {
+        Scene scene = make_scene(tasks);
+        pairs::discover_pairs(*scene.world, scene.world->settings.narrowphase.speculative_contact_distance);
+        const uint32_t count = scene.world->pairs.walks.length;
+        world::destroy(scene.world);
+        return count;
+    };
+    const uint32_t serial = planned_walks(inline_tasks(1));
+    CHECK(ctx, serial > 0);
+    auto tasks = inline_tasks(7);
+    tasks.finish_task = nullptr;
+    CHECK(ctx, planned_walks(tasks) == serial);
+    tasks = inline_tasks(7);
+    tasks.enqueue_task = nullptr;
+    CHECK(ctx, planned_walks(tasks) == serial);
+}

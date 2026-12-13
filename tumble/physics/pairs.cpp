@@ -177,11 +177,11 @@ static void plan_discovery(Pairs &pairs, const Broadphase &broadphase, const Lay
     }
 }
 
-static void collect_jobs(World &world, float margin) {
+static void collect_jobs(World &world, float margin, uint32_t workers) {
     Pairs &pairs = world.pairs;
     PairQuery query = {world.workers[0].pairs.new_keys, world};
     quad_tree::PairVisitor visitor = {visit_pair, &query};
-    const uint32_t target = 8 * world.workers.length;
+    const uint32_t target = 8 * workers;
     auto &pending = pairs.walk_parts;
     pairs.walks.length = 0;
     while (pending.length != 0) {
@@ -199,10 +199,11 @@ static void collect_jobs(World &world, float margin) {
 void discover_pairs(World &world, float margin) {
     world.pairs.colliding_pairs.length = 0;
     Pairs &pairs = world.pairs;
-    for (uint32_t w = 0; w < world.workers.length; w++) world.workers[w].pairs.new_keys.length = 0;
+    const uint32_t workers = task_dispatch::worker_count(world);
+    for (uint32_t w = 0; w < workers; w++) world.workers[w].pairs.new_keys.length = 0;
     plan_discovery(pairs, world.broadphase, world.settings.layers, margin);
 
-    collect_jobs(world, margin);
+    collect_jobs(world, margin, workers);
     const uint32_t awake_count = bodies::awake_count(world.bodies);
     pairs.sweep_bodies.reserve(awake_count);
     pairs.sweep_bodies.length = awake_count;
@@ -212,7 +213,7 @@ void discover_pairs(World &world, float margin) {
 
     collections::Array<uint64_t> &keys = pairs.new_pair_keys;
     keys.length = 0;
-    for (uint32_t w = 0; w < world.workers.length; w++) {
+    for (uint32_t w = 0; w < workers; w++) {
         const collections::Array<uint64_t> &made = world.workers[w].pairs.new_keys;
         keys.reserve(keys.length + made.length);
         for (uint32_t i = 0; i < made.length; i++) keys.data[keys.length++] = made.data[i];
