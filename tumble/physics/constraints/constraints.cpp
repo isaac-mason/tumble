@@ -46,10 +46,6 @@ static const T &record_of(const ConstraintBase &base) {
     return reinterpret_cast<const T &>(base);
 }
 
-static bool is_body_live(const Bodies &bodies, uint32_t index) {
-    return index < bodies.pool.length && bodies.pool[index] != nullptr && bodies.sequences[index] != bodies::SLOT_FREE;
-}
-
 Constraints create() {
     Constraints constraints = {};
     for (uint32_t type = 0; type < constraint_id::CONSTRAINT_TYPE_COUNT; type++) {
@@ -116,8 +112,8 @@ static void free_constraint(World &world, ConstraintBase &constraint) {
     islands::unlink_joint(world, constraint);
     const uint32_t a = constraint.body_index_a;
     const uint32_t b = constraint.body_index_b;
-    if (is_body_live(bodies, a)) remove_constraint_id_from_body(*bodies.pool[a], constraint.id);
-    if (a != b && is_body_live(bodies, b)) remove_constraint_id_from_body(*bodies.pool[b], constraint.id);
+    if (bodies::is_live_index(bodies, a)) remove_constraint_id_from_body(*bodies.pool[a], constraint.id);
+    if (a != b && bodies::is_live_index(bodies, b)) remove_constraint_id_from_body(*bodies.pool[b], constraint.id);
     constraints.pools[(uint32_t)constraint_id::type(constraint.id)].free_indices.push(constraint.index);
     constraint.pooled = true;
 }
@@ -127,7 +123,7 @@ static void drop_pair(World &world, RigidBody &body_a, RigidBody &body_b) {
 }
 
 static void find_pair_again(World &world, uint32_t body_index_a, uint32_t body_index_b) {
-    if (body_index_a == body_index_b || !is_body_live(world.bodies, body_index_a) || !is_body_live(world.bodies, body_index_b)) return;
+    if (body_index_a == body_index_b || !bodies::is_live_index(world.bodies, body_index_a) || !bodies::is_live_index(world.bodies, body_index_b)) return;
     RigidBody &body_a = *world.bodies.pool[body_index_a];
     RigidBody &body_b = *world.bodies.pool[body_index_b];
     RigidBody &marked = body_a.broadphase_node != -1 ? body_a : body_b;

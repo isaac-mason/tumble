@@ -39,6 +39,8 @@ add_test(NAME alloc_out_of_memory_traps
          COMMAND ${CMAKE_COMMAND} -DTESTS=$<TARGET_FILE:tumble_tests> -P "${CMAKE_CURRENT_SOURCE_DIR}/native/expect_trap.cmake")
 
 if(TUMBLE_DEBUG)
+    add_test(NAME slider_after_body_removal_traps
+             COMMAND ${CMAKE_COMMAND} -DTESTS=$<TARGET_FILE:tumble_tests> -P "${CMAKE_CURRENT_SOURCE_DIR}/native/expect_slider_trap.cmake")
     add_test(NAME world_query_during_contact_traps
              COMMAND ${CMAKE_COMMAND} -DTESTS=$<TARGET_FILE:tumble_tests> -P "${CMAKE_CURRENT_SOURCE_DIR}/native/expect_contact_query_trap.cmake")
 endif()

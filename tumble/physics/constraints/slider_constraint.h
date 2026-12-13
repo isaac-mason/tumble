@@ -35,7 +35,6 @@ struct SliderConstraint {
     float target_position;
     float max_friction_force;
     MotorSettings motor_settings;
-    float translation;
     Quatf frame_a;
     Quatf frame_b;
     Vec3f anchor_a;

@@ -61,6 +61,10 @@ BodyId add_slot(Bodies &bodies);
 /** frees the slot `id` holds, so it and every copy of it stop resolving. false if `id` is stale. */
 bool remove_slot(Bodies &bodies, BodyId id);
 
+inline bool is_live_index(const Bodies &bodies, uint32_t index) {
+    return index < bodies.pool.length && bodies.pool[index] != nullptr && bodies.sequences[index] != bodies::SLOT_FREE;
+}
+
 /** whether `id` names a slot that is held, by the sequence it was handed out with. */
 bool is_valid(const Bodies &bodies, BodyId id);
 

@@ -16,10 +16,6 @@ TUMBLE_NAMESPACE_BEGIN
 namespace slider_constraint {
 
 
-static bool is_body_live(const Bodies &bodies, uint32_t index) {
-    return index < bodies.pool.length && bodies.pool[index] != nullptr && bodies.sequences[index] != bodies::SLOT_FREE;
-}
-
 static void zero_impulses(SliderConstraint &constraint) {
     constraint.angular_impulse = vec3f::zero();
     constraint.perpendicular_impulse_y = 0.0f;
@@ -163,10 +159,8 @@ SliderConstraint *get(World &world, ConstraintId id) {
 
 float get_current_position(const World &world, const SliderConstraint &constraint) {
     const Bodies &bodies = world.bodies;
-    // the cached value when a body is gone
-    if (!is_body_live(bodies, constraint.base.body_index_a) || !is_body_live(bodies, constraint.base.body_index_b)) {
-        return constraint.translation;
-    }
+    TUMBLE_ASSERT(bodies::is_live_index(bodies, constraint.base.body_index_a));
+    TUMBLE_ASSERT(bodies::is_live_index(bodies, constraint.base.body_index_b));
     const RigidBody &body_a = *bodies.pool[constraint.base.body_index_a];
     const RigidBody &body_b = *bodies.pool[constraint.base.body_index_b];
 
@@ -235,7 +229,6 @@ void prepare(SliderConstraint &constraint, Bodies &bodies, const JointContext &c
     constraint.perpendicular_axis_z = joint_solver::rotate(constraint.frame_a, vec3f::axis_z());
 
     const Vec3f d = vec3f::add(constraint.delta_center, vec3f::subtract(constraint.anchor_b, constraint.anchor_a));
-    constraint.translation = vec3f::dot(d, constraint.slider_axis);
     const float mass = joint_rows::axial_mass(base, vec3f::cross(vec3f::add(constraint.anchor_a, d), constraint.slider_axis),
                                               vec3f::cross(constraint.anchor_b, constraint.slider_axis));
 
