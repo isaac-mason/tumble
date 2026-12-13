@@ -246,7 +246,7 @@ Every callback is optional.
 <Snippet source="./cpp/world.cpp" select="listener" />
 
 - `on_body_pair_validate` hears each pair of bodies whose bounds overlap and whose shapes can reach each other, before
-  the narrowphase. Return false to drop the pair this step: it gets no contacts, and the ones it had are removed.
+  the narrowphase. Return false to drop the pair for this step and remove its contacts.
 - `on_contact_validate` hears each contact the narrowphase makes or keeps, with its manifold. Return false to drop it
   from this step's solve.
 - `on_contact_added` fires the first time a manifold passes validation. Later accepted steps call
@@ -257,8 +257,12 @@ Every callback is optional.
 
 `PairEvent` orders bodies by motion type (static, kinematic, dynamic), then by body ID. Contact callbacks and buffered
 events put the lower body ID first. Match a contact across steps by both body IDs and both sub-shape IDs.
-`contact_index` identifies the pair during a step and can be reused. When mesh triangles merge into one manifold,
-the first triangle in the group supplies its sub-shape ID and material. A change of representative starts a new contact.
+When mesh triangles merge into one manifold, the first triangle in the group supplies its sub-shape ID and material.
+A change of representative starts a new contact.
+
+During a linear cast, pair and contact validation receive `contact_index` equal to `-1`. A cast can validate several
+candidates and report only its winning contact. Added and persisted callbacks and buffered begin events receive the
+pair's assigned index. This index can be reused after the step.
 
 Inside a callback, read only the supplied arguments. `PairEvent` and `ContactEvent` include `user_data_a` and
 `user_data_b`. You may also call `rigid_body::get_user_data` for a live body ID supplied to the callback.

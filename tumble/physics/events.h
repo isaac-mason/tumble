@@ -21,7 +21,6 @@ struct PairEvent {
     BodyId body_id_b;
     uint64_t user_data_a;
     uint64_t user_data_b;
-    /** the pair's persistent contact, stable for the step */
     int32_t contact_index;
 };
 

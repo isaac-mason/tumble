@@ -45,10 +45,11 @@ void clear(CCD &ccd, Bodies &bodies, TempAllocator &temp) {
 }
 
 struct CCDSweep {
-    World *world;
+    const World *world;
     CCD::Body *cast;
-    RigidBody *body_a;
+    const RigidBody *body_a;
     const RigidBody *body_b;
+    bool pair_validated;
     Vec3f target_displacement;
     CastShapeSettings cast_settings;
     CastShapeHit hit;
@@ -79,31 +80,27 @@ static void collect_hit(WorkerContext &worker, CCDSweep &sweep, uint32_t index) 
     worker.ccd_hits.push(candidate);
 }
 
-static int32_t contact_index(World &world, RigidBody &a, RigidBody &b) {
-    const int32_t index = contacts::find_contact(world.contacts, a, b);
-    return index == contacts::INVALID_CONTACT_KEY ? contacts::create_contact(world.contacts, a, b) : index;
-}
-
 static bool validate_hit(CastShapeCollector &collector, CCDSweep &sweep, const CastShapeHit &hit, Vec3f normal) {
-    World &world = *sweep.world;
+    const World &world = *sweep.world;
     ContactListener *listener = world.events.listener;
-    if (!listener || (!listener->on_body_pair_validate && !listener->on_contact_validate)) return true;
-    RigidBody &target = *world.bodies.pool[sweep.body_b->index];
-    const bool swap = sweep.body_a->id > target.id;
-    RigidBody &a = swap ? target : *sweep.body_a;
-    RigidBody &b = swap ? *sweep.body_a : target;
-    const int32_t index = contact_index(world, a, b);
-    if (contacts::rejects_pair(world.contacts, world.events, a, b, index)) {
-        cast_shape::force_early_out(collector);
-        return false;
+    if (!listener) return true;
+    if (!sweep.pair_validated && listener->on_body_pair_validate) {
+        if (contacts::rejects_cast_pair(world.contacts, *listener, *sweep.body_a, *sweep.body_b)) {
+            cast_shape::force_early_out(collector);
+            return false;
+        }
+        sweep.pair_validated = true;
     }
     if (!listener->on_contact_validate) return true;
+    const bool swap = sweep.body_a->id > sweep.body_b->id;
+    const RigidBody &a = swap ? *sweep.body_b : *sweep.body_a;
+    const RigidBody &b = swap ? *sweep.body_a : *sweep.body_b;
     const SubShapeId sub_a = swap ? hit.sub_shape_id_b : hit.sub_shape_id_a;
     const SubShapeId sub_b = swap ? hit.sub_shape_id_a : hit.sub_shape_id_b;
     Float3 point_a, point_b;
     vec3f::store(point_a, swap ? hit.point_b : hit.point_a);
     vec3f::store(point_b, swap ? hit.point_a : hit.point_b);
-    const ContactEvent event = contact_constraints::make_contact_event(index, a, b, sub_a, sub_b,
+    const ContactEvent event = contact_constraints::make_contact_event(contacts::INVALID_CONTACT_KEY, a, b, sub_a, sub_b,
         shapes::get_shape_material(a.shape, sub_a), shapes::get_shape_material(b.shape, sub_b),
         swap ? vec3f::negate(normal) : normal, hit.penetration_depth, 1, &point_a, &point_b);
     return listener->on_contact_validate(*listener, event);
@@ -143,8 +140,8 @@ static Vec3f body_motion(const World &world, const RigidBody &body, const BodySi
 
 static void visit_ccd_body(BodyVisitor *visitor, const RigidBody *body_b) {
     CCDSweep &sweep = *static_cast<CCDSweep *>(visitor->context);
-    World &world = *sweep.world;
-    RigidBody &body_a = *sweep.body_a;
+    const World &world = *sweep.world;
+    const RigidBody &body_a = *sweep.body_a;
 
     if (body_a.index == body_b->index) return;
 
@@ -163,6 +160,7 @@ static void visit_ccd_body(BodyVisitor *visitor, const RigidBody *body_b) {
     if (cast_utils::ray_distance_to_box3(ray, expanded) > visitor->early_out_fraction) return;
 
     sweep.body_b = body_b;
+    sweep.pair_validated = false;
     CastShapeCollector collector = cast_shape::create_collector(CollectorKind::CUSTOM);
     collector.body_id_b = body_b->id;
     collector.custom_add_hit = ccd_add_hit;
@@ -184,7 +182,8 @@ static void report_hit(World &world, const CCDHit &hit) {
     const bool swap = body_a.id > body_b.id;
     RigidBody &a = swap ? body_b : body_a;
     RigidBody &b = swap ? body_a : body_b;
-    const int32_t index = contact_index(world, a, b);
+    int32_t index = contacts::find_contact(world.contacts, a, b);
+    if (index == contacts::INVALID_CONTACT_KEY) index = contacts::create_contact(world.contacts, a, b);
     Contacts::Contact &contact = world.contacts.contacts[(uint32_t)index];
     const SubShapeId sub_a = swap ? hit.sub_shape_id_b : hit.sub_shape_id_a;
     const SubShapeId sub_b = swap ? hit.sub_shape_id_a : hit.sub_shape_id_b;
@@ -252,9 +251,7 @@ static void find_ccd_range(HitRange &range, World &world, uint32_t begin, uint32
 [[gnu::noinline]] void find_contacts(World &world) {
     const uint32_t count = world.ccd.ccd_bodies.length;
     if (!count) return;
-    const ContactListener *listener = world.events.listener;
-    const bool validates = listener && (listener->on_body_pair_validate || listener->on_contact_validate);
-    const auto ranges = parallel_for_outputs(world.ccd_outputs, world, count, validates ? count : CCD_MIN_RANGE,
+    const auto ranges = parallel_for_outputs(world.ccd_outputs, world, count, CCD_MIN_RANGE,
         [&](HitRange &range, uint32_t begin, uint32_t end, uint32_t worker) { find_ccd_range(range, world, begin, end, worker); });
     for (uint32_t r = 0; r < ranges.length; r++) {
         const HitRange &range = ranges[r];

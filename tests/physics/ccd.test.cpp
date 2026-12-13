@@ -469,6 +469,37 @@ void test_ccd_candidates_and_impacts_are_identical_across_workers(TestCtx &ctx) 
     CHECK(ctx, ccd_scene::run(ctx, tasks) == reference);
 }
 
+void test_ccd_pair_validates_once_across_rejected_and_accepted_sub_shapes(TestCtx &ctx) {
+    WorldScene scene = make_world_scene(ctx, gravity_off);
+    World &world = *scene.world;
+    Shape *wall = box::create({.half_extents = vec3f::make(0.1f, 1, 1)});
+    CompoundShapeSettings::Child children[] = {
+        {vec3f::zero(), quatf::identity(), wall},
+        {vec3f::make(2, 0, 0), quatf::identity(), wall},
+    };
+    const BodyId target = add_body(scene, compound::create({.children = children, .num_children = 2}), MotionType::STATIC, {0, 0, 0});
+    const BodyId bullet = add_bullet(scene);
+    EventLog &log = step_events(world);
+    struct Validation {
+        uint32_t points;
+        uint32_t without_index;
+    } validation = {};
+    log.user = &validation;
+    log.reject_contact = [](EventLog &log, const ContactEvent &contact) {
+        Validation &v = *static_cast<Validation *>(log.user);
+        v.points++;
+        if (contact.contact_index == contacts::INVALID_CONTACT_KEY) v.without_index++;
+        return vec3f::x(contact.points_a[0]) < 1.0f;
+    };
+    step_world(world);
+    CHECK(ctx, log.pairs.length == 1 && log.pairs[0].contact_index == contacts::INVALID_CONTACT_KEY);
+    CHECK(ctx, validation.points == 2 && validation.without_index == 2);
+    CHECK(ctx, log.contacts_added.length == 1 && log.contacts_added[0].contact_index >= 0);
+    CHECK(ctx, pair_contact_count(world, target, bullet) == 1);
+    CHECK_NEAR(ctx, vec3f::x(rigid_body::get_position(world, bullet)), 1.72f, 0.001f);
+    release_world_scene(scene);
+}
+
 void test_ccd_overtaking_only_hits_when_the_rear_body_owns_the_lower_id(TestCtx &ctx) {
     dispatch::init();
     for (int reverse = 0; reverse < 2; reverse++) {

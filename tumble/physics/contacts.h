@@ -179,6 +179,7 @@ inline int32_t find_contact(const Contacts &contacts, uint32_t body_index_a, uin
 
 /** the contact of the pair, or INVALID_CONTACT_KEY */
 int32_t find_contact(const Contacts &contacts, const RigidBody &body_a, const RigidBody &body_b);
+bool rejects_cast_pair(const Contacts &contacts, ContactListener &listener, const RigidBody &a, const RigidBody &b);
 bool rejects_pair(Contacts &contacts, const WorldEvents &events, const RigidBody &body_a, const RigidBody &body_b, int32_t contact_index);
 /**
  * unlinks and frees the contact, out of its island too, its manifolds reported removed to `events` now, or queued for the

@@ -146,6 +146,15 @@ static PairEvent make_pair_event(const RigidBody &more_active, const RigidBody &
     return {a.index, b.index, a.id, b.id, a.user_data, b.user_data, contact_index};
 }
 
+bool rejects_cast_pair(const Contacts &contacts, ContactListener &listener, const RigidBody &a, const RigidBody &b) {
+    const int32_t index = find_contact(contacts, a, b);
+    if (index != INVALID_CONTACT_KEY) {
+        const Contacts::Contact &contact = contacts.contacts[(uint32_t)index];
+        if (contact.collided_frame == contacts.frame_stamp) return contact.pair_rejected;
+    }
+    return !listener.on_body_pair_validate(listener, make_pair_event(a, b, INVALID_CONTACT_KEY));
+}
+
 bool rejects_pair(Contacts &contacts, const WorldEvents &events, const RigidBody &body_a, const RigidBody &body_b, int32_t contact_index) {
     Contacts::Contact &contact = contacts.contacts[(uint32_t)contact_index];
     if (contact.collided_frame != contacts.frame_stamp) {

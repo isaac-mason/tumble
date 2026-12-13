@@ -115,7 +115,13 @@ struct Listener : ContactListener {
     Policy policy;
     BodyId near;
     uint32_t near_pairs;
-    collections::Array<BodyId> added;
+    uint32_t cast_pairs;
+    uint32_t cast_points;
+    struct Added {
+        BodyId obstacle;
+        int32_t index;
+    };
+    collections::Array<Added> added;
 };
 
 inline void obstacles(TestCtx &ctx, Hash &hash, const WorldSettings::Tasks &tasks, Policy policy, bool reverse, bool overlapping) {
@@ -132,17 +138,19 @@ inline void obstacles(TestCtx &ctx, Hash &hash, const WorldSettings::Tasks &task
     listener.near = near;
     listener.on_body_pair_validate = [](ContactListener &self, const PairEvent &pair) {
         Listener &l = static_cast<Listener &>(self);
+        if (pair.contact_index == contacts::INVALID_CONTACT_KEY) __atomic_fetch_add(&l.cast_pairs, 1u, __ATOMIC_RELAXED);
         if (pair.body_id_a != l.near) return true;
-        l.near_pairs++;
+        __atomic_fetch_add(&l.near_pairs, 1u, __ATOMIC_RELAXED);
         return l.policy != REJECT_PAIR;
     };
     listener.on_contact_validate = [](ContactListener &self, const ContactEvent &event) {
         Listener &l = static_cast<Listener &>(self);
+        if (event.contact_index == contacts::INVALID_CONTACT_KEY) __atomic_fetch_add(&l.cast_points, 1u, __ATOMIC_RELAXED);
         return l.policy != REJECT_MANIFOLD || event.body_id_a != l.near;
     };
     listener.on_contact_added = [](ContactListener &self, const ContactEvent &event, ContactSettings &settings) {
         Listener &l = static_cast<Listener &>(self);
-        l.added.push(event.body_id_a);
+        l.added.push({event.body_id_a, event.contact_index});
         if (l.policy == SENSOR && event.body_id_a == l.near) {
             settings.is_sensor = true;
             settings.inv_mass_scale_2 = 0;
@@ -159,6 +167,14 @@ inline void obstacles(TestCtx &ctx, Hash &hash, const WorldSettings::Tasks &task
     CHECK(ctx, begins.length == count);
     CHECK(ctx, listener.near_pairs == (policy == NONE ? 0 : count));
     CHECK(ctx, listener.added.length == (policy == NONE ? 0 : begins.length));
+    if (!overlapping) {
+        CHECK(ctx, world.contacts.contact_count == count);
+        if (tasks.worker_count > 1) CHECK(ctx, world.ccd_outputs.blocks.length > 1);
+    }
+    if (policy != NONE) {
+        CHECK(ctx, listener.cast_pairs >= count);
+        CHECK(ctx, listener.cast_points >= count);
+    }
     for (uint32_t i = 0; i < count; i++) {
         BodyId id = bullets[i];
         CHECK_NEAR(ctx, vec3f::x(rigid_body::get_position(world, id)), sensor_cancels_cast ? 3.0f : blocks ? -0.3f : 1.7f, 0.025f);
@@ -168,7 +184,11 @@ inline void obstacles(TestCtx &ctx, Hash &hash, const WorldSettings::Tasks &task
         if (policy == REJECT_PAIR || policy == REJECT_MANIFOLD) CHECK(ctx, pair_contact_count(world, near, id) == 0);
         const BodyId obstacle = blocks || sensor_cancels_cast ? near : far;
         CHECK(ctx, i < begins.length && begins[i].body_id_a == obstacle && begins[i].body_id_b == id);
-        if (policy != NONE) CHECK(ctx, i < listener.added.length && listener.added[i] == obstacle);
+        if (policy != NONE) {
+            CHECK(ctx, i < listener.added.length && listener.added[i].obstacle == obstacle);
+            CHECK(ctx, i < listener.added.length && i < begins.length && listener.added[i].index >= 0 &&
+                       listener.added[i].index == begins[i].contact_index);
+        }
         trace(hash, world, id);
     }
     release_world_scene(scene);
@@ -189,6 +209,7 @@ inline void unblocked(TestCtx &ctx, Hash &hash, const WorldSettings::Tasks &task
     CHECK(ctx, (policy == SENSOR ? body.fraction < 1 : body.fraction == 1) && body.fraction_plus_slop == 1 && body.hit_body_index == ~0u);
     CHECK(ctx, vec3f::x(rigid_body::get_position(world, bullet)) > 2.9f);
     CHECK(ctx, world::contact_begin_events(world).length == (policy == SENSOR ? 1u : 0u));
+    CHECK(ctx, world.contacts.contact_count == (policy == SENSOR ? 1u : 0u));
     BodyContactData data;
     CHECK(ctx, rigid_body::get_contact_data(&data, 1, world, wall) == 0);
     CHECK(ctx, rigid_body::get_contact_data(&data, 1, world, bullet) == 0);
