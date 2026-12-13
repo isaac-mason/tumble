@@ -117,6 +117,40 @@ void test_ccd_starting_overlap_uses_remaining_penetration_allowance(TestCtx &ctx
     release_world_scene(scene);
 }
 
+void test_ccd_starting_overlap_compares_closing_travel_with_unspent_allowance(TestCtx &ctx) {
+    for (int stop = 0; stop < 2; stop++) {
+        const float x = stop ? -0.285f : -0.298f;
+        WorldScene scene = make_world_scene(ctx, [](WorldSettings &settings) {
+            settings.gravity_enabled = false;
+            settings.solver.relax_passes = 0;
+            settings.solver.push_passes = 0;
+        });
+        World &world = *scene.world;
+        const BodyId wall = add_thin_wall(scene);
+        const BodyId bullet = add_bullet(scene, x);
+        rigid_body::set_linear_velocity(world, bullet, vec3f::make(0.9f, 0, 0));
+        step_world(world);
+        CHECK(ctx, world.ccd.ccd_bodies.length == 1);
+        if (world.ccd.ccd_bodies.length == 1) {
+            const CCD::Body &cast = world.ccd.ccd_bodies[0];
+            const CCD::Trajectory &path = world.ccd.trajectories[bodies::get(world.bodies, bullet)->local_index];
+            const float travel = vec3f::x(path.displacement);
+            const float limit = -0.3f + path.max_penetration;
+            CHECK(ctx, travel < path.max_penetration);
+            CHECK(ctx, (x + travel > limit) == (stop != 0));
+            if (stop) {
+                CHECK(ctx, cast.hit_body_index == bodies::get(world.bodies, wall)->index);
+                CHECK(ctx, cast.fraction == 0.0f);
+                CHECK_NEAR(ctx, vec3f::x(rigid_body::get_position(world, bullet)), limit, 1.0e-4f);
+            } else {
+                CHECK(ctx, cast.hit_body_index == ~0u);
+                CHECK_NEAR(ctx, vec3f::x(rigid_body::get_position(world, bullet)), x + travel, 1.0e-5f);
+            }
+        }
+        release_world_scene(scene);
+    }
+}
+
 void test_ccd_without_linear_cast_tunnels(TestCtx &ctx) {
     WorldScene scene = make_world_scene(ctx);
     add_thin_wall(scene);

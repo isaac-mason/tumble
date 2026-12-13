@@ -98,7 +98,7 @@ static void ccd_add_hit(CastShapeCollector &collector, const CastShapeHit &hit) 
     // A cast starting in contact has already spent part of its penetration allowance.
     const float denominator = vec3f::dot(normal, sweep.relative_displacement);
     const float allowance = fraction == 0.0f ? scalar::max(0.0f, sweep.max_penetration - hit.penetration_depth) : sweep.max_penetration;
-    if (denominator <= sweep.max_penetration) return;
+    if (denominator <= allowance) return;
     const float fraction_plus_slop = fraction + allowance / denominator;
 
     if (fraction_plus_slop >= 1.0f || fraction >= collector.early_out_fraction) return;
