@@ -3,9 +3,10 @@
 #include <stdint.h>
 
 #include "tumble/config.h"
-#include "tumble/physics/tasks.h"
 
 TUMBLE_NAMESPACE_BEGIN
+
+struct World;
 
 namespace stage_runner {
 
@@ -60,8 +61,7 @@ void init(Runner &runner, const Stage *stages, ExecuteBlock execute, Program pro
 /** from the program: runs the stage, returning once all its blocks have */
 void run(Runner &runner, uint32_t stage);
 
-/** runs the program with the world's tasks: `helpers` tasks enqueued and the calling thread joining, which returns when all have finished */
-void execute(Runner &runner, uint32_t helpers, EnqueueTask enqueue_task, FinishTask finish_task, void *user_context);
+void execute(Runner &runner, const World &world);
 
 }  // namespace stage_runner
 

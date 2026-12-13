@@ -3,7 +3,7 @@
 #include <stdint.h>
 
 #include "tumble/config.h"
-#include "tumble/physics/world.h"
+#include "tumble/physics/task_dispatch.h"
 
 TUMBLE_NAMESPACE_BEGIN
 
@@ -18,10 +18,6 @@ typedef void (*ParallelForCallback)(uint32_t begin, uint32_t end, uint32_t worke
 void parallel_for_blocks(World &world, ParallelForCallback callback, uint32_t block_count, void *context);
 
 namespace parallel_for_detail {
-
-inline uint32_t worker_count(const World &world) {
-    return world.settings.tasks.enqueue_task && world.settings.tasks.finish_task ? world.workers.length : 1;
-}
 
 inline uint32_t max_blocks(uint32_t workers) {
     return workers > 1 ? 4 * workers : 1;
@@ -38,7 +34,7 @@ struct BlockLayout {
 };
 
 inline BlockLayout layout(const World &world, uint32_t count, uint32_t min_range) {
-    const uint32_t size = block_size(count, min_range, max_blocks(worker_count(world)));
+    const uint32_t size = block_size(count, min_range, max_blocks(task_dispatch::worker_count(world)));
     return {size, count == 0 ? 0 : 1 + (count - 1) / size};
 }
 

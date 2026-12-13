@@ -282,7 +282,9 @@ void test_stage_runner_caller_completes_all_stages_before_deferred_helpers_start
             stage_runner::run(runner, 1);
             stage_runner::run(runner, 0);
         }, calls, 4);
-    stage_runner::execute(runner, 3, enqueue_deferred, finish_deferred, &system);
+    World *world = make_world(4, &system, true);
+    stage_runner::execute(runner, *world);
+    world::destroy(world);
     CHECK(ctx, recorder.enqueued == 3 && recorder.finished == 3);
     CHECK(ctx, runner.orchestrator_worker == 0 && runner.serial == 2);
     CHECK(ctx, calls[0] == 6 && calls[1] == 1);

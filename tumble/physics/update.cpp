@@ -409,7 +409,7 @@ static void collide_pairs(CollideOutput &output, World &world, NarrowphaseScratc
     if (world.delta_time <= 0.0f) return;
     world.pairs.wake_contacts.length = 0;
     const uint32_t pair_count = world.pairs.colliding_pairs.length;
-    if (world.workers.length > 1) contacts::reserve_for_pairs(world.contacts, pair_count);
+    if (task_dispatch::worker_count(world) > 1) contacts::reserve_for_pairs(world.contacts, pair_count);
     auto outputs = parallel_for_outputs(world.collide_outputs, world, pair_count, COLLIDE_MIN_RANGE,
         [&](CollideOutput &out, uint32_t begin, uint32_t end, uint32_t worker) {
             collide_pairs(out, world, world.workers[worker].narrowphase, begin, end);
@@ -806,10 +806,7 @@ struct TreeRebuild {
 
     void *enqueue(World &world) {
         if (!tree) return nullptr;
-        const auto &tasks = world.settings.tasks;
-        if (parallel_for_detail::worker_count(world) > 1) return tasks.enqueue_task(run, this, tasks.user_task_context);
-        run(this);
-        return nullptr;
+        return task_dispatch::submit(world, run, this);
     }
 };
 
@@ -825,9 +822,8 @@ struct TreeRebuild {
     const float inv_substep_time = 1.0f / substep_time;
     world.constraints.inv_substep_time = inv_substep_time;
 
-    const WorldSettings::Tasks &tasks = world.settings.tasks;
     if (bodies::awake_count(world.bodies) == 0) {
-        if (tree_task) tasks.finish_task(tree_task, tasks.user_task_context);
+        task_dispatch::join(world, tree_task);
         return;
     }
 
@@ -854,7 +850,7 @@ struct TreeRebuild {
     contact_solver::prepare(contacts, world, warm_start_ratio, contact_softness, static_softness, world.settings.narrowphase.speculative_contact_distance);
 
     const uint32_t batch_count = contacts.batches.length;
-    const uint32_t worker_count = parallel_for_detail::worker_count(world);
+    const uint32_t worker_count = task_dispatch::worker_count(world);
     const uint32_t max_blocks = parallel_for_detail::max_blocks(worker_count);
     const uint32_t block_capacity = (3 + 2 * GROUP_COUNT) * max_blocks + GROUP_COUNT + 4;
     collections::Span<stage_runner::Block> blocks = temp_allocator::allocate_span<stage_runner::Block>(world.temp_allocator, block_capacity);
@@ -903,11 +899,7 @@ struct TreeRebuild {
 
     stage_runner::Runner runner;
     stage_runner::init(runner, pool.stages, execute_solve_block, run_solve_stages, &solve_context, worker_count);
-    if (worker_count == 1) {
-        run_solve_stages(&solve_context, runner);
-    } else {
-        stage_runner::execute(runner, worker_count - 1, tasks.enqueue_task, tasks.finish_task, tasks.user_task_context);
-    }
+    stage_runner::execute(runner, world);
     temp_allocator::free_span(world.temp_allocator, solve_context.joint_refs);
     temp_allocator::free_span(world.temp_allocator, blocks);
 
@@ -915,8 +907,8 @@ struct TreeRebuild {
 
     contact_solver::release(contacts, world.temp_allocator);
     timer.finish(world.profile.restitution_store);
-    if (split_task) tasks.finish_task(split_task, tasks.user_task_context);
-    if (tree_task) tasks.finish_task(tree_task, tasks.user_task_context);
+    task_dispatch::join(world, split_task);
+    task_dispatch::join(world, tree_task);
     islands::begin_finish(world.islands);
     temp_allocator::free(world.temp_allocator, motions, active_body_count);
     if (__atomic_load_n(&solve_context.body_stage.has_linear_cast, __ATOMIC_RELAXED))

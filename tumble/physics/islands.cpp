@@ -3,7 +3,7 @@
 #include "tumble/physics/body/motion_type.h"
 #include "tumble/physics/body/rigid_body.h"
 #include "tumble/physics/body/sleep.h"
-#include "tumble/physics/world.h"
+#include "tumble/physics/task_dispatch.h"
 #include "tumble/util/assert.h"
 
 TUMBLE_NAMESPACE_BEGIN
@@ -492,11 +492,7 @@ static void split_task(void *context) {
 void *enqueue_split(World &world) {
     if (world.islands.split_candidate.island_id == NONE || !world.settings.sleeping.allow_sleeping) return nullptr;
     temp_allocator::grow(world.split_allocator);
-    const WorldSettings::Tasks &tasks = world.settings.tasks;
-    if (world.workers.length > 1 && tasks.enqueue_task && tasks.finish_task)
-        return tasks.enqueue_task(split_task, &world, tasks.user_task_context);
-    split_task(&world);
-    return nullptr;
+    return task_dispatch::submit(world, split_task, &world);
 }
 
 void sleep_islands(World &world) {

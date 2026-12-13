@@ -1,5 +1,7 @@
 #include "tumble/physics/stage_runner.h"
 
+#include "tumble/physics/task_dispatch.h"
+
 #if defined(_WIN32)
 #include <windows.h>
 #elif defined(__APPLE__) || defined(__unix__)
@@ -76,11 +78,6 @@ void help(Runner &runner, uint32_t worker) {
     }
 }
 
-struct Entry {
-    Runner *runner;
-    uint32_t worker;
-};
-
 void enter(Runner &runner, uint32_t worker) {
     uint32_t unclaimed = 0;
     if (__atomic_compare_exchange_n(&runner.orchestrator, &unclaimed, 1u, false, __ATOMIC_ACQ_REL, __ATOMIC_RELAXED)) {
@@ -90,11 +87,6 @@ void enter(Runner &runner, uint32_t worker) {
     } else {
         help(runner, worker);
     }
-}
-
-void enter_task(void *task_context) {
-    const Entry &entry = *static_cast<const Entry *>(task_context);
-    enter(*entry.runner, entry.worker);
 }
 
 }  // namespace
@@ -125,17 +117,12 @@ void run(Runner &runner, uint32_t code) {
     while (taken + __atomic_load_n(&runner.completed, __ATOMIC_ACQUIRE) != stage.count) pause();
 }
 
-void execute(Runner &runner, uint32_t helpers, EnqueueTask enqueue_task, FinishTask finish_task, void *user_context) {
-    Entry entries[MAX_WORKER_COUNT];
-    void *handles[MAX_WORKER_COUNT];
-    for (uint32_t worker = 1; worker <= helpers; worker++) {
-        entries[worker] = {&runner, worker};
-        handles[worker] = enqueue_task(enter_task, &entries[worker], user_context);
+void execute(Runner &runner, const World &world) {
+    if (runner.worker_count == 1) {
+        runner.program(runner.context, runner);
+        return;
     }
-    enter(runner, 0);
-    for (uint32_t worker = 1; worker <= helpers; worker++) {
-        if (handles[worker] != nullptr) finish_task(handles[worker], user_context);
-    }
+    task_dispatch::run_workers(world, runner.worker_count, [&](uint32_t worker) { enter(runner, worker); });
 }
 
 }  // namespace stage_runner
