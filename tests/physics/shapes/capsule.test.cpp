@@ -190,6 +190,20 @@ void test_capsule_supporting_face(TestCtx &ctx) {
     c = nullptr;
 }
 
+void test_capsule_short_tilted_supporting_face(TestCtx &ctx) {
+    dispatch::init();
+    Ref<Shape> c = capsule::create({.half_height_of_cylinder = 0.005f, .radius = 0.1f});
+    SupportingFaceResult io;
+    io.transform = mat4f::identity();
+    io.scale = vec3f::splat(1.0f);
+    capsule::get_supporting_face(io, vec3f::axis_y(), c, sub_shape::EMPTY_SUB_SHAPE_ID);
+    CHECK(ctx, io.face.num_vertices == 0);
+    capsule::get_supporting_face(io, vec3f::make(0, 4, -3), c, sub_shape::EMPTY_SUB_SHAPE_ID);
+    CHECK(ctx, io.face.num_vertices == 2);
+    CHECK(ctx, near3(io.face.vertices[0], 0, -0.075f, 0.06f, 1e-6f));
+    CHECK(ctx, near3(io.face.vertices[1], 0, -0.085f, 0.06f, 1e-6f));
+}
+
 void test_capsule_set_support(TestCtx &ctx) {
     dispatch::init();
 

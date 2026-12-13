@@ -5,6 +5,7 @@
 #include "tumble/math/quatf.h"
 #include "tumble/math/scalar.h"
 #include "tumble/math/vec3f.h"
+#include "tumble/physics/manifold/manifold.h"
 #include "tumble/physics/shapes/box.h"
 #include "tumble/physics/shapes/convex.h"
 #include "tumble/physics/shapes/dispatch.h"
@@ -466,15 +467,25 @@ void test_convex_hull_supporting_face_cases(TestCtx &ctx) {
     drop(h);
 }
 
-/** the sqrt-per-plane selection the uniform fast path replaced */
 static void reference_supporting_face(SupportingFaceResult &io, Vec3f direction, const Shape *shape) {
     const ConvexHullShape::Data &data = hull_data(shape);
-    const Vec3f inv_scale = vec3f::make(1.0f / vec3f::x(io.scale), 1.0f / vec3f::y(io.scale), 1.0f / vec3f::z(io.scale));
-    Vec3f plane_normal = vec3f::multiply(inv_scale, plane3f::normal(data.planes[0]));
-    float best_dot = vec3f::dot(plane_normal, direction) / vec3f::length(plane_normal);
+    const Vec3f scaled_direction = vec3f::multiply(io.scale, direction);
+    uint32_t deepest = 0;
+    for (uint32_t i = 1; i < data.points.length; i++) {
+        if (vec3f::dot(data.points[i], scaled_direction) < vec3f::dot(data.points[deepest], scaled_direction)) deepest = i;
+    }
+
+    const Vec3f inv_scale = vec3f::inverse(io.scale);
+    float best_dot = scalar::FLOAT_MAX;
     uint32_t best_face_idx = 0;
-    for (uint32_t i = 1; i < data.planes.length; i++) {
-        plane_normal = vec3f::multiply(inv_scale, plane3f::normal(data.planes[i]));
+    for (uint32_t i = 0; i < data.faces.length; i++) {
+        const ConvexHullShape::Face &candidate = data.faces[i];
+        bool incident = false;
+        for (uint32_t j = 0; j < candidate.num_vertices; j++) {
+            if (data.vertex_indices[candidate.first_vertex + j] == deepest) incident = true;
+        }
+        if (!incident) continue;
+        const Vec3f plane_normal = vec3f::multiply(inv_scale, plane3f::normal(data.planes[i]));
         const float dot = vec3f::dot(plane_normal, direction) / vec3f::length(plane_normal);
         if (dot < best_dot) {
             best_dot = dot;
@@ -789,6 +800,54 @@ void test_convex_hull_collide_box_and_hull(TestCtx &ctx) {
     drop(rounded_b);
     drop(t);
     b = nullptr;
+}
+
+void test_convex_hull_downsampled_face_keeps_extreme_vertex(TestCtx &ctx) {
+    dispatch::init();
+    constexpr uint32_t count = 24;
+    Vec3f points[count + 1];
+    for (uint32_t i = 0; i < count; i++) {
+        const float angle = 2.0f * scalar::PI * (float)i / (float)count;
+        points[i] = vec3f::make(scalar::cos(angle), 0, scalar::sin(angle));
+    }
+    points[count] = vec3f::axis_y();
+    Ref<Shape> h = hull(points, count + 1);
+    for (uint32_t i = 0; i < count; i++) {
+        const Vec3f direction = vec3f::scale_and_add(vec3f::axis_y(), points[i], -0.1f);
+        SupportingFaceResult io;
+        hull_face(io, h, direction, mat4f::identity(), vec3f::splat(1.0f));
+        CHECK(ctx, io.face.num_vertices == count / 2);
+        bool found = false;
+        for (uint32_t j = 0; j < io.face.num_vertices; j++) {
+            if (vec3f::exact_equals(io.face.vertices[j], points[i])) found = true;
+        }
+        CHECK(ctx, found);
+    }
+}
+
+void test_convex_hull_cast_clips_deepest_vertex(TestCtx &ctx) {
+    dispatch::init();
+    const Vec3f points[] = {vec3f::zero(), vec3f::make(1, 0.1f, 0), vec3f::make(2, 0.3f, -0.1f), vec3f::make(2, 0.3f, 0.1f)};
+    Ref<Shape> h = hull(points, 4);
+    Ref<Shape> floor = box::create({.half_extents = vec3f::make(3, 1, 3)});
+    CastShapeSettings settings = cast_shape::default_settings();
+    settings.collect_faces = true;
+    CastShapeCollector collector = cast_shape::create_collector(CollectorKind::CLOSEST);
+    shapes::cast_fn(h->type, floor->type)(collector, settings, h, NO_SUB_SHAPE, pose({0, 1, 0}, {0, 0, 0, 1}, {1, 0.05f, 1}),
+                                         vec3f::make(0, -2, 0), floor, NO_SUB_SHAPE, pose({0, -1, 0}));
+    CHECK(ctx, collector.has_hit);
+    if (!collector.has_hit) return;
+    const CastShapeHit &hit = collector.hits[0];
+    CHECK_NEAR(ctx, hit.fraction, 0.5f, 1e-4f);
+    CHECK(ctx, hit.face_a.num_vertices == 3);
+    ContactManifold contacts = {};
+    manifold::manifold_between_two_faces(contacts, hit.point_a, hit.point_b, hit.penetration_axis, 0.02f, hit.face_a, hit.face_b);
+    CHECK(ctx, contacts.num_contact_points >= 2);
+    float lowest = scalar::FLOAT_MAX;
+    for (uint32_t i = 0; i < contacts.num_contact_points; i++) {
+        lowest = scalar::min(lowest, vec3f::y(contacts.relative_contact_points_on_a[i]));
+    }
+    CHECK_NEAR(ctx, lowest, 0.0f, 1e-4f);
 }
 
 void test_convex_hull_cast(TestCtx &ctx) {

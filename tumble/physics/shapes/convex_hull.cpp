@@ -280,72 +280,43 @@ void get_supporting_face(SupportingFaceResult &io, Vec3f direction, const Shape 
     SupportingFace &face = io.face;
     const Vec3f scale = io.scale;
 
-    const Plane *planes = data.planes.data;
-    const uint32_t num_planes = data.planes.length;
-    uint32_t best_face_idx = 0;
+    const Polytope &poly = data.polytope;
+    Float3 support_direction;
+    vec3f::store(support_direction, vec3f::negate(vec3f::multiply(scale, direction)));
+    const uint32_t vertex = polytope::find_support_vertex(poly, support_direction);
 
-    if (vec3f::x(scale) == vec3f::y(scale) && vec3f::y(scale) == vec3f::z(scale)) {
-        // uniform scale: |inv_scale . normal| is one constant across all planes (normals are unit at
-        // build), so normalization cannot change the argmin; no per-plane sqrt. mirrored (negative)
-        // scale flips every dot equally, folded into the sign.
-        const float dx = vec3f::x(direction), dy = vec3f::y(direction), dz = vec3f::z(direction);
-        const float sign = vec3f::x(scale) < 0.0f ? -1.0f : 1.0f;
-        const Vec3f n0 = plane3f::normal(planes[0]);
-        float best_dot = sign * (vec3f::x(n0) * dx + vec3f::y(n0) * dy + vec3f::z(n0) * dz);
-        for (uint32_t i = 1; i < num_planes; i++) {
-            const Vec3f n = plane3f::normal(planes[i]);
-            const float dot = sign * (vec3f::x(n) * dx + vec3f::y(n) * dy + vec3f::z(n) * dz);
-            if (dot < best_dot) {
-                best_dot = dot;
-                best_face_idx = i;
-            }
-        }
-    } else {
-        // non-uniform scale: normals transform by (M^-1)^T = 1/scale for a diagonal scale matrix
-        const Vec3f inv_scale = vec3f::make(1.0f / vec3f::x(scale), 1.0f / vec3f::y(scale), 1.0f / vec3f::z(scale));
-
-        // transform first plane normal and find initial best
-        Vec3f plane_normal = vec3f::multiply(inv_scale, plane3f::normal(planes[0]));
-        const float plane0_normal_length = vec3f::length(plane_normal);
-        float best_dot = vec3f::dot(plane_normal, direction) / plane0_normal_length;
-
-        // find face with smallest (most negative) dot product
-        for (uint32_t i = 1; i < num_planes; i++) {
-            plane_normal = vec3f::multiply(inv_scale, plane3f::normal(planes[i]));
-            const float plane_normal_length = vec3f::length(plane_normal);
-            const float dot = vec3f::dot(plane_normal, direction) / plane_normal_length;
-
-            if (dot < best_dot) {
-                best_dot = dot;
-                best_face_idx = i;
-            }
+    const bool uniform = vec3f::x(scale) == vec3f::y(scale) && vec3f::y(scale) == vec3f::z(scale);
+    const Vec3f normal_scale = uniform ? vec3f::splat(vec3f::x(scale) < 0.0f ? -1.0f : 1.0f) : vec3f::inverse(scale);
+    float best_dot = scalar::FLOAT_MAX;
+    uint32_t best_face_idx = poly.edges[poly.vertex_edge[vertex]].face;
+    for (uint32_t i = poly.vertex_fan_start[vertex]; i < poly.vertex_fan_start[vertex + 1]; i++) {
+        const uint32_t f = poly.edges[poly.vertex_fan_edges[i]].face;
+        const Vec3f normal = vec3f::multiply(normal_scale, plane3f::normal(data.planes[f]));
+        float dot = vec3f::dot(normal, direction);
+        if (!uniform) dot /= vec3f::length(normal);
+        if (dot < best_dot || (dot == best_dot && f < best_face_idx)) {
+            best_dot = dot;
+            best_face_idx = f;
         }
     }
 
-    // get vertices of best face
     const ConvexHullShape::Face &best_face = data.faces[best_face_idx];
-    const uint32_t first_vtx_idx = best_face.first_vertex;
-    const int32_t num_vertices = (int32_t)best_face.num_vertices;
-
-    // downsampled so contact clipping cannot overflow; every nth vertex, not the ones that matter most
-    const int32_t max_vertices_to_return = (int32_t)(MAX_FACE_VERTICES / 2);
-    const int32_t delta_vtx = (num_vertices + max_vertices_to_return - 1) / max_vertices_to_return;
-
-    // check if scale inverts winding (negative determinant)
-    const bool inside_out = face::is_scale_inside_out(scale);
-
-    face.num_vertices = 0;
-    const uint32_t *vertex_indices = data.vertex_indices.data;
-    const Vec3f *points = data.points.data;
-
-    if (inside_out) {
-        // flip winding of supporting face
-        for (int32_t i = num_vertices - 1; i >= 0; i -= delta_vtx) face.vertices[face.num_vertices++] = points[vertex_indices[first_vtx_idx + (uint32_t)i]];
-    } else {
-        // normal winding of supporting face
-        for (int32_t i = 0; i < num_vertices; i += delta_vtx) face.vertices[face.num_vertices++] = points[vertex_indices[first_vtx_idx + (uint32_t)i]];
+    const uint32_t *ring = data.vertex_indices.data + best_face.first_vertex;
+    const uint32_t count = best_face.num_vertices;
+    constexpr uint32_t limit = MAX_FACE_VERTICES / 2;
+    const uint32_t stride = (count + limit - 1) / limit;
+    uint32_t start = 0;
+    if (stride > 1) {
+        while (ring[start] != vertex) ++start;
     }
 
+    const bool inside_out = face::is_scale_inside_out(scale);
+    face.num_vertices = (count + stride - 1) / stride;
+    for (uint32_t i = 0; i < face.num_vertices; i++) {
+        const uint32_t index = start + i * stride;
+        const uint32_t point = ring[index < count ? index : index - count];
+        face.vertices[inside_out ? face.num_vertices - 1 - i : i] = data.points[point];
+    }
     face::transform_with_mat4_scale(face, io.transform, scale);
 }
 

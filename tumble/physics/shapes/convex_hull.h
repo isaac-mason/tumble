@@ -90,7 +90,6 @@ void update(Shape *shape);
 void compute_mass_properties(MassProperties &out, const Shape *shape);
 /** the normal of the plane nearest to the position */
 void get_surface_normal(SurfaceNormalResult &io, const Shape *shape, SubShapeId sub_shape_id);
-/** the face whose outward normal is most opposed to `direction`, its winding reversed under an inside-out scale */
 void get_supporting_face(SupportingFaceResult &io, Vec3f direction, const Shape *shape, SubShapeId sub_shape_id);
 /** the distance from the centre of mass to the nearest plane, at least 0 */
 float get_inner_radius(const Shape *shape);

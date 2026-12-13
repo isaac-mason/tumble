@@ -99,3 +99,21 @@ void test_container_cast_triangle_never_culls_a_hit(TestCtx &ctx) {
     CHECK(ctx, missed > 300);
     CHECK(ctx, lost == 0);
 }
+
+void test_container_cast_short_tilted_capsule(TestCtx &ctx) {
+    dispatch::init();
+    Ref<Shape> shape = capsule::create({.half_height_of_cylinder = 0.005f, .radius = 0.1f});
+    CastShapeSettings settings = cast_shape::default_settings();
+    settings.collect_faces = true;
+    const Transform start = pose({0, 1, 0}, stored_axis_angle(vec3f::axis_z(), scalar::PI / 6.0f));
+    container::CastFrame frame;
+    container::make_cast_frame(frame, settings, shape, NO_SUB_SHAPE, start, vec3f::make(0, -2, 0), pose({0, 0, 0}));
+    CastShapeCollector collector = cast_shape::create_collector(CollectorKind::CLOSEST);
+    container::cast_triangle(collector, frame, vec3f::make(-2, 0, -2), vec3f::make(0, 0, 2), vec3f::make(2, 0, -2), 0b111, 0);
+    CHECK(ctx, collector.has_hit);
+    if (!collector.has_hit) return;
+    const CastShapeHit &hit = collector.hits[0];
+    CHECK(ctx, hit.face_a.num_vertices == 2);
+    CHECK(ctx, near3(hit.face_a.vertices[1], hit.point_a, 1e-4f));
+    CHECK_NEAR(ctx, vec3f::y(hit.face_a.vertices[1]), 0.0f, 1e-4f);
+}
