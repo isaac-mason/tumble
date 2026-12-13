@@ -236,7 +236,48 @@ WSym inverse_inertia_lanes(const SolverBody *const bodies[4], V128 scale_lanes) 
     return {sx.x, sx.y, sx.z, syz.x, syz.y, syz.z};
 }
 
-void fill_batch(ContactBatch &batch, ContactPointBlock *points, const ContactSolver &solver) {
+inline const SolverBody *fill_body_lane(uint32_t &state, ContactBatch &batch, const ContactSolver &solver, uint32_t index, uint32_t bit) {
+    const uint32_t slot = solver.awake_indices[index];
+    state = slot != sleep::INACTIVE_BODY_INDEX ? slot : solver.awake_count + 1;
+    const SolverBody &body = solver.bodies[state];
+    if (body.motion_type == MotionType::DYNAMIC) {
+        batch.write_lanes |= bit;
+        if (body.translation_locked) batch.translation_locked_lanes |= bit;
+    }
+    return &body;
+}
+
+template <StaticBody STATIC>
+inline V128 inverse_mass_sum(const ContactBatch &batch) {
+    if constexpr (STATIC == StaticBody::A) {
+        return batch.inv_mass_b;
+    } else if constexpr (STATIC == StaticBody::B) {
+        return batch.inv_mass_a;
+    } else {
+        return v4f::add(batch.inv_mass_a, batch.inv_mass_b);
+    }
+}
+
+template <StaticBody STATIC>
+inline W3 relative_velocity(const BodyLanes &a, const BodyLanes &b, const W3 &anchor_a, const W3 &anchor_b) {
+    const W3 va = STATIC == StaticBody::A ? still_body().linear : add(a.linear, cross(a.angular, anchor_a));
+    const W3 vb = STATIC == StaticBody::B ? still_body().linear : add(b.linear, cross(b.angular, anchor_b));
+    return sub(vb, va);
+}
+
+struct TangentMass {
+    V128 k_11, k_12, k_22;
+};
+
+inline TangentMass tangent_mass(const WSym &inertia, const W3 &centre, const W3 &tangent_1, const W3 &tangent_2) {
+    const W3 u = cross(centre, tangent_1);
+    const W3 v = cross(centre, tangent_2);
+    const W3 iv = multiply(inertia, v);
+    return {dot(u, multiply(inertia, u)), dot(u, iv), dot(v, iv)};
+}
+
+template <StaticBody STATIC>
+void fill_batch(ContactBatch &batch, ContactBatchReference &ref, ContactPointBlock *points, V128 *velocities, const ContactSolver &solver) {
     static const ContactRow empty_row = {};
     static const Manifold empty_manifold = {};
     static const SolverBody still_body = {};
@@ -248,31 +289,17 @@ void fill_batch(ContactBatch &batch, ContactPointBlock *points, const ContactSol
     float valid[4];
     batch.translation_locked_lanes = 0;
     batch.write_lanes = 0;
-    for (uint32_t lane = 0; lane < batch.lane_count; lane++) {
-        const ContactRow &row = solver.rows[batch.row_index[lane]];
+    for (uint32_t lane = 0; lane < ref.lane_count; lane++) {
+        const ContactRow &row = solver.rows[ref.row_index[lane]];
         const Manifold &manifold = contact_constraints::row_manifold(*solver.contacts, row);
-        const uint32_t slot_a = solver.awake_indices[row.body_index_a];
-        const uint32_t slot_b = solver.awake_indices[row.body_index_b];
-        batch.state_a[lane] = slot_a != sleep::INACTIVE_BODY_INDEX ? slot_a : solver.awake_count + (row.static_body != StaticBody::A);
-        batch.state_b[lane] = slot_b != sleep::INACTIVE_BODY_INDEX ? slot_b : solver.awake_count + (row.static_body != StaticBody::B);
-        const SolverBody &a = solver.bodies[batch.state_a[lane]];
-        const SolverBody &b = solver.bodies[batch.state_b[lane]];
+        if constexpr (STATIC != StaticBody::A) body_a[lane] = fill_body_lane(batch.state_a[lane], batch, solver, row.body_index_a, 1u << lane);
+        if constexpr (STATIC != StaticBody::B) body_b[lane] = fill_body_lane(batch.state_b[lane], batch, solver, row.body_index_b, 16u << lane);
         rows[lane] = &row;
         manifolds[lane] = &manifold;
-        body_a[lane] = &a;
-        body_b[lane] = &b;
         tangents[lane] = vec3f::normalized_perpendicular(vec3f::load(manifold.normal));
         valid[lane] = __builtin_bit_cast(float, ~0u);
-        if (a.motion_type == MotionType::DYNAMIC) {
-            batch.write_lanes |= 1u << lane;
-            if (a.translation_locked) batch.translation_locked_lanes |= 1u << lane;
-        }
-        if (b.motion_type == MotionType::DYNAMIC) {
-            batch.write_lanes |= 16u << lane;
-            if (b.translation_locked) batch.translation_locked_lanes |= 16u << lane;
-        }
     }
-    for (uint32_t lane = batch.lane_count; lane < 4; lane++) {
+    for (uint32_t lane = ref.lane_count; lane < 4; lane++) {
         rows[lane] = &empty_row;
         manifolds[lane] = &empty_manifold;
         body_a[lane] = body_b[lane] = &still_body;
@@ -284,29 +311,28 @@ void fill_batch(ContactBatch &batch, ContactPointBlock *points, const ContactSol
     const V128 zero = v4f::zero();
     const V128 mask = lanes(valid);
     const V128 warm = v4f::splat(solver.warm_start_ratio);
-    const WSym ii_a = inverse_inertia_lanes(body_a, gather_scalar(rows, &ContactRow::inv_inertia_scale_a));
-    const WSym ii_b = inverse_inertia_lanes(body_b, gather_scalar(rows, &ContactRow::inv_inertia_scale_b));
+    WSym ii_a = {}, ii_b = {};
+    if constexpr (STATIC != StaticBody::A) {
+        ii_a = inverse_inertia_lanes(body_a, gather_scalar(rows, &ContactRow::inv_inertia_scale_a));
+        batch.inv_mass_a = gather_scalar(rows, &ContactRow::inv_mass_a);
+        store_sym(batch.inv_inertia_a, ii_a, mask);
+    }
+    if constexpr (STATIC != StaticBody::B) {
+        ii_b = inverse_inertia_lanes(body_b, gather_scalar(rows, &ContactRow::inv_inertia_scale_b));
+        batch.inv_mass_b = gather_scalar(rows, &ContactRow::inv_mass_b);
+        store_sym(batch.inv_inertia_b, ii_b, mask);
+    }
     const W3 normal = gather_vector(manifolds, &Manifold::normal);
     const W3 tangent_1 = gather3(tangents[0], tangents[1], tangents[2], tangents[3]);
     const W3 tangent_2 = cross(normal, tangent_1);
     const W3 still = {zero, zero, zero};
 
-    batch.inv_mass_a = gather_scalar(rows, &ContactRow::inv_mass_a);
-    batch.inv_mass_b = gather_scalar(rows, &ContactRow::inv_mass_b);
-    store_sym(batch.inv_inertia_a, ii_a, mask);
-    store_sym(batch.inv_inertia_b, ii_b, mask);
     store3(batch.normal, normal, mask);
     store3(batch.tangent_1, tangent_1, mask);
     store3(batch.tangent_2, tangent_2, mask);
     batch.friction = gather_scalar(rows, &ContactRow::friction);
-    batch.restitution = gather_scalar(rows, &ContactRow::restitution);
-    const bool against_static = body_a[0]->motion_type == MotionType::STATIC || body_b[0]->motion_type == MotionType::STATIC;
-    const Softness softness = against_static ? solver.static_softness : solver.contact_softness;
-    batch.bias_rate = v4f::bit_and(v4f::splat(softness.bias_rate), mask);
-    batch.mass_scale = v4f::bit_and(v4f::splat(softness.mass_scale), mask);
-    batch.impulse_scale = v4f::bit_and(v4f::splat(softness.impulse_scale), mask);
-
-    const V128 inv_mass_sum = v4f::add(batch.inv_mass_a, batch.inv_mass_b);
+    ref.restitution = gather_scalar(rows, &ContactRow::restitution);
+    const V128 inv_mass_sum = inverse_mass_sum<STATIC>(batch);
     const float inv_speculative_distance = solver.inv_speculative_distance;
     const V128 inv_tau = v4f::splat(inv_speculative_distance);
     const V128 two = v4f::splat(2.0f);
@@ -324,15 +350,20 @@ void fill_batch(ContactBatch &batch, ContactPointBlock *points, const ContactSol
         const V128 separation = gather_scalar(p, &ContactPoint::separation);
         const V128 lambda = gather_scalar(p, &ContactPoint::normal_impulse);
 
-        const W3 r1_x_normal = cross(anchor_a, normal);
-        const W3 r2_x_normal = cross(anchor_b, normal);
-        const V128 normal_k = v4f::add(v4f::add(inv_mass_sum, dot(r1_x_normal, multiply(ii_a, r1_x_normal))), dot(r2_x_normal, multiply(ii_b, r2_x_normal)));
+        V128 normal_k = inv_mass_sum;
+        if constexpr (STATIC != StaticBody::A) {
+            const W3 u = cross(anchor_a, normal);
+            normal_k = v4f::add(normal_k, dot(u, multiply(ii_a, u)));
+        }
+        if constexpr (STATIC != StaticBody::B) {
+            const W3 u = cross(anchor_b, normal);
+            normal_k = v4f::add(normal_k, dot(u, multiply(ii_b, u)));
+        }
         store3(block.anchor_a, anchor_a, mask);
         store3(block.anchor_b, anchor_b, mask);
         block.normal_mass = v4f::bit_and(inverse_or_zero(normal_k), mask);
         block.normal_impulse = v4f::bit_and(v4f::mul(lambda, warm), mask);
         block.total_normal_impulse = zero;
-        block.relative_velocity = zero;
         block.base_separation = v4f::bit_and(v4f::sub(separation, dot(sub(anchor_b, anchor_a), normal)), mask);
 
         // At zero range use the positive-distance limit: touching points retain full weight.
@@ -352,19 +383,11 @@ void fill_batch(ContactBatch &batch, ContactPointBlock *points, const ContactSol
         points[i].lever_arm = v4f::bit_and(v4f::sqrt(dot(d, d)), mask);
     }
 
-    const W3 centre_a_x_tangent_1 = cross(centre_a, tangent_1);
-    const W3 centre_a_x_tangent_2 = cross(centre_a, tangent_2);
-    const W3 centre_b_x_tangent_1 = cross(centre_b, tangent_1);
-    const W3 centre_b_x_tangent_2 = cross(centre_b, tangent_2);
-    const W3 inv_i1_centre_a_x_tangent_1 = multiply(ii_a, centre_a_x_tangent_1);
-    const W3 inv_i1_centre_a_x_tangent_2 = multiply(ii_a, centre_a_x_tangent_2);
-    const W3 inv_i2_centre_b_x_tangent_1 = multiply(ii_b, centre_b_x_tangent_1);
-    const W3 inv_i2_centre_b_x_tangent_2 = multiply(ii_b, centre_b_x_tangent_2);
-    const V128 k_11 = v4f::add(v4f::add(inv_mass_sum, dot(centre_a_x_tangent_1, inv_i1_centre_a_x_tangent_1)),
-                               dot(centre_b_x_tangent_1, inv_i2_centre_b_x_tangent_1));
-    const V128 k_22 = v4f::add(v4f::add(inv_mass_sum, dot(centre_a_x_tangent_2, inv_i1_centre_a_x_tangent_2)),
-                               dot(centre_b_x_tangent_2, inv_i2_centre_b_x_tangent_2));
-    const V128 k_12 = v4f::add(dot(centre_a_x_tangent_1, inv_i1_centre_a_x_tangent_2), dot(centre_b_x_tangent_1, inv_i2_centre_b_x_tangent_2));
+    const TangentMass ka = STATIC == StaticBody::A ? TangentMass{} : tangent_mass(ii_a, centre_a, tangent_1, tangent_2);
+    const TangentMass kb = STATIC == StaticBody::B ? TangentMass{} : tangent_mass(ii_b, centre_b, tangent_1, tangent_2);
+    const V128 k_11 = v4f::add(v4f::add(inv_mass_sum, ka.k_11), kb.k_11);
+    const V128 k_12 = v4f::add(ka.k_12, kb.k_12);
+    const V128 k_22 = v4f::add(v4f::add(inv_mass_sum, ka.k_22), kb.k_22);
     const V128 determinant = v4f::sub(v4f::mul(k_11, k_22), v4f::mul(k_12, k_12));
     const V128 inv_determinant = v4f::select(zero, v4f::div(one, determinant), v4f::eq(determinant, zero));
     batch.inverse_tangent_mass_11 = v4f::bit_and(v4f::mul(inv_determinant, k_22), mask);
@@ -376,22 +399,18 @@ void fill_batch(ContactBatch &batch, ContactPointBlock *points, const ContactSol
     batch.friction_impulse_1 = v4f::mul(gather_scalar(manifolds, &Manifold::friction_impulse_1), warm);
     batch.friction_impulse_2 = v4f::mul(gather_scalar(manifolds, &Manifold::friction_impulse_2), warm);
 
-    const V128 twist_k = dot(normal, multiply(add(ii_a, ii_b), normal));
+    const WSym inertia = STATIC == StaticBody::A ? ii_b : STATIC == StaticBody::B ? ii_a : add(ii_a, ii_b);
+    const V128 twist_k = dot(normal, multiply(inertia, normal));
     batch.twist_mass = v4f::bit_and(inverse_or_zero(twist_k), mask);
     batch.twist_velocity = v4f::neg(gather_scalar(rows, &ContactRow::surface_twist));
     batch.twist_impulse = v4f::mul(gather_scalar(manifolds, &Manifold::twist_impulse), warm);
 
-    if (!v4f::any_true(v4f::gt(batch.restitution, zero))) return;
-    const W3 velocity_a = gather<&BodyState::linear_velocity>(solver.states, batch.state_a);
-    const W3 velocity_b = gather<&BodyState::linear_velocity>(solver.states, batch.state_b);
-    const W3 angular_a = gather<&BodyState::angular_velocity>(solver.states, batch.state_a);
-    const W3 angular_b = gather<&BodyState::angular_velocity>(solver.states, batch.state_b);
+    if (!v4f::any_true(v4f::gt(ref.restitution, zero))) return;
+    BodyLanes a, b;
+    gather_bodies<STATIC>(solver.states, batch, a, b);
     for (uint32_t i = 0; i < batch.num_points; i++) {
-        ContactPointBlock &block = points[i];
-        const W3 anchor_a = load3(block.anchor_a);
-        const W3 anchor_b = load3(block.anchor_b);
-        const W3 relative_velocity = sub(add(velocity_b, cross(angular_b, anchor_b)), add(velocity_a, cross(angular_a, anchor_a)));
-        block.relative_velocity = v4f::bit_and(dot(relative_velocity, normal), mask);
+        const W3 velocity = relative_velocity<STATIC>(a, b, load3(points[i].anchor_a), load3(points[i].anchor_b));
+        velocities[i] = v4f::bit_and(dot(velocity, normal), mask);
     }
 }
 
@@ -424,23 +443,24 @@ uint32_t wide_type(ColourTypes &colour, TypeBatch *types, const ContactRow *rows
     return add_type(colour, types, rows, range);
 }
 
-void add_to_bundle(ContactBatch *batches, TypeBatch &type, const ContactRow *rows, uint32_t first) {
+void add_to_bundle(ContactSolver &solver, TypeBatch &type, uint32_t first) {
     const uint32_t index = type.next_constraint++;
     const uint32_t lane = index % 4;
     const uint32_t bundle = index / 4;
     const uint32_t start = type.first_batch + bundle * type.row_count;
     uint32_t point = type.first_point + bundle * type.point_count;
     for (uint32_t i = 0; i < type.row_count; i++) {
-        ContactBatch &batch = batches[start + i];
+        ContactBatchReference &ref = solver.references[start + i];
         if (lane == 0) {
+            ContactBatch &batch = solver.batches[start + i];
             batch.static_body = type.side;
-            batch.bundle_end = start + type.row_count;
+            ref.bundle_end = start + type.row_count;
             batch.first_point = point;
-            batch.num_points = type.row_count == 1 ? type.point_count : rows[first + i].point_count;
+            batch.num_points = type.row_count == 1 ? type.point_count : solver.rows[first + i].point_count;
             point += batch.num_points;
         }
-        batch.row_index[lane] = first + i;
-        batch.lane_count = lane + 1;
+        ref.row_index[lane] = first + i;
+        ref.lane_count = lane + 1;
     }
 }
 
@@ -495,9 +515,9 @@ void for_each_batch(ContactSolver &solver, uint32_t first, uint32_t end, Solve s
     for (uint32_t i = first; i < end; i++) {
         ContactBatch &batch = solver.batches[i];
         switch (batch.static_body) {
-            case StaticBody::A: solve.template operator()<StaticBody::A>(batch); break;
-            case StaticBody::B: solve.template operator()<StaticBody::B>(batch); break;
-            default: solve.template operator()<StaticBody::NONE>(batch); break;
+            case StaticBody::A: solve.template operator()<StaticBody::A>(batch, i); break;
+            case StaticBody::B: solve.template operator()<StaticBody::B>(batch, i); break;
+            default: solve.template operator()<StaticBody::NONE>(batch, i); break;
         }
     }
 }
@@ -583,19 +603,21 @@ BodyState *reserve_states(Bodies &bodies) {
         }
     }
     solver.group_batch_start[GRAPH_GROUP_COUNT] = num_batches;
+    solver.references = temp_allocator::allocate_span<ContactBatchReference>(temp, num_batches);
+    solver.restitution_velocities = temp_allocator::allocate_span<V128>(temp, num_points);
     solver.batches = temp_allocator::allocate_span<ContactBatch>(temp, num_batches);
     solver.points = temp_allocator::allocate_span<ContactPointBlock>(temp, num_points);
     for (uint32_t i = 0; i < num_entries; i++) {
         const ContactEntry &entry = solver.entries[i];
-        add_to_bundle(solver.batches.data, types[entry.type_index], rows, entry.first_row);
+        add_to_bundle(solver, types[entry.type_index], entry.first_row);
     }
 }
 
 void fill_batches(ContactSolver &solver, uint32_t first, uint32_t end) {
     const ContactRow *rows = solver.rows;
-    for (uint32_t b = first; b < end; b++) {
+    for_each_batch(solver, first, end, [&]<StaticBody STATIC>(ContactBatch &batch, uint32_t b) {
         if (b + 2 < end) {
-            const ContactBatch &ahead = solver.batches[b + 2];
+            const ContactBatchReference &ahead = solver.references[b + 2];
             for (uint32_t lane = 0; lane < ahead.lane_count; lane++) {
                 const char *manifold = (const char *)&contact_constraints::row_manifold(*solver.contacts, rows[ahead.row_index[lane]]);
                 __builtin_prefetch(manifold);
@@ -604,14 +626,13 @@ void fill_batches(ContactSolver &solver, uint32_t first, uint32_t end) {
                 __builtin_prefetch(manifold + 192);
             }
         }
-        ContactBatch &batch = solver.batches[b];
-        fill_batch(batch, &solver.points[batch.first_point], solver);
-    }
+        fill_batch<STATIC>(batch, solver.references[b], &solver.points[batch.first_point], &solver.restitution_velocities[batch.first_point], solver);
+    });
 }
 
 [[gnu::noinline]] void warm_start(ContactSolver &solver, uint32_t first, uint32_t end) {
     const V128 zero = v4f::zero();
-    for_each_batch(solver, first, end, [&]<StaticBody STATIC>(const ContactBatch &batch) {
+    for_each_batch(solver, first, end, [&]<StaticBody STATIC>(const ContactBatch &batch, uint32_t) {
         V128 total_normal_impulse = zero;
         W3 moment_a = {zero, zero, zero};
         W3 moment_b = {zero, zero, zero};
@@ -630,10 +651,14 @@ void fill_batches(ContactSolver &solver, uint32_t first, uint32_t end) {
 
         BodyLanes a, b;
         gather_bodies<STATIC>(solver.states, batch, a, b);
-        a.angular = sub(a.angular, multiply(load_sym(batch.inv_inertia_a), angular_a));
-        a.linear = multiply_sub(a.linear, batch.inv_mass_a, linear);
-        b.angular = add(b.angular, multiply(load_sym(batch.inv_inertia_b), angular_b));
-        b.linear = multiply_add(b.linear, batch.inv_mass_b, linear);
+        if constexpr (STATIC != StaticBody::A) {
+            a.angular = sub(a.angular, multiply(load_sym(batch.inv_inertia_a), angular_a));
+            a.linear = multiply_sub(a.linear, batch.inv_mass_a, linear);
+        }
+        if constexpr (STATIC != StaticBody::B) {
+            b.angular = add(b.angular, multiply(load_sym(batch.inv_inertia_b), angular_b));
+            b.linear = multiply_add(b.linear, batch.inv_mass_b, linear);
+        }
         scatter_bodies<STATIC>(solver, batch, a, b);
     });
 }
@@ -643,14 +668,17 @@ void fill_batches(ContactSolver &solver, uint32_t first, uint32_t end) {
     const V128 one = v4f::splat(1.0f);
     const V128 inv_h = v4f::splat(inv_substep_time);
     const V128 min_bias = v4f::splat(-contact_speed);
-    for_each_batch(solver, first, end, [&]<StaticBody STATIC>(const ContactBatch &batch) {
+    for_each_batch(solver, first, end, [&]<StaticBody STATIC>(const ContactBatch &batch, uint32_t) {
         BodyLanes a, b;
         gather_bodies<STATIC>(solver.states, batch, a, b);
         const BatchMotion motion = gather_motion<STATIC>(batch, solver.states);
-        const V128 soft_bias_rate = v4f::mul(batch.mass_scale, batch.bias_rate);
-        const V128 inv_mass = v4f::add(batch.inv_mass_a, batch.inv_mass_b);
-        const WSym inv_inertia_a = load_sym(batch.inv_inertia_a);
-        const WSym inv_inertia_b = load_sym(batch.inv_inertia_b);
+        const Softness softness = STATIC == StaticBody::NONE ? solver.contact_softness : solver.static_softness;
+        const V128 soft_mass_scale = v4f::splat(softness.mass_scale);
+        const V128 soft_impulse_scale = v4f::splat(softness.impulse_scale);
+        const V128 soft_bias_rate = v4f::splat(softness.mass_scale * softness.bias_rate);
+        const V128 inv_mass = inverse_mass_sum<STATIC>(batch);
+        const WSym inv_inertia_a = STATIC == StaticBody::A ? WSym{} : load_sym(batch.inv_inertia_a);
+        const WSym inv_inertia_b = STATIC == StaticBody::B ? WSym{} : load_sym(batch.inv_inertia_b);
         const W3 normal = load3(batch.normal);
         const MovedNormal moved = moved_normal<STATIC>(motion, normal);
 
@@ -663,12 +691,14 @@ void fill_batches(ContactSolver &solver, uint32_t first, uint32_t end) {
             const V128 separation = current_separation(moved, anchor_a, anchor_b, point.base_separation);
             const V128 separated = v4f::gt(separation, zero);
             const V128 bias = v4f::select(v4f::mul(separation, inv_h), v4f::max(v4f::mul(soft_bias_rate, separation), min_bias), separated);
-            const V128 mass_scale = v4f::select(one, batch.mass_scale, separated);
-            const V128 impulse_scale = v4f::select(zero, batch.impulse_scale, separated);
+            const V128 mass_scale = v4f::select(one, soft_mass_scale, separated);
+            const V128 impulse_scale = v4f::select(zero, soft_impulse_scale, separated);
 
             const W3 u_a = cross(anchor_a, normal);
             const W3 u_b = cross(anchor_b, normal);
-            const V128 vn = v4f::add(linear_normal_velocity, v4f::sub(dot(u_b, b.angular), dot(u_a, a.angular)));
+            const V128 spin_a = STATIC == StaticBody::A ? zero : dot(u_a, a.angular);
+            const V128 spin_b = STATIC == StaticBody::B ? zero : dot(u_b, b.angular);
+            const V128 vn = v4f::add(linear_normal_velocity, v4f::sub(spin_b, spin_a));
             const V128 negative_impulse =
                 v4f::add(v4f::mul(point.normal_mass, v4f::add(v4f::mul(mass_scale, vn), bias)), v4f::mul(impulse_scale, point.normal_impulse));
             const V128 impulse = v4f::max(v4f::neg(negative_impulse), v4f::neg(point.normal_impulse));
@@ -677,12 +707,12 @@ void fill_batches(ContactSolver &solver, uint32_t first, uint32_t end) {
 
             linear_normal_velocity = v4f::add(linear_normal_velocity, v4f::mul(inv_mass, impulse));
             manifold_impulse = v4f::add(manifold_impulse, impulse);
-            a.angular = multiply_sub(a.angular, impulse, multiply(inv_inertia_a, u_a));
-            b.angular = multiply_add(b.angular, impulse, multiply(inv_inertia_b, u_b));
+            if constexpr (STATIC != StaticBody::A) a.angular = multiply_sub(a.angular, impulse, multiply(inv_inertia_a, u_a));
+            if constexpr (STATIC != StaticBody::B) b.angular = multiply_add(b.angular, impulse, multiply(inv_inertia_b, u_b));
         }
         const W3 linear = scale(normal, manifold_impulse);
-        a.linear = multiply_sub(a.linear, batch.inv_mass_a, linear);
-        b.linear = multiply_add(b.linear, batch.inv_mass_b, linear);
+        if constexpr (STATIC != StaticBody::A) a.linear = multiply_sub(a.linear, batch.inv_mass_a, linear);
+        if constexpr (STATIC != StaticBody::B) b.linear = multiply_add(b.linear, batch.inv_mass_b, linear);
         scatter_bodies<STATIC>(solver, batch, a, b);
     });
 }
@@ -692,13 +722,13 @@ void fill_batches(ContactSolver &solver, uint32_t first, uint32_t end) {
     const V128 one = v4f::splat(1.0f);
     const V128 epsilon = v4f::splat(scalar::FLOAT_EPSILON);
     const V128 inv_h = v4f::splat(inv_substep_time);
-    for_each_batch(solver, first, end, [&]<StaticBody STATIC>(ContactBatch &batch) {
+    for_each_batch(solver, first, end, [&]<StaticBody STATIC>(ContactBatch &batch, uint32_t) {
         BodyLanes a, b;
         gather_bodies<STATIC>(solver.states, batch, a, b);
         const BatchMotion motion = gather_motion<STATIC>(batch, solver.states);
-        const V128 inv_mass = v4f::add(batch.inv_mass_a, batch.inv_mass_b);
-        const WSym inv_inertia_a = load_sym(batch.inv_inertia_a);
-        const WSym inv_inertia_b = load_sym(batch.inv_inertia_b);
+        const V128 inv_mass = inverse_mass_sum<STATIC>(batch);
+        const WSym inv_inertia_a = STATIC == StaticBody::A ? WSym{} : load_sym(batch.inv_inertia_a);
+        const WSym inv_inertia_b = STATIC == StaticBody::B ? WSym{} : load_sym(batch.inv_inertia_b);
         const W3 normal = load3(batch.normal);
         const MovedNormal moved = moved_normal<STATIC>(motion, normal);
 
@@ -720,7 +750,9 @@ void fill_batches(ContactSolver &solver, uint32_t first, uint32_t end) {
 
             const W3 u_a = cross(anchor_a, normal);
             const W3 u_b = cross(anchor_b, normal);
-            const V128 vn = v4f::add(linear_normal_velocity, v4f::sub(dot(u_b, b.angular), dot(u_a, a.angular)));
+            const V128 spin_a = STATIC == StaticBody::A ? zero : dot(u_a, a.angular);
+            const V128 spin_b = STATIC == StaticBody::B ? zero : dot(u_b, b.angular);
+            const V128 vn = v4f::add(linear_normal_velocity, v4f::sub(spin_b, spin_a));
             const V128 negative_impulse = v4f::mul(point.normal_mass, v4f::add(vn, bias));
             const V128 impulse = v4f::max(v4f::neg(negative_impulse), v4f::neg(point.normal_impulse));
             const V128 total = v4f::add(point.normal_impulse, impulse);
@@ -731,8 +763,8 @@ void fill_batches(ContactSolver &solver, uint32_t first, uint32_t end) {
 
             linear_normal_velocity = v4f::add(linear_normal_velocity, v4f::mul(inv_mass, impulse));
             manifold_impulse = v4f::add(manifold_impulse, impulse);
-            a.angular = multiply_sub(a.angular, impulse, multiply(inv_inertia_a, u_a));
-            b.angular = multiply_add(b.angular, impulse, multiply(inv_inertia_b, u_b));
+            if constexpr (STATIC != StaticBody::A) a.angular = multiply_sub(a.angular, impulse, multiply(inv_inertia_a, u_a));
+            if constexpr (STATIC != StaticBody::B) b.angular = multiply_add(b.angular, impulse, multiply(inv_inertia_b, u_b));
         }
 
         {
@@ -742,14 +774,16 @@ void fill_batches(ContactSolver &solver, uint32_t first, uint32_t end) {
             V128 impulse = v4f::neg(v4f::mul(batch.twist_mass, twist_speed));
             impulse = v4f::max(v4f::sub(v4f::neg(max_impulse), old_impulse), v4f::min(impulse, v4f::sub(max_impulse, old_impulse)));
             batch.twist_impulse = v4f::add(old_impulse, impulse);
-            a.angular = multiply_sub(a.angular, impulse, multiply(inv_inertia_a, normal));
-            b.angular = multiply_add(b.angular, impulse, multiply(inv_inertia_b, normal));
+            if constexpr (STATIC != StaticBody::A) a.angular = multiply_sub(a.angular, impulse, multiply(inv_inertia_a, normal));
+            if constexpr (STATIC != StaticBody::B) b.angular = multiply_add(b.angular, impulse, multiply(inv_inertia_b, normal));
         }
 
         {
             const W3 centre_a = load3(batch.centre_a);
             const W3 centre_b = load3(batch.centre_b);
-            const W3 angular_relative_velocity = sub(cross(b.angular, centre_b), cross(a.angular, centre_a));
+            const W3 angular_a = STATIC == StaticBody::A ? still_body().angular : cross(a.angular, centre_a);
+            const W3 angular_b = STATIC == StaticBody::B ? still_body().angular : cross(b.angular, centre_b);
+            const W3 angular_relative_velocity = sub(angular_b, angular_a);
             const V128 tangent_speed_1 = v4f::add(linear_tangent_velocity_1, dot(angular_relative_velocity, tangent_1));
             const V128 tangent_speed_2 = v4f::add(linear_tangent_velocity_2, dot(angular_relative_velocity, tangent_2));
             const V128 delta_1 = v4f::neg(v4f::add(v4f::mul(batch.inverse_tangent_mass_11, tangent_speed_1), v4f::mul(batch.inverse_tangent_mass_12, tangent_speed_2)));
@@ -768,11 +802,11 @@ void fill_batches(ContactSolver &solver, uint32_t first, uint32_t end) {
             batch.friction_impulse_2 = total_2;
 
             W3 linear = add(scale(tangent_1, applied_1), scale(tangent_2, applied_2));
-            a.angular = sub(a.angular, multiply(inv_inertia_a, cross(centre_a, linear)));
-            b.angular = add(b.angular, multiply(inv_inertia_b, cross(centre_b, linear)));
+            if constexpr (STATIC != StaticBody::A) a.angular = sub(a.angular, multiply(inv_inertia_a, cross(centre_a, linear)));
+            if constexpr (STATIC != StaticBody::B) b.angular = add(b.angular, multiply(inv_inertia_b, cross(centre_b, linear)));
             linear = multiply_add(linear, manifold_impulse, normal);
-            a.linear = multiply_sub(a.linear, batch.inv_mass_a, linear);
-            b.linear = multiply_add(b.linear, batch.inv_mass_b, linear);
+            if constexpr (STATIC != StaticBody::A) a.linear = multiply_sub(a.linear, batch.inv_mass_a, linear);
+            if constexpr (STATIC != StaticBody::B) b.linear = multiply_add(b.linear, batch.inv_mass_b, linear);
         }
         scatter_bodies<STATIC>(solver, batch, a, b);
     });
@@ -781,26 +815,26 @@ void fill_batches(ContactSolver &solver, uint32_t first, uint32_t end) {
 [[gnu::noinline]] void apply_restitution(ContactSolver &solver, uint32_t first, uint32_t end, float threshold) {
     const V128 zero = v4f::zero();
     const V128 negative_threshold = v4f::splat(-threshold);
-    for_each_batch(solver, first, end, [&]<StaticBody STATIC>(const ContactBatch &batch) {
-        const V128 bouncy = v4f::gt(batch.restitution, zero);
+    for_each_batch(solver, first, end, [&]<StaticBody STATIC>(const ContactBatch &batch, uint32_t i) {
+        const ContactBatchReference &ref = solver.references[i];
+        const V128 bouncy = v4f::gt(ref.restitution, zero);
         if (!v4f::any_true(bouncy)) return;
         BodyLanes a, b;
         gather_bodies<STATIC>(solver.states, batch, a, b);
-        const WSym inv_inertia_a = load_sym(batch.inv_inertia_a);
-        const WSym inv_inertia_b = load_sym(batch.inv_inertia_b);
+        const WSym inv_inertia_a = STATIC == StaticBody::A ? WSym{} : load_sym(batch.inv_inertia_a);
+        const WSym inv_inertia_b = STATIC == StaticBody::B ? WSym{} : load_sym(batch.inv_inertia_b);
         const W3 normal = load3(batch.normal);
         for (uint32_t p = 0; p < batch.num_points; p++) {
             ContactPointBlock &point = solver.points[batch.first_point + p];
             const W3 anchor_a = load3(point.anchor_a);
             const W3 anchor_b = load3(point.anchor_b);
-            const V128 fast = v4f::le(point.relative_velocity, negative_threshold);
+            const V128 initial_velocity = solver.restitution_velocities[batch.first_point + p];
+            const V128 fast = v4f::le(initial_velocity, negative_threshold);
             const V128 hit = v4f::gt(point.total_normal_impulse, zero);
             const V128 normal_mass = v4f::bit_and(point.normal_mass, v4f::bit_and(bouncy, v4f::bit_and(fast, hit)));
-            const V128 bias = v4f::mul(batch.restitution, point.relative_velocity);
+            const V128 bias = v4f::mul(ref.restitution, initial_velocity);
 
-            const W3 velocity_a = add(a.linear, cross(a.angular, anchor_a));
-            const W3 velocity_b = add(b.linear, cross(b.angular, anchor_b));
-            const V128 vn = dot(sub(velocity_b, velocity_a), normal);
+            const V128 vn = dot(relative_velocity<STATIC>(a, b, anchor_a, anchor_b), normal);
             const V128 negative_impulse = v4f::mul(normal_mass, v4f::add(vn, bias));
             const V128 total = v4f::max(v4f::sub(point.normal_impulse, negative_impulse), zero);
             const V128 impulse = v4f::sub(total, point.normal_impulse);
@@ -808,10 +842,14 @@ void fill_batches(ContactSolver &solver, uint32_t first, uint32_t end) {
             point.total_normal_impulse = v4f::add(point.total_normal_impulse, impulse);
 
             const W3 linear = scale(normal, impulse);
-            a.angular = sub(a.angular, multiply(inv_inertia_a, cross(anchor_a, linear)));
-            a.linear = multiply_sub(a.linear, batch.inv_mass_a, linear);
-            b.angular = add(b.angular, multiply(inv_inertia_b, cross(anchor_b, linear)));
-            b.linear = multiply_add(b.linear, batch.inv_mass_b, linear);
+            if constexpr (STATIC != StaticBody::A) {
+                a.angular = sub(a.angular, multiply(inv_inertia_a, cross(anchor_a, linear)));
+                a.linear = multiply_sub(a.linear, batch.inv_mass_a, linear);
+            }
+            if constexpr (STATIC != StaticBody::B) {
+                b.angular = add(b.angular, multiply(inv_inertia_b, cross(anchor_b, linear)));
+                b.linear = multiply_add(b.linear, batch.inv_mass_b, linear);
+            }
         }
         scatter_bodies<STATIC>(solver, batch, a, b);
     });
@@ -821,14 +859,15 @@ void fill_batches(ContactSolver &solver, uint32_t first, uint32_t end) {
     const ContactRow *rows = contact_constraints.rows.data;
     for (uint32_t i = first; i < end; i++) {
         if (i + 2 < end) {
-            const ContactBatch &ahead = solver.batches[i + 2];
+            const ContactBatchReference &ahead = solver.references[i + 2];
             for (uint32_t lane = 0; lane < ahead.lane_count; lane++) {
                 __builtin_prefetch(&contact_constraints::row_manifold(contacts, rows[ahead.row_index[lane]]));
             }
         }
         const ContactBatch &batch = solver.batches[i];
-        for (uint32_t lane = 0; lane < batch.lane_count; lane++) {
-            Manifold &manifold = contact_constraints::row_manifold(contacts, rows[batch.row_index[lane]]);
+        const ContactBatchReference &ref = solver.references[i];
+        for (uint32_t lane = 0; lane < ref.lane_count; lane++) {
+            Manifold &manifold = contact_constraints::row_manifold(contacts, rows[ref.row_index[lane]]);
             for (uint32_t p = 0; p < manifold.point_count; p++) {
                 manifold.points[p].normal_impulse = take(solver.points[batch.first_point + p].normal_impulse, lane);
             }
@@ -842,6 +881,8 @@ void fill_batches(ContactSolver &solver, uint32_t first, uint32_t end) {
 void release(ContactSolver &solver, TempAllocator &temp) {
     temp_allocator::free_span(temp, solver.points);
     temp_allocator::free_span(temp, solver.batches);
+    temp_allocator::free_span(temp, solver.restitution_velocities);
+    temp_allocator::free_span(temp, solver.references);
     temp_allocator::free_span(temp, solver.type_batches);
     temp_allocator::free_span(temp, solver.entries);
     temp_allocator::free_span(temp, solver.bodies);

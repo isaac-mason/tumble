@@ -789,11 +789,11 @@ void test_contact_constraints_pack_matching_manifold_sequences_in_independent_la
     CHECK(ctx, scene.solver.batches.length == 8);
     if (scene.solver.batches.length == 8) {
         for (uint32_t first = 0; first < 8; first += 2) {
-            const ContactBatch &a = scene.solver.batches[first];
-            const ContactBatch &b = scene.solver.batches[first + 1];
+            const auto &a = scene.solver.references[first];
+            const auto &b = scene.solver.references[first + 1];
             const auto &expected = counts[first == 0 ? 0 : first / 2 - 1];
             const uint32_t lanes = first == 2 ? 1 : 4;
-            CHECK(ctx, a.num_points == expected[0] && b.num_points == expected[1]);
+            CHECK(ctx, scene.solver.batches[first].num_points == expected[0] && scene.solver.batches[first + 1].num_points == expected[1]);
             CHECK(ctx, a.lane_count == lanes && b.lane_count == lanes);
             CHECK(ctx, a.bundle_end == first + 2 && b.bundle_end == first + 2);
             const auto &rows = scene.world->contact_constraints.rows;
@@ -835,7 +835,7 @@ void test_contact_constraints_preserve_overflow_pair_and_manifold_order(TestCtx 
     CHECK(ctx, ids.length >= 2);
     CHECK(ctx, scene.solver.group_batch_start[1] == ids.length * 2);
     for (uint32_t i = 0; i < scene.solver.group_batch_start[1]; i++) {
-        const auto &batch = scene.solver.batches[i];
+        const auto &batch = scene.solver.references[i];
         CHECK(ctx, batch.lane_count == 1);
         CHECK(ctx, batch.row_index[0] == scene.world->contacts.row_ranges[ids[i / 2]].first + i % 2);
     }
