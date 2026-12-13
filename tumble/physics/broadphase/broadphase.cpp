@@ -38,7 +38,7 @@ void add_body(Broadphase &broadphase, const Bodies &bodies, RigidBody *body, con
     body->broadphase_layer = (int32_t)broadphase_layer;
     QuadTree &tree = tree_of(broadphase, *body);
     quad_tree::add(tree, body, bodies::sim(bodies, *body));
-    if (tree.num_bodies > 2 * tree.num_bodies_at_rebuild) quad_tree::rebuild(tree, bodies);
+    if (tree.num_bodies > 2 * tree.num_bodies_at_rebuild) Rebuild{&tree, bodies}.run();
 }
 
 void remove_body(Broadphase &broadphase, RigidBody *body) {
@@ -50,21 +50,28 @@ void remove_body(Broadphase &broadphase, RigidBody *body) {
     body->broadphase_node = -1;
 }
 
-QuadTree *take_tree_to_optimize(Broadphase &broadphase) {
+void finish_additions(Broadphase &broadphase, const Bodies &bodies) {
+    for (uint32_t i = 0; i < broadphase.trees.length; i++) {
+        QuadTree &tree = broadphase.trees[i];
+        if (tree.dirty) Rebuild{&tree, bodies}.run();
+    }
+}
+
+Rebuild next_rebuild(Broadphase &broadphase, const Bodies &bodies) {
     const uint32_t n = broadphase.trees.length;
     for (uint32_t i = 0; i < n; i++) {
         const uint32_t idx = (broadphase.next_tree_to_optimize + i) % n;
         QuadTree &layer_tree = broadphase.trees[idx];
         if (layer_tree.dirty) {
             broadphase.next_tree_to_optimize = (idx + 1) % n;
-            return &layer_tree;
+            return {&layer_tree, bodies};
         }
     }
-    return nullptr;
+    return {nullptr, bodies};
 }
 
-void optimize(Broadphase &broadphase, const Bodies &bodies) {
-    if (QuadTree *tree = take_tree_to_optimize(broadphase)) quad_tree::rebuild(*tree, bodies);
+void Rebuild::run() const {
+    if (tree) quad_tree::rebuild(*tree, bodies);
 }
 
 bool update_body(Broadphase &broadphase, const RigidBody *body, const BodySim &sim) {

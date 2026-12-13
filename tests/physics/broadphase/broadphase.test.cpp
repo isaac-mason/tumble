@@ -152,13 +152,13 @@ void test_broadphase_optimize_round_robin(TestCtx &ctx) {
     CHECK(ctx, moving_tree.dirty && not_moving_tree.dirty);
 
     // one rebuild per call, from the cursor on
-    broadphase::optimize(world.broadphase, world.bodies);
+    broadphase::next_rebuild(world.broadphase, world.bodies).run();
     CHECK(ctx, !moving_tree.dirty && not_moving_tree.dirty && world.broadphase.next_tree_to_optimize == 1);
-    broadphase::optimize(world.broadphase, world.bodies);
+    broadphase::next_rebuild(world.broadphase, world.bodies).run();
     CHECK(ctx, !moving_tree.dirty && !not_moving_tree.dirty && world.broadphase.next_tree_to_optimize == 2);
 
     // clean trees are left alone
-    broadphase::optimize(world.broadphase, world.bodies);
+    broadphase::next_rebuild(world.broadphase, world.bodies).run();
     CHECK(ctx, world.broadphase.next_tree_to_optimize == 2);
 
     // the cursor goes first: with it at the not-moving tree, a dirty moving tree waits its turn
@@ -167,7 +167,7 @@ void test_broadphase_optimize_round_robin(TestCtx &ctx) {
     make_body(world, 6, 2, 0, 7, 3, 1, scene.moving);
     make_body(world, 8, 0, 0, 9, 1, 1, scene.not_moving);
     make_body(world, 8, 2, 0, 9, 3, 1, scene.not_moving);
-    broadphase::optimize(world.broadphase, world.bodies);
+    broadphase::next_rebuild(world.broadphase, world.bodies).run();
     CHECK(ctx, moving_tree.dirty && !not_moving_tree.dirty && world.broadphase.next_tree_to_optimize == 2);
 
     release_scene(scene);
@@ -183,6 +183,24 @@ void test_broadphase_add_rebuilds_a_tree_it_doubles(TestCtx &ctx) {
         CHECK(ctx, tree.num_bodies <= 2 * tree.num_bodies_at_rebuild);
     }
     CHECK(ctx, tree.num_bodies_at_rebuild == 63);
+    release_scene(scene);
+}
+
+void test_broadphase_finish_additions_rebuilds_all_dirty_layers(TestCtx &ctx) {
+    Scene scene = make_scene();
+    World &world = *scene.world;
+    for (uint32_t i = 0; i < 100; i++) {
+        const float x = 2.0f * (float)i;
+        make_body(world, x, 0, 0, x + 1, 1, 1, scene.not_moving);
+        make_body(world, x, 2, 0, x + 1, 3, 1, scene.moving);
+    }
+    const QuadTree &moving = world.broadphase.trees[scene.broadphase_moving];
+    const QuadTree &still = world.broadphase.trees[scene.broadphase_not_moving];
+    CHECK(ctx, moving.dirty && still.dirty);
+    world::step(world, 0.0f);
+    CHECK(ctx, !moving.dirty && !still.dirty);
+    CHECK(ctx, moving.num_bodies_at_rebuild == 100 && still.num_bodies_at_rebuild == 100);
+    CHECK(ctx, !broadphase::next_rebuild(world.broadphase, world.bodies).tree);
     release_scene(scene);
 }
 
@@ -326,7 +344,7 @@ void test_broadphase_update_moved_body(TestCtx &ctx) {
     World &world = *scene.world;
     RigidBody *body = make_body(world, 0, 0, 0, 1, 1, 1, scene.moving);
     make_body(world, 4, 0, 0, 5, 1, 1, scene.moving);
-    broadphase::optimize(world.broadphase, world.bodies);
+    broadphase::next_rebuild(world.broadphase, world.bodies).run();
     Hits hits;
 
     // a move inside the fat margin is no escape
@@ -348,7 +366,7 @@ void test_broadphase_update_moved_body(TestCtx &ctx) {
     CHECK(ctx, hits.count == 1 && hits.bodies[0] == body);
 
     // still found after the rebuild settles the tree
-    broadphase::optimize(world.broadphase, world.bodies);
+    broadphase::next_rebuild(world.broadphase, world.bodies).run();
     visitor = visitor_for(hits);
     broadphase::intersect_point(world.broadphase, world.bodies, vec3f::make(20.5f, 0.5f, -7.5f), scene.filter, visitor);
     CHECK(ctx, hits.count == 1 && hits.bodies[0] == body);

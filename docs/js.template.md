@@ -129,6 +129,8 @@ A world holds bodies, constraints and the simulation state. You can run several 
 
 ### Stepping
 
+After adding bodies in bulk, call `updateWorld(world, undefined, 0)` to rebuild all dirty broadphase trees before running queries. This leaves the bodies in place and preserves accumulated forces.
+
 `updateWorld(world, listener, deltaTime)` advances the world by one step. It sends the step's events to the listener
 (see [Events](#events)). Pass `undefined` to ignore them. Step by a fixed time:
 

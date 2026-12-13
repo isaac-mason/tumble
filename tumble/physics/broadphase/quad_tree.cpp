@@ -494,7 +494,7 @@ static QuadTree::NodeId build_tree(QuadTree &tree, const Bodies &bodies, int32_t
 }
 
 /** the new root, built from the bodies and the unchanged subtrees */
-static QuadTree::NodeId update_prepare(QuadTree &tree, const Bodies &bodies, bool full_rebuild) {
+static QuadTree::NodeId update_prepare(QuadTree &tree, const Bodies &bodies) {
     TUMBLE_ASSERT(tree.free_node_batch.length == 0);
     tree.dirty = false;
     tree.num_bodies_at_rebuild = tree.num_bodies;
@@ -520,7 +520,7 @@ static QuadTree::NodeId update_prepare(QuadTree &tree, const Bodies &bodies, boo
         }
         const uint32_t index = node_index(id);
         const QuadTree::Node &node = tree.nodes[index];
-        if (!node.is_changed && !full_rebuild) {
+        if (!node.is_changed) {
             ids.push(id);
             leaf_bounds.push(bounds);
         } else {
@@ -533,7 +533,7 @@ static QuadTree::NodeId update_prepare(QuadTree &tree, const Bodies &bodies, boo
         }
     } while (stack.length > 0);
 
-    TUMBLE_ASSERT(full_rebuild ? ids.length == tree.num_bodies : ids.length <= tree.num_bodies);
+    TUMBLE_ASSERT(ids.length <= tree.num_bodies);
 
     if (ids.length == 0) return from_node_index(allocate_node(tree, false));
 
@@ -561,7 +561,7 @@ static void update_finalize(QuadTree &tree, QuadTree::NodeId root_id) {
     tree.free_node_batch.length = 0;
 }
 
-void rebuild(QuadTree &tree, const Bodies &bodies) { update_finalize(tree, update_prepare(tree, bodies, false)); }
+void rebuild(QuadTree &tree, const Bodies &bodies) { update_finalize(tree, update_prepare(tree, bodies)); }
 
 
 template <typename T>

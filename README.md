@@ -822,6 +822,8 @@ After each step, `world::get_profile(world)` reports stage durations and total e
 
 ### Stepping
 
+After adding bodies in bulk, call `world::step(world, 0.0f)` to rebuild all dirty broadphase trees before running queries. This leaves the bodies in place and preserves accumulated forces.
+
 `world::step(world, delta_time)` advances the world by one step. Step by a fixed time, and catch up a few steps when a
 frame runs long. Then the simulation does not depend on the frame rate:
 

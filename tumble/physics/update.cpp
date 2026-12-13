@@ -125,7 +125,7 @@ static void acceleration_integration_range(uint32_t begin, uint32_t end, uint32_
 
     // a zero-duration step preserves contacts, pending removals and accumulated forces.
     if (delta_time <= 0.0f) {
-        broadphase::optimize(world.broadphase, world.bodies);
+        broadphase::finish_additions(world.broadphase, world.bodies);
         return;
     }
 
@@ -153,7 +153,6 @@ struct StepTimer {
 };
 
 [[gnu::noinline]] static void update_pairs(World &world, StepTimer &timer) {
-    if (world.delta_time <= 0.0f) return;
     const float distance = world.settings.narrowphase.speculative_contact_distance;
     pairs::discover_pairs(world, distance);
     timer.finish(world.profile.pair_discovery);
@@ -406,7 +405,6 @@ static void collide_pairs(CollideOutput &output, World &world, NarrowphaseScratc
 
 /** every pair the sweep emitted collided; a contact that made constraints against a sleeping dynamic body is recorded to wake it */
 [[gnu::noinline]] static void collide(World &world) {
-    if (world.delta_time <= 0.0f) return;
     world.pairs.wake_contacts.length = 0;
     const uint32_t pair_count = world.pairs.colliding_pairs.length;
     if (task_dispatch::worker_count(world) > 1) contacts::reserve_for_pairs(world.contacts, pair_count);
@@ -490,7 +488,6 @@ static void add_woken_contacts(World &world, WorkerContext &worker, uint32_t &re
  * `first_woken` is the awake count before any body woke
  */
 [[gnu::noinline]] static void update_contact_states(World &world, uint32_t &first_woken) {
-    if (world.delta_time <= 0.0f) return;
     const collections::Array<int32_t> &wake_contacts = world.pairs.wake_contacts;
     for (uint32_t i = 0; i < wake_contacts.length; i++) {
         const Contacts::Contact &contact = world.contacts.contacts[(uint32_t)wake_contacts[i]];
@@ -795,24 +792,8 @@ static void add_group_stages(BlockPool &pool, SolveContext &solve, const Contact
     }
 }
 
-struct TreeRebuild {
-    QuadTree *tree;
-    const Bodies &bodies;
-
-    static void run(void *context) {
-        TreeRebuild &task = *static_cast<TreeRebuild *>(context);
-        quad_tree::rebuild(*task.tree, task.bodies);
-    }
-
-    void *enqueue(World &world) {
-        if (!tree) return nullptr;
-        return task_dispatch::submit(world, run, this);
-    }
-};
-
 [[gnu::noinline]] static void solve(World &world, StepTimer &timer, void *tree_task) {
     const float delta_time = world.delta_time;
-    if (delta_time <= 0.0f) return;
 
     const WorldSettings::Solver &solver_settings = world.settings.solver;
     const float warm_start_ratio = solver_settings.warm_starting ? 1.0f : 0.0f;
@@ -936,15 +917,22 @@ void step(World &world, float delta_time) {
     if (clock_ns || world.profile.total) world.profile = {};
     step_begin(world, delta_time);
     timer.finish(world.profile.begin);
-    update_pairs(world, timer);
-    TreeRebuild rebuild{delta_time > 0.0f ? broadphase::take_tree_to_optimize(world.broadphase) : nullptr, world.bodies};
-    void *tree_task = rebuild.enqueue(world);
-    uint32_t first_woken = bodies::awake_count(world.bodies);
-    collide(world);
-    timer.finish(world.profile.collide);
-    update_contact_states(world, first_woken);
-    timer.finish(world.profile.contact_states_islands);
-    solve(world, timer, tree_task);
+    if (delta_time > 0.0f) {
+        update_pairs(world, timer);
+        auto rebuild = broadphase::next_rebuild(world.broadphase, world.bodies);
+        void *tree_task = nullptr;
+        if (rebuild.tree) {
+            tree_task = task_dispatch::submit(world, [](void *context) {
+                static_cast<broadphase::Rebuild *>(context)->run();
+            }, &rebuild);
+        }
+        uint32_t first_woken = bodies::awake_count(world.bodies);
+        collide(world);
+        timer.finish(world.profile.collide);
+        update_contact_states(world, first_woken);
+        timer.finish(world.profile.contact_states_islands);
+        solve(world, timer, tree_task);
+    }
     if (clock_ns) world.profile.total = clock_ns() - start;
     __atomic_store_n(&world.stepping, false, __ATOMIC_RELAXED);
 }

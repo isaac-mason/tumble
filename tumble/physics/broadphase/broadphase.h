@@ -20,7 +20,6 @@ struct Broadphase {
     /** one per broadphase layer for the bodies that move, then one per broadphase layer for the static bodies */
     collections::Array<QuadTree> trees;
     uint32_t layer_count;
-    /** the round-robin cursor of optimize */
     uint32_t next_tree_to_optimize;
 };
 
@@ -32,10 +31,14 @@ void init(Broadphase &out, const Layers &layers);
 void add_body(Broadphase &broadphase, const Bodies &bodies, RigidBody *body, const Layers &layers);
 void remove_body(Broadphase &broadphase, RigidBody *body);
 
-QuadTree *take_tree_to_optimize(Broadphase &broadphase);
+struct Rebuild {
+    QuadTree *tree;
+    const Bodies &bodies;
+    void run() const;
+};
 
-/** rebuilds the first dirty tree from the cursor on, at most one a step; a clean tree costs one check */
-void optimize(Broadphase &broadphase, const Bodies &bodies);
+void finish_additions(Broadphase &broadphase, const Bodies &bodies);
+Rebuild next_rebuild(Broadphase &broadphase, const Bodies &bodies);
 
 /** updates a body's aabb in the broadphase; returns true iff the body escaped its fat leaf aabb */
 bool update_body(Broadphase &broadphase, const RigidBody *body, const BodySim &sim);
