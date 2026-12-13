@@ -453,16 +453,10 @@ TUMBLE_BINDINGS {
                "more than 256 vertices survived; a larger hull tolerance gives fewer.")
         .value("NOT_A_POLYTOPE", ConvexHullShape::BuildResult::NOT_A_POLYTOPE,
                "more faces or edges than a polytope holds, or a face edge with no twin.");
-    bind::enumeration<uint32_t>(b, "BakeSupportAdjacency")
-        .doc("whether a hull keeps its vertex neighbours, for faster support queries on big hulls.")
-        .value("AUTO", ConvexHullShape::BakeSupportAdjacency::AUTO, "when the hull has many vertices.")
-        .value("NEVER", ConvexHullShape::BakeSupportAdjacency::NEVER)
-        .value("ALWAYS", ConvexHullShape::BakeSupportAdjacency::ALWAYS);
     VALUE_AS(adapters::ConvexHullSettings, "ConvexHullSettings")
         .field(FIELD(adapters::ConvexHullSettings, positions), "xyz per point.")
         .field(FIELD(adapters::ConvexHullSettings, num_positions))
         .field(FIELD(adapters::ConvexHullSettings, hull_tolerance))
-        .field(FIELD(adapters::ConvexHullSettings, bake_support_adjacency))
         .field(FIELD(adapters::ConvexHullSettings, density))
         .field(FIELD(adapters::ConvexHullSettings, material_id));
     VALUE_AS(adapters::ConvexHullCreate, "ConvexHullCreate")

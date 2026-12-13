@@ -7,7 +7,7 @@
 import type { Instance } from '../module.js';
 
 /** fnv-1a of the description the manifest produced; the wasm carries the same and the loader refuses a mismatch. */
-export const SCHEMA_HASH = 0xccdfb2cf;
+export const SCHEMA_HASH = 0x08b1681f;
 /** bytes of scratch the loader allocates for value params: the most any one call needs. */
 export const SCRATCH_BYTES = 416;
 
@@ -250,15 +250,6 @@ export const ConvexHullBuildResult = {
     NOT_A_POLYTOPE: 9,
 } as const;
 export type ConvexHullBuildResult = (typeof ConvexHullBuildResult)[keyof typeof ConvexHullBuildResult];
-
-/** whether a hull keeps its vertex neighbours, for faster support queries on big hulls. */
-export const BakeSupportAdjacency = {
-    /** when the hull has many vertices. */
-    AUTO: 0,
-    NEVER: 1,
-    ALWAYS: 2,
-} as const;
-export type BakeSupportAdjacency = (typeof BakeSupportAdjacency)[keyof typeof BakeSupportAdjacency];
 
 /** how a mesh's bvh is split while it is built. */
 export const BvhSplitStrategy = {
@@ -2703,21 +2694,13 @@ export type ConvexHullSettings = {
     positions: Pointer<'f32'>;
     numPositions: number;
     hullTolerance: number;
-    bakeSupportAdjacency: number;
     density: number;
     materialId: number;
 };
 export const ConvexHullSettings = {
-    size: 24,
+    size: 20,
     create(): ConvexHullSettings {
-        return {
-            positions: 0 as Pointer<'f32'>,
-            numPositions: 0,
-            hullTolerance: 0,
-            bakeSupportAdjacency: 0,
-            density: 0,
-            materialId: 0,
-        };
+        return { positions: 0 as Pointer<'f32'>, numPositions: 0, hullTolerance: 0, density: 0, materialId: 0 };
     },
     /** reads the value at a byte address of the wasm's memory into out, and returns out. */
     read(out: ConvexHullSettings, address: number): ConvexHullSettings {
@@ -2725,9 +2708,8 @@ export const ConvexHullSettings = {
         out.positions = mem.u32[(address + 0) >> 2]! as Pointer<'f32'>;
         out.numPositions = mem.u32[(address + 4) >> 2]!;
         out.hullTolerance = mem.f32[(address + 8) >> 2]!;
-        out.bakeSupportAdjacency = mem.u32[(address + 12) >> 2]!;
-        out.density = mem.f32[(address + 16) >> 2]!;
-        out.materialId = mem.i32[(address + 20) >> 2]!;
+        out.density = mem.f32[(address + 12) >> 2]!;
+        out.materialId = mem.i32[(address + 16) >> 2]!;
         return out;
     },
     /** writes the value at a byte address of the wasm's memory. */
@@ -2736,27 +2718,24 @@ export const ConvexHullSettings = {
         mem.u32[(address + 0) >> 2] = value.positions;
         mem.u32[(address + 4) >> 2] = value.numPositions;
         mem.f32[(address + 8) >> 2] = value.hullTolerance;
-        mem.u32[(address + 12) >> 2] = value.bakeSupportAdjacency;
-        mem.f32[(address + 16) >> 2] = value.density;
-        mem.i32[(address + 20) >> 2] = value.materialId;
+        mem.f32[(address + 12) >> 2] = value.density;
+        mem.i32[(address + 16) >> 2] = value.materialId;
     },
     /** writes it at a byte offset of any buffer (little-endian), laid out as in the wasm's memory. */
     writeTo(view: DataView, offset: number, value: ConvexHullSettings): void {
         view.setUint32(offset + 0, value.positions, true);
         view.setUint32(offset + 4, value.numPositions, true);
         view.setFloat32(offset + 8, value.hullTolerance, true);
-        view.setUint32(offset + 12, value.bakeSupportAdjacency, true);
-        view.setFloat32(offset + 16, value.density, true);
-        view.setInt32(offset + 20, value.materialId, true);
+        view.setFloat32(offset + 12, value.density, true);
+        view.setInt32(offset + 16, value.materialId, true);
     },
     /** reads it at a byte offset of any buffer (little-endian) into out, and returns out. */
     readFrom(out: ConvexHullSettings, view: DataView, offset: number): ConvexHullSettings {
         out.positions = view.getUint32(offset + 0, true) as Pointer<'f32'>;
         out.numPositions = view.getUint32(offset + 4, true);
         out.hullTolerance = view.getFloat32(offset + 8, true);
-        out.bakeSupportAdjacency = view.getUint32(offset + 12, true);
-        out.density = view.getFloat32(offset + 16, true);
-        out.materialId = view.getInt32(offset + 20, true);
+        out.density = view.getFloat32(offset + 12, true);
+        out.materialId = view.getInt32(offset + 16, true);
         return out;
     },
 };
@@ -7875,7 +7854,7 @@ export type ConvexHullData = Handle<'ConvexHullData'>;
 /** ConvexHullData's fields as a plain object, for ConvexHullData.writeTo / readFrom over another realm's buffer. */
 export type ConvexHullDataValue = {  };
 export const ConvexHullData = {
-    size: 336,
+    size: 304,
     align: 16,
     /** byte offset of each field, for hot paths that read the views directly. */
     offset: {

@@ -16,35 +16,15 @@ TUMBLE_NAMESPACE_BEGIN
 
 namespace convex_hull {
 
-
-namespace {
-
-/** what create works in, freed with it */
-struct CreateScratch {
-    collections::Array<int32_t> vertex_map;
-    collections::Array<collections::Array<uint32_t>> neighbor_sets;
-};
-
-}  // namespace
-
 /** why the hull was not made, told to the caller */
 static bool refuse(ConvexHullShape::BuildResult *out_result, ConvexHullShape::BuildResult result) {
     if (out_result != nullptr) *out_result = result;
     return false;
 }
 
-static bool contains(const collections::Array<uint32_t> &values, uint32_t value) {
-    for (uint32_t i = 0; i < values.length; i++) {
-        if (values.data[i] == value) return true;
-    }
-    return false;
-}
-
 /** the hull of the settings' points into `data`; false, with the reason, when they make none */
 static bool build(ConvexHullShape::Data &data, const ConvexHullShapeSettings &settings, ConvexHullShape::BuildResult *out_result) {
     const float hull_tolerance = settings.hull_tolerance;
-
-    CreateScratch scratch;
 
     const uint32_t num_input_points = settings.num_positions;
     const Vec3f *input_points = settings.positions;
@@ -139,12 +119,13 @@ static bool build(ConvexHullShape::Data &data, const ConvexHullShapeSettings &se
     // convert polygons from the builder into the shape's flat vertex arrays
     // a vertex appears on at least one face, so the face vertex count bounds the point count
     const uint32_t max_points = total_face_vertices < num_input_points ? total_face_vertices : num_input_points;
-    scratch.vertex_map.reserve(num_input_points);
+    collections::Array<int32_t> vertex_map;
+    vertex_map.reserve(num_input_points);
     data.points.reserve(max_points);
     data.faces.reserve(faces.length);
     data.planes.reserve(faces.length);
     data.vertex_indices.reserve(total_face_vertices);
-    for (uint32_t i = 0; i < num_input_points; i++) scratch.vertex_map.push(-1);
+    for (uint32_t i = 0; i < num_input_points; i++) vertex_map.push(-1);
 
     AABox local_bounds = aabox::empty();
     uint32_t num_points = 0;
@@ -158,7 +139,7 @@ static bool build(ConvexHullShape::Data &data, const ConvexHullShapeSettings &se
         int32_t edge = builder_face.first_edge;
         do {
             const int32_t original_idx = edges[edge].start_idx;
-            int32_t new_idx = scratch.vertex_map[(uint32_t)original_idx];
+            int32_t new_idx = vertex_map[(uint32_t)original_idx];
 
             if (new_idx == -1) {
                 // store point in original shape space (not relative to center of mass)
@@ -169,7 +150,7 @@ static bool build(ConvexHullShape::Data &data, const ConvexHullShapeSettings &se
 
                 new_idx = (int32_t)num_points++;
                 data.points.push(src);
-                scratch.vertex_map[(uint32_t)original_idx] = new_idx;
+                vertex_map[(uint32_t)original_idx] = new_idx;
             }
 
             // append to vertex list
@@ -198,38 +179,6 @@ static bool build(ConvexHullShape::Data &data, const ConvexHullShapeSettings &se
     const uint32_t *vertex_indices = data.vertex_indices.data;
     const Vec3f *points = data.points.data;
     support::compute_vertex_blocks(data.point_blocks, num_points, points);
-
-    // bake the vertex 1-ring adjacency (csr) for support hill climbing. one table serves every scale
-    // path (affine transforms preserve hull vertex adjacency)
-    const ConvexHullShape::BakeSupportAdjacency bake = settings.bake_support_adjacency;
-    const bool bake_adjacency = bake == ConvexHullShape::BakeSupportAdjacency::AUTO ? num_points > SUPPORT_HILL_CLIMB_MIN_POINTS
-                                                                    : bake == ConvexHullShape::BakeSupportAdjacency::ALWAYS;
-    if (bake_adjacency) {
-        // walk every face's consecutive vertex pairs (each polygon edge, both directions); dedup per vertex
-        scratch.neighbor_sets.resize(num_points);
-        collections::Array<collections::Array<uint32_t>> &neighbor_sets = scratch.neighbor_sets;
-
-        for (uint32_t f = 0; f < num_faces; f++) {
-            const uint32_t first = hull_faces[f].first_vertex;
-            const uint32_t count = hull_faces[f].num_vertices;
-            for (uint32_t v = 0; v < count; v++) {
-                const uint32_t a = vertex_indices[first + v];
-                const uint32_t b = vertex_indices[first + (v + 1) % count];
-                if (!contains(neighbor_sets[a], b)) neighbor_sets[a].push(b);
-                if (!contains(neighbor_sets[b], a)) neighbor_sets[b].push(a);
-            }
-        }
-
-        uint32_t total_neighbors = 0;
-        for (uint32_t p = 0; p < num_points; p++) total_neighbors += neighbor_sets[p].length;
-        data.point_neighbors_start.reserve(num_points + 1);
-        data.point_neighbors.reserve(total_neighbors);
-        data.point_neighbors_start.push(0);
-        for (uint32_t p = 0; p < num_points; p++) {
-            for (uint32_t i = 0; i < neighbor_sets[p].length; i++) data.point_neighbors.push(neighbor_sets[p].data[i]);
-            data.point_neighbors_start.push(data.point_neighbors.length);
-        }
-    }
 
     data.aabb = local_bounds;
     data.center_of_mass = center_of_mass;
@@ -413,11 +362,6 @@ void set_support(Support &out, const Shape *shape, Vec3f scale) {
 
     auto &hull = out.hull;
     hull.vertex_count = data.points.length;
-
-    // affine transforms preserve vertex adjacency. empty adjacency requires a full scan.
-    hull.neighbors_start = data.point_neighbors_start.length > 0 ? data.point_neighbors_start.data : nullptr;
-    hull.neighbors = data.point_neighbors.data;
-    hull.last_vertex = -1;
 
     // positive uniform scale preserves the winning vertex, so support can borrow the shape's arrays.
     const bool uniform = vec3f::x(scale) == vec3f::y(scale) && vec3f::y(scale) == vec3f::z(scale) && vec3f::x(scale) > 0.0f;

@@ -36,9 +36,8 @@ static Shape *make(ConvexHullShapeSettings settings, ConvexHullShape::BuildResul
 
 static void drop(Ref<Shape> &h) { h = nullptr; }
 
-static Shape *hull(const Vec3f *positions, uint32_t num_positions,
-                   ConvexHullShape::BakeSupportAdjacency bake = ConvexHullShape::BakeSupportAdjacency::AUTO) {
-    return make({.positions = positions, .num_positions = num_positions, .bake_support_adjacency = bake});
+static Shape *hull(const Vec3f *positions, uint32_t num_positions) {
+    return make({.positions = positions, .num_positions = num_positions});
 }
 
 /** the 8 corners of a box of these half extents */
@@ -174,9 +173,6 @@ void test_convex_hull_create_box_corners(TestCtx &ctx) {
     h->aabb = aabox::make(vec3f::zero(), vec3f::zero());
     convex_hull::update(h);
     CHECK(ctx, near3(h->aabb.min, -1, -2, -3, 0.0f) && near3(h->aabb.max, 1, 2, 3, 0.0f));
-
-    // 8 points: no adjacency by default, so the support brute scans
-    CHECK(ctx, data.point_neighbors_start.length == 0 && data.point_neighbors.length == 0);
     drop(h);
 }
 
@@ -216,8 +212,8 @@ void test_convex_hull_create_rejects(TestCtx &ctx) {
     fibonacci_sphere(points, 100);
     bytes = util::allocated_bytes();
     blocks = util::allocated_blocks();
-    Ref<Shape> h = make({.positions = points, .num_positions = 100, .bake_support_adjacency = ConvexHullShape::BakeSupportAdjacency::ALWAYS});
-    CHECK(ctx, hull_data(h).polytope.vertex_count == 100 && hull_data(h).point_neighbors.length > 0);
+    Ref<Shape> h = make({.positions = points, .num_positions = 100});
+    CHECK(ctx, hull_data(h).polytope.vertex_count == 100);
     drop(h);
     CHECK(ctx, util::allocated_bytes() == bytes && util::allocated_blocks() == blocks);
 }
@@ -254,133 +250,6 @@ static Plane tetrahedron_plane(const Float3 *vertices, uint32_t excluded) {
 
 
 
-
-
-
-/* support adjacency */
-
-static uint32_t neighbor_count(const ConvexHullShape::Data &data, uint32_t p) {
-    return data.point_neighbors_start[p + 1] - data.point_neighbors_start[p];
-}
-
-static bool has_neighbor(const ConvexHullShape::Data &data, uint32_t p, uint32_t n) {
-    for (uint32_t i = data.point_neighbors_start[p]; i < data.point_neighbors_start[p + 1]; i++) {
-        if (data.point_neighbors[i] == n) return true;
-    }
-    return false;
-}
-
-static bool is_face_edge(const ConvexHullShape::Data &data, uint32_t a, uint32_t b) {
-    for (uint32_t f = 0; f < data.faces.length; f++) {
-        const uint32_t first = data.faces[f].first_vertex;
-        const uint32_t count = data.faces[f].num_vertices;
-        for (uint32_t v = 0; v < count; v++) {
-            const uint32_t x = data.vertex_indices[first + v];
-            const uint32_t y = data.vertex_indices[first + (v + 1) % count];
-            if ((x == a && y == b) || (x == b && y == a)) return true;
-        }
-    }
-    return false;
-}
-
-static void check_adjacency(TestCtx &ctx, const Shape *h) {
-    const ConvexHullShape::Data &data = hull_data(h);
-    // csr layout: numPoints + 1 starts from 0, monotone, ending at the neighbour count
-    CHECK(ctx, data.point_neighbors_start.length == data.points.length + 1);
-    CHECK(ctx, data.point_neighbors_start[0] == 0);
-    for (uint32_t p = 0; p < data.points.length; p++) CHECK(ctx, data.point_neighbors_start[p + 1] >= data.point_neighbors_start[p]);
-    CHECK(ctx, data.point_neighbors_start[data.points.length] == data.point_neighbors.length);
-
-    bool symmetric = true, no_self_or_duplicate = true, pairs_are_edges = true, spans = true;
-    for (uint32_t p = 0; p < data.points.length; p++) {
-        if (neighbor_count(data, p) == 0) spans = false;
-        for (uint32_t i = data.point_neighbors_start[p]; i < data.point_neighbors_start[p + 1]; i++) {
-            const uint32_t n = data.point_neighbors[i];
-            if (!has_neighbor(data, n, p)) symmetric = false;
-            if (n == p) no_self_or_duplicate = false;
-            for (uint32_t j = i + 1; j < data.point_neighbors_start[p + 1]; j++) {
-                if (data.point_neighbors[j] == n) no_self_or_duplicate = false;
-            }
-            if (!is_face_edge(data, p, n)) pairs_are_edges = false;
-        }
-    }
-    CHECK(ctx, symmetric);
-    CHECK(ctx, no_self_or_duplicate);
-    CHECK(ctx, pairs_are_edges);
-    CHECK(ctx, spans);
-
-    // every face edge is an adjacency pair
-    bool edges_are_pairs = true;
-    uint32_t face_vertex_count = 0;
-    for (uint32_t f = 0; f < data.faces.length; f++) {
-        const uint32_t first = data.faces[f].first_vertex;
-        const uint32_t count = data.faces[f].num_vertices;
-        face_vertex_count += count;
-        for (uint32_t v = 0; v < count; v++) {
-            if (!has_neighbor(data, data.vertex_indices[first + v], data.vertex_indices[first + (v + 1) % count])) edges_are_pairs = false;
-        }
-    }
-    CHECK(ctx, edges_are_pairs);
-    // handshaking: the valencies sum to twice the edge count, which is the face vertex count
-    CHECK(ctx, data.point_neighbors.length == face_vertex_count);
-}
-
-void test_convex_hull_adjacency_flag(TestCtx &ctx) {
-    dispatch::init();
-
-    // a box (8 points) is not baked by default
-    Ref<Shape> b = hull(cube_points(), 8);
-    CHECK(ctx, hull_data(b).points.length == 8 && hull_data(b).points.length <= convex_hull::SUPPORT_HILL_CLIMB_MIN_POINTS);
-    CHECK(ctx, hull_data(b).point_neighbors_start.length == 0 && hull_data(b).point_neighbors.length == 0);
-    drop(b);
-
-    // forced
-    b = hull(cube_points(), 8, ConvexHullShape::BakeSupportAdjacency::ALWAYS);
-    CHECK(ctx, hull_data(b).point_neighbors_start.length == 9 && hull_data(b).point_neighbors.length > 0);
-    drop(b);
-
-    // never, even above the threshold
-    Vec3f points[256];
-    fibonacci_sphere(points, 100);
-    Ref<Shape> h = hull(points, 100, ConvexHullShape::BakeSupportAdjacency::NEVER);
-    CHECK(ctx, hull_data(h).points.length > convex_hull::SUPPORT_HILL_CLIMB_MIN_POINTS);
-    CHECK(ctx, hull_data(h).point_neighbors_start.length == 0 && hull_data(h).point_neighbors.length == 0);
-    drop(h);
-
-    // auto above the threshold
-    const uint32_t counts[3] = {60, 100, 256};
-    for (uint32_t n : counts) {
-        fibonacci_sphere(points, n);
-        h = hull(points, n);
-        CHECK(ctx, hull_data(h).points.length > convex_hull::SUPPORT_HILL_CLIMB_MIN_POINTS);
-        CHECK(ctx, hull_data(h).point_neighbors_start.length == hull_data(h).points.length + 1);
-        drop(h);
-    }
-}
-
-void test_convex_hull_adjacency_csr(TestCtx &ctx) {
-    dispatch::init();
-    Vec3f points[256];
-
-    Ref<Shape> h = hull(cube_points(), 8, ConvexHullShape::BakeSupportAdjacency::ALWAYS);
-    check_adjacency(ctx, h);
-    // a cube vertex has three neighbours
-    for (uint32_t p = 0; p < 8; p++) CHECK(ctx, neighbor_count(hull_data(h), p) == 3);
-    drop(h);
-
-    const uint32_t counts[3] = {60, 100, 256};
-    for (uint32_t n : counts) {
-        fibonacci_sphere(points, n);
-        h = hull(points, n);
-        check_adjacency(ctx, h);
-        drop(h);
-    }
-
-    slab_grid(points);
-    h = hull(points, 50, ConvexHullShape::BakeSupportAdjacency::ALWAYS);
-    check_adjacency(ctx, h);
-    drop(h);
-}
 
 /* a hull of a box's corners behaves as the box */
 
@@ -633,8 +502,7 @@ void test_convex_hull_supporting_face_uniform_fast_path(TestCtx &ctx) {
     fibonacci_sphere(sphere_points, 100);
     Vec3f slab[50];
     slab_grid(slab);
-    Ref<Shape> hulls[3] = {hull(cube_points(), 8), hull(sphere_points, 100),
-                       hull(slab, 50, ConvexHullShape::BakeSupportAdjacency::ALWAYS)};
+    Ref<Shape> hulls[3] = {hull(cube_points(), 8), hull(sphere_points, 100), hull(slab, 50)};
 
     Vec3f directions[83];
     random_directions(directions, 80, 0xabcdef);
@@ -695,8 +563,6 @@ void test_convex_hull_support_include(TestCtx &ctx) {
     CHECK(ctx, s.hull.output_scale == 1.0f && s.hull.vertices == s.hull.scratch);
     for (const Float3 &axis : axes) CHECK(ctx, near3(support_point(s, vec3f::load(axis)), brute_force_max_dot(scaled, 8, vec3f::load(axis)), 0.0f));
 
-    // a sub-threshold hull brute scans: no adjacency borrowed
-    CHECK(ctx, s.hull.neighbors_start == nullptr);
     convex_hull::set_support(s, h, vec3f::make(1, 1, 1));
     CHECK(ctx, near3(support_point(s, vec3f::make(1, 1, 1)), 1, 1, 1, 0.0f));
 
@@ -747,72 +613,36 @@ void test_convex_hull_support_scaling(TestCtx &ctx) {
     drop(cube);
 }
 
-static float max_abs_vertex(const Support &s) {
-    float m = 0.0f;
-    for (uint32_t i = 0; i < s.hull.vertex_count; i++) {
-        const Vec3f a = vec3f::abs(s.hull.vertices[i]);
-        m = scalar::max(m, scalar::max(vec3f::x(a), scalar::max(vec3f::y(a), vec3f::z(a))));
-    }
-    return m * s.hull.output_scale;
-}
-
-void test_convex_hull_support_hill_climb(TestCtx &ctx) {
+void test_convex_hull_support_scan(TestCtx &ctx) {
     dispatch::init();
     static Vec3f points[256];
     Ref<Shape> hulls[5];
-    const bool strictly_convex[5] = {true, true, true, false, false};
     fibonacci_sphere(points, 60);
     hulls[0] = hull(points, 60);
     fibonacci_sphere(points, 100);
     hulls[1] = hull(points, 100);
     fibonacci_sphere(points, 256);
     hulls[2] = hull(points, 256);
-    hulls[3] = hull(cube_points(), 8, ConvexHullShape::BakeSupportAdjacency::ALWAYS);
+    hulls[3] = hull(cube_points(), 8);
     slab_grid(points);
-    hulls[4] = hull(points, 50, ConvexHullShape::BakeSupportAdjacency::ALWAYS);
+    hulls[4] = hull(points, 50);
 
     const Float3 scales[] = {{1, 1, 1}, {2.37f, 2.37f, 2.37f}, {2, 0.5f, 3}, {-1.5f, -1.5f, -1.5f}, {-2, 1, 0.5f}};
     Vec3f random[60];
     Vec3f rotating[120];
     rotating_directions(rotating, 120);
 
-    Support accelerated = support::create();
-    Support reference = support::create();
-    for (uint32_t hi = 0; hi < 5; hi++) {
-        Ref<Shape> h = hulls[hi];
-        // the adjacency must be baked, else the climb is never exercised
-        CHECK(ctx, hull_data(h).point_neighbors.length > 0);
+    Support s = support::create();
+    for (const Ref<Shape> &h : hulls) {
         random_directions(random, 60, 0x1234 + hull_data(h).points.length);
-
         for (const Float3 &scale : scales) {
-            {
-                // the reference: the same resolved vertices with the adjacency stripped, a brute scan
-                convex_hull::set_support(reference, h, vec3f::load(scale));
-                reference.hull.neighbors_start = nullptr;
-                const float tolerance = 1e-5f * max_abs_vertex(reference);
-                bool climb_reaches_max = true, same_vertex = true;
-
-                // cold: each direction from a fresh fill, the first evaluation brute seeding the hint
-                for (Vec3f direction : random) {
-                    convex_hull::set_support(accelerated, h, vec3f::load(scale));
-                    CHECK(ctx, accelerated.hull.neighbors_start != nullptr && accelerated.hull.last_vertex == -1);
-                    const Vec3f a = support_point(accelerated, direction);
-                    const Vec3f b = support_point(reference, direction);
-                    if (vec3f::dot(a, direction) < vec3f::dot(b, direction) - tolerance) climb_reaches_max = false;
-                    if (strictly_convex[hi] && !near3(a, b, 1e-5f)) same_vertex = false;
-                }
-
-                // warm: one fill keeps its hint across a rotating sequence
-                convex_hull::set_support(accelerated, h, vec3f::load(scale));
-                for (Vec3f direction : rotating) {
-                    const Vec3f a = support_point(accelerated, direction);
-                    const Vec3f b = support_point(reference, direction);
-                    if (vec3f::dot(a, direction) < vec3f::dot(b, direction) - tolerance) climb_reaches_max = false;
-                    if (strictly_convex[hi] && !near3(a, b, 1e-5f)) same_vertex = false;
-                }
-                CHECK(ctx, climb_reaches_max);
-                CHECK(ctx, same_vertex);
-            }
+            convex_hull::set_support(s, h, vec3f::load(scale));
+            const auto check = [&](Vec3f direction) {
+                const Vec3f expected = brute_force_max_dot(s.hull.vertices, s.hull.vertex_count, direction);
+                CHECK(ctx, near3(support_point(s, direction), vec3f::scale(expected, s.hull.output_scale), 0.0f));
+            };
+            for (Vec3f direction : random) check(direction);
+            for (Vec3f direction : rotating) check(direction);
         }
     }
     for (Ref<Shape> &h : hulls) drop(h);

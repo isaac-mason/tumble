@@ -3,7 +3,6 @@ import * as Low from '../generated/tumble.js';
 import type { Vec3 } from '../math.js';
 import { defaultsOf } from '../settings.js';
 import {
-    type BakeSupportAdjacency,
     ConvexHullBuildError,
     type ConvexHullBuildResult,
     type Density,
@@ -17,7 +16,6 @@ export type ConvexHullShapeSettings = {
     positions: ArrayLike<number>;
     /** points may lie this far outside the hull; bigger gives fewer vertices */
     hullTolerance?: number;
-    bakeSupportAdjacency?: BakeSupportAdjacency;
 } & Density &
     Material;
 
@@ -34,7 +32,6 @@ export function create(settings: ConvexHullShapeSettings): Shape {
             positions: copy.f32(settings.positions),
             numPositions: settings.positions.length / 3,
             hullTolerance: settings.hullTolerance ?? defaults.hullTolerance,
-            bakeSupportAdjacency: settings.bakeSupportAdjacency ?? defaults.bakeSupportAdjacency,
             density: settings.density ?? defaults.density,
             materialId: settings.materialId ?? defaults.materialId,
         });

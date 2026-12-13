@@ -158,15 +158,12 @@ void hash_pile(Hash &hash) {
     settings = {};
     add_body(scene, make_ground(), MotionType::STATIC, {0.0f, 0.0f, 0.0f});
 
-    // a small hull walks every point; a large one climbs its adjacency
     Vec3f small_points[24];
     Vec3f large_points[60];
     fibonacci_sphere(small_points, 24, 0.5f);
     fibonacci_sphere(large_points, 60, 0.6f);
-    const ConvexHullShapeSettings small_hull = {
-        .positions = small_points, .num_positions = 24, .bake_support_adjacency = ConvexHullShape::BakeSupportAdjacency::NEVER};
-    const ConvexHullShapeSettings large_hull = {
-        .positions = large_points, .num_positions = 60, .bake_support_adjacency = ConvexHullShape::BakeSupportAdjacency::ALWAYS};
+    const ConvexHullShapeSettings small_hull = {.positions = small_points, .num_positions = 24};
+    const ConvexHullShapeSettings large_hull = {.positions = large_points, .num_positions = 60};
 
     for (uint32_t i = 0; i < 20; i++) {
         const Float3 position = {0.09f * (float)(i % 3) - 0.1f, 1.0f + 1.15f * (float)i, 0.05f * (float)(i % 4) - 0.08f};

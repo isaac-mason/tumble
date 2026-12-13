@@ -16,7 +16,6 @@ Support create() {
     support.get_support = sphere_support;
     support.transform = mat4f::identity();
     support.hull.output_scale = 1.0f;
-    support.hull.last_vertex = -1;
     return support;
 }
 
@@ -81,10 +80,6 @@ void set_polygon_support(Support &out, const Vec3f *vertices, uint32_t vertex_co
     out.hull.vertex_count = vertex_count;
     out.hull.output_scale = 1.0f;
     out.hull.vertex_blocks = nullptr;
-    // a borrowed polygon face carries no adjacency: force the brute scan
-    out.hull.neighbors_start = nullptr;
-    out.hull.neighbors = nullptr;
-    out.hull.last_vertex = -1;
 }
 
 /** point operand (collide point): copies the point */

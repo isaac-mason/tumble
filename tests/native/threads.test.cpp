@@ -83,8 +83,7 @@ WorldScene make_pile(TestCtx &ctx) {
     for (uint32_t i = 0; i < 8; i++) {
         hull_points[i] = vec3f::make((i & 1) != 0 ? 0.4f : -0.4f, (i & 2) != 0 ? 0.3f : -0.3f, (i & 4) != 0 ? 0.35f : -0.35f);
     }
-    const ConvexHullShapeSettings hull = {
-        .positions = hull_points, .num_positions = 8, .bake_support_adjacency = ConvexHullShape::BakeSupportAdjacency::NEVER};
+    const ConvexHullShapeSettings hull = {.positions = hull_points, .num_positions = 8};
 
     for (uint32_t i = 0; i < 14; i++) {
         const Float3 position = {0.09f * (float)(i % 3) - 0.1f, 1.0f + 1.1f * (float)i, 0.05f * (float)(i % 4) - 0.08f};

@@ -619,7 +619,7 @@ namespace convex_hull {
 
 void default_settings(ConvexHullSettings &out) {
     const tumble::ConvexHullShapeSettings d;
-    out = {nullptr, 0, d.hull_tolerance, d.bake_support_adjacency, d.density, d.material_id};
+    out = {nullptr, 0, d.hull_tolerance, d.density, d.material_id};
 }
 
 void create(ConvexHullCreate &out, const ConvexHullSettings &s) {
@@ -630,7 +630,6 @@ void create(ConvexHullCreate &out, const ConvexHullSettings &s) {
     settings.positions = positions.data;
     settings.num_positions = s.num_positions;
     settings.hull_tolerance = s.hull_tolerance;
-    settings.bake_support_adjacency = s.bake_support_adjacency;
     settings.density = s.density;
     settings.material_id = s.material_id;
     tumble::ConvexHullShape::BuildResult result = tumble::ConvexHullShape::BuildResult::SUCCESS;

@@ -340,7 +340,6 @@ struct ConvexHullSettings {
     const float *positions;
     uint32_t num_positions;
     float hull_tolerance;
-    tumble::ConvexHullShape::BakeSupportAdjacency bake_support_adjacency;
     float density;
     int32_t material_id;
 };

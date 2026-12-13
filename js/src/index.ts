@@ -88,7 +88,6 @@ export * as plane from './shapes/plane.js';
 export type { ScaledShapeSettings } from './shapes/scaled.js';
 export * as scaled from './shapes/scaled.js';
 export {
-    BakeSupportAdjacency,
     BvhSplitStrategy,
     type CompoundChild,
     ConvexHullBuildError,

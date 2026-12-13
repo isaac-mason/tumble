@@ -63,12 +63,6 @@ struct Support {
         float output_scale;
         /** what `vertices` points at for a copied polygon face, and on the non-uniform or mirrored scale slow path */
         Vec3f scratch[support::MAX_HULL_POINTS];
-        /** borrowed csr neighbour prefix offsets (shape-owned, vertex_count + 1 long); null means brute scan */
-        const uint32_t *neighbors_start;
-        /** borrowed csr flat neighbour indices, indexed through neighbors_start */
-        const uint32_t *neighbors;
-        /** warm start: the last winning vertex, carried across calls within one pair; -1 when cold */
-        int32_t last_vertex;
     } hull;
     /** a user shape type's operand: what its set_support leaves for its own evaluator */
     struct {
@@ -168,52 +162,11 @@ inline int32_t hull_brute_scan(const Vec3f *vertices, const V128 *vertex_blocks,
     return best_index;
 }
 
-/**
- * a hull or a polygon face. brute scan when no adjacency is baked or the pair is cold; otherwise a
- * warm hill-climb over the baked 1-ring.
- */
 inline Vec3f hull_support(Support &support, Vec3f direction) {
     const Vec3f local = to_local_direction(support, direction);
-    const float lx = vec3f::x(local), ly = vec3f::y(local), lz = vec3f::z(local);
-    auto &hull = support.hull;
-    const Vec3f *vertices = hull.vertices;
-    const uint32_t *neighbors_start = hull.neighbors_start;
-    Vec3f point = vec3f::zero();
-
-    if (neighbors_start == nullptr || hull.last_vertex == -1) {
-        // brute scan: no adjacency baked, or cold pair-fill. when accelerated, this first call seeds
-        // the warm-start hint with the exact argmax.
-        const int32_t best = hull_brute_scan(vertices, hull.vertex_blocks, hull.vertex_count, local);
-        if (best >= 0) point = vertices[best];
-        if (neighbors_start != nullptr) hull.last_vertex = best < 0 ? 0 : best;
-    } else {
-        // warm hill-climb over the baked 1-ring: take the best neighbour of the current vertex,
-        // repeat until none improves. a local max over a convex hull's vertex graph is the global
-        // max, so this returns a true support vertex. steps cap guards non-termination.
-        const uint32_t *neighbors = hull.neighbors;
-        const uint32_t vertex_count = hull.vertex_count;
-        uint32_t current = (uint32_t)hull.last_vertex;
-        float best_dot = vec3f::x(vertices[current]) * lx + vec3f::y(vertices[current]) * ly + vec3f::z(vertices[current]) * lz;
-        uint32_t steps = 0;
-        uint32_t previous;
-        do {
-            previous = current;
-            const uint32_t end = neighbors_start[current + 1];
-            for (uint32_t k = neighbors_start[current]; k < end; k++) {
-                const uint32_t neighbor = neighbors[k];
-                const Vec3f neighbor_vertex = vertices[neighbor];
-                const float dot = vec3f::x(neighbor_vertex) * lx + vec3f::y(neighbor_vertex) * ly + vec3f::z(neighbor_vertex) * lz;
-                if (dot > best_dot) {
-                    best_dot = dot;
-                    current = neighbor;
-                }
-            }
-        } while (current != previous && ++steps <= vertex_count);
-        hull.last_vertex = (int32_t)current;
-        point = vertices[current];
-    }
-
-    // uniform-scale fast path: scale the winning local vertex (must precede add_radius + transform-back)
+    const auto &hull = support.hull;
+    const int32_t best = hull_brute_scan(hull.vertices, hull.vertex_blocks, hull.vertex_count, local);
+    const Vec3f point = best >= 0 ? hull.vertices[best] : vec3f::zero();
     return to_caller_space(support, add_radius_along(vec3f::scale(point, hull.output_scale), local, support.add_radius));
 }
 

@@ -60,8 +60,6 @@ export type Material = { materialId?: number };
 
 export const ConvexHullBuildResult = Low.ConvexHullBuildResult;
 export type ConvexHullBuildResult = Low.ConvexHullBuildResult;
-export const BakeSupportAdjacency = Low.BakeSupportAdjacency;
-export type BakeSupportAdjacency = Low.BakeSupportAdjacency;
 /** why the points made no hull */
 export class ConvexHullBuildError extends Error {
     readonly result: ConvexHullBuildResult;

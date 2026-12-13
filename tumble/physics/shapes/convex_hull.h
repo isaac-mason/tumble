@@ -18,20 +18,9 @@ constexpr int32_t MAX_POINTS_IN_HULL = 256;
 static_assert((uint32_t)MAX_POINTS_IN_HULL == support::MAX_HULL_POINTS, "a support's inline hull scratch holds every hull point");
 constexpr uint32_t MAX_FACE_VERTICES = 32;
 
-/** auto-bake the support hill-climb adjacency above this vertex count (below it, brute scan wins) */
-constexpr uint32_t SUPPORT_HILL_CLIMB_MIN_POINTS = 32;
-
 }
+
 struct ConvexHullShape : Shape {
-      // namespace convex_hull
-
-    enum class BakeSupportAdjacency : uint32_t {
-        /** bake when the hull has more than convex_hull::SUPPORT_HILL_CLIMB_MIN_POINTS vertices */
-        AUTO = 0,
-        NEVER = 1,
-        ALWAYS = 2,
-    };
-
     /** why build returned null; the builder's failures keep the builder's values. */
     enum class BuildResult : int32_t {
         SUCCESS = (uint32_t)ConvexHullBuilder::Result::SUCCESS,
@@ -67,12 +56,6 @@ struct ConvexHullShape : Shape {
         collections::Array<Plane> planes;
         /** every face's vertex ring, counter clockwise seen from outside, indexing the points */
         collections::Array<uint32_t> vertex_indices;
-        /**
-         * csr vertex 1-ring adjacency for support hill climbing, empty when not baked: vertex p's neighbours are
-         * point_neighbors[point_neighbors_start[p] .. point_neighbors_start[p + 1]).
-         */
-        collections::Array<uint32_t> point_neighbors_start;
-        collections::Array<uint32_t> point_neighbors;
         /** about the centre of mass at unit density, column-major */
         Mat4f inertia;
         /** local bounds of the points */
@@ -99,7 +82,6 @@ struct ConvexHullShapeSettings {
      * larger when the points are far apart
      */
     float hull_tolerance = 1e-3f;
-    ConvexHullShape::BakeSupportAdjacency bake_support_adjacency = ConvexHullShape::BakeSupportAdjacency::AUTO;
     float density = shapes::DEFAULT_SHAPE_DENSITY;
     int32_t material_id = -1;
 };
