@@ -343,7 +343,7 @@ void test_graph_contacts_and_joints_share_colours_across_set_changes(TestCtx &ct
     untouch(scene, ag);
     CHECK(ctx, top.contacts.length == 1 && top.contacts[0] == cg && contacts[cg].graph_index == 0);
     constraints::set_enabled(world, bg, false);
-    CHECK(ctx, top.joints.length == 1 && top.joints[0].id == dg && constraints::get(world.constraints, dg)->graph_index == 0);
+    CHECK(ctx, top.joints.length == 1 && top.joints[0] == dg && constraints::get(world.constraints, dg)->graph_index == 0);
     constraints::set_enabled(world, bg, true);
     rigid_body::sleep(world, b);
     CHECK(ctx, top.contacts.length == 0 && top.joints.length == 1 && contacts[cg].colour == contacts::NO_COLOUR);
@@ -422,6 +422,42 @@ void test_graph_wake_restores_island_contacts_before_joints_after_split(TestCtx 
     CHECK(ctx, constraints::get(world.constraints, joint)->colour == top - 2);
     untouch(scene, floor_contact);
     CHECK(ctx, island_of(scene, box).constraint_remove_count == 0);
+    CHECK(ctx, islands::validate(world));
+    release_contact_scene(scene);
+}
+
+void test_graph_joint_pool_growth_swap_removal_and_sleep(TestCtx &ctx) {
+    ContactScene scene = make_contact_scene();
+    World &world = *scene.world;
+    world.settings.gravity = vec3f::zero();
+    const BodyId ground = add_sphere(scene, MotionType::STATIC, {0, -4, 0});
+    const auto add_joint = [&](BodyId body) {
+        const Vec3f point = rigid_body::get_center_of_mass_position(world, body);
+        return point_constraint::create(world, body, ground, {.point_a = point, .point_b = point});
+    };
+    const BodyId first = add_sphere(scene, MotionType::DYNAMIC, {0, 0, 0});
+    const ConstraintId keep = add_joint(first);
+    const ConstraintId remove = add_joint(add_sphere(scene, MotionType::DYNAMIC, {2, 0, 0}));
+    step_world(world);
+    const auto &pool = world.constraints.pools[(uint32_t)ConstraintType::POINT];
+    const uint32_t capacity = pool.storage.capacity;
+    for (uint32_t i = 0; i < 32; i++) add_joint(add_sphere(scene, MotionType::DYNAMIC, {4.0f + 2.0f * i, 0, 0}));
+    CHECK(ctx, pool.storage.capacity > capacity);
+    const BodyId last = add_sphere(scene, MotionType::DYNAMIC, {70, 0, 0});
+    const ConstraintId moved = add_joint(last);
+    const auto &joints = world.islands.graph.colours[constraints::get(world.constraints, keep)->colour].joints;
+    CHECK(ctx, constraints::remove(world, remove));
+    CHECK(ctx, joints[1] == moved && constraints::get(world.constraints, moved)->graph_index == 1);
+    rigid_body::sleep(world, last);
+    CHECK(ctx, rigid_body::is_sleeping(world, last) && constraints::get(world.constraints, moved)->colour == ~0u);
+    rigid_body::set_linear_velocity(world, first, vec3f::make(2, 0, 0));
+    step_world(world);
+    CHECK(ctx, vec3f::length(point_constraint::get_linear_impulse(*point_constraint::get(world, keep))) > 0.0f);
+    rigid_body::wake(world, last);
+    rigid_body::set_linear_velocity(world, last, vec3f::make(2, 0, 0));
+    step_world(world);
+    CHECK(ctx, joints[constraints::get(world.constraints, moved)->graph_index] == moved);
+    CHECK(ctx, vec3f::length(point_constraint::get_linear_impulse(*point_constraint::get(world, moved))) > 0.0f);
     CHECK(ctx, islands::validate(world));
     release_contact_scene(scene);
 }

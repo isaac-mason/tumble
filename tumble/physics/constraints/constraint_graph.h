@@ -12,9 +12,11 @@ constexpr uint32_t COLOUR_COUNT = 24;
 constexpr uint32_t OVERFLOW_COLOUR = COLOUR_COUNT - 1;
 constexpr uint32_t DYNAMIC_COUNT = COLOUR_COUNT - 4;
 
+inline uint32_t colour_of_group(uint32_t group) { return group == 0 ? OVERFLOW_COLOUR : group - 1; }
+
 struct Colour {
     collections::Array<uint32_t> contacts;
-    collections::Array<Constraints::JointRef> joints;
+    collections::Array<ConstraintId> joints;
 };
 
 }
@@ -24,7 +26,7 @@ struct ConstraintGraph {
     constraint_graph::Colour colours[constraint_graph::COLOUR_COUNT];
 
     const constraint_graph::Colour &group(uint32_t index) const {
-        return colours[index == 0 ? constraint_graph::OVERFLOW_COLOUR : index - 1];
+        return colours[constraint_graph::colour_of_group(index)];
     }
 };
 

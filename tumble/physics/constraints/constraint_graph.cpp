@@ -60,15 +60,15 @@ void add_joint(ConstraintGraph &graph, ConstraintBase &joint, const Bodies &bodi
     joint.colour = assign(graph, bodies, joint.body_index_a, joint.body_index_b);
     auto &list = graph.colours[joint.colour].joints;
     joint.graph_index = list.length;
-    list.push({&joint, constraint_id::type(joint.id), joint.id});
+    list.push(joint.id);
 }
 
 void remove_joint(ConstraintGraph &graph, Constraints &constraints, ConstraintBase &joint) {
     release(graph, joint.colour, joint.body_index_a, joint.body_index_b);
     auto &list = graph.colours[joint.colour].joints;
-    TUMBLE_ASSERT(list[joint.graph_index].id == joint.id);
+    TUMBLE_ASSERT(list[joint.graph_index] == joint.id);
     list.swap_remove(joint.graph_index);
-    if (joint.graph_index < list.length) constraints::get(constraints, list[joint.graph_index].id)->graph_index = joint.graph_index;
+    if (joint.graph_index < list.length) constraints::get(constraints, list[joint.graph_index])->graph_index = joint.graph_index;
     joint.colour = ~0u;
 }
 

@@ -104,7 +104,6 @@ struct Constraints {
     struct JointRef {
         ConstraintBase *base;
         ConstraintType type;
-        ConstraintId id = constraint_id::INVALID_CONSTRAINT_ID;
     };
 
     /** one type's records, `stride` bytes each, with a free list; constraints.cpp sets the stride from the type */

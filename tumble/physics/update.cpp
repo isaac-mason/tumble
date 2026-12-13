@@ -625,6 +625,8 @@ struct SolveContext {
     ContactSolver *contacts;
     BodyStage body_stage;
     const JointContext *joint_context;
+    collections::Span<Constraints::JointRef> joint_refs;
+    uint32_t joint_offsets[GROUP_COUNT];
     float inv_substep_time;
     bool warm_start_contacts;
 
@@ -682,17 +684,16 @@ static void execute_solve_block(void *context, uint32_t kind, const stage_runner
     ContactSolver &contacts = *solve.contacts;
     World &world = *solve.world;
     const WorldSettings::Solver &settings = world.settings.solver;
-    const auto &group = world.islands.graph.group(block.group);
-    const collections::Span<const Constraints::JointRef> joints = {group.joints.data + block.joint_first, block.joint_end - block.joint_first};
+    const collections::Span<const Constraints::JointRef> joints = {solve.joint_refs.data + block.joint_first, block.joint_end - block.joint_first};
     switch (kind) {
         case STAGE_READ_MOTIONS: read_motion_range(block.first, block.end, 0, &solve.body_stage); break;
         case STAGE_PREPARE_JOINT_ROWS:
             for (uint32_t i = block.first; i < block.end; i++) {
                 const ConstraintId id = world.bodies.sets.sets[solver_set::AWAKE].joints[i];
                 ConstraintBase &joint = *constraints::get(world.constraints, id);
-                auto &ref = world.islands.graph.colours[joint.colour].joints[joint.graph_index];
-                TUMBLE_ASSERT(ref.id == id && joint.enabled);
-                ref.base = &joint;
+                TUMBLE_ASSERT(joint.enabled && world.islands.graph.colours[joint.colour].joints[joint.graph_index] == id);
+                auto &ref = solve.joint_refs[solve.joint_offsets[joint.colour] + joint.graph_index];
+                ref = {&joint, constraint_id::type(id)};
                 constraints::prepare_joint_bodies(world.bodies, joint, *solve.joint_context);
                 constraints::prepare_joint_rows(world.bodies, joint, ref.type, *solve.joint_context);
             }
@@ -743,7 +744,7 @@ static void run_solve_stages(void *context, stage_runner::Runner &runner) {
     stage_runner::run(runner, solve.store_impulses);
 }
 
-static void add_group_stages(BlockPool &pool, SolveContext &solve, const ContactSolver &contacts, uint32_t group, uint32_t joint_count) {
+static void add_group_stages(BlockPool &pool, SolveContext &solve, const ContactSolver &contacts, uint32_t group, uint32_t joint_offset, uint32_t joint_count) {
     const uint32_t batch_first = contacts.group_batch_start[group];
     const uint32_t batch_end = contacts.group_batch_start[group + 1];
     const uint32_t batch_count = batch_end - batch_first;
@@ -752,7 +753,7 @@ static void add_group_stages(BlockPool &pool, SolveContext &solve, const Contact
     stage_runner::Block *first_block = pool.blocks + pool.count;
     uint32_t contact_blocks = 0;
     if (group == 0 || pool.max_blocks == 1) {
-        pool.add_block(batch_first, batch_end, 0, joint_count);
+        pool.add_block(batch_first, batch_end, joint_offset, joint_offset + joint_count);
         contact_blocks = batch_count > 0 ? 1 : 0;
     } else {
         const uint32_t batch_size = pool.block_size(batch_count, MIN_BATCHES_PER_BLOCK);
@@ -765,11 +766,11 @@ static void add_group_stages(BlockPool &pool, SolveContext &solve, const Contact
         }
         const uint32_t joint_size = pool.block_size(joint_count, MIN_JOINTS_PER_BLOCK);
         for (uint32_t first = 0; first < joint_count; first += joint_size) {
-            pool.add_block(batch_end, batch_end, first, first + joint_size < joint_count ? first + joint_size : joint_count);
+            const uint32_t end = first + joint_size < joint_count ? first + joint_size : joint_count;
+            pool.add_block(batch_end, batch_end, joint_offset + first, joint_offset + end);
         }
     }
     const uint32_t block_count = (uint32_t)(pool.blocks + pool.count - first_block);
-    for (uint32_t i = 0; i < block_count; i++) first_block[i].group = group;
     const uint32_t index = solve.group_count++;
     solve.warm_start[index] = pool.add_stage(STAGE_WARM_START, first_block, block_count);
     solve.push[index] = pool.add_stage(STAGE_PUSH, first_block, block_count);
@@ -874,9 +875,16 @@ struct TreeRebuild {
     solve_context.fill_batches = pool.add_stage(STAGE_FILL_BATCHES, batch_blocks, batch_block_count);
     solve_context.store_impulses = pool.add_stage(STAGE_STORE_IMPULSES, batch_blocks, batch_block_count);
 
+    solve_context.joint_refs = temp_allocator::allocate_span<Constraints::JointRef>(world.temp_allocator, awake_joints.length);
+    uint32_t joint_offset = 0;
     for (uint32_t group = 0; group < GROUP_COUNT; group++) {
-        add_group_stages(pool, solve_context, contacts, group, world.islands.graph.group(group).joints.length);
+        const uint32_t colour = constraint_graph::colour_of_group(group);
+        const uint32_t count = world.islands.graph.colours[colour].joints.length;
+        solve_context.joint_offsets[colour] = joint_offset;
+        add_group_stages(pool, solve_context, contacts, group, joint_offset, count);
+        joint_offset += count;
     }
+    TUMBLE_ASSERT(joint_offset == awake_joints.length);
 
     stage_runner::Runner runner;
     stage_runner::init(runner, pool.stages, execute_solve_block, run_solve_stages, &solve_context, worker_count);
@@ -885,6 +893,7 @@ struct TreeRebuild {
     } else {
         stage_runner::execute(runner, worker_count - 1, tasks.enqueue_task, tasks.finish_task, tasks.user_task_context);
     }
+    temp_allocator::free_span(world.temp_allocator, solve_context.joint_refs);
     temp_allocator::free_span(world.temp_allocator, blocks);
 
     constraints::append_joint_events(world.constraints, awake_joints, world.events.joints);
