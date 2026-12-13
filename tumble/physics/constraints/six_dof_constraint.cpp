@@ -99,6 +99,20 @@ static void update_rotation_limits(SixDOFConstraint &constraint) {
                                             constraint.limit_max[SixDOFConstraint::Axis::ROTATION_Z]);
 }
 
+static void cache_translation_motor_active(SixDOFConstraint &constraint) {
+    constraint.translation_motor_active =
+        constraint.motor_state[SixDOFConstraint::Axis::TRANSLATION_X] != MotorState::OFF || constraint.motor_state[SixDOFConstraint::Axis::TRANSLATION_Y] != MotorState::OFF ||
+        constraint.motor_state[SixDOFConstraint::Axis::TRANSLATION_Z] != MotorState::OFF || has_friction(constraint, SixDOFConstraint::Axis::TRANSLATION_X) ||
+        has_friction(constraint, SixDOFConstraint::Axis::TRANSLATION_Y) || has_friction(constraint, SixDOFConstraint::Axis::TRANSLATION_Z);
+}
+
+static void cache_rotation_motor_active(SixDOFConstraint &constraint) {
+    constraint.rotation_motor_active =
+        constraint.motor_state[SixDOFConstraint::Axis::ROTATION_X] != MotorState::OFF || constraint.motor_state[SixDOFConstraint::Axis::ROTATION_Y] != MotorState::OFF ||
+        constraint.motor_state[SixDOFConstraint::Axis::ROTATION_Z] != MotorState::OFF || has_friction(constraint, SixDOFConstraint::Axis::ROTATION_X) ||
+        has_friction(constraint, SixDOFConstraint::Axis::ROTATION_Y) || has_friction(constraint, SixDOFConstraint::Axis::ROTATION_Z);
+}
+
 static void update_fixed_free_axis(SixDOFConstraint &constraint) {
     const uint32_t old_free_axis = constraint.free_axis;
     const uint32_t old_fixed_axis = constraint.fixed_axis;
@@ -114,21 +128,9 @@ static void update_fixed_free_axis(SixDOFConstraint &constraint) {
         }
     }
 
+    cache_translation_motor_active(constraint);
+    cache_rotation_motor_active(constraint);
     if (old_free_axis != constraint.free_axis || old_fixed_axis != constraint.fixed_axis) zero_impulses(constraint);
-}
-
-static void cache_translation_motor_active(SixDOFConstraint &constraint) {
-    constraint.translation_motor_active =
-        constraint.motor_state[SixDOFConstraint::Axis::TRANSLATION_X] != MotorState::OFF || constraint.motor_state[SixDOFConstraint::Axis::TRANSLATION_Y] != MotorState::OFF ||
-        constraint.motor_state[SixDOFConstraint::Axis::TRANSLATION_Z] != MotorState::OFF || has_friction(constraint, SixDOFConstraint::Axis::TRANSLATION_X) ||
-        has_friction(constraint, SixDOFConstraint::Axis::TRANSLATION_Y) || has_friction(constraint, SixDOFConstraint::Axis::TRANSLATION_Z);
-}
-
-static void cache_rotation_motor_active(SixDOFConstraint &constraint) {
-    constraint.rotation_motor_active =
-        constraint.motor_state[SixDOFConstraint::Axis::ROTATION_X] != MotorState::OFF || constraint.motor_state[SixDOFConstraint::Axis::ROTATION_Y] != MotorState::OFF ||
-        constraint.motor_state[SixDOFConstraint::Axis::ROTATION_Z] != MotorState::OFF || has_friction(constraint, SixDOFConstraint::Axis::ROTATION_X) ||
-        has_friction(constraint, SixDOFConstraint::Axis::ROTATION_Y) || has_friction(constraint, SixDOFConstraint::Axis::ROTATION_Z);
 }
 
 static Quatf constraint_to_body(Vec3f axis_x, Vec3f axis_y) {
@@ -201,8 +203,6 @@ ConstraintId create(World &world, BodyId body_id_a, BodyId body_id_b,
     update_translation_limits(constraint);
     update_rotation_limits(constraint);
     update_fixed_free_axis(constraint);
-    cache_translation_motor_active(constraint);
-    cache_rotation_motor_active(constraint);
 
     constraints::link(world, constraint.base, *body_a, *body_b);
     return constraint.base.id;

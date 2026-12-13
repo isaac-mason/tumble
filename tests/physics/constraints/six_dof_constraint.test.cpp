@@ -177,6 +177,17 @@ void test_six_dof_constraint_setters(TestCtx &ctx) {
     six_dof_constraint::set_max_friction(*constraint, SixDOFConstraint::Axis::TRANSLATION_Y, 5.0f);
     six_dof_constraint::set_max_friction(*constraint, SixDOFConstraint::Axis::TRANSLATION_X, 0.0f);
     CHECK(ctx, !constraint->translation_motor_active);
+    six_dof_constraint::make_free_axis(*constraint, SixDOFConstraint::Axis::TRANSLATION_Y);
+    CHECK(ctx, constraint->translation_motor_active);
+    six_dof_constraint::set_translation_limits(*constraint, vec3f::zero(), vec3f::zero());
+    CHECK(ctx, !constraint->translation_motor_active);
+
+    six_dof_constraint::set_max_friction(*constraint, SixDOFConstraint::Axis::ROTATION_X, 1.0f);
+    CHECK(ctx, constraint->rotation_motor_active);
+    six_dof_constraint::make_fixed_axis(*constraint, SixDOFConstraint::Axis::ROTATION_X);
+    CHECK(ctx, !constraint->rotation_motor_active);
+    six_dof_constraint::set_rotation_limits(*constraint, vec3f::splat(-0.2f), vec3f::splat(0.2f));
+    CHECK(ctx, constraint->rotation_motor_active);
 
     six_dof_constraint::set_target_velocity_cs(*constraint, vec3f::make(1.0f, 2.0f, 3.0f));
     six_dof_constraint::set_target_angular_velocity_cs(*constraint, vec3f::make(4.0f, 5.0f, 6.0f));
