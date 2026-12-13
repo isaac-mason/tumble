@@ -126,7 +126,7 @@ void get_cell_face(CellFace &face, int x, int y, int z, uint32_t direction, Cell
  */
 uint32_t exposed_cell_faces(CellFace *out, int x, int y, int z, CellSolidFn solid, const void *context);
 
-/** world-space entry point for convex vs convex collision: moves b into a's local space and delegates to the local function. */
+/** world-space entry point for convex vs convex collision: moves b into a's local space. */
 void collide_convex_vs_convex(CollideShapeCollector &collector, const CollideShapeSettings &settings,
                               const Shape *shape_a, const SubShapeIdBuilder &sub_shape_id_a, const Transform &transform_a,
                               const Shape *shape_b, const SubShapeIdBuilder &sub_shape_id_b, const Transform &transform_b);
