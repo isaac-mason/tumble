@@ -403,7 +403,7 @@ void test_contact_constraints_from_cache_carries_the_manifold(TestCtx &ctx) {
     begin_contact_step(scene);
     bodies::state(scene.world->bodies, *bodies::get(scene.world->bodies, box)).linear_velocity = vec3f::make(0.0f, -1.0f, 0.0f);
     bodies::state(scene.world->bodies, *bodies::get(scene.world->bodies, box)).angular_velocity = vec3f::zero();
-    CHECK(ctx, add_contact_from_cache(scene, scenario.ground, box, contact_index, 0));
+    CHECK(ctx, add_contact_from_cache(scene, contact_index));
     CHECK(ctx, first_manifold(*scene.world, (uint32_t)contact_index).last_processed_frame == scene.world->contacts.frame_stamp);
     CHECK(ctx, step_events(*scene.world).contacts_persisted.length == 1 && step_events(*scene.world).contacts_added.length == 0);
     const ContactEvent &event = step_events(*scene.world).contacts_persisted[0];
@@ -432,14 +432,14 @@ void test_contact_constraints_cached_contact_begins_on_first_acceptance(TestCtx 
     CHECK(ctx, !add_contact(scene, pair.ground, pair.box, pair.manifold));
     const int32_t index = rejected_contact_index;
     begin_contact_step(scene);
-    CHECK(ctx, add_contact_from_cache(scene, pair.ground, pair.box, index, 0));
+    CHECK(ctx, add_contact_from_cache(scene, index));
     CHECK(ctx, step_events(world).contacts_added.length == 1 && step_events(world).contacts_persisted.length == 0);
 
     begin_contact_step(scene);
     reject_next(scene);
-    CHECK(ctx, !add_contact_from_cache(scene, pair.ground, pair.box, index, 0));
+    CHECK(ctx, !add_contact_from_cache(scene, index));
     begin_contact_step(scene);
-    CHECK(ctx, add_contact_from_cache(scene, pair.ground, pair.box, index, 0));
+    CHECK(ctx, add_contact_from_cache(scene, index));
     CHECK(ctx, step_events(world).contacts_added.length == 0 && step_events(world).contacts_persisted.length == 1);
     release_contact_scene(scene);
 }
@@ -494,7 +494,7 @@ void test_contact_constraints_from_cache_keeps_the_materials(TestCtx &ctx) {
     // persisted through the cache, which keeps no materials: the same materials and friction as when first built
     for (uint32_t step = 0; step < 3; step++) {
         begin_contact_step(scene);
-        CHECK(ctx, add_contact_from_cache(scene, floor, ball, contact_index, 0));
+        CHECK(ctx, add_contact_from_cache(scene, contact_index));
         CHECK(ctx, step_events(*scene.world).contacts_persisted.length == 1 && scene.world->contact_constraints.rows.length == 1);
         const ContactEvent &persisted = step_events(*scene.world).contacts_persisted[0];
         CHECK(ctx, persisted.sub_shape_id_a == added.sub_shape_id_a && persisted.sub_shape_id_b == added.sub_shape_id_b);
@@ -686,7 +686,7 @@ void test_recycled_contact_keeps_normal_under_passive_reporting(TestCtx &ctx) {
         const int32_t contact_index = (int32_t)scene.world->contact_constraints.rows[0].contact_index;
         begin_contact_step(scene);
         bodies::set_transform(*scene.world, *bodies::get(scene.world->bodies, pair.box), rigid_body::get_position(*scene.world, pair.box), quatf::set_axis_angle(vec3f::make(0, 0, 1), 0.002f), false);
-        CHECK(ctx, add_contact_from_cache(scene, pair.ground, pair.box, contact_index, 0));
+        CHECK(ctx, add_contact_from_cache(scene, contact_index));
         CHECK(ctx, vec3f::exact_equals(vec3f::load(first_manifold(*scene.world, (uint32_t)contact_index).normal), pair.manifold.world_space_normal));
         if (mode == 1) CHECK(ctx, step_events(*scene.world).contacts_persisted.length == 1);
         if (mode == 2) CHECK(ctx, scene.world->events.contact_begins.length == 1);

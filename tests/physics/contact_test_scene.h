@@ -114,19 +114,23 @@ inline bool add_contact(ContactScene &scene, BodyId body_id_a, BodyId body_id_b,
     return created;
 }
 
-/** the manifold of a contact kept as the cache path keeps it, the bodies not having moved since its narrowphase */
-inline bool add_contact_from_cache(ContactScene &scene, BodyId body_id_a, BodyId body_id_b, int32_t contact_index, uint32_t manifold_index) {
-    RigidBody *body_a = bodies::get(scene.world->bodies, body_id_a);
-    RigidBody *body_b = bodies::get(scene.world->bodies, body_id_b);
-    Float4 rotation_a, rotation_b;
-    quatf::store(rotation_a, bodies::sim(scene.world->bodies, *body_a).quaternion);
-    quatf::store(rotation_b, bodies::sim(scene.world->bodies, *body_b).quaternion);
+inline bool add_contact_from_cache(ContactScene &scene, int32_t contact_index) {
     World &world = *scene.world;
+    const Contacts::Contact &contact = world.contacts.contacts[(uint32_t)contact_index];
+    RigidBody &body_a = *world.bodies.pool[contact.body_index[0]];
+    RigidBody &body_b = *world.bodies.pool[contact.body_index[1]];
+    Float4 rotation_a, rotation_b;
+    quatf::store(rotation_a, bodies::sim(world.bodies, body_a).quaternion);
+    quatf::store(rotation_b, bodies::sim(world.bodies, body_b).quaternion);
     ContactOutput out;
     out.rows.swap(world.contact_constraints.rows);
     out.contact_begins.swap(world.events.contact_begins);
-    const bool created = contact_constraints::add_contact_constraint_from_cache(out, world.contacts, world.bodies, *body_a, *body_b, contact_index,
-                                                                                manifold_index, rotation_a, rotation_b, world.events);
+    bool created = false;
+    for (uint32_t i = 0; i < contact.manifold_count; i++) {
+        if (contacts::manifolds_of(world.contacts, contact)[i].point_count == 0) continue;
+        created |= contact_constraints::add_contact_constraint_from_cache(out, world.contacts, world.bodies, body_a, body_b, contact_index,
+                                                                         i, rotation_a, rotation_b, world.events);
+    }
     out.rows.swap(world.contact_constraints.rows);
     out.contact_begins.swap(world.events.contact_begins);
     return created;
