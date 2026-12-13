@@ -11,6 +11,7 @@
 #include "tumble/physics/shapes/dispatch.h"
 #include "tumble/physics/shapes/sphere.h"
 #include "tumble/physics/shapes/utils/triangle_mesh_builder.h"
+#include "tumble/physics/shapes/utils/triangle_mesh_bvh.h"
 #include "test.h"
 #include "test_math.h"
 #include "tumble/util/alloc.h"
@@ -1392,12 +1393,27 @@ void test_triangle_mesh_unbalanced_tree_visits_every_triangle(TestCtx &ctx) {
         positions[9 * i + 6 + (axis + 2) % 3] = 1.0f;
         if (axis == 2) distance *= 2.25f;
     }
-    Ref<Shape> shape = mesh(positions, indices);
     const AABox bounds = {vec3f::zero(), vec3f::splat(distance)};
-    uint32_t visited = 0;
-    shapes::def_of(shape).for_each_leaf(shape, bounds, [](void *context, const ShapeLeaf &) {
-        ++*static_cast<uint32_t *>(context);
-        return true;
-    }, &visited);
-    CHECK(ctx, visited == count);
+    auto check_tree = [&](const Shape *shape) {
+        const auto &data = mesh_data(shape);
+        CHECK(ctx, triangle_mesh_bvh::stats(data.nodes, data.node_count).max_depth <= triangle_mesh_bvh::MAX_DEPTH);
+        uint32_t visited = 0;
+        shapes::def_of(shape).for_each_leaf(shape, bounds, [](void *context, const ShapeLeaf &) {
+            ++*static_cast<uint32_t *>(context);
+            return true;
+        }, &visited);
+        CHECK(ctx, visited == count);
+    };
+    Ref<Shape> shape = mesh(positions, indices);
+    check_tree(shape);
+
+    TriangleMeshShapeSettings settings;
+    settings.positions = positions;
+    settings.num_positions = 3 * count;
+    settings.indices = indices;
+    settings.num_indices = 3 * count;
+    settings.bvh_split_strategy = TriangleMeshShape::BvhSplitStrategy::SAH;
+    settings.bvh_max_leaf_tris = 2;
+    Ref<Shape> binned = triangle_mesh::create(settings);
+    check_tree(binned);
 }
