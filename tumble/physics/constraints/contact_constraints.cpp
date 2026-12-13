@@ -1,5 +1,6 @@
 #include "tumble/physics/constraints/contact_constraints.h"
 
+#include "tumble/math/mat4f.h"
 #include "tumble/math/quatf.h"
 #include "tumble/math/scalar.h"
 #include "tumble/math/vec3f.h"
@@ -275,33 +276,76 @@ bool add_pair_manifold(ContactOutput &out, const ContactConstraints &contact_con
     return constrained;
 }
 
+struct Witnesses {
+    V128 x, y, z;
+};
+
+static Witnesses cross(Quatf q, Witnesses a) {
+    const V128 x = v4f::splat(v4f::lane<0>(q.v));
+    const V128 y = v4f::splat(v4f::lane<1>(q.v));
+    const V128 z = v4f::splat(v4f::lane<2>(q.v));
+    return {v4f::sub(v4f::mul(y, a.z), v4f::mul(z, a.y)), v4f::sub(v4f::mul(z, a.x), v4f::mul(x, a.z)),
+            v4f::sub(v4f::mul(x, a.y), v4f::mul(y, a.x))};
+}
+
+template <uint32_t OFFSET>
+static V128 load_anchor(const ContactPoint &point) {
+    static_assert(OFFSET + sizeof(V128) <= sizeof(ContactPoint));
+    V128 anchor;
+    __builtin_memcpy(&anchor, reinterpret_cast<const unsigned char *>(&point) + OFFSET, sizeof(anchor));
+    return anchor;
+}
+
+template <uint32_t OFFSET>
+static Witnesses rotate_witnesses(const ContactPoint *points, Quatf turn) {
+    static_assert(manifold::MAX_CONTACT_POINTS == 4);
+    const Mat4f anchors = mat4f::transpose({{load_anchor<OFFSET>(points[0]), load_anchor<OFFSET>(points[1]),
+                                            load_anchor<OFFSET>(points[2]), load_anchor<OFFSET>(points[3])}});
+    const Witnesses uv = cross(turn, {anchors.c[0], anchors.c[1], anchors.c[2]});
+    const Witnesses uuv = cross(turn, uv);
+    const V128 twice_w = v4f::splat(v4f::lane<3>(turn.v) * 2.0f);
+    const V128 two = v4f::splat(2.0f);
+    return {v4f::mul_add(uuv.x, two, v4f::mul_add(uv.x, twice_w, anchors.c[0])),
+            v4f::mul_add(uuv.y, two, v4f::mul_add(uv.y, twice_w, anchors.c[1])),
+            v4f::mul_add(uuv.z, two, v4f::mul_add(uv.z, twice_w, anchors.c[2]))};
+}
+
+static V128 project(Witnesses points, Vec3f normal) {
+    const V128 x = v4f::mul(v4f::splat(vec3f::x(normal)), points.x);
+    const V128 y = v4f::mul(v4f::splat(vec3f::y(normal)), points.y);
+    const V128 z = v4f::mul(v4f::splat(vec3f::z(normal)), points.z);
+    return v4f::add(v4f::add(x, y), z);
+}
+
 bool add_contact_constraint_from_cache(ContactOutput &out, Contacts &contacts, const Bodies &bodies, RigidBody &body_a, RigidBody &body_b,
-                                       int32_t contact_index, uint32_t manifold_index, const Float4 &rotation_a, const Float4 &rotation_b,
-                                       WorldEvents &events) {
+                                       int32_t contact_index, uint32_t manifold_index, Quatf turn_a, Quatf turn_b, Vec3f delta, WorldEvents &events) {
     const bool reports = events::reports_contacts(events);
     Manifold &manifold = contacts::manifolds_of(contacts, contacts.contacts[(uint32_t)contact_index])[manifold_index];
     manifold.last_processed_frame = contacts.frame_stamp;
     const uint32_t num_points = manifold.point_count;
 
-    const BodySim &sim_a = bodies::sim(bodies, body_a);
-    const BodySim &sim_b = bodies::sim(bodies, body_b);
-    ContactGeometry geometry;
     const Vec3f normal = vec3f::load(manifold.normal);
-    const Quatf turn_a = quatf::multiply(sim_a.quaternion, quatf::conjugate(quatf::load(rotation_a)));
-    const Quatf turn_b = quatf::multiply(sim_b.quaternion, quatf::conjugate(quatf::load(rotation_b)));
-    const float centre_separation = vec3f::dot(vec3f::subtract(sim_b.center_of_mass_position, sim_a.center_of_mass_position), normal);
-    for (uint32_t i = 0; i < num_points; i++) {
-        ContactPoint &point = manifold.points[i];
-        geometry.r_as[i] = vec3f::transform_quat(vec3f::load(point.anchor_a), turn_a);
-        const Vec3f r_b = vec3f::transform_quat(vec3f::load(point.anchor_b), turn_b);
-        point.separation = centre_separation + vec3f::dot(normal, r_b) - vec3f::dot(normal, geometry.r_as[i]);
-        if (reports) {
-            vec3f::store(geometry.world_a[i], vec3f::add(sim_a.center_of_mass_position, geometry.r_as[i]));
-            vec3f::store(geometry.world_b[i], vec3f::add(sim_b.center_of_mass_position, r_b));
-            geometry.penetration = scalar::max(geometry.penetration, -point.separation);
+    const Witnesses a = rotate_witnesses<__builtin_offsetof(ContactPoint, anchor_a)>(manifold.points, turn_a);
+    const Witnesses b = rotate_witnesses<__builtin_offsetof(ContactPoint, anchor_b)>(manifold.points, turn_b);
+    const V128 centre = v4f::splat(vec3f::dot(delta, normal));
+    const V128 separation = v4f::sub(v4f::add(centre, project(b, normal)), project(a, normal));
+    float distances[4];
+    v4f::store4(distances, separation);
+    for (uint32_t i = 0; i < num_points; i++) manifold.points[i].separation = distances[i];
+
+    ContactGeometry geometry;
+    if (reports) {
+        const Vec3f centre_a = bodies::sim(bodies, body_a).center_of_mass_position;
+        const Vec3f centre_b = bodies::sim(bodies, body_b).center_of_mass_position;
+        const Mat4f r_as = mat4f::transpose({{a.x, a.y, a.z, v4f::zero()}});
+        const Mat4f r_bs = mat4f::transpose({{b.x, b.y, b.z, v4f::zero()}});
+        for (uint32_t i = 0; i < num_points; i++) {
+            geometry.r_as[i] = {r_as.c[i]};
+            vec3f::store(geometry.world_a[i], vec3f::add(centre_a, geometry.r_as[i]));
+            vec3f::store(geometry.world_b[i], vec3f::add(centre_b, {r_bs.c[i]}));
+            geometry.penetration = scalar::max(geometry.penetration, -distances[i]);
         }
     }
-    if (num_points == 0) geometry.penetration = 0.0f;
     ContactSettings settings = {};
     settings.combined_friction = manifold.friction;
     settings.combined_restitution = manifold.restitution;

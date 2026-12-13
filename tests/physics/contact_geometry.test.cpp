@@ -266,3 +266,49 @@ void test_contact_geometry_changing_mesh_triangle_drops_friction_and_twist(TestC
         release_world_scene(scene);
     }
 }
+
+void test_contact_cached_witnesses_report_only_live_points(TestCtx &ctx) {
+    const Float3 points[] = {{-.5f, 0, .25f}, {.5f, 0, -.25f}, {.25f, 0, .75f}, {-.125f, 0, -.625f}};
+    for (uint32_t count = 1; count <= manifold::MAX_CONTACT_POINTS; count++) {
+        ContactScene scene = make_contact_scene();
+        World &world = *scene.world;
+        const BodyId a = add_contact_body(scene, box::create({.half_extents = vec3f::splat(1)}), MotionType::DYNAMIC, {0, -1, 0});
+        const BodyId b = add_contact_body(scene, box::create({.half_extents = vec3f::splat(1)}), MotionType::DYNAMIC, {0, 1, 0}, {.sensor = true});
+        begin_contact_step(scene);
+        CHECK(ctx, !add_contact(scene, a, b, touching_manifold(points, count, {0, 1, 0})));
+        RigidBody &body_a = *bodies::get(world.bodies, a);
+        RigidBody &body_b = *bodies::get(world.bodies, b);
+        const int32_t index = contacts::find_contact(world.contacts, body_a, body_b);
+        Manifold &record = first_manifold(world, index);
+        for (uint32_t i = count; i < manifold::MAX_CONTACT_POINTS; i++) record.points[i].separation = -100.0f;
+
+        begin_contact_step(scene);
+        BodySim &sim_a = bodies::sim(world.bodies, body_a);
+        BodySim &sim_b = bodies::sim(world.bodies, body_b);
+        sim_a.quaternion = quatf::set_axis_angle(vec3f::axis_x(), .019f);
+        sim_b.quaternion = quatf::set_axis_angle(vec3f::axis_z(), -.012f);
+        ContactOutput out;
+        CHECK(ctx, !contact_constraints::add_contact_constraint_from_cache(out, world.contacts, world.bodies, body_a, body_b, index, 0,
+                                                                           sim_a.quaternion, sim_b.quaternion, vec3f::make(0, 2, 0), world.events));
+        CHECK(ctx, out.rows.length == 0);
+        const auto &events = step_events(world).contacts_persisted;
+        CHECK(ctx, events.length == 1);
+        if (events.length == 1) {
+            const ContactEvent &event = events[0];
+            CHECK(ctx, event.num_points == count);
+            float penetration = -scalar::FLOAT_MAX;
+            for (uint32_t i = 0; i < count; i++) {
+                const Vec3f ra = vec3f::transform_quat(vec3f::load(record.points[i].anchor_a), sim_a.quaternion);
+                const Vec3f rb = vec3f::transform_quat(vec3f::load(record.points[i].anchor_b), sim_b.quaternion);
+                CHECK(ctx, vec3f::exact_equals(event.points_a[i], vec3f::add(sim_a.center_of_mass_position, ra)));
+                CHECK(ctx, vec3f::exact_equals(event.points_b[i], vec3f::add(sim_b.center_of_mass_position, rb)));
+                const float separation = 2.0f + vec3f::y(rb) - vec3f::y(ra);
+                CHECK(ctx, record.points[i].separation == separation);
+                penetration = scalar::max(penetration, -separation);
+            }
+            CHECK(ctx, event.penetration == penetration);
+            for (uint32_t i = count; i < manifold::MAX_CONTACT_POINTS; i++) CHECK(ctx, record.points[i].separation == -100.0f);
+        }
+        release_contact_scene(scene);
+    }
+}

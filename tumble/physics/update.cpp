@@ -222,12 +222,16 @@ static bool get_contacts_from_cache(CollideOutput &output, World &world, const R
     RigidBody &ordered_b = *world.bodies.pool[(uint32_t)contact.body_index[1]];
     const bool reversed = body_a.index != ordered_a.index;
     const Contacts::PoseCache &cache = contact.pose_cache;
+    const BodySim &sim_a = bodies::sim(world.bodies, ordered_a);
+    const BodySim &sim_b = bodies::sim(world.bodies, ordered_b);
+    const Quatf turn_a = quatf::multiply(sim_a.quaternion, quatf::conjugate(quatf::load(reversed ? cache.rotation_b : cache.rotation_a)));
+    const Quatf turn_b = quatf::multiply(sim_b.quaternion, quatf::conjugate(quatf::load(reversed ? cache.rotation_a : cache.rotation_b)));
+    const Vec3f delta = vec3f::subtract(sim_b.center_of_mass_position, sim_a.center_of_mass_position);
+    const Manifold *manifolds = contacts::manifolds_of(world.contacts, contact);
     for (uint32_t i = 0; i < contact.manifold_count; i++) {
-        if (contacts::manifolds_of(world.contacts, contact)[i].point_count > 0) {
-            any_constraints_created |= contact_constraints::add_contact_constraint_from_cache(
-                output.contacts, world.contacts, world.bodies, ordered_a, ordered_b, contact_index, i,
-                reversed ? cache.rotation_b : cache.rotation_a, reversed ? cache.rotation_a : cache.rotation_b, world.events);
-        }
+        if (manifolds[i].point_count == 0) continue;
+        any_constraints_created |= contact_constraints::add_contact_constraint_from_cache(
+            output.contacts, world.contacts, world.bodies, ordered_a, ordered_b, contact_index, i, turn_a, turn_b, delta, world.events);
     }
 
     return true;

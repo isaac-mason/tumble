@@ -119,9 +119,11 @@ inline bool add_contact_from_cache(ContactScene &scene, int32_t contact_index) {
     const Contacts::Contact &contact = world.contacts.contacts[(uint32_t)contact_index];
     RigidBody &body_a = *world.bodies.pool[contact.body_index[0]];
     RigidBody &body_b = *world.bodies.pool[contact.body_index[1]];
-    Float4 rotation_a, rotation_b;
-    quatf::store(rotation_a, bodies::sim(world.bodies, body_a).quaternion);
-    quatf::store(rotation_b, bodies::sim(world.bodies, body_b).quaternion);
+    const BodySim &sim_a = bodies::sim(world.bodies, body_a);
+    const BodySim &sim_b = bodies::sim(world.bodies, body_b);
+    const Quatf turn_a = quatf::multiply(sim_a.quaternion, quatf::conjugate(sim_a.quaternion));
+    const Quatf turn_b = quatf::multiply(sim_b.quaternion, quatf::conjugate(sim_b.quaternion));
+    const Vec3f delta = vec3f::subtract(sim_b.center_of_mass_position, sim_a.center_of_mass_position);
     ContactOutput out;
     out.rows.swap(world.contact_constraints.rows);
     out.contact_begins.swap(world.events.contact_begins);
@@ -129,7 +131,7 @@ inline bool add_contact_from_cache(ContactScene &scene, int32_t contact_index) {
     for (uint32_t i = 0; i < contact.manifold_count; i++) {
         if (contacts::manifolds_of(world.contacts, contact)[i].point_count == 0) continue;
         created |= contact_constraints::add_contact_constraint_from_cache(out, world.contacts, world.bodies, body_a, body_b, contact_index,
-                                                                         i, rotation_a, rotation_b, world.events);
+                                                                         i, turn_a, turn_b, delta, world.events);
     }
     out.rows.swap(world.contact_constraints.rows);
     out.contact_begins.swap(world.events.contact_begins);

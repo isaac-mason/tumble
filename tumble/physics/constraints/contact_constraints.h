@@ -100,13 +100,8 @@ bool report_manifold(collections::Array<ContactBeginEvent> &contact_begins, Worl
 bool add_pair_manifold(ContactOutput &out, const ContactConstraints &contact_constraints, Contacts &contacts, const Bodies &bodies, int32_t contact_index,
                        RigidBody &body_a, RigidBody &body_b, const PairManifold &pair, const PairPoint *points, Vec3f base,
                        const WorldSettings &settings, WorldEvents &events);
-/**
- * the contact's manifold kept for a pair that barely moved: its separations from the bodies' motion since the pair's
- * narrowphase, `rotation_a` and `rotation_b` being the bodies' rotations then, in the contact's order. tells the listener
- * it persisted and makes a row of it unless it is a sensor's
- */
-bool add_contact_constraint_from_cache(ContactOutput &out, Contacts &contacts, const Bodies &bodies, RigidBody &body_a, RigidBody &body_b, int32_t contact_index, uint32_t manifold_index, const Float4 &rotation_a,
-                                       const Float4 &rotation_b, WorldEvents &events);
+bool add_contact_constraint_from_cache(ContactOutput &out, Contacts &contacts, const Bodies &bodies, RigidBody &body_a, RigidBody &body_b,
+                                       int32_t contact_index, uint32_t manifold_index, Quatf turn_a, Quatf turn_b, Vec3f delta, WorldEvents &events);
 
 /** the point on body a, or on b, in world space */
 Vec3f world_point_a(const Contacts::Contact &contact, const ContactPoint &point, const Bodies &bodies);
