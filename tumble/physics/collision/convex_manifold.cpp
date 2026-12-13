@@ -701,20 +701,6 @@ inline int first_index_equal(const float *values, uint32_t stride, float target)
     return 0;
 }
 
-inline float support_dots_wide(float *dots, V3 direction, const Polytope &p) {
-    const float *vx = p.soa_points;
-    const float *vy = vx + p.point_stride;
-    const float *vz = vy + p.point_stride;
-    const V3W d = splat_w(direction);
-    V128 best = v4f::splat(-FLT_MAX);
-    for (uint32_t i = 0; i < p.point_stride; i += 4) {
-        const V128 values = dot_w(d, load_w(vx + i, vy + i, vz + i));
-        v4f::store4(dots + i, values);
-        best = v4f::max(best, values);
-    }
-    return horizontal_max(best);
-}
-
 inline V128 edge_candidate_w(V128 a1, V128 a2, V128 c, V128 bound) {
     const V128 hi = v4f::max(a1, a2);
     const V128 lo = v4f::min(a1, a2);
@@ -776,19 +762,16 @@ inline int plane_separations_seed_wide(float *separations, const Polytope &p, V3
 SeparatingAxis query_faces(float *heights, const Polytope &p, const Polytope &other, V3 other_center, const Rot &rotation,
                            V3 translation, Axis side, float lower_bound, float speculative_distance) {
     const int seed = plane_separations_seed_wide(heights, p, other_center);
-    alignas(16) float dots[polytope::MAX_VERTICES];
-    float support_dot;
     const auto project = [&](int i) {
         const PlaneV plane = plane_at(p, i);
         const V3 direction = neg(rotate(rotation, plane.normal));
         const V3 normal = side == Axis::FACE_A ? plane.normal : direction;
-        support_dot = support_dots_wide(dots, direction, other);
-        const float separation = dot(normal, translation) - plane.offset - support_dot;
-        return SeparatingAxis{normal, separation, i, NULL_INDEX, side};
+        const auto vertex = support::project_vertices(other.soa_points, other.point_stride, f3(direction));
+        const float separation = dot(normal, translation) - plane.offset - vertex.value;
+        return SeparatingAxis{normal, separation, i, (int)vertex.index, side};
     };
 
     SeparatingAxis best = project(seed);
-    best.index_b = first_index_equal(dots, other.point_stride, support_dot);
     const V128 radius = v4f::splat(other.inner_radius);
     for (uint32_t base = 0; base < p.face_count && best.separation <= speculative_distance; base += 4) {
         const V128 bound = v4f::sub(v4f::load4(heights + base), radius);
@@ -801,7 +784,6 @@ SeparatingAxis query_faces(float *heights, const Polytope &p, const Polytope &ot
             const SeparatingAxis candidate = project(i);
             if (candidate.separation > best.separation || (candidate.separation == best.separation && i < best.index_a)) {
                 best = candidate;
-                best.index_b = first_index_equal(dots, other.point_stride, support_dot);
                 if (best.separation > speculative_distance) break;
             }
         }

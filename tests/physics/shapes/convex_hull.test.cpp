@@ -560,7 +560,7 @@ void test_convex_hull_support_include(TestCtx &ctx) {
     Vec3f scaled[8];
     for (uint32_t i = 0; i < 8; i++) scaled[i] = vec3f::multiply(data.points[i], vec3f::load(scale));
     convex_hull::set_support(s, h, vec3f::load(scale));
-    CHECK(ctx, s.hull.output_scale == 1.0f && s.hull.vertices == s.hull.scratch);
+    CHECK(ctx, s.hull.output_scale == 1.0f && s.hull.soa_points == s.hull.scratch);
     for (const Float3 &axis : axes) CHECK(ctx, near3(support_point(s, vec3f::load(axis)), brute_force_max_dot(scaled, 8, vec3f::load(axis)), 0.0f));
 
     convex_hull::set_support(s, h, vec3f::make(1, 1, 1));
@@ -593,7 +593,7 @@ void test_convex_hull_support_scaling(TestCtx &ctx) {
     for (float k : uniform_scales) {
         // include: the raw vertices scaled by k, through the output scale
         convex_hull::set_support(s, h, vec3f::make(k, k, k));
-        CHECK(ctx, s.radius == 0.0f && s.hull.output_scale == k && s.hull.vertices == data.points.data);
+        CHECK(ctx, s.radius == 0.0f && s.hull.output_scale == k && s.hull.soa_points == data.polytope.soa_points);
         for (uint32_t i = 0; i < data.points.length; i++) scaled[i] = vec3f::scale(data.points[i], k);
         for (Vec3f direction : directions) {
             CHECK(ctx, near3(support_point(s, direction), brute_force_max_dot(scaled, data.points.length, direction), 1e-6f));
@@ -637,9 +637,15 @@ void test_convex_hull_support_scan(TestCtx &ctx) {
         random_directions(random, 60, 0x1234 + hull_data(h).points.length);
         for (const Float3 &scale : scales) {
             convex_hull::set_support(s, h, vec3f::load(scale));
+            const auto &vertices = hull_data(h).points;
+            const bool uniform = scale.x == scale.y && scale.x == scale.z && scale.x > 0.0f;
+            Vec3f reference[convex_hull::MAX_POINTS_IN_HULL];
+            for (uint32_t i = 0; i < vertices.length; ++i) {
+                reference[i] = uniform ? vertices[i] : vec3f::multiply(vertices[i], vec3f::load(scale));
+            }
             const auto check = [&](Vec3f direction) {
-                const Vec3f expected = brute_force_max_dot(s.hull.vertices, s.hull.vertex_count, direction);
-                CHECK(ctx, near3(support_point(s, direction), vec3f::scale(expected, s.hull.output_scale), 0.0f));
+                const Vec3f expected = brute_force_max_dot(reference, vertices.length, direction);
+                CHECK(ctx, near3(support_point(s, direction), vec3f::scale(expected, uniform ? scale.x : 1.0f), 0.0f));
             };
             for (Vec3f direction : random) check(direction);
             for (Vec3f direction : rotating) check(direction);

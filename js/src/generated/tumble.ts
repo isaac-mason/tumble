@@ -7,7 +7,7 @@
 import type { Instance } from '../module.js';
 
 /** fnv-1a of the description the manifest produced; the wasm carries the same and the loader refuses a mismatch. */
-export const SCHEMA_HASH = 0x08b1681f;
+export const SCHEMA_HASH = 0xd70701c9;
 /** bytes of scratch the loader allocates for value params: the most any one call needs. */
 export const SCRATCH_BYTES = 416;
 
@@ -7854,14 +7854,14 @@ export type ConvexHullData = Handle<'ConvexHullData'>;
 /** ConvexHullData's fields as a plain object, for ConvexHullData.writeTo / readFrom over another realm's buffer. */
 export type ConvexHullDataValue = {  };
 export const ConvexHullData = {
-    size: 304,
+    size: 288,
     align: 16,
     /** byte offset of each field, for hot paths that read the views directly. */
     offset: {
         points: 0,
-        faces: 24,
-        planes: 36,
-        vertexIndices: 48,
+        faces: 12,
+        planes: 24,
+        vertexIndices: 36,
     },
     createValue(): ConvexHullDataValue {
         return {  };
@@ -7890,41 +7890,41 @@ export const ConvexHullData = {
 
     facesLength(convexHullData: ConvexHullData): number {
         const mem = wasm.mem;
-        return mem.u32[(convexHullData + 28) >> 2]!;
+        return mem.u32[(convexHullData + 16) >> 2]!;
     },
     /** the address of the element at index, to read or write its fields in place. */
     facesAddress(convexHullData: ConvexHullData, index: number): number {
         const mem = wasm.mem;
-        return mem.u32[(convexHullData + 24) >> 2]! + index * 8;
+        return mem.u32[(convexHullData + 12) >> 2]! + index * 8;
     },
     readFaces(out: ConvexHullFace, convexHullData: ConvexHullData, index: number): ConvexHullFace {
         const mem = wasm.mem;
-        return ConvexHullFace.read(out, mem.u32[(convexHullData + 24) >> 2]! + index * 8);
+        return ConvexHullFace.read(out, mem.u32[(convexHullData + 12) >> 2]! + index * 8);
     },
 
     /** a face's: its normal in x, y and z, its constant in w. */
     planesLength(convexHullData: ConvexHullData): number {
         const mem = wasm.mem;
-        return mem.u32[(convexHullData + 40) >> 2]!;
+        return mem.u32[(convexHullData + 28) >> 2]!;
     },
     /** the address of the element at index, to read or write its fields in place. */
     planesAddress(convexHullData: ConvexHullData, index: number): number {
         const mem = wasm.mem;
-        return mem.u32[(convexHullData + 36) >> 2]! + index * 16;
+        return mem.u32[(convexHullData + 24) >> 2]! + index * 16;
     },
     readPlanes(out: Planef, convexHullData: ConvexHullData, index: number): Planef {
         const mem = wasm.mem;
-        return Planef.read(out, mem.u32[(convexHullData + 36) >> 2]! + index * 16);
+        return Planef.read(out, mem.u32[(convexHullData + 24) >> 2]! + index * 16);
     },
 
     /** each face's points, counter clockwise seen from outside. */
     vertexIndicesLength(convexHullData: ConvexHullData): number {
         const mem = wasm.mem;
-        return mem.u32[(convexHullData + 52) >> 2]!;
+        return mem.u32[(convexHullData + 40) >> 2]!;
     },
     vertexIndicesAt(convexHullData: ConvexHullData, index: number): number {
         const mem = wasm.mem;
-        return mem.u32[(mem.u32[(convexHullData + 48) >> 2]! + index * 4) >> 2]!;
+        return mem.u32[(mem.u32[(convexHullData + 36) >> 2]! + index * 4) >> 2]!;
     },
 };
 

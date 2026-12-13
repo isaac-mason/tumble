@@ -4,5 +4,5 @@
 #include <stdint.h>
 
 namespace tumble::runtime {
-constexpr uint32_t SCHEMA_HASH = 0x08b1681fu;
+constexpr uint32_t SCHEMA_HASH = 0xd70701c9u;
 }

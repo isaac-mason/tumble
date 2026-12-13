@@ -44,13 +44,7 @@ struct ConvexHullShape : Shape {
 
     /** the built hull: the shape's own, built by create and freed with the shape */
     struct Data {
-        /**
-         * the hull's vertices in the input's space, independent of the centre of mass.
-         * the support borrows this array
-         */
         collections::Array<Vec3f> points;
-        /** points as blocks of four, x y z lanes per block, the last padded with point 0 */
-        collections::Array<V128> point_blocks;
         collections::Array<Face> faces;
         /** one per face, the normal unit and outward */
         collections::Array<Plane> planes;

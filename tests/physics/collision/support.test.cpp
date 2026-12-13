@@ -220,7 +220,6 @@ void test_support_hull_random(TestCtx &ctx) {
             const Vec3f expected = reference_support(hull.vertices, hull.vertex_count, d, 1.0f);
             CHECK(ctx, near3(get(brute, d), expected, 0.0f));
         }
-        // every prefix of the points, so the scan meets every tail length after its four-wide blocks
         for (uint32_t count = 1; count <= hull.vertex_count; count++) {
             Support prefix = support::create();
             support::set_polygon_support(prefix, hull.vertices, count);
@@ -250,6 +249,17 @@ void test_support_hull_scaled(TestCtx &ctx) {
         CHECK(ctx, near3(get(fast, d), get(baked, d), 1e-5f));
         CHECK(ctx, near3(get(fast, d), reference_support(hull.vertices, hull.vertex_count, d, 1.75f), 1e-5f));
     }
+}
+
+void test_support_first_maximum_across_blocks(TestCtx &ctx) {
+    const Vec3f vertices[] = {vec3f::make(-1, 0, 0), vec3f::make(0, 1, 0), vec3f::make(0, 0, 1),
+                              vec3f::make(1, 1, 0), vec3f::make(1, 0, 1), vec3f::make(1, 0, 0)};
+    Support s = support::create();
+    support::set_polygon_support(s, vertices, 6);
+    CHECK(ctx, near3(get(s, vec3f::axis_x()), vertices[3], 0.0f));
+    CHECK(ctx, near3(get(s, vec3f::zero()), vertices[0], 0.0f));
+    const auto result = support::project_vertices(s.hull.soa_points, s.hull.point_stride, {-1, 0, 0});
+    CHECK(ctx, result.index == 0 && result.value == 1.0f);
 }
 
 void test_support_polygon(TestCtx &ctx) {
@@ -289,7 +299,7 @@ void test_support_hull_scratch_outlives_its_hull(TestCtx &ctx) {
     CHECK(ctx, first != nullptr);
     // mirrored non-uniform scale: the corners at (+-2, +-1, +-0.5)
     convex_hull::set_support(mirrored_support, first, vec3f::make(-2.0f, 1.0f, 0.5f));
-    CHECK(ctx, mirrored_support.hull.vertices == mirrored_support.hull.scratch && mirrored_support.radius == 0.0f);
+    CHECK(ctx, mirrored_support.hull.soa_points == mirrored_support.hull.scratch && mirrored_support.radius == 0.0f);
     CHECK(ctx, near3(get(mirrored_support, vec3f::make(1.0f, -1.0f, 1.0f)), 2.0f, -1.0f, 0.5f, EPS));
 
     // the hull goes: the baked vertices hold none of its memory, so they survive
@@ -302,7 +312,7 @@ void test_support_hull_scratch_outlives_its_hull(TestCtx &ctx) {
     Ref<Shape> second = cube_hull();
     CHECK(ctx, second != nullptr);
     convex_hull::set_support(mirrored_support, second, vec3f::make(1.0f, -3.0f, 0.5f));
-    CHECK(ctx, mirrored_support.hull.vertices == mirrored_support.hull.scratch && mirrored_support.radius == 0.0f);
+    CHECK(ctx, mirrored_support.hull.soa_points == mirrored_support.hull.scratch && mirrored_support.radius == 0.0f);
     CHECK(ctx, near3(get(mirrored_support, vec3f::make(1.0f, 1.0f, -1.0f)), 1.0f, 3.0f, -0.5f, EPS));
 
     drop_hull(second);

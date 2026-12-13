@@ -178,7 +178,6 @@ static bool build(ConvexHullShape::Data &data, const ConvexHullShapeSettings &se
     const Plane *planes = data.planes.data;
     const uint32_t *vertex_indices = data.vertex_indices.data;
     const Vec3f *points = data.points.data;
-    support::compute_vertex_blocks(data.point_blocks, num_points, points);
 
     data.aabb = local_bounds;
     data.center_of_mass = center_of_mass;
@@ -361,25 +360,24 @@ void set_support(Support &out, const Shape *shape, Vec3f scale) {
     out.radius = 0.0f;
 
     auto &hull = out.hull;
-    hull.vertex_count = data.points.length;
-
-    // positive uniform scale preserves the winning vertex, so support can borrow the shape's arrays.
-    const bool uniform = vec3f::x(scale) == vec3f::y(scale) && vec3f::y(scale) == vec3f::z(scale) && vec3f::x(scale) > 0.0f;
-
-    if (uniform) {
-        const float s = vec3f::x(scale);
-        hull.output_scale = s;
-        hull.vertices = data.points.data;
-        hull.vertex_blocks = data.point_blocks.data;
+    const Polytope &p = data.polytope;
+    hull.point_stride = p.point_stride;
+    if (vec3f::x(scale) == vec3f::y(scale) && vec3f::y(scale) == vec3f::z(scale) && vec3f::x(scale) > 0.0f) {
+        hull.output_scale = vec3f::x(scale);
+        hull.soa_points = p.soa_points;
         return;
     }
 
     hull.output_scale = 1.0f;
-    hull.vertex_blocks = nullptr;
-    TUMBLE_ASSERT(data.points.length <= support::MAX_HULL_POINTS);
-
-    for (uint32_t i = 0; i < data.points.length; i++) hull.scratch[i] = vec3f::multiply(data.points[i], scale);
-    hull.vertices = hull.scratch;
+    hull.soa_points = hull.scratch;
+    const float factors[] = {vec3f::x(scale), vec3f::y(scale), vec3f::z(scale)};
+    for (uint32_t axis = 0; axis < 3; axis++) {
+        const V128 factor = v4f::splat(factors[axis]);
+        const uint32_t start = axis * p.point_stride;
+        for (uint32_t i = start; i < start + p.point_stride; i += 4) {
+            v4f::store4(hull.scratch + i, v4f::mul(v4f::load4(p.soa_points + i), factor));
+        }
+    }
 }
 
 ShapeDef def() {

@@ -4,6 +4,7 @@
 #include "tumble/math/scalar.h"
 #include "tumble/math/simd.h"
 #include "tumble/math/vec3f.h"
+#include "tumble/util/assert.h"
 #include "tumble/util/mem.h"
 
 TUMBLE_NAMESPACE_BEGIN
@@ -67,19 +68,27 @@ void set_triangle_support(Support &out, Vec3f a, Vec3f b, Vec3f c) {
     out.triangle.vertices[2] = c;
 }
 
-/** polygon face (kcc): borrows the face's vertex array (read-only, valid for this pair) */
 void set_polygon_support(Support &out, const Vec3f *vertices, uint32_t vertex_count) {
-    out.get_support = hull_support;  // a face is just a convex vertex set
+    TUMBLE_ASSERT(vertex_count <= MAX_HULL_POINTS);
+    if (vertex_count == 0) {
+        set_point_support(out, vec3f::zero());
+        return;
+    }
+    out.get_support = hull_support;
     out.has_transform = false;
     out.add_radius = 0.0f;
     out.radius = 0.0f;
-    // copied, so the support outlives the face it came from
-    TUMBLE_ASSERT(vertex_count <= MAX_HULL_POINTS);
-    for (uint32_t i = 0; i < vertex_count; i++) out.hull.scratch[i] = vertices[i];
-    out.hull.vertices = out.hull.scratch;
-    out.hull.vertex_count = vertex_count;
+    const uint32_t stride = polytope::round_up_4(vertex_count);
+    float *points = out.hull.scratch;
+    for (uint32_t i = 0; i < stride; i++) {
+        const Vec3f v = vertices[i < vertex_count ? i : 0];
+        points[i] = vec3f::x(v);
+        points[i + stride] = vec3f::y(v);
+        points[i + 2 * stride] = vec3f::z(v);
+    }
+    out.hull.soa_points = points;
+    out.hull.point_stride = stride;
     out.hull.output_scale = 1.0f;
-    out.hull.vertex_blocks = nullptr;
 }
 
 /** point operand (collide point): copies the point */
@@ -89,22 +98,6 @@ void set_point_support(Support &out, Vec3f point) {
     out.add_radius = 0.0f;
     out.radius = 0.0f;
     out.point = point;
-}
-
-void compute_vertex_blocks(collections::Array<V128> &dst, uint32_t num_vertices, const Vec3f *vertices) {
-    const uint32_t num_blocks = (num_vertices + 3) / 4;
-    dst.reserve(num_blocks * 3);
-    for (uint32_t block = 0; block < num_blocks; block++) {
-        float lanes[3][4];
-        for (uint32_t lane = 0; lane < 4; lane++) {
-            const uint32_t index = block * 4 + lane;
-            const Vec3f vertex = vertices[index < num_vertices ? index : 0];
-            lanes[0][lane] = vec3f::x(vertex);
-            lanes[1][lane] = vec3f::y(vertex);
-            lanes[2][lane] = vec3f::z(vertex);
-        }
-        for (uint32_t axis = 0; axis < 3; axis++) dst.push(v4f::load4(lanes[axis]));
-    }
 }
 
 }  // namespace support

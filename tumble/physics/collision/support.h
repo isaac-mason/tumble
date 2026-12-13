@@ -8,7 +8,7 @@
 #include "tumble/math/simd.h"
 #include "tumble/math/types.h"
 #include "tumble/math/vec3f.h"
-#include "tumble/util/collections.h"
+#include "tumble/physics/collision/polytope.h"
 
 TUMBLE_NAMESPACE_BEGIN
 
@@ -18,8 +18,7 @@ TUMBLE_NAMESPACE_BEGIN
 
 namespace support {
 
-/** convex_hull::MAX_POINTS_IN_HULL, which convex_hull.h asserts; the hull builder never produces more */
-constexpr uint32_t MAX_HULL_POINTS = 256;
+constexpr uint32_t MAX_HULL_POINTS = polytope::MAX_VERTICES;
 
 }  // namespace support
 
@@ -52,17 +51,11 @@ struct Support {
     } triangle;
     /** single point operand, copied in by the fill */
     Vec3f point;
-    /** convex vertex set (a hull, or a borrowed polygon face): the vertex with the greatest dot against the direction */
     struct {
-        /** the vertices scanned by the evaluator; a borrow valid for the current pair */
-        const Vec3f *vertices;
-        /** `vertices` as blocks of four, x y z lanes per block, padded with vertex 0; null to transpose per call */
-        const V128 *vertex_blocks;
-        uint32_t vertex_count;
-        /** per-vertex output scale: the winning vertex is multiplied by it (uniform-scale fast path); 1 when `vertices` are baked */
+        const float *soa_points;
+        uint32_t point_stride;
         float output_scale;
-        /** what `vertices` points at for a copied polygon face, and on the non-uniform or mirrored scale slow path */
-        Vec3f scratch[support::MAX_HULL_POINTS];
+        alignas(16) float scratch[3 * support::MAX_HULL_POINTS];
     } hull;
     /** a user shape type's operand: what its set_support leaves for its own evaluator */
     struct {
@@ -104,69 +97,45 @@ inline Vec3f box_support(Support &support, Vec3f direction) {
     return to_caller_space(support, add_radius_along(point, local, support.add_radius));
 }
 
-/**
- * the index of the vertex with the greatest dot against `direction`, the first on a tie; -1 when none
- * beats -inf. four vertices per iteration, each lane keeping its own running max and index, then
- * the lanes reduced and a scalar tail.
- */
-inline int32_t hull_brute_scan(const Vec3f *vertices, const V128 *vertex_blocks, uint32_t vertex_count, Vec3f direction) {
-    const float dx = vec3f::x(direction), dy = vec3f::y(direction), dz = vec3f::z(direction);
-    const float neg_inf = -scalar::INF;
-    float best_dot = neg_inf;
-    int32_t best_index = -1;
-    uint32_t i = 0;
-    if (vertex_count >= 4 || vertex_blocks != nullptr) {
-        const V128 direction_x = v4f::splat(dx);
-        const V128 direction_y = v4f::splat(dy);
-        const V128 direction_z = v4f::splat(dz);
-        const float no_index = (float)support::MAX_HULL_POINTS;
-        V128 lane_best_dot = v4f::splat(neg_inf);
-        V128 lane_best_index = v4f::splat(no_index);
-        V128 lane_index = v4f::make(0.0f, 1.0f, 2.0f, 3.0f);
-        const V128 four = v4f::splat(4.0f);
-        const auto take = [&](V128 x, V128 y, V128 z) {
-            // x·dx + y·dy + z·dz in the scalar order, so lanes and tail agree bit for bit
-            const V128 dot = v4f::add(v4f::add(v4f::mul(x, direction_x), v4f::mul(y, direction_y)), v4f::mul(z, direction_z));
-            const V128 better = v4f::gt(dot, lane_best_dot);
-            lane_best_dot = v4f::select(dot, lane_best_dot, better);
-            lane_best_index = v4f::select(lane_index, lane_best_index, better);
-            lane_index = v4f::add(lane_index, four);
-        };
-        if (vertex_blocks != nullptr) {
-            for (; i < vertex_count; i += 4, vertex_blocks += 3) take(vertex_blocks[0], vertex_blocks[1], vertex_blocks[2]);
-        } else {
-            for (; i + 4 <= vertex_count; i += 4) {
-                V128 x, y, z;
-                v4f::transpose3x4(vertices[i].v, vertices[i + 1].v, vertices[i + 2].v, vertices[i + 3].v, x, y, z);
-                take(x, y, z);
-            }
-        }
-        V128 max_dot = v4f::max(lane_best_dot, v4f::shuffle<1, 0, 3, 2>(lane_best_dot));
-        max_dot = v4f::max(max_dot, v4f::shuffle<2, 3, 0, 1>(max_dot));
-        V128 first_index = v4f::select(lane_best_index, v4f::splat(no_index), v4f::eq(lane_best_dot, max_dot));
-        first_index = v4f::min(first_index, v4f::shuffle<1, 0, 3, 2>(first_index));
-        first_index = v4f::min(first_index, v4f::shuffle<2, 3, 0, 1>(first_index));
-        const float index = v4f::lane<0>(first_index);
-        if (index != no_index) {
-            best_dot = v4f::lane<0>(max_dot);
-            best_index = (int32_t)index;
-        }
+struct VertexProjection {
+    float value;
+    uint32_t index;
+};
+
+inline VertexProjection project_vertices(const float *x, uint32_t stride, Float3 direction) {
+    const float *y = x + stride;
+    const float *z = y + stride;
+    const V128 dx = v4f::splat(direction.x), dy = v4f::splat(direction.y), dz = v4f::splat(direction.z);
+    const auto project = [&](uint32_t i) {
+        return v4f::add(v4f::add(v4f::mul(dx, v4f::load4(x + i)), v4f::mul(dy, v4f::load4(y + i))), v4f::mul(dz, v4f::load4(z + i)));
+    };
+    V128 best = v4f::max(v4f::splat(-scalar::INF), project(0));
+    V128 index = v4f::make(0.0f, 1.0f, 2.0f, 3.0f);
+    V128 best_index = index;
+    for (uint32_t i = 4; i < stride; i += 4) {
+        const V128 values = project(i);
+        const V128 better = v4f::gt(values, best);
+        index = v4f::add(index, v4f::splat(4.0f));
+        best_index = v4f::select(index, best_index, better);
+        best = v4f::select(values, best, better);
     }
-    for (; i < vertex_count; i++) {
-        const float dot = vec3f::x(vertices[i]) * dx + vec3f::y(vertices[i]) * dy + vec3f::z(vertices[i]) * dz;
-        if (dot > best_dot) {
-            best_dot = dot;
-            best_index = (int32_t)i;
-        }
-    }
-    return best_index;
+    V128 maximum = v4f::max(best, v4f::shuffle<2, 3, 0, 1>(best));
+    maximum = v4f::max(maximum, v4f::shuffle<1, 0, 3, 2>(maximum));
+    V128 first = v4f::select(best_index, v4f::splat((float)MAX_HULL_POINTS), v4f::eq(best, maximum));
+    first = v4f::min(first, v4f::shuffle<2, 3, 0, 1>(first));
+    first = v4f::min(first, v4f::shuffle<1, 0, 3, 2>(first));
+    return {v4f::lane<0>(maximum), (uint32_t)v4f::lane<0>(first)};
 }
 
 inline Vec3f hull_support(Support &support, Vec3f direction) {
     const Vec3f local = to_local_direction(support, direction);
     const auto &hull = support.hull;
-    const int32_t best = hull_brute_scan(hull.vertices, hull.vertex_blocks, hull.vertex_count, local);
-    const Vec3f point = best >= 0 ? hull.vertices[best] : vec3f::zero();
+    const float *points = hull.soa_points;
+    const uint32_t stride = hull.point_stride;
+    Float3 d;
+    vec3f::store(d, local);
+    const uint32_t i = project_vertices(points, stride, d).index;
+    const Vec3f point = vec3f::make(points[i], points[i + stride], points[i + 2 * stride]);
     return to_caller_space(support, add_radius_along(vec3f::scale(point, hull.output_scale), local, support.add_radius));
 }
 
@@ -195,9 +164,6 @@ inline void include_radius(Support &support) {
     support.add_radius += support.radius;
     support.radius = 0.0f;
 }
-
-/** `vertices` into `dst` as blocks of four, x y z lanes per block, the last padded with vertex 0 */
-void compute_vertex_blocks(collections::Array<V128> &dst, uint32_t num_vertices, const Vec3f *vertices);
 
 }  // namespace support
 
