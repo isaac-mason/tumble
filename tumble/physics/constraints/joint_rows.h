@@ -148,7 +148,7 @@ inline void solve_axis_pair_lock(JointVelocities &v, const ConstraintBase &base,
 
 inline void solve_point_lock(JointVelocities &v, const ConstraintBase &base, const BodyState &delta_a, const BodyState &delta_b, Vec3f r_a, Vec3f r_b,
                              Vec3f delta_center, Vec3f &accumulated, bool use_bias) {
-    const Vec3f cdot = vec3f::subtract(vec3f::add(v.linear_b, vec3f::cross(v.angular_b, r_b)), vec3f::add(v.linear_a, vec3f::cross(v.angular_a, r_a)));
+    const Vec3f cdot = relative_velocity(v, r_a, r_b);
 
     Vec3f bias = vec3f::zero();
     float mass_scale = 1.0f;
