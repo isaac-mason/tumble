@@ -6,6 +6,7 @@
 #include "tumble/math/scalar.h"
 #include "tumble/math/simd.h"
 #include "tumble/math/vec3f.h"
+#include "tumble/physics/collision/triangle_region.h"
 #include "tumble/physics/collision/support.h"
 #include "tumble/util/assert.h"
 
@@ -1201,34 +1202,20 @@ struct TrianglePoint {
 TrianglePoint closest_point_on_triangle(V3 a, V3 b, V3 c, V3 p) {
     const V3 ab = sub(b, a);
     const V3 ac = sub(c, a);
-    const V3 ap = sub(p, a);
-    const float d1 = dot(ab, ap);
-    const float d2 = dot(ac, ap);
-    if (d1 <= 0.0f && d2 <= 0.0f) return {a, TriangleFeature::VERTEX_1};
-
-    const V3 bp = sub(p, b);
-    const float d3 = dot(ab, bp);
-    const float d4 = dot(ac, bp);
-    if (d3 >= 0.0f && d4 <= d3) return {b, TriangleFeature::VERTEX_2};
-
-    const float vc = d1 * d4 - d3 * d2;
-    if (vc <= 0.0f && d1 >= 0.0f && d3 <= 0.0f) return {mul_add(a, d1 / (d1 - d3), ab), TriangleFeature::EDGE_1};
-
-    const V3 cp = sub(p, c);
-    const float d5 = dot(ab, cp);
-    const float d6 = dot(ac, cp);
-    if (d6 >= 0.0f && d5 <= d6) return {c, TriangleFeature::VERTEX_3};
-
-    const float vb = d5 * d2 - d1 * d6;
-    if (vb <= 0.0f && d2 >= 0.0f && d6 <= 0.0f) return {mul_add(a, d2 / (d2 - d6), ac), TriangleFeature::EDGE_3};
-
-    const float va = d3 * d6 - d5 * d4;
-    if (va <= 0.0f && (d4 - d3) >= 0.0f && (d5 - d6) >= 0.0f) {
-        return {mul_add(b, (d4 - d3) / ((d4 - d3) + (d5 - d6)), sub(c, b)), TriangleFeature::EDGE_2};
+    const auto region = triangle::classify([&](int i) {
+        const V3 relative = sub(p, i == 0 ? a : i == 1 ? b : c);
+        return triangle::Projection{dot(ab, relative), dot(ac, relative)};
+    });
+    switch (region.feature) {
+        case triangle::VERTEX_A: return {a, TriangleFeature::VERTEX_1};
+        case triangle::VERTEX_B: return {b, TriangleFeature::VERTEX_2};
+        case triangle::VERTEX_C: return {c, TriangleFeature::VERTEX_3};
+        case triangle::EDGE_AB: return {mul_add(a, region.fraction, ab), TriangleFeature::EDGE_1};
+        case triangle::EDGE_AC: return {mul_add(a, region.fraction, ac), TriangleFeature::EDGE_3};
+        case triangle::EDGE_BC: return {mul_add(b, region.fraction, sub(c, b)), TriangleFeature::EDGE_2};
     }
-
-    const float denominator = 1.0f / (va + vb + vc);
-    return {add(a, add(mul(vb * denominator, ab), mul(vc * denominator, ac))), TriangleFeature::FACE};
+    const float denominator = 1.0f / (region.va + region.vb + region.vc);
+    return {add(a, add(mul(region.vb * denominator, ab), mul(region.vc * denominator, ac))), TriangleFeature::FACE};
 }
 
 bool clip_segment_to_triangle_face(ClipVertex segment[2], const V3 *points, PlaneV plane) {
