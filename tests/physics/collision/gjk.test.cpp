@@ -45,6 +45,17 @@ static GjkClosestPoints closest(Support &a, Support &b) {
     return out;
 }
 
+void test_gjk_capsule_axis_above_large_box(TestCtx &ctx) {
+    Support floor = box_support({50.0f, 1.0f, 50.0f});
+    const Vec3f endpoints[2] = {vec3f::make(0.236660287f, 1.02480102f, 1.60914469f), vec3f::make(-0.139053926f, 1.0408535f, 1.74545741f)};
+    Support axis;
+    support::set_polygon_support(axis, endpoints, 2);
+    const Vec3f center = vec3f::scale(vec3f::add(endpoints[0], endpoints[1]), 0.5f);
+    GjkClosestPoints result = gjk::create_gjk_closest_points();
+    gjk::closest_points(result, floor, axis, 100.0f * scalar::FLOAT_EPSILON, center, 0.08f * 0.08f);
+    CHECK_NEAR(ctx, scalar::sqrt(result.squared_distance), 0.02480102f, 1e-5f);
+}
+
 void test_gjk_spheres_apart(TestCtx &ctx) {
     const Float3 centre_b = {3.0f, 1.0f, -0.5f};
     const float radius_a = 1.0f, radius_b = 0.5f;

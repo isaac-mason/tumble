@@ -1113,16 +1113,16 @@ SeparatingAxis query_edge_direction_polytope_and_capsule(const Polytope &p, cons
 }
 
 bool build_polytope_face_and_capsule_contact(LocalManifold &manifold, const Polytope &p, const V3 capsule_points[2], float radius,
-                                             SeparatingAxis query, float speculative_distance) {
-    const PlaneV ref_plane = plane_at(p, query.index_a);
+                                             int ref_face, float speculative_distance) {
+    const PlaneV ref_plane = plane_at(p, ref_face);
     ClipVertex segment[2];
     segment[0] = {capsule_points[0], make_pair(OWNER_A, 0, OWNER_A, 0)};
     segment[1] = {capsule_points[1], make_pair(OWNER_A, 1, OWNER_A, 1)};
-    if (clip_segment_to_polytope_face(segment, p, query.index_a) < 2) return false;
+    if (clip_segment_to_polytope_face(segment, p, ref_face) < 2) return false;
 
     const float distance1 = plane_separation(ref_plane, segment[0].position);
     const float distance2 = plane_separation(ref_plane, segment[1].position);
-    if (distance1 <= speculative_distance || distance2 <= speculative_distance) {
+    if (distance1 <= radius + speculative_distance || distance2 <= radius + speculative_distance) {
         const V3 normal = ref_plane.normal;
         manifold.normal = f3(normal);
         manifold.count = 2;
@@ -1863,24 +1863,9 @@ void collide_polytope_and_capsule(LocalManifold &out, const Polytope &a, const C
         const V3 delta = d.normal;
         const int ref_face = find_support_face(a, delta);
         const PlaneV ref_plane = plane_at(a, ref_face);
-        if (scalar::abs(dot(ref_plane.normal, delta)) > 0.998f) {
-            ClipVertex vertices[2];
-            vertices[0] = {points[0], make_pair(OWNER_A, 0, OWNER_A, 0)};
-            vertices[1] = {points[1], make_pair(OWNER_A, 1, OWNER_A, 1)};
-            if (clip_segment_to_polytope_face(vertices, a, ref_face) == 2) {
-                const float distance1 = plane_separation(ref_plane, vertices[0].position);
-                const float distance2 = plane_separation(ref_plane, vertices[1].position);
-                if (distance1 <= radius + speculative_distance || distance2 <= radius + speculative_distance) {
-                    const V3 normal = ref_plane.normal;
-                    out.normal = f3(normal);
-                    out.count = 2;
-                    set_point(out, 0, mul_sub(vertices[0].position, 0.5f * (radius + distance1), normal), distance1 - radius,
-                              feature_id(vertices[0].pair));
-                    set_point(out, 1, mul_sub(vertices[1].position, 0.5f * (radius + distance2), normal), distance2 - radius,
-                              feature_id(vertices[1].pair));
-                    return;
-                }
-            }
+        if (scalar::abs(dot(ref_plane.normal, delta)) > 0.998f &&
+            build_polytope_face_and_capsule_contact(out, a, points, radius, ref_face, speculative_distance)) {
+            return;
         }
         out.normal = f3(delta);
         out.count = 1;
@@ -1894,7 +1879,7 @@ void collide_polytope_and_capsule(LocalManifold &out, const Polytope &a, const C
     if (edge_query.separation > radius) return;
 
     float face_separation_value = face_query.separation - radius;
-    build_polytope_face_and_capsule_contact(out, a, points, radius, face_query, speculative_distance);
+    build_polytope_face_and_capsule_contact(out, a, points, radius, face_query.index_a, speculative_distance);
     if (out.count == 2) face_separation_value = scalar::min(out.points[0].separation, out.points[1].separation);
 
     if (edge_query.index_a == NULL_INDEX) return;

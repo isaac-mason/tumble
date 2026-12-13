@@ -163,7 +163,6 @@ void compute_closest_point_on_tetrahedron(GjkClosestPoints::Result &out, Vec3f i
     }
 }
 
-static constexpr float GJK_TOLERANCE = 1e-5f;
 static constexpr uint32_t GJK_MAX_ITERATIONS = 100;
 
 struct ClosestPointToSimplexResult {
@@ -245,7 +244,7 @@ static bool compute_closest_point_to_simplex(ClosestPointToSimplexResult &result
         }
         case 4: {
             // tetrahedron
-            compute_closest_point_on_tetrahedron(closest, y[0], y[1], y[2], y[3], last_point_part_of_closest, 1e-5f);
+            compute_closest_point_on_tetrahedron(closest, y[0], y[1], y[2], y[3], last_point_part_of_closest, scalar::FLOAT_EPSILON);
             break;
         }
         default: {
@@ -671,26 +670,7 @@ void closest_points(GjkClosestPoints &out, Support &support_a, Support &support_
             break;
         }
 
-        // if v is very small compared to the length of y, we also consider this a collision
-        float y_max_length_squared = 0.0f;
-        for (uint32_t i = 0; i < simplex.size; i++) y_max_length_squared = scalar::max(y_max_length_squared, vec3f::squared_length(simplex.y[i]));
-
-        if (closest_point_to_simplex.squared_distance <= GJK_TOLERANCE * y_max_length_squared) {
-            closest_point_to_simplex.point = vec3f::zero();
-            closest_point_to_simplex.squared_distance = 0.0f;
-            break;
-        }
-
-        // the next separation axis to test is the negative of the closest point of the minkowski sum to the origin
-        // note: this must be done before terminating as converged since the separating axis is -v
         closest_point_to_simplex.point = vec3f::negate(closest_point_to_simplex.point);
-
-        // if the squared length of v is not changing enough, we've converged and there is no collision
-        if (previous_squared_distance - closest_point_to_simplex.squared_distance <= GJK_TOLERANCE * previous_squared_distance) {
-            // v is a separating axis
-            break;
-        }
-
         previous_squared_distance = closest_point_to_simplex.squared_distance;
     }
 

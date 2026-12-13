@@ -83,6 +83,28 @@ void test_convex_manifold_sphere_and_capsule_on_box(TestCtx &ctx) {
     polytope::destroy(box);
 }
 
+void test_convex_manifold_capsule_overlapping_large_box_face(TestCtx &ctx) {
+    Polytope floor;
+    polytope::create_box(floor, {50.0f, 1.0f, 50.0f});
+    const CapsuleGeometry capsule = {{0.236660287f, 1.02480102f, 1.60914469f}, {-0.139053926f, 1.0408535f, 1.74545741f}, 0.06f};
+    LocalManifold m;
+    convex_manifold::collide_polytope_and_capsule(m, floor, capsule, mat4f::identity(), SPECULATIVE, nullptr);
+    CHECK(ctx, m.count == 2);
+    CHECK_NEAR(ctx, m.normal.y, 1.0f, 1e-6f);
+    CHECK_NEAR(ctx, min_separation(m), -0.03519898f, 1e-6f);
+
+    const CapsuleGeometry landing = {{-0.592503607f, 1.02840042f, -0.0465225354f}, {-0.226222098f, 1.06139565f, 0.110796072f}, 0.06f};
+    convex_manifold::collide_polytope_and_capsule(m, floor, landing, mat4f::identity(), SPECULATIVE, nullptr);
+    CHECK(ctx, m.count == 2);
+    CHECK_NEAR(ctx, min_separation(m), -0.03159958f, 1e-6f);
+
+    const CapsuleGeometry parallel = {{-0.2f, 0.0f, 0.0f}, {0.2f, 0.0f, 0.0f}, 0.06f};
+    convex_manifold::collide_polytope_and_capsule(m, floor, parallel, at(0.0f, 1.00001f, 0.0f), 0.0f, nullptr);
+    CHECK(ctx, m.count == 2);
+    CHECK_NEAR(ctx, min_separation(m), -0.05999f, 1e-6f);
+    polytope::destroy(floor);
+}
+
 void test_convex_manifold_capsules_and_spheres(TestCtx &ctx) {
     LocalManifold m;
     const CapsuleGeometry capsule = {{-0.5f, 0.0f, 0.0f}, {0.5f, 0.0f, 0.0f}, 0.25f};
