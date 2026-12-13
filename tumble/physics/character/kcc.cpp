@@ -493,8 +493,6 @@ struct CastCollectorContext {
     Vec3f displacement;
     KCC::Contact *out_contact;
     bool has_hit;
-    /** hits at fraction 0, the contacts the character already penetrates, are left to the collide collector */
-    bool ignore_initial_overlap;
 };
 
 static void character_cast_add_hit(CastShapeCollector &collector, const CastShapeHit &hit) {
@@ -502,11 +500,7 @@ static void character_cast_add_hit(CastShapeCollector &collector, const CastShap
 
     if (hit.status != CastShapeStatus::COLLIDING) return;
 
-    // only accept hits earlier than current best
-    if (hit.fraction >= collector.early_out_fraction) return;
-
-    // ignore collisions at fraction = 0 when asked: the already-penetrating contacts the collide collector handles
-    if (context.ignore_initial_overlap && hit.fraction <= 0.0f) return;
+    if (hit.fraction <= 0.0f || hit.fraction >= collector.early_out_fraction) return;
 
     // ignore penetrations we're moving away from
     if (vec3f::dot(hit.normal, context.displacement) >= 0.0f) return;
@@ -611,9 +605,9 @@ static bool correct_fraction_for_character_padding(Support &character_support, c
  * fraction then corrected so the padding touches what it hits; initial overlaps are ignored. true with the earliest
  * accepted contact in `out`, false if the path is clear
  */
-static bool validate_movement(KCC::Contact &out, KCC &character, const World &world, Vec3f position, Vec3f displacement,
-                              const Filter &filter, const KCC::Listener *listener,
-                              const collections::Array<KCC::IgnoredContact> *ignored_contacts) {
+static bool get_first_contact_for_sweep(KCC::Contact &out, KCC &character, const World &world, Vec3f position, Vec3f displacement,
+                                        const Filter &filter, const KCC::Listener *listener,
+                                        const collections::Array<KCC::IgnoredContact> *ignored_contacts) {
     const float displacement_len_sq = vec3f::squared_length(displacement);
     if (displacement_len_sq < 1.0e-8f) return false;
 
@@ -630,19 +624,19 @@ static bool validate_movement(KCC::Contact &out, KCC &character, const World &wo
     settings.collide_only_with_active_edges = true;
     settings.return_deepest_point = false;
 
-    CastCollectorContext context = {&world, &character, listener, ignored_contacts, displacement, &out, false, true};
+    CastCollectorContext context = {&world, &character, listener, ignored_contacts, displacement, &out, false};
     CastShapeCollector collector = cast_shape::create_collector(CollectorKind::CUSTOM);
     collector.custom_add_hit = character_cast_add_hit;
     collector.context = &context;
-    // allow the cast beyond 1 for the padding correction
-    collector.early_out_fraction = 1.0f + character_padding_fraction;
+    collector.early_out_fraction = 1.0f;
 
     IgnoreSingleBodyChainedBodyFilter ignore_inner_body;
     const Filter &chained_filter = chain_ignore_single_body(character, filter, ignore_inner_body);
 
-    query::cast_shape(world, collector, settings, character.shape, transform, displacement, chained_filter);
-
+    const float sweep_fraction = 1.0f + character_padding_fraction;
+    query::cast_shape(world, collector, settings, character.shape, transform, vec3f::scale(displacement, sweep_fraction), chained_filter);
     if (!context.has_hit) return false;
+    out.fraction *= sweep_fraction;
 
     // correct the fraction so the padding, not the shape, touches the face hit
     bool corrected = false;
@@ -654,7 +648,8 @@ static bool validate_movement(KCC::Contact &out, KCC &character, const World &wo
         Quatf inverse_rotation = quatf::conjugate(hit_sim.quaternion);
         direction = vec3f::transform_quat(direction, inverse_rotation);
 
-        const Mat4f hit_body_transform = mat4f::from_rotation_translation(hit_sim.quaternion, hit_sim.position);
+        const Vec3f relative_position = vec3f::subtract(hit_sim.position, transform.position);
+        const Mat4f hit_body_transform = mat4f::from_rotation_translation(hit_sim.quaternion, relative_position);
 
         SupportingFace hit_face;
         const Vec3f unit_scale = vec3f::make(1.0f, 1.0f, 1.0f);
@@ -668,9 +663,8 @@ static bool validate_movement(KCC::Contact &out, KCC &character, const World &wo
             polygon.add_radius = character.character_padding;
 
             Support character_support = support::create();
-            float fraction = out.fraction + character_padding_fraction;
-            corrected = correct_fraction_for_character_padding(character_support, character.shape, transform, displacement, polygon, fraction);
-            if (corrected) out.fraction = fraction;
+            const Transform start = transform::make(vec3f::zero(), transform.quaternion);
+            corrected = correct_fraction_for_character_padding(character_support, character.shape, start, displacement, polygon, out.fraction);
         }
     }
 
@@ -680,39 +674,6 @@ static bool validate_movement(KCC::Contact &out, KCC &character, const World &wo
     out.fraction = scalar::min(out.fraction, 1.0f);
 
     return true;
-}
-
-/**
- * the first contact along the displacement, the shape cast inflated by its padding so what it hits is what the padding
- * touches; initial overlaps count. true with the earliest accepted contact in `out`, false if the path is clear
- */
-static bool get_first_contact_for_sweep(KCC::Contact &out, KCC &character, const World &world, Vec3f position, Vec3f displacement,
-                                        const Filter &filter, const KCC::Listener *listener,
-                                        const collections::Array<KCC::IgnoredContact> *ignored_contacts) {
-    reset_contact(out);
-
-    const Transform transform = shape_transform_at(character, position);
-
-    CastShapeSettings settings = cast_shape::default_settings();
-    settings.extra_radius = character.character_padding;
-    settings.collide_with_backfaces_triangles = character.back_face_mode == KCC::BackFaceMode::COLLIDE;
-    settings.collide_with_backfaces_convex = false;
-    settings.collide_only_with_active_edges = true;
-    settings.return_deepest_point = false;
-
-    CastCollectorContext context = {&world, &character, listener, ignored_contacts, displacement, &out, false, false};
-    CastShapeCollector collector = cast_shape::create_collector(CollectorKind::CUSTOM);
-    collector.custom_add_hit = character_cast_add_hit;
-    collector.context = &context;
-    // a hit must come before the end of the sweep
-    collector.early_out_fraction = 1.0f;
-
-    IgnoreSingleBodyChainedBodyFilter ignore_inner_body;
-    const Filter &chained_filter = chain_ignore_single_body(character, filter, ignore_inner_body);
-
-    query::cast_shape(world, collector, settings, character.shape, transform, displacement, chained_filter);
-
-    return context.has_hit;
 }
 
 /**
@@ -1309,7 +1270,7 @@ static void move_shape(KCC &character, World &world, Vec3f &position, Vec3f velo
         // a sweep to test if the path is really unobstructed; a hit limits the displacement and the time, and is
         // found by the next iteration's contacts
         KCC::Contact sweep_contact;
-        if (validate_movement(sweep_contact, character, world, position, displacement, filter, listener, &character.ignored_contacts)) {
+        if (get_first_contact_for_sweep(sweep_contact, character, world, position, displacement, filter, listener, &character.ignored_contacts)) {
             displacement = vec3f::scale(displacement, sweep_contact.fraction);
             time_simulated *= sweep_contact.fraction;
         }
@@ -1551,7 +1512,7 @@ bool walk_stairs(World &world, KCC &character, float delta_time, Vec3f step_up, 
     TUMBLE_ASSERT(!world::is_stepping(world));
     Vec3f up = step_up;
     KCC::Contact contact;
-    if (validate_movement(contact, character, world, character.position, up, filter, listener, nullptr)) {
+    if (get_first_contact_for_sweep(contact, character, world, character.position, up, filter, listener, nullptr)) {
         if (contact.fraction < 1e-6f) return false;
         // limit up movement to first contact
         up = vec3f::scale(up, contact.fraction);
@@ -1755,7 +1716,7 @@ bool cast(KCC::Contact &out, const World &world, KCC &character, Vec3f position,
         const KCC::Contact &contact = character.contacts[i];
         if (contact.was_discarded) ignored.push({contact.body_id, contact.sub_shape_id});
     }
-    return validate_movement(out, character, world, position, displacement, filter, listener, &ignored);
+    return get_first_contact_for_sweep(out, character, world, position, displacement, filter, listener, &ignored);
 }
 
 void update_ground(World &world, KCC &character, float delta_time, bool skip_contact_velocity_check, const KCC::Listener *listener) {

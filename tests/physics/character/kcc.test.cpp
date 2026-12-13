@@ -756,9 +756,7 @@ void test_kcc_padding_correction_casts_at_its_own_tolerance(TestCtx &ctx) {
     release_world_scene(scene);
 }
 
-// sticking to the floor sweeps the shape inflated by its padding: down 0.3 past the floor's sharp edge, the centre stops
-// 0.5 + 0.1 from the edge
-void test_kcc_stick_to_floor_sweeps_the_padded_shape(TestCtx &ctx) {
+void test_kcc_stick_to_floor_corrects_the_same_edge_hit_as_cast(TestCtx &ctx) {
     WorldScene scene = make_world_scene(ctx);
     World &world = *scene.world;
     add_static_box(scene, {5.0f, 0.5f, 5.0f}, {0.0f, -0.5f, 0.0f});
@@ -766,9 +764,103 @@ void test_kcc_stick_to_floor_sweeps_the_padded_shape(TestCtx &ctx) {
 
     Ref<KCC> character = make_sphere_character({5.3f, 1.0f, 0.0f}, 0.5f, 256, 0.1f);
     Filter filter = filter::create(world.settings.layers);
-    CHECK(ctx, kcc::stick_to_floor(world, *character, vec3f::make(0.0f, -2.0f, 0.0f), filter, nullptr));
-    // the shape sits one padding above the position
+    const Vec3f down = vec3f::make(0.0f, -2.0f, 0.0f);
+    KCC::Contact contact;
+    CHECK(ctx, kcc::cast(contact, world, *character, character->position, down, filter, nullptr));
+    CHECK(ctx, kcc::stick_to_floor(world, *character, down, filter, nullptr));
+    CHECK(ctx, vec3f::y(character->position) == 1.0f - 2.0f * contact.fraction);
     CHECK_NEAR(ctx, vec3f::y(character->position), scalar::sqrt(0.6f * 0.6f - 0.3f * 0.3f) - 0.1f, 2e-4f);
+
+    character = nullptr;
+    release_world_scene(scene);
+}
+
+void test_kcc_sweep_extends_past_the_endpoint_at_a_floor_seam(TestCtx &ctx) {
+    WorldScene scene = make_world_scene(ctx);
+    World &world = *scene.world;
+    add_static_box(scene, {1.0f, 0.5f, 1.0f}, {-1.0f, -0.5f, 0.0f});
+    add_static_box(scene, {1.0f, 0.5f, 1.0f}, {1.0f, -0.5f, 0.0f});
+    step_world(world, DT);
+
+    Ref<KCC> character = make_footed_character({0.0f, 0.11f, 0.0f});
+    Filter filter = filter::create(world.settings.layers);
+    const Vec3f down = vec3f::make(0.0f, -0.12f, 0.0f);
+    KCC::Contact contact;
+    CHECK(ctx, kcc::cast(contact, world, *character, character->position, down, filter, nullptr));
+    CHECK_NEAR(ctx, contact.fraction, 0.11f / 0.12f, 1e-3f);
+    CHECK(ctx, kcc::stick_to_floor(world, *character, down, filter, nullptr));
+    CHECK_NEAR(ctx, vec3f::y(character->position), 0.0f, 1e-4f);
+    CHECK(ctx, character->ground.state == KCC::GroundState::ON_GROUND);
+
+    kcc::set_position(world, *character, vec3f::make(0.0f, -0.01f, 0.0f));
+    CHECK(ctx, kcc::cast(contact, world, *character, character->position, down, filter, nullptr));
+    CHECK(ctx, contact.fraction == 0.0f);
+    CHECK(ctx, kcc::stick_to_floor(world, *character, down, filter, nullptr));
+    CHECK(ctx, vec3f::y(character->position) == -0.01f);
+
+    kcc::set_position(world, *character, vec3f::make(0.0f, -0.04f, 0.0f));
+    CHECK(ctx, !kcc::cast(contact, world, *character, character->position, down, filter, nullptr));
+    CHECK(ctx, !kcc::stick_to_floor(world, *character, down, filter, nullptr));
+    CHECK(ctx, vec3f::y(character->position) == -0.04f);
+
+    character = nullptr;
+    release_world_scene(scene);
+}
+
+void test_kcc_stick_to_floor_skips_a_stair_lip_only_the_padding_reaches(TestCtx &ctx) {
+    WorldScene scene = make_world_scene(ctx);
+    World &world = *scene.world;
+    const BodyId floor = add_floor(scene);
+    add_static_box(scene, {1.0f, 0.3f, 1.0f}, {-1.0f, 0.3f, 0.0f});
+    step_world(world, DT);
+
+    Ref<KCC> character = make_sphere_character({0.55f, 1.3f, 0.0f}, 0.5f, 256, 0.1f);
+    Filter filter = filter::create(world.settings.layers);
+    CHECK(ctx, kcc::stick_to_floor(world, *character, vec3f::make(0.0f, -1.0f, 0.0f), filter, nullptr));
+    CHECK(ctx, character->ground.body_id == floor);
+    CHECK_NEAR(ctx, vec3f::y(character->position), 0.5f, 1e-4f);
+
+    character = nullptr;
+    release_world_scene(scene);
+}
+
+void test_kcc_walk_stairs_requires_the_shape_to_reach_the_lip(TestCtx &ctx) {
+    WorldScene scene = make_world_scene(ctx);
+    World &world = *scene.world;
+    add_floor(scene);
+    const BodyId stair = add_static_box(scene, {1.0f, 0.15f, 1.0f}, {2.0f, 0.15f, 0.0f});
+    step_world(world, DT);
+
+    Ref<KCC> character = make_footed_character({0.68f, 0.0f, 0.0f});
+    Filter filter = filter::create(world.settings.layers);
+    step_walking(world, *character, {2.0f, 0.0f, 0.0f}, no_stairs_no_stick(), filter);
+    const Vec3f up = vec3f::make(0.0f, 0.4f, 0.0f);
+    const Vec3f test = vec3f::make(0.2f, 0.0f, 0.0f);
+    const float start_x = vec3f::x(character->position);
+    CHECK(ctx, kcc::can_walk_stairs(*character, vec3f::axis_x()));
+    CHECK(ctx, !kcc::walk_stairs(world, *character, DT, up, vec3f::make(0.01f, 0.0f, 0.0f), test, vec3f::zero(), filter, nullptr));
+    CHECK(ctx, vec3f::x(character->position) == start_x);
+    CHECK(ctx, kcc::walk_stairs(world, *character, DT, up, vec3f::make(0.05f, 0.0f, 0.0f), test, vec3f::zero(), filter, nullptr));
+    CHECK_NEAR(ctx, vec3f::x(character->position), start_x + 0.05f, 1e-4f);
+    CHECK(ctx, character->ground.body_id == stair);
+    CHECK(ctx, character->ground.state == KCC::GroundState::ON_GROUND);
+
+    character = nullptr;
+    release_world_scene(scene);
+}
+
+void test_kcc_stick_to_floor_preserves_padding_normal_to_a_slope(TestCtx &ctx) {
+    WorldScene scene = make_world_scene(ctx);
+    World &world = *scene.world;
+    const float angle = 30.0f * scalar::DEGREES_TO_RADIANS;
+    add_slope(scene, angle);
+    step_world(world, DT);
+
+    Ref<KCC> character = make_sphere_character({0.0f, 1.0f, 0.0f}, 0.5f, 256, 0.1f);
+    Filter filter = filter::create(world.settings.layers);
+    CHECK(ctx, kcc::stick_to_floor(world, *character, vec3f::make(0.0f, -1.0f, 0.0f), filter, nullptr));
+    CHECK_NEAR(ctx, vec3f::y(character->position), 0.6f / scalar::cos(angle) - 0.1f, 1e-4f);
+    CHECK(ctx, character->ground.state == KCC::GroundState::ON_GROUND);
 
     character = nullptr;
     release_world_scene(scene);
