@@ -438,8 +438,8 @@ uint32_t exposed_cell_faces(CellFace *out, int x, int y, int z, CellSolidFn soli
 
 static thread_local PolytopeScratch g_pair_scratch[2];
 
-bool collide_convex_pair(LocalManifold &out, const Shape *shape_a, const Transform &transform_a, const Shape *shape_b,
-                         const Transform &transform_b, float speculative_distance, ConvexPairCache &cache, PolytopeScratch scratch[2]) {
+static bool produce_manifold(LocalManifold &out, Mat4f &b_in_a, const Shape *shape_a, const Transform &transform_a, const Shape *shape_b,
+                         const Transform &transform_b, float speculative_distance, ConvexPairCache *cache, PolytopeScratch scratch[2]) {
     ConvexGeometry geometry_a, geometry_b;
     if (!get_convex_geometry(geometry_a, shape_a, transform_a.scale, scratch[0]) ||
         !get_convex_geometry(geometry_b, shape_b, transform_b.scale, scratch[1])) {
@@ -453,21 +453,27 @@ bool collide_convex_pair(LocalManifold &out, const Shape *shape_a, const Transfo
     const Quatf inv_quat_a = quatf::conjugate(transform_a.quaternion);
     const Quatf relative_rot = quatf::multiply(inv_quat_a, transform_b.quaternion);
     const Vec3f relative_pos = vec3f::transform_quat(offset, inv_quat_a);
-    const Mat4f b_in_a = mat4f::from_rotation_translation(relative_rot, relative_pos);
-    collide_geometries(out, geometry_a, geometry_b, b_in_a, speculative_distance, &cache);
+    b_in_a = mat4f::from_rotation_translation(relative_rot, relative_pos);
+    collide_geometries(out, geometry_a, geometry_b, b_in_a, speculative_distance, cache);
     return true;
+}
+
+bool collide_convex_pair(LocalManifold &out, const Shape *shape_a, const Transform &transform_a, const Shape *shape_b,
+                         const Transform &transform_b, float speculative_distance, ConvexPairCache &cache, PolytopeScratch scratch[2]) {
+    Mat4f b_in_a;
+    return produce_manifold(out, b_in_a, shape_a, transform_a, shape_b, transform_b, speculative_distance, &cache, scratch);
 }
 
 void collide_convex_vs_convex(CollideShapeCollector &collector, const CollideShapeSettings &settings,
                               const Shape *shape_a, const SubShapeIdBuilder &sub_shape_id_a, const Transform &transform_a,
                               const Shape *shape_b, const SubShapeIdBuilder &sub_shape_id_b, const Transform &transform_b) {
-    const Quatf inv_quat_a = quatf::conjugate(transform_a.quaternion);
-    const Quatf relative_rot = quatf::multiply(inv_quat_a, transform_b.quaternion);
-    const Vec3f relative_pos = vec3f::transform_quat(vec3f::subtract(transform_b.position, transform_a.position), inv_quat_a);
-    const Mat4f transform_a_in_world = mat4f::from_rotation_translation(transform_a.quaternion, transform_a.position);
-    const Mat4f transform_b_in_a = mat4f::from_rotation_translation(relative_rot, relative_pos);
-    collide_convex_vs_convex_local(collector, settings, shape_a, sub_shape_id_a.value, shape_b, sub_shape_id_b.value, transform_b_in_a,
-                                   transform_a_in_world, transform_a.scale, transform_b.scale);
+    Mat4f b_in_a;
+    LocalManifold local;
+    if (!produce_manifold(local, b_in_a, shape_a, transform_a, shape_b, transform_b, settings.max_separation_distance, nullptr, g_pair_scratch) ||
+        local.count == 0) return;
+
+    add_manifold_hit(collector, settings, local, shape_a, sub_shape_id_a.value, shape_b, sub_shape_id_b.value, b_in_a,
+                     mat4f::from_rotation_translation(transform_a.quaternion, transform_a.position), transform_a.scale, transform_b.scale);
 }
 
 void collide_pair_convex_vs_convex(PairContext &context, const CollideShapeSettings &settings, const Shape *shape_a,
@@ -545,26 +551,20 @@ static void resolve_starting_overlap(GjkCastShapeResult &result, const CastShape
     if (axis_invalid) result.separating_axis = displacement;
 }
 
+void cast_pose(Mat4f &a_in_b, Mat4f &b_in_world, Vec3f &displacement_in_b, const Transform &a, const Transform &b, Vec3f displacement) {
+    b_in_world = mat4f::from_rotation_translation(b.quaternion, b.position);
+    Mat4f world_in_b = mat4f::identity();
+    mat4f::invert(world_in_b, b_in_world);
+    a_in_b = mat4f::multiply(world_in_b, mat4f::from_rotation_translation(a.quaternion, a.position));
+    displacement_in_b = vec3f::transform_quat(displacement, quatf::conjugate(b.quaternion));
+}
+
 void cast_convex_vs_convex(CastShapeCollector &collector, const CastShapeSettings &settings, const Shape *shape_a,
                            const SubShapeIdBuilder &sub_shape_id_a, const Transform &transform_a, Vec3f displacement_a,
                            const Shape *shape_b, const SubShapeIdBuilder &sub_shape_id_b, const Transform &transform_b) {
-    // compute inverse of b's quaternion for transforming displacement
-    const Quatf inverse_quaternion_b = quatf::conjugate(transform_b.quaternion);
-
-    // transform a into b's local space using matrices
-    // cast_transform = inverse(target_transform) * transform_a
-    const Mat4f transform_a_mat = mat4f::from_rotation_translation(transform_a.quaternion, transform_a.position);
-    Mat4f target_transform = mat4f::from_rotation_translation(transform_b.quaternion, transform_b.position);
-    Mat4f inv_target_transform = mat4f::identity(), cast_transform;
-    mat4f::invert(inv_target_transform, target_transform);
-
-    // a's start transform in b's space
-    cast_transform = mat4f::multiply(inv_target_transform, transform_a_mat);
-
-    // transform displacement to b's space
-    const Vec3f displacement_in_b = vec3f::transform_quat(displacement_a, inverse_quaternion_b);
-
-    // delegate to local-space function with world space info for contact points
+    Mat4f cast_transform, target_transform;
+    Vec3f displacement_in_b;
+    cast_pose(cast_transform, target_transform, displacement_in_b, transform_a, transform_b, displacement_a);
     cast_convex_vs_convex_local(collector, settings, shape_a, sub_shape_id_a.value, shape_b, sub_shape_id_b.value, cast_transform,
                                 transform_a.scale, displacement_in_b, transform_b.scale, target_transform);
 }

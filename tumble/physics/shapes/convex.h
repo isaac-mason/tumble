@@ -150,6 +150,8 @@ void collide_convex_vs_convex_local(CollideShapeCollector &collector, const Coll
                                     SubShapeId sub_shape_id_b, const Mat4f &transform_b_in_a, const Mat4f &transform_a_in_world,
                                     Vec3f scale_a, Vec3f scale_b, ConvexPairCache *cache = nullptr);
 
+void cast_pose(Mat4f &a_in_b, Mat4f &b_in_world, Vec3f &displacement_in_b, const Transform &a, const Transform &b, Vec3f displacement);
+
 /** world-space entry point for sweeping convex a by `displacement_a` against convex b: moves a into b's local space. */
 void cast_convex_vs_convex(CastShapeCollector &collector, const CastShapeSettings &settings, const Shape *shape_a,
                            const SubShapeIdBuilder &sub_shape_id_a, const Transform &transform_a, Vec3f displacement_a,

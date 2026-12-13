@@ -23,6 +23,26 @@ TUMBLE_NAMESPACE_BEGIN
 
 namespace dispatch {
 
+static void set_pair(ShapeType a, ShapeType b, CollideShapeVsShapeFn query, CollidePairFn pair, CastShapeVsShapeFn cast) {
+    shapes::set_collide_shape_fn(a, b, query);
+    shapes::set_pair_fn(a, b, pair);
+    shapes::set_cast_shape_fn(a, b, cast);
+}
+
+template <CollideShapeVsShapeFn query, CastShapeVsShapeFn cast>
+static void set_surface(ShapeType convex, ShapeType surface, CollidePairFn forward, CollidePairFn reverse) {
+    set_pair(convex, surface, query, forward, cast);
+    set_pair(surface, convex, collide_shape::reversed_collide_shape_vs_shape<query>, reverse, cast_shape::reversed_cast_shape_vs_shape<cast>);
+}
+
+template <typename Register>
+static void set_wrapper(ShapeType wrapper, Register register_pair) {
+    for (const ShapeDef &other : shapes::shape_defs) {
+        if (other.get_surface_normal == nullptr || other.type == ShapeType::EMPTY) continue;
+        register_pair(wrapper, other.type);
+    }
+}
+
 void init(const ShapeDef *user_defs, uint32_t user_def_count) {
     util::zero(shapes::shape_defs, sizeof(shapes::shape_defs));
     util::zero(shapes::collide_table, sizeof(shapes::collide_table));
@@ -47,130 +67,70 @@ void init(const ShapeDef *user_defs, uint32_t user_def_count) {
         shapes::set_shape_def(user_defs[i]);
     }
 
-    // the pair tables in full: the generic rule first, then every specialised pair over it
-
-    // any two convex shapes: their contact manifold
-    for (uint32_t i = 0; i < shapes::SHAPE_TYPE_COUNT; i++) {
-        for (uint32_t j = 0; j < shapes::SHAPE_TYPE_COUNT; j++) {
-            const ShapeDef &a = shapes::shape_defs[i];
-            const ShapeDef &b = shapes::shape_defs[j];
-            if (a.set_support == nullptr || b.set_support == nullptr) continue;
-            shapes::set_collide_shape_fn(a.type, b.type, convex::collide_convex_vs_convex);
-            shapes::set_pair_fn(a.type, b.type, convex::collide_pair_convex_vs_convex);
-            shapes::set_cast_shape_fn(a.type, b.type, convex::cast_convex_vs_convex);
+    for (const ShapeDef &a : shapes::shape_defs) {
+        if (a.set_support == nullptr) continue;
+        for (const ShapeDef &b : shapes::shape_defs) {
+            if (b.set_support != nullptr) {
+                set_pair(a.type, b.type, convex::collide_convex_vs_convex, convex::collide_pair_convex_vs_convex, convex::cast_convex_vs_convex);
+            }
         }
     }
 
-    // convex vs a container, both ways: the container's leaves collided by the engine, the reverse through the swapping wrappers
-    for (uint32_t i = 0; i < shapes::SHAPE_TYPE_COUNT; i++) {
-        const ShapeDef &container_def = shapes::shape_defs[i];
-        if (container_def.for_each_leaf == nullptr) continue;
-        for (uint32_t j = 0; j < shapes::SHAPE_TYPE_COUNT; j++) {
-            const ShapeDef &convex_def = shapes::shape_defs[j];
-            if (convex_def.set_support == nullptr) continue;
-            shapes::set_collide_shape_fn(convex_def.type, container_def.type, container::collide_convex_vs_container);
-            shapes::set_collide_shape_fn(container_def.type, convex_def.type,
-                                         collide_shape::reversed_collide_shape_vs_shape<container::collide_convex_vs_container>);
-            shapes::set_pair_fn(convex_def.type, container_def.type, container::collide_pair_container<false>);
-            shapes::set_pair_fn(container_def.type, convex_def.type, container::collide_pair_container<true>);
-            shapes::set_cast_shape_fn(convex_def.type, container_def.type, container::cast_convex_vs_container);
-            shapes::set_cast_shape_fn(container_def.type, convex_def.type,
-                                      cast_shape::reversed_cast_shape_vs_shape<container::cast_convex_vs_container>);
+    for (const ShapeDef &surface : shapes::shape_defs) {
+        if (surface.for_each_leaf == nullptr) continue;
+        for (const ShapeDef &convex : shapes::shape_defs) {
+            if (convex.set_support == nullptr) continue;
+            if (surface.type == ShapeType::TRIANGLE_MESH) {
+                set_surface<triangle_mesh::collide_convex_vs_triangle_mesh, triangle_mesh::cast_convex_vs_triangle_mesh>(
+                    convex.type, surface.type, container::collide_pair_container<false>, container::collide_pair_container<true>);
+            } else {
+                set_surface<container::collide_convex_vs_container, container::cast_convex_vs_container>(
+                    convex.type, surface.type, container::collide_pair_container<false>, container::collide_pair_container<true>);
+            }
         }
     }
-    // the mesh's own walks of its bvh, in place of its leaves'
-    for (uint32_t i = 0; i < shapes::SHAPE_TYPE_COUNT; i++) {
-        const ShapeDef &convex_def = shapes::shape_defs[i];
-        if (convex_def.set_support == nullptr) continue;
-        shapes::set_collide_shape_fn(convex_def.type, ShapeType::TRIANGLE_MESH, triangle_mesh::collide_convex_vs_triangle_mesh);
-        shapes::set_collide_shape_fn(ShapeType::TRIANGLE_MESH, convex_def.type,
-                                     collide_shape::reversed_collide_shape_vs_shape<triangle_mesh::collide_convex_vs_triangle_mesh>);
-        shapes::set_cast_shape_fn(convex_def.type, ShapeType::TRIANGLE_MESH, triangle_mesh::cast_convex_vs_triangle_mesh);
-        shapes::set_cast_shape_fn(ShapeType::TRIANGLE_MESH, convex_def.type,
-                                  cast_shape::reversed_cast_shape_vs_shape<triangle_mesh::cast_convex_vs_triangle_mesh>);
-    }
-    // sphere vs triangle mesh: direct sweeps in place of gjk, both ways
     shapes::set_cast_shape_fn(ShapeType::SPHERE, ShapeType::TRIANGLE_MESH, triangle_mesh::cast_sphere_vs_triangle_mesh);
     shapes::set_cast_shape_fn(ShapeType::TRIANGLE_MESH, ShapeType::SPHERE,
                               cast_shape::reversed_cast_shape_vs_shape<triangle_mesh::cast_sphere_vs_triangle_mesh>);
 
-    // convex vs plane, both ways: the convex's support point against the plane, the reverse through the swapping wrapper
-    for (uint32_t i = 0; i < shapes::SHAPE_TYPE_COUNT; i++) {
-        const ShapeDef &convex_def = shapes::shape_defs[i];
-        if (convex_def.set_support == nullptr) continue;
-        shapes::set_collide_shape_fn(convex_def.type, ShapeType::PLANE, plane::collide_convex_vs_plane);
-        shapes::set_collide_shape_fn(ShapeType::PLANE, convex_def.type,
-                                     collide_shape::reversed_collide_shape_vs_shape<plane::collide_convex_vs_plane>);
-        shapes::set_pair_fn(convex_def.type, ShapeType::PLANE, plane::collide_pair_convex_vs_plane<false>);
-        shapes::set_pair_fn(ShapeType::PLANE, convex_def.type, plane::collide_pair_convex_vs_plane<true>);
-        shapes::set_cast_shape_fn(convex_def.type, ShapeType::PLANE, plane::cast_convex_vs_plane);
-        shapes::set_cast_shape_fn(ShapeType::PLANE, convex_def.type, cast_shape::reversed_cast_shape_vs_shape<plane::cast_convex_vs_plane>);
+    for (const ShapeDef &convex : shapes::shape_defs) {
+        if (convex.set_support == nullptr) continue;
+        set_surface<plane::collide_convex_vs_plane, plane::cast_convex_vs_plane>(
+            convex.type, ShapeType::PLANE, plane::collide_pair_convex_vs_plane<false>, plane::collide_pair_convex_vs_plane<true>);
     }
 
-    // compound vs anything, both ways: walk the compound's children. compound vs compound walks b's
-    // children first, and the static compound's rows lie over the compound's where both meet. the empty shape keeps no
-    // pairs: every child against it would find none
-    for (uint32_t i = 0; i < shapes::SHAPE_TYPE_COUNT; i++) {
-        const ShapeDef &other = shapes::shape_defs[i];
-        if (other.get_surface_normal == nullptr || other.type == ShapeType::EMPTY) continue;
-        shapes::set_collide_shape_fn(ShapeType::COMPOUND, other.type, compound::collide_compound_vs_shape);
-        shapes::set_collide_shape_fn(other.type, ShapeType::COMPOUND, compound::collide_shape_vs_compound);
-        shapes::set_pair_fn(ShapeType::COMPOUND, other.type, container::collide_pair_container<true>);
-        shapes::set_pair_fn(other.type, ShapeType::COMPOUND, container::collide_pair_container<false>);
-        shapes::set_cast_shape_fn(ShapeType::COMPOUND, other.type, compound::cast_compound_vs_shape);
-        shapes::set_cast_shape_fn(other.type, ShapeType::COMPOUND, compound::cast_shape_vs_compound);
-    }
-
-    // the wrappers (transformed, scaled, offset centre of mass) vs anything, both ways: peel the wrapper and
-    // dispatch its inner shape. these lie over the compound's rows and under the static compound's, and where two
-    // wrappers meet the later one here peels first
-    for (uint32_t i = 0; i < shapes::SHAPE_TYPE_COUNT; i++) {
-        const ShapeDef &other = shapes::shape_defs[i];
-        if (other.get_surface_normal == nullptr || other.type == ShapeType::EMPTY) continue;
-        shapes::set_collide_shape_fn(ShapeType::TRANSFORMED, other.type, transformed::collide_transformed_vs_shape<CollideShapeCollector>);
-        shapes::set_collide_shape_fn(other.type, ShapeType::TRANSFORMED, transformed::collide_shape_vs_transformed<CollideShapeCollector>);
-        shapes::set_pair_fn(ShapeType::TRANSFORMED, other.type, transformed::collide_transformed_vs_shape<PairContext>);
-        shapes::set_pair_fn(other.type, ShapeType::TRANSFORMED, transformed::collide_shape_vs_transformed<PairContext>);
-        shapes::set_cast_shape_fn(ShapeType::TRANSFORMED, other.type, transformed::cast_transformed_vs_shape);
-        shapes::set_cast_shape_fn(other.type, ShapeType::TRANSFORMED, transformed::cast_shape_vs_transformed);
-    }
-    for (uint32_t i = 0; i < shapes::SHAPE_TYPE_COUNT; i++) {
-        const ShapeDef &other = shapes::shape_defs[i];
-        if (other.get_surface_normal == nullptr || other.type == ShapeType::EMPTY) continue;
-        shapes::set_collide_shape_fn(ShapeType::SCALED, other.type, scaled::collide_scaled_vs_shape<CollideShapeCollector>);
-        shapes::set_collide_shape_fn(other.type, ShapeType::SCALED, scaled::collide_shape_vs_scaled<CollideShapeCollector>);
-        shapes::set_pair_fn(ShapeType::SCALED, other.type, scaled::collide_scaled_vs_shape<PairContext>);
-        shapes::set_pair_fn(other.type, ShapeType::SCALED, scaled::collide_shape_vs_scaled<PairContext>);
-        shapes::set_cast_shape_fn(ShapeType::SCALED, other.type, scaled::cast_scaled_vs_shape);
-        shapes::set_cast_shape_fn(other.type, ShapeType::SCALED, scaled::cast_shape_vs_scaled);
-    }
-    for (uint32_t i = 0; i < shapes::SHAPE_TYPE_COUNT; i++) {
-        const ShapeDef &other = shapes::shape_defs[i];
-        if (other.get_surface_normal == nullptr || other.type == ShapeType::EMPTY) continue;
-        shapes::set_collide_shape_fn(ShapeType::OFFSET_CENTER_OF_MASS, other.type,
-                                     offset_center_of_mass::collide_offset_center_of_mass_vs_shape<CollideShapeCollector>);
-        shapes::set_collide_shape_fn(other.type, ShapeType::OFFSET_CENTER_OF_MASS,
-                                     offset_center_of_mass::collide_shape_vs_offset_center_of_mass<CollideShapeCollector>);
-        shapes::set_pair_fn(ShapeType::OFFSET_CENTER_OF_MASS, other.type,
-                            offset_center_of_mass::collide_offset_center_of_mass_vs_shape<PairContext>);
-        shapes::set_pair_fn(other.type, ShapeType::OFFSET_CENTER_OF_MASS,
-                            offset_center_of_mass::collide_shape_vs_offset_center_of_mass<PairContext>);
-        shapes::set_cast_shape_fn(ShapeType::OFFSET_CENTER_OF_MASS, other.type, offset_center_of_mass::cast_offset_center_of_mass_vs_shape);
-        shapes::set_cast_shape_fn(other.type, ShapeType::OFFSET_CENTER_OF_MASS, offset_center_of_mass::cast_shape_vs_offset_center_of_mass);
-    }
-
-    for (uint32_t i = 0; i < shapes::SHAPE_TYPE_COUNT; i++) {
-        const ShapeDef &other = shapes::shape_defs[i];
-        if (other.get_surface_normal == nullptr || other.type == ShapeType::EMPTY) continue;
-        shapes::set_collide_shape_fn(ShapeType::STATIC_COMPOUND, other.type, static_compound::collide_static_compound_vs_shape);
-        shapes::set_collide_shape_fn(other.type, ShapeType::STATIC_COMPOUND, static_compound::collide_shape_vs_static_compound);
-        shapes::set_pair_fn(ShapeType::STATIC_COMPOUND, other.type, container::collide_pair_container<true>);
-        shapes::set_pair_fn(other.type, ShapeType::STATIC_COMPOUND, container::collide_pair_container<false>);
-        shapes::set_cast_shape_fn(ShapeType::STATIC_COMPOUND, other.type, static_compound::cast_static_compound_vs_shape);
-        shapes::set_cast_shape_fn(other.type, ShapeType::STATIC_COMPOUND, static_compound::cast_shape_vs_static_compound);
-    }
+    set_wrapper(ShapeType::COMPOUND, [](ShapeType wrapper, ShapeType other) {
+        set_pair(wrapper, other, compound::collide_compound_vs_shape,
+                 container::collide_pair_container<true>, compound::cast_compound_vs_shape);
+        set_pair(other, wrapper, compound::collide_shape_vs_compound,
+                 container::collide_pair_container<false>, compound::cast_shape_vs_compound);
+    });
+    set_wrapper(ShapeType::TRANSFORMED, [](ShapeType wrapper, ShapeType other) {
+        set_pair(wrapper, other, transformed::collide_transformed_vs_shape<CollideShapeCollector>,
+                 transformed::collide_transformed_vs_shape<PairContext>, transformed::cast_transformed_vs_shape);
+        set_pair(other, wrapper, transformed::collide_shape_vs_transformed<CollideShapeCollector>,
+                 transformed::collide_shape_vs_transformed<PairContext>, transformed::cast_shape_vs_transformed);
+    });
+    set_wrapper(ShapeType::SCALED, [](ShapeType wrapper, ShapeType other) {
+        set_pair(wrapper, other, scaled::collide_scaled_vs_shape<CollideShapeCollector>,
+                 scaled::collide_scaled_vs_shape<PairContext>, scaled::cast_scaled_vs_shape);
+        set_pair(other, wrapper, scaled::collide_shape_vs_scaled<CollideShapeCollector>,
+                 scaled::collide_shape_vs_scaled<PairContext>, scaled::cast_shape_vs_scaled);
+    });
+    set_wrapper(ShapeType::OFFSET_CENTER_OF_MASS, [](ShapeType wrapper, ShapeType other) {
+        set_pair(wrapper, other, offset_center_of_mass::collide_offset_center_of_mass_vs_shape<CollideShapeCollector>,
+                 offset_center_of_mass::collide_offset_center_of_mass_vs_shape<PairContext>, offset_center_of_mass::cast_offset_center_of_mass_vs_shape);
+        set_pair(other, wrapper, offset_center_of_mass::collide_shape_vs_offset_center_of_mass<CollideShapeCollector>,
+                 offset_center_of_mass::collide_shape_vs_offset_center_of_mass<PairContext>, offset_center_of_mass::cast_shape_vs_offset_center_of_mass);
+    });
+    set_wrapper(ShapeType::STATIC_COMPOUND, [](ShapeType wrapper, ShapeType other) {
+        set_pair(wrapper, other, static_compound::collide_static_compound_vs_shape,
+                 container::collide_pair_container<true>, static_compound::cast_static_compound_vs_shape);
+        set_pair(other, wrapper, static_compound::collide_shape_vs_static_compound,
+                 container::collide_pair_container<false>, static_compound::cast_shape_vs_static_compound);
+    });
 }
 
-}  // namespace dispatch
+}
 
 TUMBLE_NAMESPACE_END
