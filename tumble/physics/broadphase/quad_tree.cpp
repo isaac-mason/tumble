@@ -132,7 +132,7 @@ static void set_body_location(RigidBody &body, uint32_t node_index, uint32_t chi
 
 QuadTree create() {
     QuadTree tree = {};
-    tree.expansion_margin = 0.05f;
+    tree.expansion_margin = MAX_AABB_MARGIN;
     tree.root_node = allocate_node(tree, false);
     return tree;
 }

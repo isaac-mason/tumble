@@ -6,6 +6,7 @@
 #include "tumble/math/scalar.h"
 #include "tumble/math/transform.h"
 #include "tumble/math/vec3f.h"
+#include "tumble/physics/broadphase/quad_tree.h"
 #include "tumble/physics/collision/active_edges.h"
 #include "tumble/physics/collision/cast_utils.h"
 #include "tumble/physics/shapes/child_walk.h"
@@ -138,8 +139,7 @@ void refresh_leaf_cache(LeafCache &cache, LeafStates &found, const ShapeDef &def
     }
 
     const Mat4f world = mat4f::from_rotation_translation(transform.quaternion, transform.position);
-    const Vec3f margin = vec3f::scale(vec3f::abs(transform.scale), LEAF_CACHE_MARGIN);
-    cache.query_bounds = aabox::expand_by_extents(bounds, margin);
+    cache.query_bounds = aabox::expand_by_margin(bounds, quad_tree::MAX_AABB_MARGIN + speculation);
     const AABox local = aabox::transform_mat4(cache.query_bounds, mat4f::invert_rotation_translation(world));
     cache.local_bounds = aabox::union_(frame.container_bounds, divide_box_by_scale(local, transform.scale));
     found.clear();

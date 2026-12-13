@@ -92,6 +92,7 @@ struct PairWalk {
 
 namespace quad_tree {
 
+constexpr float MAX_AABB_MARGIN = 0.05f;
 constexpr QuadTree::NodeId IS_NODE = 0x80000000u;
 constexpr uint32_t INVALID_NODE_INDEX = 0xffffffffu;
 constexpr QuadTree::NodeId INVALID_NODE_ID = 0xffffffffu;

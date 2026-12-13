@@ -67,14 +67,20 @@ void test_leaf_cache_ordered_merge_and_cache_opt_out(TestCtx &ctx) {
     PairScratch scratch;
     PairContext context = pair::create(scratch, vec3f::zero());
     context.leaf_cache = &cache;
+    auto settings = collide_shape::default_settings();
+    settings.max_separation_distance = 0.03f;
     const auto refresh = [&](float x) {
         const Transform pose = transform::make(vec3f::make(8, 0.75f, 0), quatf::identity());
         const Transform parent = transform::make(vec3f::make(x, 0, 0), quatf::identity(), vec3f::make(-2, 1, 1));
-        container::collide_pair_container<true>(context, collide_shape::default_settings(), &surface, sub_shape::builder(), parent,
+        container::collide_pair_container<true>(context, settings, &surface, sub_shape::builder(), parent,
                                                 box_shape, sub_shape::builder(), pose);
     };
     refresh(6);
     CHECK_NEAR(ctx, vec3f::x(aabox::center(cache.query_bounds)), 8.0f, 1e-5f);
+    const float extent = 0.5f + settings.max_separation_distance + quad_tree::MAX_AABB_MARGIN + settings.max_separation_distance;
+    CHECK_NEAR(ctx, vec3f::x(aabox::extents(cache.query_bounds)), extent, 1e-5f);
+    CHECK_NEAR(ctx, vec3f::x(aabox::extents(cache.local_bounds)), 0.5f * extent, 1e-5f);
+    CHECK_NEAR(ctx, vec3f::y(aabox::extents(cache.local_bounds)), extent, 1e-5f);
     CHECK(ctx, cache.states.leaves.length == 2 && cache.states.leaves[1].index == 2);
     cache.states.second_axes.resize(2);
     cache.states.leaves[1].sat.type = cache.states.second_axes[1].type = convex_manifold::Axis::FACE_A;

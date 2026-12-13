@@ -30,9 +30,6 @@ struct LeafCache {
 
 namespace container {
 
-/** how far past the shape's bounds a cache's query reaches, so small motion keeps its leaves */
-constexpr float LEAF_CACHE_MARGIN = 0.4f;
-
 /** the box in the container's unscaled space that a box in its scaled space covers; a negative scale component swaps that axis' ends */
 AABox divide_box_by_scale(const AABox &box, Vec3f scale);
 
