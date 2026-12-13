@@ -1,4 +1,5 @@
 #include "tumble/physics/shapes/triangle_mesh.h"
+#include "physics/shapes/bvh_stats.h"
 #include "tumble/math/aabox.h"
 
 #include "tumble/math/quatf.h"
@@ -1396,7 +1397,7 @@ void test_triangle_mesh_unbalanced_tree_visits_every_triangle(TestCtx &ctx) {
     const AABox bounds = {vec3f::zero(), vec3f::splat(distance)};
     auto check_tree = [&](const Shape *shape) {
         const auto &data = mesh_data(shape);
-        CHECK(ctx, triangle_mesh_bvh::stats(data.nodes, data.node_count).max_depth <= triangle_mesh_bvh::MAX_DEPTH);
+        CHECK(ctx, bvh_stats(data.nodes, data.node_count).max_depth <= triangle_mesh_bvh::MAX_DEPTH);
         uint32_t visited = 0;
         shapes::def_of(shape).for_each_leaf(shape, bounds, [](void *context, const ShapeLeaf &) {
             ++*static_cast<uint32_t *>(context);
