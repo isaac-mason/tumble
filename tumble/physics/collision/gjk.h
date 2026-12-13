@@ -122,6 +122,8 @@ inline GjkClosestPoints create_gjk_closest_points() {
 void closest_points(GjkClosestPoints &out, Support &support_a, Support &support_b, float tolerance,
                     Vec3f direction, float max_distance_squared, const Simplex *start = nullptr);
 
+bool closest_points_for_toi(GjkClosestPoints &out, Support &support_a, Support &support_b, Vec3f direction, const Simplex &start);
+
 }  // namespace gjk
 
 /** a query's last simplex in each shape's own space, for the next query of the pair to start from */
