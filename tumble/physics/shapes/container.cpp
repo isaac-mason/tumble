@@ -8,6 +8,7 @@
 #include "tumble/math/vec3f.h"
 #include "tumble/physics/collision/active_edges.h"
 #include "tumble/physics/collision/cast_utils.h"
+#include "tumble/physics/shapes/child_walk.h"
 #include "tumble/physics/collision/gjk.h"
 #include "tumble/physics/collision/pair_manifold.h"
 #include "tumble/physics/collision/simplex.h"
@@ -38,18 +39,11 @@ void make_frame(LeafFrame &frame, const CollideShapeSettings &settings, const Sh
     const Vec3f container_to_shape_pos =
         vec3f::transform_quat(vec3f::subtract(container_transform.position, shape_transform.position), inverse_quat_shape);
 
-    const Quatf inverse_quat_container = quatf::conjugate(container_transform.quaternion);
-    const Quatf shape_in_container_quat = quatf::multiply(inverse_quat_container, shape_transform.quaternion);
-    const Vec3f shape_in_container_pos =
-        vec3f::transform_quat(vec3f::subtract(shape_transform.position, container_transform.position), inverse_quat_container);
-
     const Vec3f max_separation_extents = vec3f::splat(settings.max_separation_distance);
 
     frame.shape_bounds = aabox::expand_by_extents(aabox::scale(shape->aabb, shape_scale), max_separation_extents);
 
-    const Mat4f bounds_matrix = mat4f::from_rotation_translation_scale(shape_in_container_quat, shape_in_container_pos, shape_scale);
-    frame.container_bounds = divide_box_by_scale(
-        aabox::expand_by_extents(aabox::transform_mat4(shape->aabb, bounds_matrix), max_separation_extents), container_scale);
+    frame.container_bounds = child_bounds(shape, shape_transform, container_transform, settings.max_separation_distance);
 
     frame.shape_to_world = mat4f::from_rotation_translation(shape_transform.quaternion, shape_transform.position);
     frame.container_to_shape = mat4f::from_rotation_translation_scale(container_to_shape_quat, container_to_shape_pos, container_scale);
@@ -285,25 +279,14 @@ void collide_reached_triangle(PairWalk &walk, uint32_t leaf_index, Vec3f a, Vec3
 
 void collide_child(PairWalk &walk, CachedWideLeaf &leaf) {
     PairContext &context = *walk.context;
-    const CollidePairFn fn = walk.container_is_a ? shapes::pair_fn(leaf.shape->type, walk.other->type)
-                                                 : shapes::pair_fn(walk.other->type, leaf.shape->type);
-    if (fn == nullptr) return;
-    SubShapeIdBuilder child_id;
-    sub_shape::push_index(child_id, *walk.container_id, leaf.index, walk.leaf_count);
-    Transform child_world;
-    leaf_transform(child_world, *walk.container_transform, leaf.placement.position, leaf.placement.quaternion);
-
+    const ChildWalk children{walk.other, *walk.other_id, *walk.other_transform, *walk.container_id, *walk.container_transform, walk.container_is_a};
     ConvexPairCache pair_cache = convex_manifold::create_pair_cache();
     pair_cache.sat = leaf.sat[0];
     ConvexPairCache *outer = context.convex_cache;
     const PairSurface outer_surface = context.surface;
     context.convex_cache = &pair_cache;
     context.surface = walk.container_is_a ? PairSurface::A : PairSurface::B;
-    if (walk.container_is_a) {
-        fn(context, *walk.settings, leaf.shape, child_id, child_world, walk.other, *walk.other_id, *walk.other_transform);
-    } else {
-        fn(context, *walk.settings, walk.other, *walk.other_id, *walk.other_transform, leaf.shape, child_id, child_world);
-    }
+    children.collide(context, *walk.settings, leaf.shape, leaf.index, walk.leaf_count, leaf.placement.position, leaf.placement.quaternion);
     context.convex_cache = outer;
     context.surface = outer_surface;
     leaf.sat[0] = pair_cache.sat;
@@ -416,6 +399,18 @@ template void collide_pair_container<true>(PairContext &, const CollideShapeSett
 
 namespace {
 
+template <typename Visit>
+void visit_surface(const ShapeLeaf &leaf, const SubShapeIdBuilder &parent, Visit visit) {
+    SubShapeIdBuilder id;
+    sub_shape::push_index(id, parent, leaf.index, leaf.count);
+    const bool quad = leaf.kind == ShapeLeaf::Kind::QUAD;
+    for (uint32_t half = 0; half < (quad ? 2u : 1u); half++) {
+        const uint32_t *corners = QUAD_CORNERS[half];
+        visit(vec3f::load(leaf.corners[corners[0]]), vec3f::load(leaf.corners[corners[1]]), vec3f::load(leaf.corners[corners[2]]),
+              quad ? quad_active_edges(leaf.active_edges, half) : leaf.active_edges, half, id.value);
+    }
+}
+
 struct HitWalk {
     CollideShapeCollector *collector;
     const CollideShapeSettings *settings;
@@ -443,32 +438,15 @@ void hit_triangle(HitWalk &walk, Vec3f a, Vec3f b, Vec3f c, uint32_t active_edge
 bool visit_hit_leaf(void *context, const ShapeLeaf &leaf) {
     HitWalk &walk = *static_cast<HitWalk *>(context);
     if (collide_shape::should_early_out(*walk.collector)) return false;
-    SubShapeIdBuilder leaf_id;
-    sub_shape::push_index(leaf_id, *walk.container_id, leaf.index, leaf.count);
-    switch (leaf.kind) {
-        case ShapeLeaf::Kind::TRIANGLE:
-            if (walk.geometry_ok) {
-                hit_triangle(walk, vec3f::load(leaf.corners[0]), vec3f::load(leaf.corners[1]), vec3f::load(leaf.corners[2]), leaf.active_edges, 0,
-                             leaf_id.value);
-            }
-            break;
-        case ShapeLeaf::Kind::QUAD:
-            if (walk.geometry_ok) {
-                for (uint32_t half = 0; half < 2; half++) {
-                    const uint32_t *corners = QUAD_CORNERS[half];
-                    hit_triangle(walk, vec3f::load(leaf.corners[corners[0]]), vec3f::load(leaf.corners[corners[1]]),
-                                 vec3f::load(leaf.corners[corners[2]]), quad_active_edges(leaf.active_edges, half), half, leaf_id.value);
-                }
-            }
-            break;
-        case ShapeLeaf::Kind::SHAPE: {
-            const CollideShapeVsShapeFn fn = shapes::collide_fn(walk.shape->type, leaf.shape->type);
-            if (fn == nullptr) break;
-            Transform child_world;
-            leaf_transform(child_world, *walk.container_transform, leaf.position, leaf.quaternion);
-            fn(*walk.collector, *walk.settings, walk.shape, *walk.shape_id, *walk.shape_transform, leaf.shape, leaf_id, child_world);
-            break;
-        }
+    if (leaf.kind == ShapeLeaf::Kind::SHAPE) {
+        const ChildWalk children{walk.shape, *walk.shape_id, *walk.shape_transform, *walk.container_id, *walk.container_transform, false};
+        children.collide(*walk.collector, *walk.settings, leaf.shape, leaf.index, leaf.count, leaf.position, leaf.quaternion);
+        return !collide_shape::should_early_out(*walk.collector);
+    }
+    if (walk.geometry_ok) {
+        visit_surface(leaf, *walk.container_id, [&](Vec3f a, Vec3f b, Vec3f c, uint32_t edges, uint32_t half, SubShapeId id) {
+            hit_triangle(walk, a, b, c, edges, half, id);
+        });
     }
     return !collide_shape::should_early_out(*walk.collector);
 }
@@ -706,29 +684,14 @@ bool visit_cast_leaf(void *context, const ShapeLeaf &leaf) {
                           aabox::from_triangle(vec3f::load(leaf.corners[0]), vec3f::load(leaf.corners[2]), vec3f::load(leaf.corners[3])));
         if (!sweep_reaches(*walk.frame, walk.collector->early_out_fraction, bounds)) return true;
     }
-    SubShapeIdBuilder leaf_id;
-    sub_shape::push_index(leaf_id, *walk.container_id, leaf.index, leaf.count);
-    switch (leaf.kind) {
-        case ShapeLeaf::Kind::TRIANGLE:
-            cast_triangle(*walk.collector, *walk.frame, vec3f::load(leaf.corners[0]), vec3f::load(leaf.corners[1]), vec3f::load(leaf.corners[2]),
-                          leaf.active_edges, leaf_id.value);
-            break;
-        case ShapeLeaf::Kind::QUAD:
-            for (uint32_t half = 0; half < 2; half++) {
-                const uint32_t *corners = QUAD_CORNERS[half];
-                cast_triangle(*walk.collector, *walk.frame, vec3f::load(leaf.corners[corners[0]]), vec3f::load(leaf.corners[corners[1]]),
-                              vec3f::load(leaf.corners[corners[2]]), quad_active_edges(leaf.active_edges, half), leaf_id.value);
-            }
-            break;
-        case ShapeLeaf::Kind::SHAPE: {
-            const CastShapeVsShapeFn fn = shapes::cast_fn(walk.shape->type, leaf.shape->type);
-            if (fn == nullptr) break;
-            Transform child_world;
-            leaf_transform(child_world, *walk.container_transform, leaf.position, leaf.quaternion);
-            fn(*walk.collector, *walk.frame->settings, walk.shape, *walk.shape_id, *walk.shape_transform, walk.displacement, leaf.shape, leaf_id, child_world);
-            break;
-        }
+    if (leaf.kind == ShapeLeaf::Kind::SHAPE) {
+        const ChildWalk children{walk.shape, *walk.shape_id, *walk.shape_transform, *walk.container_id, *walk.container_transform, false};
+        children.cast(*walk.collector, *walk.frame->settings, walk.displacement, leaf, leaf.index, leaf.count);
+        return walk.collector->early_out_fraction > -collector::UNBOUNDED;
     }
+    visit_surface(leaf, *walk.container_id, [&](Vec3f a, Vec3f b, Vec3f c, uint32_t edges, uint32_t, SubShapeId id) {
+        cast_triangle(*walk.collector, *walk.frame, a, b, c, edges, id);
+    });
     return true;
 }
 

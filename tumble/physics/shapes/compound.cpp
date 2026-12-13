@@ -6,6 +6,7 @@
 #include "tumble/math/scalar.h"
 #include "tumble/math/vec3f.h"
 #include "tumble/physics/collision/cast_utils.h"
+#include "tumble/physics/shapes/child_walk.h"
 #include "tumble/physics/shapes/static_compound.h"
 #include "tumble/util/alloc.h"
 #include "tumble/util/assert.h"
@@ -44,12 +45,7 @@ const collections::Array<CompoundShape::Child> &children_of(const Shape *shape) 
 }
 
 void child_transform(Transform &out, const Transform &parent, const CompoundShape::Child &child) {
-    Vec3f translation = vec3f::multiply(vec3f::load(child.position), parent.scale);
-    translation = vec3f::transform_quat(translation, parent.quaternion);
-    out.position = vec3f::add(parent.position, translation);
-    out.quaternion = quatf::multiply(parent.quaternion, quatf::load(child.quaternion));
-    // the child sees the scale in its own space
-    out.scale = shapes::transform_scale(quatf::load(child.quaternion), parent.scale);
+    container::leaf_transform(out, parent, child.position, child.quaternion);
 }
 
 static float compute_compound_volume(const collections::Array<CompoundShape::Child> &children) {
@@ -115,32 +111,6 @@ static void compute_compound_child_bounds(collections::Array<Box3f> &out, const 
         const Mat4f transform = mat4f::from_rotation_translation(quatf::load(child.quaternion), vec3f::load(child.position));
         aabox::store(out[child_index], aabox::transform_mat4(child.shape->aabb, transform));
     }
-}
-
-/**
- * bring a box from the compound's scaled local space into its unscaled space, where the child bounds are.
- * a negative scale component swaps that axis' min and max, so they are re-ordered.
- */
-static AABox divide_box_by_scale(const AABox &box, Vec3f scale) {
-    if (vec3f::x(scale) == 1.0f && vec3f::y(scale) == 1.0f && vec3f::z(scale) == 1.0f) return box;
-
-    const V128 lo = v4f::div(box.min.v, scale.v);
-    const V128 hi = v4f::div(box.max.v, scale.v);
-    // lo < hi ? lo : hi, and lo < hi ? hi : lo, per lane
-    const V128 lo_first = v4f::lt(lo, hi);
-    return {{v4f::select(lo, hi, lo_first)}, {v4f::select(hi, lo, lo_first)}};
-}
-
-/** the bounds of a posed shape in the unscaled space of a posed compound, grown by `expand` on every side */
-static AABox bounds_in_compound_space(const Shape *shape, const Transform &transform, const Transform &compound_transform, float expand) {
-    Quatf inv_quat = quatf::conjugate(compound_transform.quaternion);
-    Vec3f local_position = vec3f::subtract(transform.position, compound_transform.position);
-    local_position = vec3f::transform_quat(local_position, inv_quat);
-    const Quatf local_quaternion = quatf::multiply(inv_quat, transform.quaternion);
-
-    const Mat4f aabb_transform = mat4f::from_rotation_translation_scale(local_quaternion, local_position, transform.scale);
-    const AABox bounds = aabox::expand_by_margin(aabox::transform_mat4(shape->aabb, aabb_transform), expand);
-    return divide_box_by_scale(bounds, compound_transform.scale);
 }
 
 void update(Shape *shape) {
@@ -378,60 +348,31 @@ void for_each_leaf(const Shape *shape, const AABox &bounds, LeafVisitor visit, v
 
 /* collide shape */
 
+static void collide_children(CollideShapeCollector &collector, const CollideShapeSettings &settings, const Shape *shape,
+                             const container::ChildWalk &walk) {
+    struct Query {
+        CollideShapeCollector &collector;
+        const CollideShapeSettings &settings;
+        const container::ChildWalk &walk;
+    } query{collector, settings, walk};
+    shapes::def_of(shape).for_each_leaf(shape, walk.bounds(settings.max_separation_distance), [](void *context, const ShapeLeaf &leaf) {
+        auto &q = *static_cast<Query *>(context);
+        if (collide_shape::should_early_out(q.collector)) return false;
+        q.walk.collide(q.collector, q.settings, leaf.shape, leaf.index, leaf.count, leaf.position, leaf.quaternion);
+        return !collide_shape::should_early_out(q.collector);
+    }, &query);
+}
+
 void collide_compound_vs_shape(CollideShapeCollector &collector, const CollideShapeSettings &settings,
                                const Shape *shape_a, const SubShapeIdBuilder &sub_shape_id_a, const Transform &transform_a,
                                const Shape *shape_b, const SubShapeIdBuilder &sub_shape_id_b, const Transform &transform_b) {
-    const collections::Array<CompoundShape::Child> &children = shapes::as<CompoundShape>(shape_a).data->children;
-    const collections::Array<Box3f> &child_bounds = shapes::as<CompoundShape>(shape_a).data->child_bounds;
-
-    // b's bounds in a's unscaled space
-    const AABox query_bounds = bounds_in_compound_space(shape_b, transform_b, transform_a, settings.max_separation_distance);
-
-    for (uint32_t child_index = 0; child_index < children.length; child_index++) {
-        if (collide_shape::should_early_out(collector)) break;
-
-        // skip children whose bounds the other shape's bounds miss
-        if (!aabox::intersects(aabox::load(child_bounds[child_index]), query_bounds)) continue;
-
-        const CompoundShape::Child &child = children[child_index];
-
-        SubShapeIdBuilder child_sub_shape_id;
-        sub_shape::push_index(child_sub_shape_id, sub_shape_id_a, child_index, children.length);
-
-        Transform child_world;
-        child_transform(child_world, transform_a, child);
-
-        const CollideShapeVsShapeFn fn = shapes::collide_fn(child.shape->type, shape_b->type);
-        if (fn != nullptr) fn(collector, settings, child.shape, child_sub_shape_id, child_world, shape_b, sub_shape_id_b, transform_b);
-    }
+    collide_children(collector, settings, shape_a, {shape_b, sub_shape_id_b, transform_b, sub_shape_id_a, transform_a, true});
 }
 
 void collide_shape_vs_compound(CollideShapeCollector &collector, const CollideShapeSettings &settings,
                                const Shape *shape_a, const SubShapeIdBuilder &sub_shape_id_a, const Transform &transform_a,
                                const Shape *shape_b, const SubShapeIdBuilder &sub_shape_id_b, const Transform &transform_b) {
-    const collections::Array<CompoundShape::Child> &children = shapes::as<CompoundShape>(shape_b).data->children;
-    const collections::Array<Box3f> &child_bounds = shapes::as<CompoundShape>(shape_b).data->child_bounds;
-
-    // a's bounds in b's unscaled space
-    const AABox query_bounds = bounds_in_compound_space(shape_a, transform_a, transform_b, settings.max_separation_distance);
-
-    for (uint32_t child_index = 0; child_index < children.length; child_index++) {
-        if (collide_shape::should_early_out(collector)) break;
-
-        // skip children whose bounds the other shape's bounds miss
-        if (!aabox::intersects(aabox::load(child_bounds[child_index]), query_bounds)) continue;
-
-        const CompoundShape::Child &child = children[child_index];
-
-        SubShapeIdBuilder child_sub_shape_id;
-        sub_shape::push_index(child_sub_shape_id, sub_shape_id_b, child_index, children.length);
-
-        Transform child_world;
-        child_transform(child_world, transform_b, child);
-
-        const CollideShapeVsShapeFn fn = shapes::collide_fn(shape_a->type, child.shape->type);
-        if (fn != nullptr) fn(collector, settings, shape_a, sub_shape_id_a, transform_a, child.shape, child_sub_shape_id, child_world);
-    }
+    collide_children(collector, settings, shape_b, {shape_a, sub_shape_id_a, transform_a, sub_shape_id_b, transform_b, false});
 }
 
 /* cast shape */
@@ -439,25 +380,22 @@ void collide_shape_vs_compound(CollideShapeCollector &collector, const CollideSh
 void cast_compound_vs_shape(CastShapeCollector &collector, const CastShapeSettings &settings, const Shape *shape_a,
                             const SubShapeIdBuilder &sub_shape_id_a, const Transform &transform_a, Vec3f displacement_a,
                             const Shape *shape_b, const SubShapeIdBuilder &sub_shape_id_b, const Transform &transform_b) {
-    const collections::Array<CompoundShape::Child> &children = shapes::as<CompoundShape>(shape_a).data->children;
-
-    for (uint32_t child_index = 0; child_index < children.length; child_index++) {
-        if (collector.early_out_fraction <= -collector::UNBOUNDED) break;
-
-        const CompoundShape::Child &child = children[child_index];
-
-        SubShapeIdBuilder child_sub_shape_id;
-        sub_shape::push_index(child_sub_shape_id, sub_shape_id_a, child_index, children.length);
-
-        Transform child_world;
-        child_transform(child_world, transform_a, child);
-
-        // the displacement is world space, the same for every child
-        const CastShapeVsShapeFn fn = shapes::cast_fn(child.shape->type, shape_b->type);
-        if (fn != nullptr) {
-            fn(collector, settings, child.shape, child_sub_shape_id, child_world, displacement_a, shape_b, sub_shape_id_b, transform_b);
-        }
-    }
+    const container::ChildWalk walk{shape_b, sub_shape_id_b, transform_b, sub_shape_id_a, transform_a, true};
+    const AABox start = walk.bounds(settings.extra_radius);
+    const Vec3f delta = vec3f::divide(vec3f::transform_quat(vec3f::negate(displacement_a), quatf::conjugate(transform_a.quaternion)), transform_a.scale);
+    const AABox swept = aabox::union_(start, {vec3f::add(start.min, delta), vec3f::add(start.max, delta)});
+    struct Sweep {
+        CastShapeCollector &collector;
+        const CastShapeSettings &settings;
+        const container::ChildWalk &walk;
+        Vec3f displacement;
+    } sweep{collector, settings, walk, displacement_a};
+    shapes::def_of(shape_a).for_each_leaf(shape_a, swept, [](void *context, const ShapeLeaf &leaf) {
+        auto &q = *static_cast<Sweep *>(context);
+        if (q.collector.early_out_fraction <= -collector::UNBOUNDED) return false;
+        q.walk.cast(q.collector, q.settings, q.displacement, leaf, leaf.index, leaf.count);
+        return q.collector.early_out_fraction > -collector::UNBOUNDED;
+    }, &sweep);
 }
 
 void cast_shape_vs_compound(CastShapeCollector &collector, const CastShapeSettings &settings, const Shape *shape_a,
@@ -466,9 +404,10 @@ void cast_shape_vs_compound(CastShapeCollector &collector, const CastShapeSettin
     const collections::Array<CompoundShape::Child> &children = shapes::as<CompoundShape>(shape_b).data->children;
     const collections::Array<Box3f> &child_bounds = shapes::as<CompoundShape>(shape_b).data->child_bounds;
 
+    const container::ChildWalk walk{shape_a, sub_shape_id_a, transform_a, sub_shape_id_b, transform_b, false};
     // a's bounds at the start of the cast and its displacement in b's unscaled space: the children are
     // culled by sweeping the centre of those bounds against child bounds grown by their extent
-    const AABox query_bounds = bounds_in_compound_space(shape_a, transform_a, transform_b, 0.0f);
+    const AABox query_bounds = walk.bounds(0.0f);
     const Vec3f center = aabox::center(query_bounds);
     const Vec3f extent =
         vec3f::add(aabox::extents(query_bounds), vec3f::divide(vec3f::splat(settings.extra_radius), vec3f::abs(transform_b.scale)));
@@ -485,18 +424,7 @@ void cast_shape_vs_compound(CastShapeCollector &collector, const CastShapeSettin
         const float positive_early_out = scalar::max(scalar::FLOAT_MIN_NORMAL, collector.early_out_fraction);
         if (cast_utils::ray_fraction_to_box3(center, inv_displacement, grown) >= positive_early_out) continue;
 
-        const CompoundShape::Child &child = children[child_index];
-
-        SubShapeIdBuilder child_sub_shape_id;
-        sub_shape::push_index(child_sub_shape_id, sub_shape_id_b, child_index, children.length);
-
-        Transform child_world;
-        child_transform(child_world, transform_b, child);
-
-        const CastShapeVsShapeFn fn = shapes::cast_fn(shape_a->type, child.shape->type);
-        if (fn != nullptr) {
-            fn(collector, settings, shape_a, sub_shape_id_a, transform_a, displacement_a, child.shape, child_sub_shape_id, child_world);
-        }
+        walk.cast(collector, settings, displacement_a, children[child_index], child_index, children.length);
     }
 }
 
