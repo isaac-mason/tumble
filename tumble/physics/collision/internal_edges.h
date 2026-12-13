@@ -3,6 +3,8 @@
 #include "tumble/math/scalar.h"
 #include "tumble/math/vec3f.h"
 #include "tumble/physics/body/sub_shape.h"
+#include "tumble/physics/collision/active_edges.h"
+#include "tumble/util/sort.h"
 
 TUMBLE_NAMESPACE_BEGIN
 
@@ -10,6 +12,27 @@ namespace internal_edges {
 
 inline Vec3f position(const Float3 &vertex) { return vec3f::load(vertex); }
 inline Vec3f position(Vec3f vertex) { return vertex; }
+
+struct Alignment {
+    float projection;
+    float length;
+};
+
+inline Alignment face_alignment(const Vec3f *vertices, uint32_t count, Vec3f normal) {
+    if (count < 3) return {};
+    const Vec3f face = vec3f::cross(vec3f::subtract(vertices[1], vertices[0]), vec3f::subtract(vertices[2], vertices[0]));
+    return {vec3f::dot(face, normal), vec3f::length(face)};
+}
+
+inline bool is_face(float projection, float threshold = active_edges::COS_1_DEGREE) { return projection > threshold; }
+
+template <typename Vertex>
+struct Contact {
+    SubShapeId id;
+    const Vertex *vertices;
+    uint32_t count;
+    Vec3f point;
+};
 
 template <typename Features>
 bool is_voided(const Features &features, SubShapeId id, Vec3f vertex, float tolerance_sq) {
@@ -60,6 +83,16 @@ bool nearest_feature_is_voided(const Features &features, SubShapeId id, const Ve
     }
     return is_voided(features, id, position(vertices[best_first]), tolerance_sq) &&
            (best_first == best_second || is_voided(features, id, position(vertices[best_second]), tolerance_sq));
+}
+
+template <typename Features, typename Depth, typename GetContact, typename Emit>
+void suppress(Features &features, uint32_t *order, uint32_t count, float tolerance_sq, Depth depth, GetContact contact, Emit emit) {
+    sort::insertion_sort(order, order + count, [&](uint32_t a, uint32_t b) { return depth(a) > depth(b); });
+    for (uint32_t i = 0; i < count; i++) {
+        const auto face = contact(order[i]);
+        if (!nearest_feature_is_voided(features, face.id, face.vertices, face.count, face.point, tolerance_sq)) emit(order[i]);
+        void_vertices(features, face.id, face.vertices, face.count, tolerance_sq);
+    }
 }
 
 }

@@ -2,7 +2,6 @@
 
 #include "tumble/math/mat4f.h"
 #include "tumble/math/scalar.h"
-#include "tumble/physics/collision/active_edges.h"
 #include "tumble/physics/collision/convex_manifold.h"
 #include "tumble/physics/collision/internal_edges.h"
 #include "tumble/physics/collision/narrowphase.h"
@@ -12,7 +11,6 @@
 #include "tumble/math/quatf.h"
 #include "tumble/math/transform.h"
 #include "tumble/util/assert.h"
-#include "tumble/util/sort.h"
 
 TUMBLE_NAMESPACE_BEGIN
 
@@ -277,13 +275,8 @@ void add_child_part(PairContext &context, const LocalManifold &local, const Mat4
         vec3f::store(vertex, supporting.vertices[i]);
         scratch.face_vertices.push(vertex);
     }
-    face.normal_cos = 1.0f;
-    if (supporting.num_vertices >= 3) {
-        const Vec3f face_normal = vec3f::cross(vec3f::subtract(supporting.vertices[1], supporting.vertices[0]),
-                                               vec3f::subtract(supporting.vertices[2], supporting.vertices[0]));
-        const float length = vec3f::length(face_normal);
-        if (length >= 1.0e-6f) face.normal_cos = vec3f::dot(face_normal, from_surface) / length;
-    }
+    const auto alignment = internal_edges::face_alignment(supporting.vertices, supporting.num_vertices, from_surface);
+    face.normal_cos = alignment.length < 1.0e-6f ? 1.0f : alignment.projection / alignment.length;
     scratch.parts.push(part);
     scratch.faces.push(face);
 }
@@ -379,29 +372,25 @@ void finish(PairContext &context, float tolerance_sq) {
     if (scratch.group_ends.length == 0) return;
 
     scratch.kept.length = 0;
-    for (uint32_t i = 0; i < scratch.parts.length; i++) scratch.kept.push(1);
     scratch.voided.length = 0;
     scratch.delayed.length = 0;
-    auto void_face = [&](const PairFace &face) {
-        internal_edges::void_vertices(scratch.voided, face.convex_sub_shape_id, scratch.face_vertices.data + face.first_vertex, face.vertex_count, tolerance_sq);
+    auto contact = [&](uint32_t i) {
+        const PairFace &face = scratch.faces[i];
+        return internal_edges::Contact<Float3>{face.convex_sub_shape_id, scratch.face_vertices.data + face.first_vertex,
+                                               face.vertex_count, vec3f::load(face.contact)};
     };
     for (uint32_t i = 0; i < scratch.parts.length; i++) {
-        if (scratch.faces[i].normal_cos > active_edges::COS_1_DEGREE) {
-            void_face(scratch.faces[i]);
+        const bool immediate = internal_edges::is_face(scratch.faces[i].normal_cos);
+        scratch.kept.push(immediate);
+        if (immediate) {
+            const auto face = contact(i);
+            internal_edges::void_vertices(scratch.voided, face.id, face.vertices, face.count, tolerance_sq);
         } else {
             scratch.delayed.push(i);
         }
     }
-    const PairFace *faces = scratch.faces.data;
-    sort::insertion_sort(scratch.delayed.data, scratch.delayed.data + scratch.delayed.length,
-                         [faces](uint32_t a, uint32_t b) { return faces[a].separation < faces[b].separation; });
-    for (uint32_t i = 0; i < scratch.delayed.length; i++) {
-        const uint32_t part = scratch.delayed[i];
-        const PairFace &face = faces[part];
-        if (internal_edges::nearest_feature_is_voided(scratch.voided, face.convex_sub_shape_id, scratch.face_vertices.data + face.first_vertex,
-                                                      face.vertex_count, vec3f::load(face.contact), tolerance_sq)) scratch.kept[part] = 0;
-        void_face(face);
-    }
+    internal_edges::suppress(scratch.voided, scratch.delayed.data, scratch.delayed.length, tolerance_sq,
+        [&](uint32_t i) { return -scratch.faces[i].separation; }, contact, [&](uint32_t i) { scratch.kept[i] = 1; });
 
     uint32_t first = 0;
     for (uint32_t g = 0; g < scratch.group_ends.length; g++) {
