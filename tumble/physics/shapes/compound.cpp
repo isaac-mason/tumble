@@ -6,6 +6,7 @@
 #include "tumble/math/scalar.h"
 #include "tumble/math/vec3f.h"
 #include "tumble/physics/collision/cast_utils.h"
+#include "tumble/physics/collision/segment.h"
 #include "tumble/physics/shapes/child_walk.h"
 #include "tumble/physics/shapes/static_compound.h"
 #include "tumble/util/alloc.h"
@@ -270,9 +271,7 @@ void cast_ray_vs_compound(CastRayCollector &collector, const CastRaySettings &se
     local_origin = vec3f::divide(local_origin, transform.scale);
     Vec3f local_direction = vec3f::transform_quat(ray.direction, inv_quat);
     local_direction = vec3f::divide(local_direction, transform.scale);
-    const Vec3f inv_displacement = vec3f::make(cast_utils::safe_reciprocal(vec3f::x(local_direction) * ray.length),
-                                               cast_utils::safe_reciprocal(vec3f::y(local_direction) * ray.length),
-                                               cast_utils::safe_reciprocal(vec3f::z(local_direction) * ray.length));
+    const Vec3f inv_displacement = segment::inverse(vec3f::scale(local_direction, ray.length));
 
     for (uint32_t child_index = 0; child_index < children.length; child_index++) {
         if (collector.early_out_fraction <= 0.0f) break;
@@ -413,8 +412,7 @@ void cast_shape_vs_compound(CastShapeCollector &collector, const CastShapeSettin
         vec3f::add(aabox::extents(query_bounds), vec3f::divide(vec3f::splat(settings.extra_radius), vec3f::abs(transform_b.scale)));
     const Quatf inv_quat = quatf::conjugate(transform_b.quaternion);
     const Vec3f local_displacement = vec3f::divide(vec3f::transform_quat(displacement_a, inv_quat), transform_b.scale);
-    const Vec3f inv_displacement = vec3f::make(cast_utils::safe_reciprocal(vec3f::x(local_displacement)), cast_utils::safe_reciprocal(vec3f::y(local_displacement)),
-                                               cast_utils::safe_reciprocal(vec3f::z(local_displacement)));
+    const Vec3f inv_displacement = segment::inverse(local_displacement);
 
     for (uint32_t child_index = 0; child_index < children.length; child_index++) {
         if (collector.early_out_fraction <= -collector::UNBOUNDED) break;

@@ -8,6 +8,7 @@
 #include "tumble/math/vec3f.h"
 #include "tumble/physics/collision/active_edges.h"
 #include "tumble/physics/collision/cast_utils.h"
+#include "tumble/physics/collision/segment.h"
 #include "tumble/physics/shapes/container.h"
 #include "tumble/physics/shapes/convex.h"
 #include "tumble/physics/collision/closest_points.h"
@@ -78,8 +79,10 @@ static bool nearer_entry(Entry a, Entry b) { return a.fraction <= b.fraction; }
 
 template <typename Visit>
 static void walk_cast(const TriangleMeshShape::Data &data, const CastShapeCollector &collector, const Rayf &ray, Vec3f extents, Visit visit) {
+    const auto segment_ray = segment::make(ray.origin, vec3f::scale(ray.direction, ray.length));
     auto distance = [&](int32_t node) {
-        return cast_utils::ray_distance_to_box3(ray, aabox::expand_by_extents(aabox::load(data.nodes[node].bounds), extents));
+        const AABox box = aabox::expand_by_extents(aabox::load(data.nodes[node].bounds), extents);
+        return segment::entry(segment_ray, box.min.v, box.max.v);
     };
     auto cutoff = [&] { return scalar::max(scalar::FLOAT_MIN_NORMAL, collector.early_out_fraction); };
     walk_triangles(data, distance, cutoff, nearer_entry, [&](uint32_t index) {
@@ -192,9 +195,7 @@ void cast_ray_vs_triangle_mesh(CastRayCollector &collector, const CastRaySetting
     local_ray.length = ray.length;
 
     // reciprocals of the local displacement, once per query, for the fraction-space slab tests
-    const Vec3f inv_displacement = vec3f::make(cast_utils::safe_reciprocal(vec3f::x(local_ray.direction) * ray.length),
-                                    cast_utils::safe_reciprocal(vec3f::y(local_ray.direction) * ray.length),
-                                    cast_utils::safe_reciprocal(vec3f::z(local_ray.direction) * ray.length));
+    const Vec3f inv_displacement = segment::inverse(vec3f::scale(local_ray.direction, ray.length));
 
     // a mirrored scale needs no winding fix-up: the ray was mirrored into local space with the
     // mesh, so the local front-face test already answers for the world-space surface side
@@ -519,15 +520,7 @@ void cast_sphere_vs_triangle_mesh(CastShapeCollector &collector, const CastShape
     // detect inside-out scaling
     const float scale_sign = vec3f::is_scale_inside_out(scale_b) ? -1.0f : 1.0f;
 
-    // ordered front-to-back traversal (matches cast_convex_vs_triangle_mesh): ray from the sphere
-    // start along the normalized displacement, in the unscaled space the bvh is built in, node
-    // bounds expanded by the sphere radius; the sweep itself stays in scaled mesh space below
-    Rayf walk_ray;
-    walk_ray.origin = vec3f::divide(start, scale_b);
-    const Vec3f walk_displacement = vec3f::divide(direction, scale_b);
-    walk_ray.length = vec3f::length(walk_displacement);
-    const float inv_ray_length = walk_ray.length > 1e-10f ? 1.0f / walk_ray.length : 0.0f;
-    walk_ray.direction = vec3f::scale(walk_displacement, inv_ray_length);
+    const Rayf walk_ray{vec3f::divide(start, scale_b), vec3f::divide(direction, scale_b), 1.0f};
     const Vec3f walk_radius = vec3f::divide(vec3f::splat(sphere_radius), vec3f::abs(scale_b));
 
     ClosestPointOnTriangleResult closest_point = triangle::create_closest_point_on_triangle_result();

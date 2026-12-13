@@ -537,10 +537,7 @@ void make_cast_frame(CastFrame &frame, const CastShapeSettings &settings, const 
     // the bounds and the ray the container's leaves are looked up by are in its unscaled space
     const AABox start_bounds = divide_box_by_scale(aabox::transform_mat4(aabox::scale(shape->aabb, frame.scale), frame.shape_in_container), frame.container_scale);
     const Vec3f walk_displacement = vec3f::divide(frame.displacement, frame.container_scale);
-    frame.walk_ray.origin = aabox::center(start_bounds);
-    frame.walk_ray.length = vec3f::length(walk_displacement);
-    const float inverse_length = frame.walk_ray.length > 1e-10f ? 1.0f / frame.walk_ray.length : 0.0f;
-    frame.walk_ray.direction = vec3f::scale(walk_displacement, inverse_length);
+    frame.walk_ray = {aabox::center(start_bounds), walk_displacement, 1.0f};
     frame.half_extents = vec3f::add(aabox::extents(start_bounds), vec3f::divide(vec3f::splat(settings.extra_radius), vec3f::abs(frame.container_scale)));
 
     const float reach = frame.radius + settings.collision_tolerance + SWEEP_CULL_SLACK;

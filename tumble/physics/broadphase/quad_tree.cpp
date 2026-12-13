@@ -4,6 +4,7 @@
 #include "tumble/math/scalar.h"
 #include "tumble/math/vec3f.h"
 #include "tumble/physics/body/rigid_body.h"
+#include "tumble/physics/collision/segment.h"
 #include "tumble/util/assert.h"
 #include "tumble/util/bits.h"
 
@@ -714,40 +715,6 @@ static void walk_tree(const QuadTree &tree, const Bodies &bodies, Test test, Lea
     } while (top >= 0);
 }
 
-/**
- * a ray segment for the slab tests: origin, per-axis reciprocal of the direction (0 on an axis the
- * ray runs parallel to) and the segment's end in t.
- */
-struct SlabRay {
-    V128 origin;
-    V128 inv;
-    V128 parallel;
-    float t_max;
-};
-
-static inline SlabRay slab_ray(V128 origin, V128 inv, float t_max) { return {origin, inv, v4f::eq(inv, v4f::zero()), t_max}; }
-
-/**
- * entry t of the segment into a box, in [0, t_max], or infinity when the segment misses the box or
- * the box lies entirely behind the origin. the three slabs side by side in the lanes.
- */
-static inline float slab_entry(const SlabRay &ray, V128 min, V128 max) {
-    // parallel to a slab: the segment stays at the origin there, which must lie inside it
-    const uint32_t outside = v4f::bitmask(v4f::lt(ray.origin, min)) | v4f::bitmask(v4f::gt(ray.origin, max));
-    if (outside & v4f::bitmask(ray.parallel) & 7u) return scalar::INF;
-    const V128 t0 = v4f::mul(v4f::sub(min, ray.origin), ray.inv);
-    const V128 t1 = v4f::mul(v4f::sub(max, ray.origin), ray.inv);
-    const V128 ordered = v4f::lt(t0, t1);
-    const V128 near = v4f::select(v4f::zero(), v4f::select(t0, t1, ordered), ray.parallel);
-    const V128 far = v4f::select(v4f::splat(ray.t_max), v4f::select(t1, t0, ordered), ray.parallel);
-    const float t_min = scalar::max(scalar::max(0.0f, v4f::lane<0>(near)), scalar::max(v4f::lane<1>(near), v4f::lane<2>(near)));
-    const float t_max = scalar::min(scalar::min(ray.t_max, v4f::lane<0>(far)), scalar::min(v4f::lane<1>(far), v4f::lane<2>(far)));
-    return t_max < t_min ? scalar::INF : t_min;
-}
-
-/** reciprocal of a ray displacement component, computed once per query; (nearly) zero marks the axis parallel. */
-static inline float safe_reciprocal(float d) { return d > 1e-30f || d < -1e-30f ? 1.0f / d : 0.0f; }
-
 /** the query filter's group/mask, object layer and body filter tests on a body */
 static bool filter_body(const Filter &query_filter, const RigidBody *body) {
     if (!filter::should_pair_collide(query_filter.collision_groups, query_filter.collision_mask, body->collision_groups, body->collision_mask)) {
@@ -1205,31 +1172,12 @@ void walk(const Bodies &bodies, const QuadTree &tree, BodyVisitor &visitor) {
  * slab_entry for the four children at once: each lane's entry t of the segment into the child grown by
  * expand, in [0, t_max], or infinity when it misses, lies behind the origin, or the child is empty
  */
-static inline V128 slab_entry4(const SlabRay &ray, V128 expand, const QuadTree::Node &node) {
+static inline V128 slab_entry4(const segment::Ray &ray, V128 expand, const QuadTree::Node &node) {
     const V128 ex = v4f::shuffle<0, 0, 0, 0>(expand), ey = v4f::shuffle<1, 1, 1, 1>(expand), ez = v4f::shuffle<2, 2, 2, 2>(expand);
     const V128 min_x = v4f::sub(v4f::load4(node.bounds_min_x), ex), max_x = v4f::add(v4f::load4(node.bounds_max_x), ex);
     const V128 min_y = v4f::sub(v4f::load4(node.bounds_min_y), ey), max_y = v4f::add(v4f::load4(node.bounds_max_y), ey);
     const V128 min_z = v4f::sub(v4f::load4(node.bounds_min_z), ez), max_z = v4f::add(v4f::load4(node.bounds_max_z), ez);
-    const V128 seg_max = v4f::splat(ray.t_max);
-    const V128 zero = v4f::zero();
-
-    V128 miss = v4f::bit_or(v4f::bit_or(v4f::gt(min_x, max_x), v4f::gt(min_y, max_y)), v4f::gt(min_z, max_z));
-    V128 near = zero;
-    V128 far = seg_max;
-    const auto slab = [&](V128 origin, V128 inv, V128 parallel, V128 lo, V128 hi) {
-        // parallel to the slab: the segment stays at the origin there, which must lie inside it
-        miss = v4f::bit_or(miss, v4f::bit_and(parallel, v4f::bit_or(v4f::lt(origin, lo), v4f::gt(origin, hi))));
-        const V128 t0 = v4f::mul(v4f::sub(lo, origin), inv);
-        const V128 t1 = v4f::mul(v4f::sub(hi, origin), inv);
-        const V128 ordered = v4f::lt(t0, t1);
-        near = v4f::max(near, v4f::select(zero, v4f::select(t0, t1, ordered), parallel));
-        far = v4f::min(far, v4f::select(seg_max, v4f::select(t1, t0, ordered), parallel));
-    };
-    slab(v4f::shuffle<0, 0, 0, 0>(ray.origin), v4f::shuffle<0, 0, 0, 0>(ray.inv), v4f::shuffle<0, 0, 0, 0>(ray.parallel), min_x, max_x);
-    slab(v4f::shuffle<1, 1, 1, 1>(ray.origin), v4f::shuffle<1, 1, 1, 1>(ray.inv), v4f::shuffle<1, 1, 1, 1>(ray.parallel), min_y, max_y);
-    slab(v4f::shuffle<2, 2, 2, 2>(ray.origin), v4f::shuffle<2, 2, 2, 2>(ray.inv), v4f::shuffle<2, 2, 2, 2>(ray.parallel), min_z, max_z);
-    miss = v4f::bit_or(miss, v4f::lt(far, near));
-    return v4f::select(v4f::splat(scalar::INF), near, miss);
+    return segment::entry4(ray, min_x, min_y, min_z, max_x, max_y, max_z);
 }
 
 /**
@@ -1237,7 +1185,7 @@ static inline V128 slab_entry4(const SlabRay &ray, V128 expand, const QuadTree::
  * hit so far culled. children are grown by expand (a cast shape's half extents, zero for a ray); the body's own box is
  * tested at the leaf
  */
-static void cast_walk(const Bodies &bodies, const QuadTree &tree, const SlabRay &ray, V128 expand, const Filter &query_filter,
+static void cast_walk(const Bodies &bodies, const QuadTree &tree, const segment::Ray &ray, V128 expand, const Filter &query_filter,
                       BodyVisitor &visitor) {
     WalkStack<QuadTree::NodeId> walk_stack;
     WalkStack<float> fraction_stack;
@@ -1255,7 +1203,7 @@ static void cast_walk(const Bodies &bodies, const QuadTree &tree, const SlabRay 
             float entry = scalar::INF;
             if (filter_body(query_filter, body)) {
                 const AABox &box = bodies::sim(bodies, *body).aabb;
-                entry = visitor.cast_fat_leaves ? fractions[top] : slab_entry(ray, v4f::sub(box.min.v, expand), v4f::add(box.max.v, expand));
+                entry = visitor.cast_fat_leaves ? fractions[top] : segment::entry(ray, v4f::sub(box.min.v, expand), v4f::add(box.max.v, expand));
             }
             if (entry != scalar::INF) {
                 visitor.fraction = entry;
@@ -1300,12 +1248,7 @@ static void cast_walk(const Bodies &bodies, const QuadTree &tree, const SlabRay 
 void cast_ray(const Bodies &bodies, const QuadTree &tree, const Rayf &ray, const Filter &query_filter, BodyVisitor &visitor) {
     if (tree.num_bodies == 0) return;
 
-    // reciprocals of the displacement, once per query, for the fraction-space slab tests
-    const SlabRay slab = slab_ray(
-        ray.origin.v,
-        v4f::make(safe_reciprocal(vec3f::x(ray.direction) * ray.length), safe_reciprocal(vec3f::y(ray.direction) * ray.length),
-                  safe_reciprocal(vec3f::z(ray.direction) * ray.length), 0.0f),
-        1.0f);
+    const auto slab = segment::make(ray.origin, vec3f::scale(ray.direction, ray.length));
     cast_walk(bodies, tree, slab, v4f::zero(), query_filter, visitor);
 }
 
@@ -1319,12 +1262,7 @@ void cast_aabb(const Bodies &bodies, const QuadTree &tree, const AABox &cast_bou
     const V128 origin = v4f::mul(v4f::add(cast_min, cast_max), v4f::splat(0.5f));
     const V128 half = v4f::mul(v4f::sub(cast_max, cast_min), v4f::splat(0.5f));
 
-    // reciprocals of the displacement, once per query, for the fraction-space slab tests; a still cast is an overlap test,
-    // its entries 0 or infinity
-    const SlabRay ray = slab_ray(origin,
-                                 v4f::make(safe_reciprocal(vec3f::x(displacement)), safe_reciprocal(vec3f::y(displacement)),
-                                           safe_reciprocal(vec3f::z(displacement)), 0.0f),
-                                 1.0f);
+    const auto ray = segment::make({origin}, displacement);
     cast_walk(bodies, tree, ray, half, query_filter, visitor);
 }
 

@@ -6,6 +6,7 @@
 #include "tumble/math/scalar.h"
 #include "tumble/math/vec3f.h"
 #include "tumble/physics/collision/cast_utils.h"
+#include "tumble/physics/collision/segment.h"
 #include "tumble/physics/shapes/child_walk.h"
 #include "tumble/util/alloc.h"
 #include "tumble/util/assert.h"
@@ -64,9 +65,7 @@ void cast_ray(CastRayCollector &collector, const CastRaySettings &settings, cons
     const Vec3f local_direction = vec3f::divide(local_ray_direction, transform.scale);
 
     // reciprocals of the local displacement, once per query, for the fraction-space slab tests
-    const Vec3f inv_displacement = vec3f::make(cast_utils::safe_reciprocal(vec3f::x(local_direction) * ray.length),
-                                    cast_utils::safe_reciprocal(vec3f::y(local_direction) * ray.length),
-                                    cast_utils::safe_reciprocal(vec3f::z(local_direction) * ray.length));
+    const Vec3f inv_displacement = segment::inverse(vec3f::scale(local_direction, ray.length));
 
     // the collector's early-out fraction, held in a local and refreshed after each child cast
     float early_out = collector.early_out_fraction;
@@ -256,12 +255,7 @@ void cast_shape_vs_static_compound(CastShapeCollector &collector, const CastShap
     const Vec3f displacement_in_b = vec3f::divide(vec3f::transform_quat(displacement_a, quatf::conjugate(transform_b.quaternion)), transform_b.scale);
     const AABox swept_aabb = walk.bounds(0.0f);
 
-    // a ray from the base aabb's centre along the normalised displacement
-    Rayf ray;
-    ray.origin = aabox::center(swept_aabb);
-    ray.length = vec3f::length(displacement_in_b);
-    const float inv_ray_length = ray.length > 1e-10f ? 1.0f / ray.length : 0.0f;
-    ray.direction = vec3f::scale(displacement_in_b, inv_ray_length);
+    const Rayf ray{aabox::center(swept_aabb), displacement_in_b, 1.0f};
 
     // half extents of the base aabb and the extra convex radius, which every bound the ray is tested against grows by
     const Vec3f half_extents =

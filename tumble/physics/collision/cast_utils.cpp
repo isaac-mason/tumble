@@ -2,6 +2,7 @@
 
 #include "tumble/math/scalar.h"
 #include "tumble/math/vec3f.h"
+#include "tumble/physics/collision/segment.h"
 
 TUMBLE_NAMESPACE_BEGIN
 
@@ -84,102 +85,19 @@ void ray_intersects_triangle(RayIntersectsTriangleResult &out, const Rayf &ray, 
     out.front_facing = sign < 0.0f;
 }
 
-float safe_reciprocal(float d) { return d > 1e-30f || d < -1e-30f ? 1.0f / d : 0.0f; }
+float safe_reciprocal(float d) { return segment::reciprocal(d); }
 
 float ray_fraction_to_box3(Vec3f origin, Vec3f inv_displacement, const AABox &box) {
-    float t_min = 0.0f;
-    float t_max = 1.0f;
-
-    const float origins[3] = {vec3f::x(origin), vec3f::y(origin), vec3f::z(origin)};
-    const float invs[3] = {vec3f::x(inv_displacement), vec3f::y(inv_displacement), vec3f::z(inv_displacement)};
-    const float mins[3] = {vec3f::x(box.min), vec3f::y(box.min), vec3f::z(box.min)};
-    const float maxs[3] = {vec3f::x(box.max), vec3f::y(box.max), vec3f::z(box.max)};
-
-    for (int axis = 0; axis < 3; axis++) {
-        if (invs[axis] == 0.0f) {
-            // parallel to the slab: the segment stays at the origin there, which must lie inside it
-            if (origins[axis] < mins[axis] || origins[axis] > maxs[axis]) return MISS;
-        } else {
-            const float t0 = (mins[axis] - origins[axis]) * invs[axis];
-            const float t1 = (maxs[axis] - origins[axis]) * invs[axis];
-            if (t0 < t1) {
-                if (t0 > t_min) t_min = t0;
-                if (t1 < t_max) t_max = t1;
-            } else {
-                if (t1 > t_min) t_min = t1;
-                if (t0 < t_max) t_max = t0;
-            }
-            if (t_max < t_min) return MISS;
-        }
-    }
-
-    return t_min;
+    const segment::Ray ray{origin.v, inv_displacement.v, v4f::eq(inv_displacement.v, v4f::zero())};
+    const float entry = segment::entry(ray, box.min.v, box.max.v);
+    return entry == scalar::INF ? MISS : entry;
 }
 
 float ray_distance_to_box3(const Rayf &ray, const AABox &box) {
-    const float length = ray.length;
-    float t_min = 0.0f;
-    float t_max = length;
-
-    const float origins[3] = {vec3f::x(ray.origin), vec3f::y(ray.origin), vec3f::z(ray.origin)};
-    const float directions[3] = {vec3f::x(ray.direction), vec3f::y(ray.direction), vec3f::z(ray.direction)};
-    const float mins[3] = {vec3f::x(box.min), vec3f::y(box.min), vec3f::z(box.min)};
-    const float maxs[3] = {vec3f::x(box.max), vec3f::y(box.max), vec3f::z(box.max)};
-
-    for (int axis = 0; axis < 3; axis++) {
-        if (scalar::abs(directions[axis]) < 1e-10f) {
-            // ray is parallel to slab - check if origin is within slab
-            if (origins[axis] < mins[axis] || origins[axis] > maxs[axis]) return MISS;
-        } else {
-            const float inv_d = 1.0f / directions[axis];
-            const float t0 = (mins[axis] - origins[axis]) * inv_d;
-            const float t1 = (maxs[axis] - origins[axis]) * inv_d;
-
-            const float t_near = t0 < t1 ? t0 : t1;
-            const float t_far = t0 < t1 ? t1 : t0;
-
-            t_min = t_near > t_min ? t_near : t_min;
-            t_max = t_far < t_max ? t_far : t_max;
-
-            if (t_max < t_min) return MISS;
-        }
-    }
-
-    // a zero-length ray reaching here starts inside the box, the overlap limit of a cast
-    if (length == 0.0f) return 0.0f;
-
-    return t_min >= 0.0f ? t_min / length : MISS;
+    return ray_fraction_to_box3(ray.origin, segment::inverse(vec3f::scale(ray.direction, ray.length)), box);
 }
 
-bool ray_hits_box3(const Rayf &ray, const AABox &box) {
-    float t_near = 0.0f;
-    float t_far = ray.length;
-
-    const float origins[3] = {vec3f::x(ray.origin), vec3f::y(ray.origin), vec3f::z(ray.origin)};
-    const float directions[3] = {vec3f::x(ray.direction), vec3f::y(ray.direction), vec3f::z(ray.direction)};
-    const float mins[3] = {vec3f::x(box.min), vec3f::y(box.min), vec3f::z(box.min)};
-    const float maxs[3] = {vec3f::x(box.max), vec3f::y(box.max), vec3f::z(box.max)};
-
-    for (int axis = 0; axis < 3; axis++) {
-        if (scalar::abs(directions[axis]) < 1e-10f) {
-            if (origins[axis] < mins[axis] || origins[axis] > maxs[axis]) return false;
-        } else {
-            const float inv = 1.0f / directions[axis];
-            float t_enter = (mins[axis] - origins[axis]) * inv;
-            float t_exit = (maxs[axis] - origins[axis]) * inv;
-            if (inv < 0.0f) {
-                const float tmp = t_enter;
-                t_enter = t_exit;
-                t_exit = tmp;
-            }
-            if (t_enter > t_near) t_near = t_enter;
-            if (t_exit < t_far) t_far = t_exit;
-            if (t_far < t_near) return false;
-        }
-    }
-
-    return true;
-}
+bool ray_hits_box3(const Rayf &ray, const AABox &box) { return ray_distance_to_box3(ray, box) != MISS; }
 
 }  // namespace cast_utils
 
