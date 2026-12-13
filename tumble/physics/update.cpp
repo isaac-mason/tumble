@@ -60,8 +60,7 @@ static void read_motion_range(uint32_t begin, uint32_t end, uint32_t, void *cont
     const Vec3f gravity = world.settings.gravity;
     const collections::Array<BodySim> &sims = bodies::awake_sims(world.bodies);
     for (uint32_t i = begin; i < end; i++) {
-        stage.states[i].position = vec3f::zero();
-        stage.states[i].rotation = quatf::identity();
+        body_state::clear_motion(stage.states[i]);
         const BodySim &sim = sims[i];
         const RigidBody *body = world.bodies.pool[sim.body_index];
         const MotionProperties &mp = sim.motion;

@@ -87,13 +87,6 @@ static void unlink_edge(Contacts &contacts, Bodies &bodies, int32_t contact_inde
     edge.next = INVALID_CONTACT_KEY;
 }
 
-/** room for `needed`, at least doubling when it has to grow */
-template <typename T>
-static void reserve_doubling(collections::Array<T> &vec, uint32_t needed) {
-    if (needed <= vec.capacity) return;
-    vec.reserve(needed > vec.capacity * 2 ? needed : vec.capacity * 2);
-}
-
 struct AllocatorLock {
     uint32_t &word;
 
@@ -162,7 +155,7 @@ int32_t create_contact(Contacts &contacts, RigidBody &body_a_in, RigidBody &body
         contacts.free_indices.length--;
     } else {
         index = (int32_t)contacts.contacts.length;
-        reserve_doubling(contacts.contacts, contacts.contacts.length + 1);
+        contacts.contacts.reserve(contacts.contacts.length + 1);
         contacts.free_indices.reserve(contacts.contacts.capacity);
         contacts.contacts.push({});
         contacts.row_ranges.push({});
@@ -181,7 +174,6 @@ int32_t create_contact(Contacts &contacts, RigidBody &body_a_in, RigidBody &body
     contact.body_id_a = body_a.id;
     contact.body_id_b = body_b.id;
     contact.colour = NO_COLOUR;
-    contact.multi_manifold = body_a.yields_multiple_manifolds || body_b.yields_multiple_manifolds;
     contact.leaf_cache_index = -1;
     contact.manifold_class = 0;
     contact.manifold_block = acquire_block(contacts, 0);

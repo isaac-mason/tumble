@@ -165,8 +165,6 @@ struct RigidBody {
     /** read only: shapes::caches_pairs of its shape, worked out as the shape is set */
     bool caches_pairs;
 
-    /** read only: shapes::yields_multiple_manifolds of its shape, worked out as the shape is set */
-    bool yields_multiple_manifolds;
 
     uint32_t object_layer;
 

@@ -100,8 +100,6 @@ struct Contacts {
         uint32_t graph_index;
         bool touching;
         bool connects_dynamic_bodies;
-        /** a shape of the pair can give more than one manifold */
-        bool multi_manifold;
         bool pair_rejected;
         /** its entry in Contacts::leaf_caches, -1 for none */
         int32_t leaf_cache_index;

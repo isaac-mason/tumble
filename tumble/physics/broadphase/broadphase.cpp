@@ -69,8 +69,6 @@ void optimize(Broadphase &broadphase, const Bodies &bodies) {
 
 bool update_body(Broadphase &broadphase, const RigidBody *body, const BodySim &sim) {
     if (body->broadphase_node == -1 || body->broadphase_layer == -1) return false;
-    // an escape is a move event: the caller marks the body moved (pairs::mark_moved) so it
-    // rediscovers its overlaps in the next find_colliding_pairs.
     return quad_tree::update(tree_of(broadphase, *body), body, sim);
 }
 

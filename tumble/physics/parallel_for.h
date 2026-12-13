@@ -10,8 +10,6 @@ TUMBLE_NAMESPACE_BEGIN
 /** runs items [begin, end) on the worker with the index */
 typedef void (*ParallelForCallback)(uint32_t begin, uint32_t end, uint32_t worker_index, void *context);
 
-void parallel_for(World &world, ParallelForCallback callback, uint32_t count, uint32_t min_range, void *context);
-
 /**
  * runs the callback over blocks [0, block_count), each worker taking the next unclaimed block when it finishes one, so the
  * worker of a block depends on timing: what a block writes must be found by its block index, not its worker. all of them

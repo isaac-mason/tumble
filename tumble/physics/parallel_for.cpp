@@ -51,11 +51,4 @@ void parallel_for_blocks(World &world, ParallelForCallback callback, uint32_t bl
     }
 }
 
-void parallel_for(World &world, ParallelForCallback callback, uint32_t count, uint32_t min_range, void *context) {
-    const auto blocks = parallel_for_detail::layout(world, count, min_range);
-    parallel_for_detail::run(world, blocks, count, [&](uint32_t, uint32_t begin, uint32_t end, uint32_t worker) {
-        callback(begin, end, worker, context);
-    });
-}
-
 TUMBLE_NAMESPACE_END

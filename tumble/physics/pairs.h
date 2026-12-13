@@ -65,7 +65,6 @@ namespace pairs {
 
 Pairs create();
 
-/** adds a body to the move set once, so the next find_colliding_pairs discovers its pairs */
 void mark_moved(Pairs &pairs, RigidBody &body);
 void rediscover(World &world, RigidBody &body);
 bool can_collide(const World &world, const RigidBody &a, const RigidBody &b);
@@ -76,14 +75,6 @@ void discover_pairs(World &world, float speculative_contact_distance);
 void add_found_pairs(Pairs &pairs, Contacts &contacts, Bodies &bodies);
 void sweep_pairs(World &world, float speculative_contact_distance);
 void apply_contact_changes(World &world);
-
-/**
- * the move set queries the trees with its fat leaves expanded by the speculative distance and makes contacts for the new pairs,
- * none for bodies a constraint keeps apart; then every live contact whose bodies still overlap is emitted to colliding_pairs. the contacts it drops, and the ones it
- * keeps but does not emit, lose their manifolds,
- * except those between overlapping bodies that neither run, which keep them for the wake
- */
-void find_colliding_pairs(World &world, float speculative_contact_distance);
 
 }  // namespace pairs
 

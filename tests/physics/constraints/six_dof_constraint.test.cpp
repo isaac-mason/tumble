@@ -378,10 +378,9 @@ static void solve_six_dof_velocities(ConstraintScene &scene, SixDOFConstraint &c
 
 static void solve_six_dof_biased(ConstraintScene &scene, SixDOFConstraint &constraint, const Softness &softness) {
     Bodies &bodies = scene.world->bodies;
-    prepare_joint(scene, constraint.base.id);
+    const JointContext context = begin_joint_solve(bodies, DT, true);
+    prepare_joint(scene, constraint.base.id, context);
     constraint.base.softness = softness;
-    BodyState *states = contact_solver::prepare_states(bodies);
-    const JointContext context = {states, bodies::awake_count(bodies), DT, 1.0f / DT, false};
     six_dof_constraint::solve(constraint, context, true);
 }
 

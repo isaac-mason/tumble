@@ -117,13 +117,6 @@ struct ContactSolver {
 
 namespace contact_solver {
 
-/**
- * the awake set's states ready for a solve: room for the still slot and the padding slot after the awake bodies, both at
- * rest, and every body's motion this step cleared; velocities kept. a contact side that is static takes the still slot and
- * one in no awake set the padding slot. the pointer is valid until a body joins the awake set
- */
-BodyState *prepare_states(Bodies &bodies);
-/** the states as prepare_states leaves them but for those of the awake bodies, whose motion the caller clears */
 BodyState *reserve_states(Bodies &bodies);
 void prepare(ContactSolver &solver, World &world, float warm_start_ratio, Softness contact_softness, Softness static_softness,
              float speculative_distance);

@@ -224,14 +224,8 @@ void add_found_pairs(Pairs &pairs, Contacts &contacts, Bodies &bodies) {
     collections::Array<uint64_t> &keys = pairs.new_pair_keys;
     const uint32_t count = keys.length;
     if (count == 0) return;
-    uint64_t *sorted = keys.data;
-    if (count <= 32) {
-        sort::insertion_sort(keys.data, keys.data + count, [](uint64_t a, uint64_t b) { return a < b; });
-    } else {
-        collections::Array<uint64_t> &scratch = pairs.new_pair_scratch;
-        scratch.reserve(count);
-        sorted = sort::radix_sort(keys.data, scratch.data, count);
-    }
+    pairs.new_pair_scratch.reserve(count);
+    const uint64_t *sorted = sort::radix_sort_by(keys.data, pairs.new_pair_scratch.data, count, [](uint64_t key) { return key; });
     for (uint32_t i = 0; i < count; i++) {
         if (i > 0 && sorted[i] == sorted[i - 1]) continue;
         RigidBody &body = *bodies.pool[(uint32_t)(sorted[i] >> 32)];
@@ -397,13 +391,6 @@ void apply_contact_changes(World &world) {
     TUMBLE_ASSERT(read == pairs.stale_ends.length);
     pairs.stale_ends.length = 0;
     pairs.end_slots.length = 0;
-}
-
-void find_colliding_pairs(World &world, float speculative_contact_distance) {
-    discover_pairs(world, speculative_contact_distance);
-    add_found_pairs(world.pairs, world.contacts, world.bodies);
-    sweep_pairs(world, speculative_contact_distance);
-    apply_contact_changes(world);
 }
 
 }  // namespace pairs

@@ -20,6 +20,11 @@ struct BodyState {
 
 namespace body_state {
 
+inline void clear_motion(BodyState &state) {
+    state.position = vec3f::zero();
+    state.rotation = quatf::identity();
+}
+
 /** no velocity and no motion yet this step */
 inline BodyState at_rest() { return {vec3f::zero(), vec3f::zero(), vec3f::zero(), quatf::identity()}; }
 

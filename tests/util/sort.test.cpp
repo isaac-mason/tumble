@@ -75,3 +75,12 @@ void test_sort_merge_matches_insertion(TestCtx &ctx) {
     util::free(inserted, max_count);
     util::free(scratch, max_count);
 }
+
+void test_sort_radix_projects_high_and_low_bytes_stably(TestCtx &ctx) {
+    Item items[128], scratch[128];
+    for (uint32_t count = 0; count <= 128; count++) {
+        fill(items, count, count + 1, 19);
+        const auto key = [](const Item &item) { return (uint64_t(item.key / 4) << 56) | (item.key % 4); };
+        CHECK(ctx, sorted_stably(sort::radix_sort_by(items, scratch, count, key), count));
+    }
+}

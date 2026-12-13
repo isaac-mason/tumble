@@ -59,6 +59,12 @@ inline Vec3f world_point(const ConstraintScene &scene, BodyId body_id, Vec3f loc
                       rigid_body::get_center_of_mass_position(*scene.world, body_id));
 }
 
+inline JointContext begin_joint_solve(Bodies &bodies, float substep_time, bool warm_starting) {
+    BodyState *states = contact_solver::reserve_states(bodies);
+    for (uint32_t i = 0; i < bodies::awake_count(bodies); i++) body_state::clear_motion(states[i]);
+    return {states, bodies::awake_count(bodies), substep_time, 1.0f / substep_time, warm_starting};
+}
+
 inline Constraints::JointRef prepare_joint(ConstraintScene &scene, ConstraintId id, const JointContext &context) {
     Constraints::JointRef joint = {constraints::get(scene.world->constraints, id), constraint_id::type(id)};
     constraints::prepare_joint_bodies(scene.world->bodies, *joint.base, context);
@@ -72,8 +78,8 @@ inline void step_constraint_scene(ConstraintScene &scene, float delta_time, Vec3
     const uint32_t substeps = solver.substeps > 0 ? solver.substeps : 1;
     const float substep_time = delta_time / (float)substeps;
 
-    BodyState *states = contact_solver::prepare_states(bodies);
-    const JointContext context = {states, bodies::awake_count(bodies), substep_time, 1.0f / substep_time, solver.warm_starting};
+    const JointContext context = begin_joint_solve(bodies, substep_time, solver.warm_starting);
+    BodyState *states = context.states;
     collections::Array<Constraints::JointRef> joints;
     joints.reserve(scene.ids.length);
     for (uint32_t i = 0; i < scene.ids.length; i++) joints.push(prepare_joint(scene, scene.ids[i], context));
@@ -121,16 +127,14 @@ inline void step_constraint_scene(ConstraintScene &scene, float delta_time, Vec3
 /** the joint prepared at the bodies' current poses, as a step's start prepares it */
 inline void prepare_joint(ConstraintScene &scene, ConstraintId id) {
     Bodies &bodies = scene.world->bodies;
-    BodyState *states = contact_solver::prepare_states(bodies);
-    const JointContext context = {states, bodies::awake_count(bodies), 1.0f / 60.0f, 60.0f, true};
+    const JointContext context = begin_joint_solve(bodies, 1.0f / 60.0f, true);
     prepare_joint(scene, id, context);
 }
 
 /** prepared, warm started and relaxed `iterations` times with no motion between, as velocity solves alone */
 inline void solve_joint_velocities(ConstraintScene &scene, ConstraintId id, uint32_t iterations) {
     Bodies &bodies = scene.world->bodies;
-    BodyState *states = contact_solver::prepare_states(bodies);
-    const JointContext context = {states, bodies::awake_count(bodies), 1.0f / 60.0f, 60.0f, true};
+    const JointContext context = begin_joint_solve(bodies, 1.0f / 60.0f, true);
     const Constraints::JointRef joint = prepare_joint(scene, id, context);
     constraints::warm_start_joints({&joint, 1}, context);
     for (uint32_t i = 0; i < iterations; i++) constraints::solve_joints({&joint, 1}, context, false);

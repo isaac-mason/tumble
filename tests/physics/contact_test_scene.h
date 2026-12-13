@@ -146,9 +146,10 @@ inline void begin_contact_solve(ContactScene &scene, Softness softness = softnes
     for (uint32_t i = 0; i < world.contacts.contacts.length; i++) {
         if (world.contacts.contacts[i].touching && world.contacts.row_ranges[i].count == 0) islands::unlink_contact(world.islands, world.contacts, i);
     }
-    contact_solver::prepare_states(world.bodies);
+    contact_solver::reserve_states(world.bodies);
     contact_solver::prepare(scene.solver, world, 1.0f, softness, softness, world.settings.narrowphase.speculative_contact_distance);
     for (uint32_t i = 0; i < scene.solver.awake_count; i++) {
+        body_state::clear_motion(scene.solver.states[i]);
         contact_solver::read_body(scene.solver.bodies[i], scene.solver.sims[i].motion, bodies::awake_body(world.bodies, i).motion_type);
     }
     contact_solver::fill_batches(scene.solver, 0, scene.solver.batches.length);

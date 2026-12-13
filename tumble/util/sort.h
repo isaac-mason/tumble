@@ -78,36 +78,6 @@ inline void merge_sort(T *begin, T *end, Before before, T *scratch) {
 }
 
 /** lsd over the bytes the keys don't all share, through `scratch`; returns whichever of the two holds the result */
-inline uint64_t *radix_sort(uint64_t *keys, uint64_t *scratch, uint32_t count) {
-    if (count < 2) return keys;
-    uint32_t counts[8][256];
-    util::zero(counts, sizeof(counts));
-    for (uint32_t i = 0; i < count; i++) {
-        const uint64_t key = keys[i];
-        for (uint32_t digit = 0; digit < 8; digit++) counts[digit][(key >> (digit * 8)) & 0xff]++;
-    }
-    uint64_t *from = keys;
-    uint64_t *to = scratch;
-    for (uint32_t digit = 0; digit < 8; digit++) {
-        const uint32_t shift = digit * 8;
-        uint32_t *digit_counts = counts[digit];
-        // a byte every key shares leaves the order as it is
-        if (digit_counts[(from[0] >> shift) & 0xff] == count) continue;
-        uint32_t sum = 0;
-        for (uint32_t b = 0; b < 256; b++) {
-            const uint32_t offset = sum;
-            sum += digit_counts[b];
-            digit_counts[b] = offset;
-        }
-        for (uint32_t i = 0; i < count; i++) to[digit_counts[(from[i] >> shift) & 0xff]++] = from[i];
-        uint64_t *swap = from;
-        from = to;
-        to = swap;
-    }
-    return from;
-}
-
-/** radix_sort over items by a 64-bit key of each, stable; returns whichever of the two holds the result */
 template <typename T, typename Key>
 inline T *radix_sort_by(T *items, T *scratch, uint32_t count, Key key) {
     if (count < 2) return items;

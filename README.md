@@ -2772,9 +2772,8 @@ Some types use sub shape ids that name state you keep between steps, such as a p
 type sets `skips_pair_cache`. Normally, a pair that barely moved reuses the last step's contacts, which would name state
 you have cleared. With the flag set, the type's pairs always collide again.
 
-A type whose pairs have more than one pair of sub shape ids, one for each place it touches another
-shape, sets `yields_multiple_manifolds`. A type with `for_each_leaf` does so by default. Each pair of sub shape ids is a manifold of the body pair's contact, and the
-solver takes such a contact a manifold at a time instead of in its wide batches.
+Each distinct pair of sub shape ids can produce a separate manifold for the same body pair. The solver uses the
+manifolds the shape reports to build the contact rows.
 
 ## Debug drawing
 

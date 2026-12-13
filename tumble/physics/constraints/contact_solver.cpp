@@ -521,16 +521,6 @@ BodyState *reserve_states(Bodies &bodies) {
     return states;
 }
 
-BodyState *prepare_states(Bodies &bodies) {
-    BodyState *states = reserve_states(bodies);
-    const uint32_t count = bodies.sets.sets[solver_set::AWAKE].sims.length;
-    for (uint32_t i = 0; i < count; i++) {
-        states[i].position = vec3f::zero();
-        states[i].rotation = quatf::identity();
-    }
-    return states;
-}
-
 [[gnu::noinline]] void prepare(ContactSolver &solver, World &world, float warm_start_ratio, Softness contact_softness, Softness static_softness,
              float speculative_distance) {
     TempAllocator &temp = world.temp_allocator;

@@ -285,7 +285,6 @@ static thread_local PolytopeScratch g_reach_scratch;
 static void update_body_shape(Bodies &bodies, RigidBody *body) {
     BodySim &sim = bodies::sim(bodies, *body);
     body->caches_pairs = shapes::caches_pairs(body->shape);
-    body->yields_multiple_manifolds = shapes::yields_multiple_manifolds(body->shape);
     ConvexGeometry geometry;
     sim.convex_reach = convex::get_convex_geometry(geometry, body->shape, vec3f::splat(1.0f), g_reach_scratch) ? geometry.reach : -1.0f;
     const AABox local_bounds = body->shape->aabb;

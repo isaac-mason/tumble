@@ -100,7 +100,10 @@ Manifold *add_stamped_manifold(World &world, int32_t contact_index, SubShapeId s
 /** the pair phase alone */
 void find_pairs(World &world) {
     world.pairs.colliding_pairs.length = 0;
-    pairs::find_colliding_pairs(world, 0.02f);
+    pairs::discover_pairs(world, 0.02f);
+    pairs::add_found_pairs(world.pairs, world.contacts, world.bodies);
+    pairs::sweep_pairs(world, 0.02f);
+    pairs::apply_contact_changes(world);
 }
 
 }  // namespace
@@ -123,7 +126,6 @@ void test_contacts_create_links_both_bodies(TestCtx &ctx) {
     CHECK(ctx, contact.body_id_a == a && contact.body_id_b == b);
     CHECK(ctx, contact.body_index[0] == (int32_t)bodies::get(world.bodies, a)->index && contact.body_index[1] == (int32_t)bodies::get(world.bodies, b)->index);
     CHECK(ctx, contact.manifold_count == 0 && contact.colour == contacts::NO_COLOUR && !contact.pose_cache.valid && contact.leaf_cache_index == -1);
-    CHECK(ctx, !contact.multi_manifold);
 
     // the head of each body's list, with empty links
     CHECK(ctx, bodies::get(world.bodies, a)->head_pair_key == contacts::edge_key(index, 0) && bodies::get(world.bodies, b)->head_pair_key == contacts::edge_key(index, 1));
@@ -146,18 +148,30 @@ void test_contacts_create_orders_bodies_by_id(TestCtx &ctx) {
     release_scene(scene);
 }
 
-void test_contacts_multi_manifold_follows_the_shapes(TestCtx &ctx) {
+void test_contacts_two_child_manifolds_share_one_row_range(TestCtx &ctx) {
     Scene scene = make_scene();
     World &world = *scene.world;
-    Ref<Shape> box_shape = box::create({.half_extents = vec3f::splat(0.5f)});
-    const CompoundShapeSettings::Child child = {.position = vec3f::zero(), .quaternion = quatf::identity(), .shape = box_shape};
-    Ref<Shape> compound_shape = static_compound::create({.children = &child, .num_children = 1});
-    const BodyId ball = make_body(scene);
-    const BodyId other_ball = make_body(scene, {5, 0, 0});
-    const BodyId compound = rigid_body::create(*scene.world, {.shape = compound_shape, .object_layer = scene.moving, .motion_type = MotionType::DYNAMIC});
-    const int32_t plain = contacts::create_contact(world.contacts, *bodies::get(world.bodies, ball), *bodies::get(world.bodies, other_ball));
-    const int32_t multi = contacts::create_contact(world.contacts, *bodies::get(world.bodies, ball), *bodies::get(world.bodies, compound));
-    CHECK(ctx, !world.contacts.contacts[(uint32_t)plain].multi_manifold && world.contacts.contacts[(uint32_t)multi].multi_manifold);
+    Ref<Shape> cell = box::create({.half_extents = vec3f::splat(0.5f)});
+    const CompoundShapeSettings::Child children[] = {
+        {vec3f::make(-0.75f, 0, 0), quatf::identity(), cell},
+        {vec3f::make(0.75f, 0, 0), quatf::identity(), cell},
+    };
+    Ref<Shape> floor = static_compound::create({.children = children, .num_children = 2});
+    const BodyId ground = rigid_body::create(world, {.shape = floor, .object_layer = scene.not_moving, .motion_type = MotionType::STATIC});
+    const BodyId ball = make_body(scene, {0, 1.4f, 0});
+    world::step(world, 1.0f / 60.0f);
+    const int32_t index = contacts::find_contact(world.contacts, *bodies::get(world.bodies, ball), *bodies::get(world.bodies, ground));
+    CHECK(ctx, index >= 0);
+    if (index >= 0) {
+        const auto &contact = world.contacts.contacts[index];
+        const auto range = world.contacts.row_ranges[index];
+        CHECK(ctx, contact.manifold_count == 2 && range.count == 2);
+        CHECK(ctx, range.first + range.count <= world.contact_constraints.rows.length);
+        for (uint32_t i = 0; i < range.count; i++) {
+            const ContactRow &row = world.contact_constraints.rows[range.first + i];
+            CHECK(ctx, row.contact_index == (uint32_t)index && row.manifold_index == i);
+        }
+    }
     release_scene(scene);
 }
 

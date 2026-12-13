@@ -52,7 +52,10 @@ BodyId add_body(World &world, Shape *shape, uint32_t layer, const Float3 &positi
 
 /** the pair phase alone, with this file's speculative distance */
 void find_pairs(World &world) {
-    pairs::find_colliding_pairs(world, SPEC);
+    pairs::discover_pairs(world, SPEC);
+    pairs::add_found_pairs(world.pairs, world.contacts, world.bodies);
+    pairs::sweep_pairs(world, SPEC);
+    pairs::apply_contact_changes(world);
 }
 
 /** whether the emitted pairs hold (a, b) in either order */

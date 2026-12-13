@@ -1,4 +1,3 @@
-#include <atomic>
 #include <thread>
 
 #include "physics/ccd_scene.h"
@@ -91,20 +90,6 @@ uint32_t run_pile(ThreadPool *pool, uint32_t worker_count) {
     return hash.value;
 }
 
-struct SumContext {
-    std::atomic<uint32_t> *sums;
-    const uint32_t *values;
-    std::thread::id *threads;
-};
-
-void sum_range(uint32_t begin, uint32_t end, uint32_t worker_index, void *context) {
-    const SumContext &sum = *static_cast<const SumContext *>(context);
-    uint32_t total = 0;
-    for (uint32_t i = begin; i < end; i++) total += sum.values[i];
-    sum.sums[worker_index].fetch_add(total, std::memory_order_relaxed);
-    sum.threads[worker_index] = std::this_thread::get_id();
-}
-
 struct StepperContext {
     ThreadPool *pool;
     uint32_t worker_count;
@@ -152,14 +137,16 @@ void test_thread_pool_parallel_for_ranges_sum_to_the_whole(TestCtx &ctx) {
     thread_pool::use(settings.tasks, *pool);
     World *world = world::create(settings);
     CHECK(ctx, world->workers.length == 6);
+    BlockOutputs<uint32_t> sums;
     for (uint32_t round = 0; round < 300; round++) {
-        std::atomic<uint32_t> sums[MAX_WORKER_COUNT];
         std::thread::id threads[MAX_WORKER_COUNT];
-        for (std::atomic<uint32_t> &sum : sums) sum.store(0);
-        SumContext sum_context = {sums, values, threads};
-        parallel_for(*world, sum_range, COUNT, 1000, &sum_context);
+        const auto blocks = parallel_for_outputs(sums, *world, COUNT, 1000, [&](uint32_t &sum, uint32_t begin, uint32_t end, uint32_t worker) {
+            sum = 0;
+            for (uint32_t i = begin; i < end; i++) sum += values[i];
+            threads[worker] = std::this_thread::get_id();
+        });
         uint32_t total = 0;
-        for (std::atomic<uint32_t> &sum : sums) total += sum.load();
+        for (uint32_t i = 0; i < blocks.length; i++) total += blocks[i];
         CHECK(ctx, total == expected);
         CHECK(ctx, threads[0] == std::thread::id{} || threads[0] == std::this_thread::get_id());
     }

@@ -27,6 +27,13 @@ void record_range(uint32_t begin, uint32_t end, uint32_t worker_index, void *con
     recorder.records[recorder.count++] = {begin, end, worker_index};
 }
 
+void record_ranges(Recorder &recorder, World &world, uint32_t count, uint32_t min_range) {
+    const auto blocks = parallel_for_detail::layout(world, count, min_range);
+    parallel_for_detail::run(world, blocks, count, [&](uint32_t, uint32_t begin, uint32_t end, uint32_t worker) {
+        record_range(begin, end, worker, &recorder);
+    });
+}
+
 struct Deferred {
     Task task;
     void *task_context;
@@ -88,7 +95,7 @@ void test_parallel_for_one_worker_runs_one_range_on_worker_zero(TestCtx &ctx) {
     Recorder recorder = {};
     DeferredSystem system = {&recorder, {}};
     World *world = make_world(1, &system, true);
-    parallel_for(*world, record_range, 1000, 1, &recorder);
+    record_ranges(recorder, *world, 1000, 1);
     CHECK(ctx, recorder.count == 1);
     CHECK(ctx, recorder.records[0].begin == 0 && recorder.records[0].end == 1000 && recorder.records[0].worker_index == 0);
     CHECK(ctx, recorder.enqueued == 0);
@@ -98,7 +105,7 @@ void test_parallel_for_one_worker_runs_one_range_on_worker_zero(TestCtx &ctx) {
 void test_parallel_for_without_callbacks_runs_one_range_on_worker_zero(TestCtx &ctx) {
     Recorder recorder = {};
     World *world = make_world(4, nullptr, false);
-    parallel_for(*world, record_range, 1000, 1, &recorder);
+    record_ranges(recorder, *world, 1000, 1);
     CHECK(ctx, recorder.count == 1);
     CHECK(ctx, recorder.records[0].begin == 0 && recorder.records[0].end == 1000 && recorder.records[0].worker_index == 0);
     world::destroy(world);
@@ -109,7 +116,7 @@ void test_parallel_for_with_one_callback_runs_one_range(TestCtx &ctx) {
     DeferredSystem system = {&recorder, {}};
     World *world = make_world(4, &system, true);
     world->settings.tasks.finish_task = nullptr;
-    parallel_for(*world, record_range, 1000, 1, &recorder);
+    record_ranges(recorder, *world, 1000, 1);
     CHECK(ctx, recorder.count == 1 && recorder.enqueued == 0);
     world::destroy(world);
 }
@@ -118,11 +125,11 @@ void test_parallel_for_fewer_items_than_min_range_run_inline(TestCtx &ctx) {
     Recorder recorder = {};
     DeferredSystem system = {&recorder, {}};
     World *world = make_world(4, &system, true);
-    parallel_for(*world, record_range, 99, 100, &recorder);
+    record_ranges(recorder, *world, 99, 100);
     CHECK(ctx, recorder.count == 1 && recorder.enqueued == 0);
     CHECK(ctx, recorder.records[0].begin == 0 && recorder.records[0].end == 99);
     recorder = {};
-    parallel_for(*world, record_range, 100, 100, &recorder);
+    record_ranges(recorder, *world, 100, 100);
     CHECK(ctx, recorder.count == 1 && recorder.enqueued == 0);
     world::destroy(world);
 }
@@ -131,7 +138,7 @@ void test_parallel_for_no_items_runs_the_callback_once_on_an_empty_range(TestCtx
     Recorder recorder = {};
     DeferredSystem system = {&recorder, {}};
     World *world = make_world(4, &system, true);
-    parallel_for(*world, record_range, 0, 8, &recorder);
+    record_ranges(recorder, *world, 0, 8);
     CHECK(ctx, recorder.count == 1 && recorder.records[0].begin == 0 && recorder.records[0].end == 0);
     world::destroy(world);
 }
@@ -143,7 +150,7 @@ void test_parallel_for_caller_claims_contiguous_blocks_before_deferred_tasks_run
             Recorder recorder = {};
             DeferredSystem system = {&recorder, {}};
             World *world = make_world(workers, &system, true);
-            parallel_for(*world, record_range, count, 10, &recorder);
+            record_ranges(recorder, *world, count, 10);
             const uint32_t limit = 4 * workers;
             const uint32_t size = count <= 10 * limit ? 10 : (count + limit - 1) / limit;
             const uint32_t blocks = (count + size - 1) / size;
@@ -160,7 +167,7 @@ void test_parallel_for_partial_last_block_counts_towards_the_task_limit(TestCtx 
     Recorder recorder = {};
     DeferredSystem system = {&recorder, {}};
     World *world = make_world(8, &system, true);
-    parallel_for(*world, record_range, 350, 100, &recorder);
+    record_ranges(recorder, *world, 350, 100);
     CHECK(ctx, recorder.count == 4 && covers_in_order(recorder, 4, 350));
     CHECK(ctx, recorder.enqueued == 3 && recorder.finished == 3);
     CHECK(ctx, recorder.records[3].begin == 300);
@@ -172,7 +179,7 @@ void test_parallel_for_a_task_that_ran_in_enqueue_is_not_finished(TestCtx &ctx) 
     recorder.null_handles = true;
     DeferredSystem system = {&recorder, {}};
     World *world = make_world(4, &system, true);
-    parallel_for(*world, record_range, 400, 10, &recorder);
+    record_ranges(recorder, *world, 400, 10);
     CHECK(ctx, recorder.count == 16 && recorder.enqueued == 3 && recorder.ran_in_enqueue == 3 && recorder.finished == 0);
     CHECK(ctx, covers_in_order(recorder, 16, 400, 1));
     world::destroy(world);
@@ -182,7 +189,7 @@ void test_parallel_for_zero_items_per_range_takes_one(TestCtx &ctx) {
     Recorder recorder = {};
     DeferredSystem system = {&recorder, {}};
     World *world = make_world(4, &system, true);
-    parallel_for(*world, record_range, 40, 0, &recorder);
+    record_ranges(recorder, *world, 40, 0);
     CHECK(ctx, recorder.count == 14 && covers_in_order(recorder, 14, 40));
     world::destroy(world);
 }
