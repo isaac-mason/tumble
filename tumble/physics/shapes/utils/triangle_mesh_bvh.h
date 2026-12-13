@@ -22,6 +22,9 @@ constexpr float TRIANGLE_INTERSECT_COST = 1.25f;
 /** number of bins to use for sah */
 constexpr uint32_t BIN_COUNT = 32;
 
+constexpr uint32_t MAX_DEPTH = 127;
+constexpr uint32_t STACK_SIZE = MAX_DEPTH + 1;
+
 }  // namespace triangle_mesh_bvh
 
 /** settings for bvh construction */

@@ -29,16 +29,15 @@ namespace triangle_mesh {
 
 
 /** the walks' fixed stacks: each pop pushes at most two, so this holds any tree up to this deep */
-static constexpr int32_t STACK_SIZE = 128;
+static constexpr int32_t STACK_SIZE = triangle_mesh_bvh::STACK_SIZE;
 
 static inline void push_node(int32_t *stack_nodes, int32_t &stack_size, int32_t node) {
     TUMBLE_ASSERT(stack_size < STACK_SIZE);
-    if (stack_size < STACK_SIZE) stack_nodes[stack_size++] = node;
+    stack_nodes[stack_size++] = node;
 }
 
 static inline void push_node(int32_t *stack_nodes, float *stack_dist, int32_t &stack_size, int32_t node, float distance) {
     TUMBLE_ASSERT(stack_size < STACK_SIZE);
-    if (stack_size >= STACK_SIZE) return;
     stack_nodes[stack_size] = node;
     stack_dist[stack_size] = distance;
     stack_size++;

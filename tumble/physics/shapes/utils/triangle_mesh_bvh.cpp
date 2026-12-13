@@ -146,7 +146,7 @@ static uint32_t partition_triangles(BuildContext &ctx, uint32_t start_index, uin
  * builds the subtree over triangles [start_index, end_index) in pre-order: the node itself, its
  * left subtree right after it, then its right subtree. returns the node's index.
  */
-static int32_t build_recursive(BuildContext &ctx, uint32_t start_index, uint32_t end_index) {
+static int32_t build_recursive(BuildContext &ctx, uint32_t start_index, uint32_t end_index, uint32_t depth) {
     const uint32_t count = end_index - start_index;
     const float *build_data = ctx.build_data;
 
@@ -182,7 +182,7 @@ static int32_t build_recursive(BuildContext &ctx, uint32_t start_index, uint32_t
 
     // a leaf when small enough (configurable threshold), when no valid split is found, or when the
     // split puts every center on the same side
-    bool leaf = count <= ctx.settings.max_leaf_tris;
+    bool leaf = count <= ctx.settings.max_leaf_tris || depth >= MAX_DEPTH;
     Split split = {-1, 0.0f};
     uint32_t mid = start_index;
     if (!leaf) {
@@ -203,8 +203,8 @@ static int32_t build_recursive(BuildContext &ctx, uint32_t start_index, uint32_t
     }
 
     // recursively build children; the left child immediately follows this node
-    build_recursive(ctx, start_index, mid);
-    const int32_t right = build_recursive(ctx, mid, end_index);
+    build_recursive(ctx, start_index, mid, depth + 1);
+    const int32_t right = build_recursive(ctx, mid, end_index, depth + 1);
     ctx.out[node].right_or_start = right;
     ctx.out[node].axis_or_count = split.axis;
     return node;
@@ -224,7 +224,7 @@ void build(collections::Array<BvhNode> &out, TriangleMeshShape::Data &data, cons
     precompute_triangle_build_data(build_data.data, data);
 
     BuildContext ctx = {data, settings, out, build_data.data, {}};
-    build_recursive(ctx, 0, count);
+    build_recursive(ctx, 0, count, 0);
 }
 
 /**

@@ -1375,3 +1375,29 @@ void test_mesh_deepest_box_cast_reports_surface_witnesses(TestCtx &ctx) {
         CHECK_NEAR(ctx, vec3f::y(hit->point_b), 0, 1e-7f);
     }
 }
+
+void test_triangle_mesh_unbalanced_tree_visits_every_triangle(TestCtx &ctx) {
+    dispatch::init();
+    constexpr uint32_t count = 144;
+    float positions[9 * count] = {};
+    uint32_t indices[3 * count];
+    float distance = 2.0f;
+    for (uint32_t i = 0; i < count; i++) {
+        const uint32_t axis = i % 3;
+        for (uint32_t j = 0; j < 3; j++) {
+            indices[3 * i + j] = 3 * i + j;
+            positions[9 * i + 3 * j + axis] = distance;
+        }
+        positions[9 * i + 3 + (axis + 1) % 3] = 1.0f;
+        positions[9 * i + 6 + (axis + 2) % 3] = 1.0f;
+        if (axis == 2) distance *= 2.25f;
+    }
+    Ref<Shape> shape = mesh(positions, indices);
+    const AABox bounds = {vec3f::zero(), vec3f::splat(distance)};
+    uint32_t visited = 0;
+    shapes::def_of(shape).for_each_leaf(shape, bounds, [](void *context, const ShapeLeaf &) {
+        ++*static_cast<uint32_t *>(context);
+        return true;
+    }, &visited);
+    CHECK(ctx, visited == count);
+}
