@@ -20,14 +20,9 @@ struct ContactEntry {
     uint32_t type_index;
 };
 
-struct ManifoldLayout {
-    StaticBody side;
-    uint32_t point_counts[manifold::MAX_CONTACT_POINTS];
-    bool operator==(const ManifoldLayout &) const = default;
-};
-
 struct TypeBatch {
-    ManifoldLayout layout;
+    StaticBody side;
+    uint32_t first_row;
     uint32_t constraint_count;
     uint32_t row_count;
     uint32_t point_count;
@@ -408,45 +403,43 @@ struct ColourTypes {
     uint32_t type_count;
 };
 
-uint32_t multi_type(ColourTypes &colour, TypeBatch *types, const ContactRow *rows, uint32_t count, StaticBody side) {
-    ManifoldLayout layout = {side, {}};
-    uint32_t point_count = 0;
-    for (uint32_t i = 0; i < count; i++) {
-        layout.point_counts[rows[i].point_count - 1]++;
-        point_count += rows[i].point_count;
-    }
-    for (uint32_t i = SINGLE_TYPES; i < colour.type_count; i++) {
-        const uint32_t index = colour.first_type + i;
-        if (types[index].layout == layout) return index;
-    }
+uint32_t add_type(ColourTypes &colour, TypeBatch *types, const ContactRow *rows, const Contacts::RowRange &range) {
+    uint32_t points = 0;
+    for (uint32_t i = 0; i < range.count; i++) points += rows[range.first + i].point_count;
     const uint32_t index = colour.first_type + colour.type_count++;
-    types[index] = {layout, 0, count, point_count, 0, 0, 0};
+    types[index] = {range.side, range.first, 0, range.count, points, 0, 0, 0};
     return index;
 }
 
-void add_to_bundle(ContactBatch *batches, TypeBatch &type, const ContactRow *rows, uint32_t first, uint32_t width) {
+uint32_t wide_type(ColourTypes &colour, TypeBatch *types, const ContactRow *rows, const Contacts::RowRange &range) {
+    if (range.count == 1) return colour.first_type + (range.points - 1) * STATIC_BODY_KINDS + (uint32_t)range.side;
+    for (uint32_t i = SINGLE_TYPES; i < colour.type_count; i++) {
+        const uint32_t index = colour.first_type + i;
+        const TypeBatch &type = types[index];
+        if (type.side != range.side || type.row_count != range.count) continue;
+        uint32_t j = 0;
+        while (j < range.count && rows[type.first_row + j].point_count == rows[range.first + j].point_count) j++;
+        if (j == range.count) return index;
+    }
+    return add_type(colour, types, rows, range);
+}
+
+void add_to_bundle(ContactBatch *batches, TypeBatch &type, const ContactRow *rows, uint32_t first) {
     const uint32_t index = type.next_constraint++;
-    const uint32_t lane = index % width;
-    const uint32_t bundle = index / width;
+    const uint32_t lane = index % 4;
+    const uint32_t bundle = index / 4;
     const uint32_t start = type.first_batch + bundle * type.row_count;
     uint32_t point = type.first_point + bundle * type.point_count;
-    uint32_t position[manifold::MAX_CONTACT_POINTS] = {};
-    if (type.row_count > 1) {
-        for (uint32_t i = 1; i < manifold::MAX_CONTACT_POINTS; i++) {
-            position[i] = position[i - 1] + type.layout.point_counts[i - 1];
-        }
-    }
-    for (uint32_t i = first; i < first + type.row_count; i++) {
-        const uint32_t points = type.row_count == 1 ? type.point_count : rows[i].point_count;
-        ContactBatch &batch = batches[start + position[points - 1]++];
+    for (uint32_t i = 0; i < type.row_count; i++) {
+        ContactBatch &batch = batches[start + i];
         if (lane == 0) {
-            batch.static_body = type.layout.side;
+            batch.static_body = type.side;
             batch.bundle_end = start + type.row_count;
             batch.first_point = point;
-            batch.num_points = points;
-            point += points;
+            batch.num_points = type.row_count == 1 ? type.point_count : rows[first + i].point_count;
+            point += batch.num_points;
         }
-        batch.row_index[lane] = i;
+        batch.row_index[lane] = first + i;
         batch.lane_count = lane + 1;
     }
 }
@@ -549,7 +542,8 @@ BodyState *reserve_states(Bodies &bodies) {
 
     const ConstraintGraph &graph = world.islands.graph;
     uint32_t capacity = item_count;
-    for (const auto &colour : graph.colours) {
+    for (uint32_t group = 1; group < GRAPH_GROUP_COUNT; group++) {
+        const auto &colour = graph.group(group);
         capacity -= colour.contacts.length;
         if (colour.contacts.length != 0) capacity += SINGLE_TYPES;
     }
@@ -559,40 +553,29 @@ BodyState *reserve_states(Bodies &bodies) {
     uint32_t num_types = 0;
     uint32_t num_batches = 0;
     uint32_t num_points = 0;
-    uint32_t first_wide = 0;
     for (uint32_t group = 0; group < GRAPH_GROUP_COUNT; group++) {
         solver.group_batch_start[group] = num_batches;
         solver.group_has_restitution[group] = false;
         const auto &ids = graph.group(group).contacts;
         if (ids.length == 0) continue;
-        ColourTypes colour = {num_types, SINGLE_TYPES};
-        for (uint32_t i = 0; i < SINGLE_TYPES; i++) {
+        ColourTypes colour = {num_types, group == 0 ? 0u : SINGLE_TYPES};
+        for (uint32_t i = 0; i < colour.type_count; i++) {
             const StaticBody side = (StaticBody)(i % STATIC_BODY_KINDS);
             const uint32_t points = i / STATIC_BODY_KINDS + 1;
-            types[num_types + i] = {{side, {}}, 0, 1, points, 0, 0, 0};
+            types[num_types + i] = {side, 0, 0, 1, points, 0, 0, 0};
         }
         for (uint32_t i = 0; i < ids.length; i++) {
             const auto range = contacts.row_ranges[ids[i]];
             solver.group_has_restitution[group] |= range.has_restitution;
             TUMBLE_ASSERT(range.count != 0 && range.first + range.count <= item_count && rows[range.first].contact_index == ids[i]);
-            if (group == 0) {
-                for (uint32_t r = range.first; r < range.first + range.count; r++) {
-                    const uint32_t type = colour.first_type + (rows[r].point_count - 1) * STATIC_BODY_KINDS;
-                    types[type].constraint_count++;
-                    solver.entries[num_entries++] = {r, type};
-                }
-                continue;
-            }
-            const uint32_t type = range.count == 1 ? colour.first_type + (range.points - 1) * STATIC_BODY_KINDS + (uint32_t)range.side
-                                                   : multi_type(colour, types, rows + range.first, range.count, range.side);
+            const uint32_t type = group == 0 ? add_type(colour, types, rows, range) : wide_type(colour, types, rows, range);
             types[type].constraint_count++;
             solver.entries[num_entries++] = {range.first, type};
         }
-        if (group == 0) first_wide = num_entries;
         num_types += colour.type_count;
         for (uint32_t i = colour.first_type; i < num_types; i++) {
             TypeBatch &type = types[i];
-            const uint32_t bundles = group == 0 ? type.constraint_count : (type.constraint_count + 3) / 4;
+            const uint32_t bundles = (type.constraint_count + 3) / 4;
             type.first_batch = num_batches;
             type.first_point = num_points;
             num_batches += bundles * type.row_count;
@@ -604,7 +587,7 @@ BodyState *reserve_states(Bodies &bodies) {
     solver.points = temp_allocator::allocate_span<ContactPointBlock>(temp, num_points);
     for (uint32_t i = 0; i < num_entries; i++) {
         const ContactEntry &entry = solver.entries[i];
-        add_to_bundle(solver.batches.data, types[entry.type_index], rows, entry.first_row, i < first_wide ? 1 : 4);
+        add_to_bundle(solver.batches.data, types[entry.type_index], rows, entry.first_row);
     }
 }
 

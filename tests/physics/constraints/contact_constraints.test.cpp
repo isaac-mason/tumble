@@ -772,12 +772,12 @@ void test_contact_constraints_pack_matching_manifold_sequences_in_independent_la
                                                      {vec3f::make(0.5f, 0, 0), quatf::identity(), slab}};
     const BodyId ground = add_contact_body(scene, compound::create({.children = children, .num_children = 2}), MotionType::STATIC, {0, -0.5f, 0});
     const Float3 points[] = {{0, 0, 0}, {0.1f, 0, 0}, {0.1f, 0, 0.1f}, {0, 0, 0.1f}};
-    const uint32_t first_counts[] = {2, 4, 1};
+    const uint32_t counts[][2] = {{2, 1}, {4, 1}, {1, 4}};
     begin_contact_step(scene);
     for (uint32_t contact = 0; contact < 13; contact++) {
         const BodyId ball = add_ball(scene);
         for (uint32_t manifold = 0; manifold < 2; manifold++) {
-            const uint32_t count = manifold == 0 ? first_counts[contact % 3] : 1;
+            const uint32_t count = counts[contact % 3][manifold];
             ContactManifold patch = touching_manifold(points, count, {0, 1, 0});
             SubShapeIdBuilder child;
             sub_shape::push_index(child, sub_shape::builder(), manifold, 2);
@@ -791,9 +791,9 @@ void test_contact_constraints_pack_matching_manifold_sequences_in_independent_la
         for (uint32_t first = 0; first < 8; first += 2) {
             const ContactBatch &a = scene.solver.batches[first];
             const ContactBatch &b = scene.solver.batches[first + 1];
-            const uint32_t expected_counts[] = {2, 2, 4, 1};
+            const auto &expected = counts[first == 0 ? 0 : first / 2 - 1];
             const uint32_t lanes = first == 2 ? 1 : 4;
-            CHECK(ctx, a.num_points == 1 && b.num_points == expected_counts[first / 2]);
+            CHECK(ctx, a.num_points == expected[0] && b.num_points == expected[1]);
             CHECK(ctx, a.lane_count == lanes && b.lane_count == lanes);
             CHECK(ctx, a.bundle_end == first + 2 && b.bundle_end == first + 2);
             const auto &rows = scene.world->contact_constraints.rows;
@@ -801,11 +801,43 @@ void test_contact_constraints_pack_matching_manifold_sequences_in_independent_la
                 const ContactRow &row_a = rows[a.row_index[lane]];
                 const ContactRow &row_b = rows[b.row_index[lane]];
                 CHECK(ctx, row_a.contact_index == row_b.contact_index);
-                CHECK(ctx, row_a.manifold_index == (first == 6 ? 0u : 1u));
-                CHECK(ctx, row_b.manifold_index == (first == 6 ? 1u : 0u));
+                CHECK(ctx, row_a.manifold_index == 0);
+                CHECK(ctx, row_b.manifold_index == 1);
                 for (uint32_t prior = 0; prior < lane; prior++) CHECK(ctx, rows[a.row_index[prior]].contact_index != row_a.contact_index);
             }
         }
+    }
+    end_contact_solve(scene);
+    release_contact_scene(scene);
+}
+
+void test_contact_constraints_preserve_overflow_pair_and_manifold_order(TestCtx &ctx) {
+    ContactScene scene = make_contact_scene();
+    const BodyId ball = add_ball(scene);
+    Ref<Shape> slab = box::create({.half_extents = vec3f::splat(0.5f)});
+    const CompoundShapeSettings::Child children[] = {{vec3f::make(-0.5f, 0, 0), quatf::identity(), slab},
+                                                     {vec3f::make(0.5f, 0, 0), quatf::identity(), slab}};
+    const Ref<Shape> shape = compound::create({.children = children, .num_children = 2});
+    const Float3 points[] = {{0, 0, 0}, {0.1f, 0, 0}, {0.1f, 0, 0.1f}, {0, 0, 0.1f}};
+    begin_contact_step(scene);
+    for (uint32_t i = 0; i < constraint_graph::COLOUR_COUNT; i++) {
+        const BodyId ground = add_contact_body(scene, shape, MotionType::STATIC, {0, -0.5f, 0});
+        for (uint32_t j = 0; j < 2; j++) {
+            ContactManifold patch = touching_manifold(points, j == 0 ? 4 : 1, {0, 1, 0});
+            SubShapeIdBuilder child;
+            sub_shape::push_index(child, sub_shape::builder(), j, 2);
+            patch.sub_shape_id_a = child.value;
+            CHECK(ctx, add_contact(scene, ground, ball, patch));
+        }
+    }
+    begin_contact_solve(scene);
+    const auto &ids = scene.world->islands.graph.group(0).contacts;
+    CHECK(ctx, ids.length >= 2);
+    CHECK(ctx, scene.solver.group_batch_start[1] == ids.length * 2);
+    for (uint32_t i = 0; i < scene.solver.group_batch_start[1]; i++) {
+        const auto &batch = scene.solver.batches[i];
+        CHECK(ctx, batch.lane_count == 1);
+        CHECK(ctx, batch.row_index[0] == scene.world->contacts.row_ranges[ids[i / 2]].first + i % 2);
     }
     end_contact_solve(scene);
     release_contact_scene(scene);
