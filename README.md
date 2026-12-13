@@ -895,6 +895,10 @@ Workers can call the listener concurrently. Calls for one pair stay in order, wh
 interleave. Make the listener thread-safe and base its decisions on the supplied data so worker count cannot affect
 results or the order of begin and end events. The conveyor belt sample changes its contacts' surface velocities.
 
+Linear and angular surface velocities affect friction during the discrete contact solve. A continuous collision
+still runs the listener, but its impact impulse ignores both surface velocities. If the bodies remain in contact,
+the next discrete solve can apply the conveyor effect.
+
 <table>
   <tr>
     <td align="center">

@@ -523,3 +523,35 @@ void test_ccd_impact_time_precedes_penetration_allowance_in_candidate_order(Test
     CHECK_NEAR(ctx, vec3f::x(rigid_body::get_linear_velocity(world, fast)), -239.8f, 0.05f);
     release_world_scene(scene);
 }
+
+void test_ccd_surface_velocity_does_not_change_the_impact_impulse(TestCtx &ctx) {
+    for (int order = 0; order < 2; order++) {
+        for (int edit = 0; edit < 2; edit++) {
+            WorldScene scene = make_world_scene(ctx, gravity_off);
+            World &world = *scene.world;
+            struct Listener : ContactListener {
+                int calls;
+                bool edit;
+            } listener = {};
+            listener.edit = edit != 0;
+            listener.on_contact_added = [](ContactListener &self, const ContactEvent &, ContactSettings &settings) {
+                Listener &l = static_cast<Listener &>(self);
+                l.calls++;
+                settings.combined_friction = 1.0f;
+                if (l.edit) {
+                    settings.relative_linear_surface_velocity = vec3f::make(0, 20, 0);
+                    settings.relative_angular_surface_velocity = vec3f::make(0, 0, 10);
+                }
+            };
+            world::set_contact_listener(world, &listener);
+            if (order == 0) add_thin_wall(scene);
+            const BodyId bullet = add_bullet(scene);
+            if (order == 1) add_thin_wall(scene);
+            step_world(world);
+            CHECK(ctx, listener.calls == 1);
+            CHECK_NEAR(ctx, vec3f::length(rigid_body::get_linear_velocity(world, bullet)), 0.0f, 0.01f);
+            CHECK_NEAR(ctx, vec3f::length(rigid_body::get_angular_velocity(world, bullet)), 0.0f, 0.01f);
+            release_world_scene(scene);
+        }
+    }
+}

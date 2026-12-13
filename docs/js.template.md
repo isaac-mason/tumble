@@ -287,6 +287,10 @@ A change of representative starts a new contact.
 The first time a manifold passes validation, the listener gets `onContactAdded`. Later accepted steps call
 `onContactPersisted`. Rejecting one step skips that solve and preserves the lifetime while the sub shapes still touch.
 
+Linear and angular surface velocities affect friction during the discrete contact solve. A continuous collision
+still runs the listener, but its impact impulse ignores both surface velocities. If the bodies remain in contact,
+the next discrete solve can apply the conveyor effect.
+
 JS buffers removals and calls `onContactRemoved` after the solve, before `updateWorld` returns. Only previously
 accepted contacts produce a removal. Read the supplied IDs without looking up the bodies, which may already be gone.
 Defer spatial queries and world changes until `updateWorld` returns.
