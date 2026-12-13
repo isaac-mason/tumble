@@ -4,6 +4,7 @@
 #include "tumble/math/scalar.h"
 #include "tumble/physics/collision/active_edges.h"
 #include "tumble/physics/collision/convex_manifold.h"
+#include "tumble/physics/collision/internal_edges.h"
 #include "tumble/physics/collision/narrowphase.h"
 #include "tumble/physics/shapes/convex.h"
 #include "tumble/physics/shapes/shapes.h"
@@ -16,11 +17,6 @@
 TUMBLE_NAMESPACE_BEGIN
 
 namespace pair {
-
-namespace {
-/** the squared distance within which two vertices are the same feature */
-constexpr float VOIDED_VERTEX_TOLERANCE_SQ = 1.0e-8f;
-}  // namespace
 
 PairContext create(PairScratch &scratch, Vec3f base) {
     PairContext context = {};
@@ -378,68 +374,7 @@ void add_parts(PairContext &context, const uint32_t *order, uint32_t count) {
     }
 }
 
-namespace {
-
-bool is_voided(const PairScratch &scratch, SubShapeId convex_sub_shape_id, Float3 vertex) {
-    for (uint32_t i = 0; i < scratch.voided.length; i++) {
-        const PairVoidedFeature &feature = scratch.voided[i];
-        if (feature.convex_sub_shape_id == convex_sub_shape_id &&
-            vec3f::squared_distance(vec3f::load(feature.vertex), vec3f::load(vertex)) <= VOIDED_VERTEX_TOLERANCE_SQ) {
-            return true;
-        }
-    }
-    return false;
-}
-
-void void_vertices(PairScratch &scratch, const PairFace &face) {
-    const Float3 *vertices = scratch.face_vertices.data + face.first_vertex;
-    for (uint32_t k = 0; k < face.vertex_count; k++) {
-        if (is_voided(scratch, face.convex_sub_shape_id, vertices[k])) continue;
-        scratch.voided.push({vertices[k], face.convex_sub_shape_id});
-    }
-}
-
-/** whether the face's vertex or edge nearest the contact is voided */
-bool nearest_feature_is_voided(const PairScratch &scratch, const PairFace &face) {
-    const Float3 *vertices = scratch.face_vertices.data + face.first_vertex;
-    const Vec3f contact = vec3f::load(face.contact);
-    float best_distance_sq = scalar::FLOAT_MAX;
-    uint32_t best_first = 0;
-    uint32_t best_second = 0;
-    uint32_t previous = face.vertex_count - 1;
-    Vec3f v1 = vec3f::subtract(vec3f::load(vertices[previous]), contact);
-    for (uint32_t current = 0; current < face.vertex_count; current++) {
-        const Vec3f v2 = vec3f::subtract(vec3f::load(vertices[current]), contact);
-        const Vec3f v1_v2 = vec3f::subtract(v2, v1);
-        const float denominator = vec3f::squared_length(v1_v2);
-        float length_sq = -1.0f;
-        bool on_edge = false;
-        if (denominator < scalar::FLOAT_EPSILON * scalar::FLOAT_EPSILON) {
-            length_sq = vec3f::squared_length(v1);
-        } else {
-            const float fraction = -vec3f::dot(v1, v1_v2) / denominator;
-            if (fraction < 1.0e-6f) {
-                length_sq = vec3f::squared_length(v1);
-            } else if (fraction < 1.0f - 1.0e-6f) {
-                length_sq = vec3f::squared_length(vec3f::add(v1, vec3f::scale(v1_v2, fraction)));
-                on_edge = true;
-            }
-        }
-        if (length_sq >= 0.0f && length_sq < best_distance_sq) {
-            best_distance_sq = length_sq;
-            best_first = previous;
-            best_second = on_edge ? current : previous;
-        }
-        previous = current;
-        v1 = v2;
-    }
-    return is_voided(scratch, face.convex_sub_shape_id, vertices[best_first]) &&
-           (best_first == best_second || is_voided(scratch, face.convex_sub_shape_id, vertices[best_second]));
-}
-
-}  // namespace
-
-void finish(PairContext &context) {
+void finish(PairContext &context, float tolerance_sq) {
     PairScratch &scratch = *context.scratch;
     if (scratch.group_ends.length == 0) return;
 
@@ -447,9 +382,12 @@ void finish(PairContext &context) {
     for (uint32_t i = 0; i < scratch.parts.length; i++) scratch.kept.push(1);
     scratch.voided.length = 0;
     scratch.delayed.length = 0;
+    auto void_face = [&](const PairFace &face) {
+        internal_edges::void_vertices(scratch.voided, face.convex_sub_shape_id, scratch.face_vertices.data + face.first_vertex, face.vertex_count, tolerance_sq);
+    };
     for (uint32_t i = 0; i < scratch.parts.length; i++) {
         if (scratch.faces[i].normal_cos > active_edges::COS_1_DEGREE) {
-            void_vertices(scratch, scratch.faces[i]);
+            void_face(scratch.faces[i]);
         } else {
             scratch.delayed.push(i);
         }
@@ -459,8 +397,10 @@ void finish(PairContext &context) {
                          [faces](uint32_t a, uint32_t b) { return faces[a].separation < faces[b].separation; });
     for (uint32_t i = 0; i < scratch.delayed.length; i++) {
         const uint32_t part = scratch.delayed[i];
-        if (nearest_feature_is_voided(scratch, scratch.faces[part])) scratch.kept[part] = 0;
-        void_vertices(scratch, scratch.faces[part]);
+        const PairFace &face = faces[part];
+        if (internal_edges::nearest_feature_is_voided(scratch.voided, face.convex_sub_shape_id, scratch.face_vertices.data + face.first_vertex,
+                                                      face.vertex_count, vec3f::load(face.contact), tolerance_sq)) scratch.kept[part] = 0;
+        void_face(face);
     }
 
     uint32_t first = 0;

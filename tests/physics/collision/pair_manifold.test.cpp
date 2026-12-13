@@ -1,4 +1,6 @@
 #include "tumble/physics/collision/pair_manifold.h"
+#include "tumble/physics/collision/narrowphase.h"
+#include "physics/world_test_scene.h"
 
 #include "test.h"
 #include "test_math.h"
@@ -37,7 +39,7 @@ void start_run(PairRun &run, bool merge) {
 void collide(PairRun &run, const Shape *shape_a, const Transform &transform_a, const Shape *shape_b, const Transform &transform_b) {
     const CollidePairFn fn = shapes::pair_fn(shape_a->type, shape_b->type);
     if (fn != nullptr) fn(run.context, run.settings, shape_a, sub_shape::builder(), transform_a, shape_b, sub_shape::builder(), transform_b);
-    pair::finish(run.context);
+    pair::finish(run.context, run.settings.internal_edge_removal_vertex_tolerance_sq);
 }
 
 Transform at(float x, float y, float z) { return transform::make(vec3f::make(x, y, z), quatf::identity()); }
@@ -192,7 +194,7 @@ void test_pair_manifold_finish_drops_edge_contacts_that_a_deeper_contact_claimed
         scratch.faces.push(face);
     }
     scratch.group_ends.push(4);
-    pair::finish(run.context);
+    pair::finish(run.context, run.settings.internal_edge_removal_vertex_tolerance_sq);
 
     CHECK(ctx, scratch.manifolds.length == 3);
     CHECK(ctx, scratch.manifolds[0].sub_shape_id_b == 0 && scratch.manifolds[1].sub_shape_id_b == 2 && scratch.manifolds[2].sub_shape_id_b == 3);
@@ -244,4 +246,36 @@ void test_pair_manifold_compound_seam_between_children_makes_no_sideways_contact
     start_run(run, false);
     collide(run, floor, at(0, 0, 0), slider, sunk);
     CHECK(ctx, run.scratch.manifolds.length == 1 && scalar::abs(run.scratch.manifolds[0].normal.x) < 0.1f);
+}
+
+void test_pair_manifold_query_and_step_respect_seam_tolerance_at_two_scales(TestCtx &ctx) {
+    for (float scale = 1.0f; scale <= 10.0f; scale *= 10.0f) {
+        const float tolerance = 0.01f * scale;
+        for (uint32_t outside = 0; outside < 2; outside++) {
+            WorldScene scene = make_world_scene(ctx);
+            World &world = *scene.world;
+            world.settings.narrowphase.internal_edge_removal_vertex_tolerance_sq = tolerance * tolerance;
+            world.settings.narrowphase.use_manifold_reduction = false;
+            const float gap = tolerance * (outside ? 1.01f : 0.99f);
+            Ref<Shape> slab = box::create({.half_extents = vec3f::make(scale, 0.5f * scale, scale)});
+            const CompoundShapeSettings::Child children[] = {
+                {vec3f::make(-scale, -0.5f * scale, 0), quatf::identity(), slab},
+                {vec3f::make(scale + gap, -0.5f * scale, 0), quatf::identity(), slab},
+            };
+            Ref<Shape> floor = compound::create({.children = children, .num_children = 2});
+            Ref<Shape> ball = sphere::create({.radius = 0.5f * scale});
+            const Float3 centre = {-0.1f * scale, 0.4f * scale, 0};
+            CollideShapeSettings settings = collide_shape::default_settings();
+            settings.internal_edge_removal_vertex_tolerance_sq = tolerance * tolerance;
+            CollideShapeCollector hits = collide_shape::create_collector(CollectorKind::ALL);
+            narrowphase::collide_shape_vs_shape_with_internal_edge_removal(hits, settings, ball, sub_shape::builder(),
+                at(centre.x, centre.y, centre.z), floor, sub_shape::builder(), at(0, 0, 0));
+            CHECK(ctx, hits.hits.length == 1 + outside);
+            const BodyId ground = add_body(scene, floor, MotionType::STATIC, {0, 0, 0});
+            const BodyId moving = add_body(scene, ball, MotionType::DYNAMIC, centre);
+            step_world(world);
+            CHECK(ctx, pair_contact_count(world, ground, moving) == 1 + outside);
+            release_world_scene(scene);
+        }
+    }
 }

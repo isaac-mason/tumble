@@ -72,8 +72,8 @@ struct PairFace {
 
 /** a face vertex that a deeper contact has claimed, for one sub shape of the colliding side */
 struct PairVoidedFeature {
-    Float3 vertex;
-    SubShapeId convex_sub_shape_id;
+    Float3 feature;
+    SubShapeId sub_shape_id;
 };
 
 /** a triangle leaf of a container near a shape as the container gave it, in the container's unscaled space, with the separating axis the pair last had with it */
@@ -202,7 +202,7 @@ PairPart add_surface_part(PairContext &context, const LocalManifold &local, cons
  * touch a triangle's face stand, then contacts on an edge or vertex deepest first, each dropped when the vertex or edge it
  * touches was claimed by a contact of the same convex shape's before, across all the container pairs of the body pair
  */
-void finish(PairContext &context);
+void finish(PairContext &context, float tolerance_sq = collide_shape::DEFAULT_INTERNAL_EDGE_REMOVAL_VERTEX_TOLERANCE_SQ);
 
 /** the part as a manifold of its own, matched by its sub shape ids */
 void add_single_part(PairContext &context, const PairPart &part);

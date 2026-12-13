@@ -189,12 +189,13 @@ static bool narrowphase_pair(CollideOutput &output, World &world, NarrowphaseScr
     CollideShapeSettings settings = collide_shape::default_settings();
     settings.relative_witnesses = true;
     settings.collide_with_backfaces = narrowphase_settings.collide_with_backfaces;
+    settings.internal_edge_removal_vertex_tolerance_sq = narrowphase_settings.internal_edge_removal_vertex_tolerance_sq;
     settings.collision_tolerance = narrowphase_settings.collision_tolerance;
     settings.collide_only_with_active_edges = narrowphase_settings.collide_only_with_active_edges;
     settings.max_separation_distance = body_a.sensor || body_b.sensor ? 0.0f : narrowphase_settings.speculative_contact_distance;
     fn(context, settings, body_a.shape, sub_shape::builder(), transform_a, body_b.shape, sub_shape::builder(), transform_b);
 
-    pair::finish(context);
+    pair::finish(context, settings.internal_edge_removal_vertex_tolerance_sq);
 
     bool constraints_created = false;
     for (uint32_t i = 0; i < scratch.pair.manifolds.length; i++) {

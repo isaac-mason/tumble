@@ -2,6 +2,7 @@
 
 #include "tumble/math/scalar.h"
 #include "tumble/math/vec3f.h"
+#include "tumble/physics/collision/internal_edges.h"
 #include "tumble/util/assert.h"
 #include "tumble/util/sort.h"
 
@@ -12,15 +13,6 @@ namespace internal_edge_removing {
 
 // cosine of 1 degree (for face contact detection threshold)
 static constexpr float COS_1_DEGREE = 0.99984769515639123916f;
-
-// f32 machine epsilon
-static constexpr float FLT_EPSILON_SQ = scalar::FLOAT_EPSILON * scalar::FLOAT_EPSILON;
-
-struct ClosestFeatureResult {
-    uint32_t vertex_index_1;
-    uint32_t vertex_index_2;
-    float distance_sq;
-};
 
 static InternalEdgeRemovingCollector &wrapper_of(const CollideShapeCollector &c) {
     return *static_cast<InternalEdgeRemovingCollector *>(c.context);
@@ -40,85 +32,8 @@ static void calculate_face_normal(Vec3f &out, const SupportingFace &face) {
     out = vec3f::cross(edge_01, edge_02);
 }
 
-/**
- * the closest feature (vertex or edge) on a face to a point, as the indices of the vertices that form it: equal for
- * a vertex, different for an edge.
- */
-static void find_closest_feature(ClosestFeatureResult &out, const SupportingFace &face, Vec3f point) {
-    float best_dist_sq = scalar::FLOAT_MAX;
-    uint32_t best_v1 = 0;
-    uint32_t best_v2 = 0;
-
-    const uint32_t num_vertices = face.num_vertices;
-    uint32_t v1_index = num_vertices - 1;
-    Vec3f v1 = vec3f::subtract(face.vertices[v1_index], point);
-
-    for (uint32_t v2_index = 0; v2_index < num_vertices; v2_index++) {
-        Vec3f v2 = vec3f::subtract(face.vertices[v2_index], point);
-        const Vec3f v1_v2 = vec3f::subtract(v2, v1);
-
-        const float denominator = vec3f::squared_length(v1_v2);
-
-        if (denominator < FLT_EPSILON_SQ) {
-            // degenerate edge, test v1 only
-            const float v1_len_sq = vec3f::squared_length(v1);
-            if (v1_len_sq < best_dist_sq) {
-                best_dist_sq = v1_len_sq;
-                best_v1 = v1_index;
-                best_v2 = v1_index;
-            }
-        } else {
-            // project point onto line segment
-            const float fraction = -vec3f::dot(v1, v1_v2) / denominator;
-
-            if (fraction < 1e-6f) {
-                // closest to v1
-                const float v1_len_sq = vec3f::squared_length(v1);
-                if (v1_len_sq < best_dist_sq) {
-                    best_dist_sq = v1_len_sq;
-                    best_v1 = v1_index;
-                    best_v2 = v1_index;
-                }
-            } else if (fraction < 1.0f - 1e-6f) {
-                // closest to edge
-                const Vec3f closest = vec3f::scale_and_add(v1, v1_v2, fraction);
-                const float closest_len_sq = vec3f::squared_length(closest);
-                if (closest_len_sq < best_dist_sq) {
-                    best_dist_sq = closest_len_sq;
-                    best_v1 = v1_index;
-                    best_v2 = v2_index;
-                }
-            }
-            // else closest to v2, will be tested in next iteration
-        }
-
-        v1_index = v2_index;
-        v1 = v2;
-    }
-
-    out.vertex_index_1 = best_v1;
-    out.vertex_index_2 = best_v2;
-    out.distance_sq = best_dist_sq;
-}
-
-/** whether a feature (vertex) is voided */
-static bool is_voided(const InternalEdgeRemovingCollector &wrapper, SubShapeId sub_shape_id, Vec3f feature) {
-    for (uint32_t i = 0; i < wrapper.voided_features.length; i++) {
-        const InternalEdgeRemovingCollector::VoidedFeature &voided = wrapper.voided_features[i];
-        if (voided.sub_shape_id == sub_shape_id && vec3f::squared_distance(voided.feature, feature) <= wrapper.vertex_tolerance_sq) return true;
-    }
-    return false;
-}
-
-/** void all vertices of a face */
 static void void_features(InternalEdgeRemovingCollector &wrapper, const CollideShapeHit &hit) {
-    const SupportingFace &face = hit.face_b;
-    for (uint32_t i = 0; i < face.num_vertices; i++) {
-        const Vec3f vertex = face.vertices[i];
-
-        // don't duplicate voided features
-        if (!is_voided(wrapper, hit.sub_shape_id_a, vertex)) wrapper.voided_features.push({vertex, hit.sub_shape_id_a});
-    }
+    internal_edges::void_vertices(wrapper.voided_features, hit.sub_shape_id_a, hit.face_b.vertices, hit.face_b.num_vertices, wrapper.vertex_tolerance_sq);
 }
 
 /** forward a hit to the chained collector */
@@ -209,20 +124,10 @@ void flush(InternalEdgeRemovingCollector &wrapper) {
     for (uint32_t i = 0; i < count; i++) {
         const CollideShapeHit &result = delayed[order[i]];
 
-        // the closest feature, a vertex or an edge
-        ClosestFeatureResult closest;
-        find_closest_feature(closest, result.face_b, result.point_b);
-
-        bool voided = is_voided(wrapper, result.sub_shape_id_a, result.face_b.vertices[closest.vertex_index_1]);
-
-        if (closest.vertex_index_1 != closest.vertex_index_2) {
-            // edge contact - both vertices must be voided
-            if (!is_voided(wrapper, result.sub_shape_id_a, result.face_b.vertices[closest.vertex_index_2])) voided = false;
+        if (!internal_edges::nearest_feature_is_voided(wrapper.voided_features, result.sub_shape_id_a, result.face_b.vertices,
+                                                       result.face_b.num_vertices, result.point_b, wrapper.vertex_tolerance_sq)) {
+            chain(wrapper, result);
         }
-
-        if (!voided) chain(wrapper, result);
-
-        // every feature of this face is voided
         void_features(wrapper, result);
     }
 
