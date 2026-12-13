@@ -28,30 +28,6 @@ static void sub_angular_velocity_step(BodyState &state, Vec3f angular_velocity_c
     state.angular_velocity = vec3f::subtract(state.angular_velocity, angular_velocity_change);
 }
 
-static void apply_gyroscopic_force(const MotionProperties &motion_properties, BodyState &state, Quatf body_quaternion, float delta_time) {
-    const Vec3f inv_inertia = motion_properties.inv_inertia_diagonal;
-    const V128 reciprocal = v4f::div(v4f::splat(1.0f), inv_inertia.v);
-    const Vec3f local_inertia = {v4f::select(v4f::zero(), reciprocal, v4f::eq(inv_inertia.v, v4f::zero()))};
-
-    const Quatf inertia_space_to_world_space = quatf::multiply(body_quaternion, motion_properties.inertia_rotation);
-    const Vec3f local_angular_velocity =
-        vec3f::transform_quat(state.angular_velocity, quatf::conjugate(inertia_space_to_world_space));
-    const Vec3f local_momentum = vec3f::multiply(local_inertia, local_angular_velocity);
-
-    Vec3f new_local_momentum = vec3f::scale_and_add(local_momentum, vec3f::cross(local_angular_velocity, local_momentum), -delta_time);
-
-    const float new_local_momentum_len_sq = vec3f::squared_length(new_local_momentum);
-    if (new_local_momentum_len_sq > 0.0f) {
-        const float old_local_momentum_len_sq = vec3f::squared_length(local_momentum);
-        new_local_momentum = vec3f::scale(new_local_momentum, scalar::sqrt(old_local_momentum_len_sq / new_local_momentum_len_sq));
-    } else {
-        new_local_momentum = vec3f::zero();
-    }
-
-    const Vec3f new_local_angular_velocity = vec3f::multiply(inv_inertia, new_local_momentum);
-    state.angular_velocity = vec3f::transform_quat(new_local_angular_velocity, inertia_space_to_world_space);
-}
-
 static float at(const Float4x4 &m, int row, int col) { return m.m[col * 4 + row]; }
 
 /** a rotation of rad about (x, y, z) */
@@ -515,29 +491,4 @@ void test_motion_properties_move_kinematic(TestCtx &ctx) {
     const Vec3f before = mp_state.linear_velocity;
     motion_properties::move_kinematic(mp, mp_state, vec3f::make(9.0f, 9.0f, 9.0f), quatf::identity(), 0.0f);
     CHECK(ctx, vec3f::exact_equals(mp_state.linear_velocity, before));
-}
-
-void test_motion_properties_gyroscopic_force(TestCtx &ctx) {
-    MotionProperties mp = make_motion_properties();
-    BodyState mp_state = body_state::at_rest();
-    const Quatf q = axis_angle(vec3f::make(0.5f, 0.8f, 0.2f), 1.1f);
-
-    // a spin about a principal axis is steady: w x (I w) is zero
-    const Quatf principal = quatf::multiply(q, mp.inertia_rotation);
-    const Vec3f steady = vec3f::scale(vec3f::transform_quat(vec3f::axis_y(), principal), 3.0f);
-    mp_state.angular_velocity = steady;
-    apply_gyroscopic_force(mp, mp_state, q, 1.0f / 60.0f);
-    CHECK(ctx, near3(mp_state.angular_velocity, steady, 1e-5f));
-
-    // an off-axis spin precesses with its angular momentum's magnitude kept
-    mp_state.angular_velocity = vec3f::make(1.0f, 2.0f, -0.5f);
-    const Quatf to_local = quatf::conjugate(principal);
-    const Vec3f inertia = vec3f::make(1.0f, 2.0f, 3.0f);
-    const Vec3f local_before = vec3f::transform_quat(mp_state.angular_velocity, to_local);
-    const Vec3f momentum_before = vec3f::divide(local_before, inertia);
-    apply_gyroscopic_force(mp, mp_state, q, 1.0f / 60.0f);
-    const Vec3f local_after = vec3f::transform_quat(mp_state.angular_velocity, to_local);
-    const Vec3f momentum_after = vec3f::divide(local_after, inertia);
-    CHECK_NEAR(ctx, vec3f::length(momentum_after), vec3f::length(momentum_before), 1e-5f);
-    CHECK(ctx, !near3(local_after, local_before, 1e-6f));
 }

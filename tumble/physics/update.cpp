@@ -30,6 +30,7 @@ static Transform body_transform(const Bodies &bodies, const RigidBody &body) {
 struct BodyMotion {
     Vec3f linear_acceleration;
     Vec3f angular_acceleration;
+    Vec3f inertia;
     float linear_damping;
     float angular_damping;
     float max_linear_velocity;
@@ -37,6 +38,7 @@ struct BodyMotion {
     uint32_t allowed_degrees_of_freedom;
     bool accelerates;
     bool torqued;
+    bool gyroscopic;
 };
 
 /** the awake bodies' stages of the solve over a range of them, a body at a time on whichever worker holds it */
@@ -49,6 +51,15 @@ struct BodyStage {
 };
 
 constexpr uint32_t COLLIDE_MIN_RANGE = 20;
+
+static bool prepare_gyroscopic_inertia(Vec3f &inertia, Vec3f inverse_inertia) {
+    if (!v4f::all_true(v4f::gt(inverse_inertia.v, v4f::zero()))) return false;
+    inertia = vec3f::inverse(inverse_inertia);
+    const float mean = vec3f::reduce_sum(inertia) / 3.0f;
+    const float deviation = vec3f::squared_length(vec3f::subtract(inertia, vec3f::splat(mean)));
+    constexpr float isotropic_inertia_tolerance = 0.2f;
+    return 2.0f * deviation > 3.0f * isotropic_inertia_tolerance * isotropic_inertia_tolerance * mean * mean;
+}
 
 static void read_motion_range(BodyStage &stage, uint32_t begin, uint32_t end) {
     const World &world = *stage.world;
@@ -75,6 +86,7 @@ static void read_motion_range(BodyStage &stage, uint32_t begin, uint32_t end) {
         motion.linear_acceleration = vec3f::scale_and_add(vec3f::scale(vec3f::load(mp.force), mp.inv_mass), gravity, gravity_scale);
         motion.linear_damping = scalar::max(0.0f, 1.0f - mp.linear_damping * substep_time);
         motion.angular_damping = scalar::max(0.0f, 1.0f - mp.angular_damping * substep_time);
+        motion.gyroscopic = prepare_gyroscopic_inertia(motion.inertia, mp.inv_inertia_diagonal);
         // gravity applies no torque, so most bodies have none and skip it; the vector form rotates t into inertia space and
         // back without building the world inverse inertia
         motion.torqued = mp.torque.x != 0.0f || mp.torque.y != 0.0f || mp.torque.z != 0.0f;
@@ -84,9 +96,31 @@ static void read_motion_range(BodyStage &stage, uint32_t begin, uint32_t end) {
     }
 }
 
-/** integrates forces into velocities (a = F/m + g, v += a dt), applies damping and the velocity clamps and the dof masks */
+static Vec3f integrate_gyroscopic_torque(const BodySim &sim, Quatf delta_rotation, Vec3f inertia, Vec3f angular_velocity, float h) {
+    const Quatf rotation = quatf::multiply(delta_rotation, sim.quaternion);
+    const Mat4f principal = mat4f::from_quat(quatf::multiply(rotation, sim.motion.inertia_rotation));
+    const Vec3f omega = mat4f::multiply3x3_transposed_vec(principal, angular_velocity);
+    const float wx = vec3f::x(omega), wy = vec3f::y(omega), wz = vec3f::z(omega);
+    const float ix = vec3f::x(inertia), iy = vec3f::y(inertia), iz = vec3f::z(inertia);
+    const float dx = h * (iz - iy), dy = h * (ix - iz), dz = h * (iy - ix);
+    const Vec3f residual = vec3f::make(dx * wy * wz, dy * wz * wx, dz * wx * wy);
+    const Vec3f jx = vec3f::make(ix, dy * wz, dz * wy);
+    const Vec3f jy = vec3f::make(dx * wz, iy, dz * wx);
+    const Vec3f jz = vec3f::make(dx * wy, dy * wx, iz);
+    const Vec3f row_x = vec3f::cross(jy, jz);
+    const float determinant = vec3f::dot(jx, row_x);
+    if (scalar::abs(determinant) > 1000.0f * scalar::FLOAT_MIN_NORMAL) {
+        const Vec3f row_y = vec3f::cross(jz, jx);
+        const Vec3f row_z = vec3f::cross(jx, jy);
+        const Vec3f correction = vec3f::make(vec3f::dot(row_x, residual), vec3f::dot(row_y, residual), vec3f::dot(row_z, residual));
+        return mat4f::multiply3x3_vec(principal, vec3f::subtract(omega, vec3f::scale(correction, 1.0f / determinant)));
+    }
+    return mat4f::multiply3x3_vec(principal, omega);
+}
+
 static void acceleration_integration_range(const BodyStage &stage, uint32_t begin, uint32_t end) {
     const BodyMotion *motions = stage.motions;
+    const collections::Array<BodySim> &sims = bodies::awake_sims(stage.world->bodies);
     BodyState *states = stage.states;
     const float delta_time = stage.substep_time;
     for (uint32_t i = begin; i < end; i++) {
@@ -103,6 +137,9 @@ static void acceleration_integration_range(const BodyStage &stage, uint32_t begi
         Vec3f angular_velocity = state.angular_velocity;
         if (motion.torqued) angular_velocity = vec3f::scale_and_add(angular_velocity, motion.angular_acceleration, delta_time);
         angular_velocity = vec3f::scale(angular_velocity, motion.angular_damping);
+        if (motion.gyroscopic) {
+            angular_velocity = integrate_gyroscopic_torque(sims[i], state.rotation, motion.inertia, angular_velocity, delta_time);
+        }
         state.angular_velocity = motion_properties::apply_rotation_dof_constraint(
             motion_properties::clamp_length(angular_velocity, motion.max_angular_velocity), motion.allowed_degrees_of_freedom);
     }

@@ -83,6 +83,41 @@ void step_changing_contacts(World &world, void (*change)(EventLog &, const Conta
 }  // namespace
 
 
+static Vec3f spin_box(TestCtx &ctx, Vec3f half_extents, Vec3f spin, uint32_t substeps, uint32_t steps) {
+    WorldScene scene = make_world_scene(ctx);
+    World &world = *scene.world;
+    world.settings.solver.substeps = substeps;
+    const Quatf rotation = axis_angle(vec3f::make(1.0f, 2.0f, 3.0f), 0.7f);
+    RigidBodySettings settings = body_settings(box::create({.half_extents = half_extents}), scene.moving, MotionType::DYNAMIC, {});
+    settings.angular_damping = 0.0f;
+    settings.quaternion = rotation;
+    const BodyId id = rigid_body::create(world, settings);
+    rigid_body::set_angular_velocity(world, id, vec3f::transform_quat(spin, rotation));
+    for (uint32_t i = 0; i < steps; ++i) step_world(world, WORLD_TEST_DELTA_TIME / (float)steps);
+    const Vec3f result = vec3f::transform_quat(rigid_body::get_angular_velocity(world, id), quatf::conjugate(rotation));
+    release_world_scene(scene);
+    return result;
+}
+
+void test_update_gyroscopic_precession(TestCtx &ctx) {
+    const Vec3f half_extents = vec3f::make(1.0f, 2.0f, 1.0f);
+    const Vec3f spin = vec3f::make(3.0f, 4.0f, 0.0f);
+    const float coupling = WORLD_TEST_DELTA_TIME * 4.0f * (5.0f - 2.0f) / 5.0f;
+    const float x = 3.0f / (1.0f + coupling * coupling);
+    CHECK(ctx, near3(spin_box(ctx, half_extents, spin, 1, 1), vec3f::make(x, 4.0f, coupling * x), 1e-5f));
+    const Vec3f axial = vec3f::make(0.0f, 4.0f, 0.0f);
+    CHECK(ctx, near3(spin_box(ctx, half_extents, axial, 1, 1), axial, 1e-5f));
+    CHECK(ctx, near3(spin_box(ctx, vec3f::make(1.0f, 1.2f, 1.0f), spin, 1, 1), spin, 1e-5f));
+}
+
+void test_update_gyroscopic_substeps(TestCtx &ctx) {
+    const Vec3f half_extents = vec3f::make(0.5f, 2.0f, 1.0f);
+    const Vec3f spin = vec3f::make(3.0f, 4.0f, -5.0f);
+    const Vec3f substepped = spin_box(ctx, half_extents, spin, 4, 1);
+    const Vec3f stepped = spin_box(ctx, half_extents, spin, 1, 4);
+    CHECK(ctx, near3(substepped, stepped, 1e-5f));
+}
+
 void test_update_position_and_aabb_follow_center_of_mass(TestCtx &ctx) {
     WorldScene scene = make_world_scene(ctx);
     BodyId body = add_body(scene, sphere::create({.radius = 0.5f}), MotionType::DYNAMIC, {1.0f, 10.0f, 2.0f});
