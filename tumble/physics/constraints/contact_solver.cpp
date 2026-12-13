@@ -1,13 +1,11 @@
 #include "tumble/physics/constraints/contact_solver.h"
 
-#include "tumble/math/mat4f.h"
 #include "tumble/math/scalar.h"
 #include "tumble/math/simd.h"
 #include "tumble/math/vec3f.h"
 #include "tumble/physics/body/motion_properties.h"
 #include "tumble/physics/body/rigid_body.h"
 #include "tumble/physics/body/sleep.h"
-#include "tumble/physics/constraints/joint_solver.h"
 #include "tumble/physics/manifold/manifold.h"
 #include "tumble/physics/world.h"
 

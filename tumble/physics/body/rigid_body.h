@@ -22,6 +22,7 @@
 #include "tumble/physics/filter.h"
 #include "tumble/physics/island_links.h"
 #include "tumble/physics/layers.h"
+#include "tumble/physics/manifold/manifold.h"
 #include "tumble/physics/shapes/shapes.h"
 #include "tumble/util/assert.h"
 #include "tumble/util/collections.h"

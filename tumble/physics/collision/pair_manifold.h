@@ -3,13 +3,10 @@
 #include <stdint.h>
 
 #include "tumble/config.h"
-#include "tumble/math/mat4f.h"
 #include "tumble/math/types.h"
-#include "tumble/math/vec3f.h"
 #include "tumble/physics/body/sub_shape.h"
 #include "tumble/physics/collision/convex_manifold.h"
 #include "tumble/physics/collision/collide_shape_vs_shape.h"
-#include "tumble/physics/manifold/manifold.h"
 #include "tumble/util/collections.h"
 
 TUMBLE_NAMESPACE_BEGIN

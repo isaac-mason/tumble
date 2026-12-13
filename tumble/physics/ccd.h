@@ -3,13 +3,9 @@
 #include <stdint.h>
 
 #include "tumble/config.h"
-#include "tumble/math/aabox.h"
 #include "tumble/math/types.h"
 #include "tumble/physics/body/bodies.h"
-#include "tumble/physics/body/rigid_body.h"
-#include "tumble/physics/body/sub_shape.h"
 #include "tumble/physics/constraints/contact_settings.h"
-#include "tumble/physics/filter.h"
 #include "tumble/util/collections.h"
 #include "tumble/util/temp_allocator.h"
 

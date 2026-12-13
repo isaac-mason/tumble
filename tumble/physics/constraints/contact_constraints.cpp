@@ -1,16 +1,15 @@
 #include "tumble/physics/constraints/contact_constraints.h"
 
-#include "tumble/math/mat4f.h"
 #include "tumble/math/quatf.h"
 #include "tumble/math/scalar.h"
 #include "tumble/math/vec3f.h"
 #include "tumble/physics/body/motion_properties.h"
 #include "tumble/physics/body/motion_type.h"
 #include "tumble/physics/constraints/combine_material.h"
+#include "tumble/physics/manifold/manifold.h"
 #include "tumble/physics/shapes/shapes.h"
 #include "tumble/physics/manifold/persistent_manifold.h"
 #include "tumble/util/assert.h"
-#include "tumble/util/sort.h"
 
 TUMBLE_NAMESPACE_BEGIN
 

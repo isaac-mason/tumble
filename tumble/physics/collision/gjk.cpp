@@ -1,7 +1,6 @@
 #include "tumble/physics/collision/gjk.h"
 
 #include "tumble/math/scalar.h"
-#include "tumble/math/simd.h"
 #include "tumble/math/vec3f.h"
 #include "tumble/physics/collision/triangle_region.h"
 #include "tumble/physics/collision/closest_points.h"

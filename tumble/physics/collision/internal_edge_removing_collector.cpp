@@ -1,6 +1,5 @@
 #include "tumble/physics/collision/internal_edge_removing_collector.h"
 
-#include "tumble/math/scalar.h"
 #include "tumble/math/vec3f.h"
 #include "tumble/physics/collision/internal_edges.h"
 #include "tumble/util/assert.h"

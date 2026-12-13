@@ -2,15 +2,15 @@
 
 #include "tumble/math/mat4f.h"
 #include "tumble/math/scalar.h"
+#include "tumble/math/vec3f.h"
 #include "tumble/physics/collision/convex_manifold.h"
 #include "tumble/physics/collision/internal_edges.h"
 #include "tumble/physics/collision/narrowphase.h"
+#include "tumble/physics/manifold/manifold.h"
 #include "tumble/physics/shapes/convex.h"
 #include "tumble/physics/shapes/shapes.h"
 #include "tumble/physics/utils/face.h"
 #include "tumble/math/quatf.h"
-#include "tumble/math/transform.h"
-#include "tumble/util/assert.h"
 
 TUMBLE_NAMESPACE_BEGIN
 

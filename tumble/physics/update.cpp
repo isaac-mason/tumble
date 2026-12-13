@@ -1,6 +1,5 @@
 #include "tumble/physics/update.h"
 
-#include "tumble/math/aabox.h"
 #include "tumble/math/quatf.h"
 #include "tumble/math/scalar.h"
 #include "tumble/math/transform.h"

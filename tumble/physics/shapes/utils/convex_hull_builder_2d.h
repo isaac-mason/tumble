@@ -4,7 +4,6 @@
 
 #include "tumble/config.h"
 #include "tumble/math/types.h"
-#include "tumble/math/vec3f.h"
 #include "tumble/util/collections.h"
 
 TUMBLE_NAMESPACE_BEGIN

@@ -7,9 +7,8 @@
 #include "tumble/math/vec4f.h"
 #include "tumble/math/vec3f.h"
 #include "tumble/physics/shapes/convex.h"
-#include "tumble/util/alloc.h"
 #include "tumble/util/assert.h"
-#include "tumble/util/mem.h"
+#include "tumble/util/construct.h"
 #include "tumble/util/object.h"
 
 TUMBLE_NAMESPACE_BEGIN

@@ -5,8 +5,7 @@
 #include "tumble/math/quatf.h"
 #include "tumble/math/scalar.h"
 #include "tumble/math/vec3f.h"
-#include "tumble/util/alloc.h"
-#include "tumble/util/assert.h"
+#include "tumble/util/construct.h"
 
 TUMBLE_NAMESPACE_BEGIN
 

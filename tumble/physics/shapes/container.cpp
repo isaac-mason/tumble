@@ -4,7 +4,6 @@
 #include "tumble/math/mat4f.h"
 #include "tumble/math/quatf.h"
 #include "tumble/math/scalar.h"
-#include "tumble/math/transform.h"
 #include "tumble/math/vec3f.h"
 #include "tumble/physics/broadphase/quad_tree.h"
 #include "tumble/physics/collision/active_edges.h"
@@ -15,7 +14,6 @@
 #include "tumble/physics/collision/gjk.h"
 #include "tumble/physics/shapes/cast_overlap.h"
 #include "tumble/physics/collision/pair_manifold.h"
-#include "tumble/physics/collision/simplex.h"
 #include "tumble/physics/shapes/convex.h"
 #include "tumble/util/assert.h"
 

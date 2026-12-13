@@ -12,16 +12,12 @@
 #include "tumble/physics/shapes/container.h"
 #include "tumble/physics/shapes/convex.h"
 #include "tumble/physics/collision/closest_points.h"
-#include "tumble/physics/collision/gjk.h"
-#include "tumble/physics/collision/simplex.h"
 #include "tumble/physics/collision/sphere_triangle.h"
-#include "tumble/physics/collision/support.h"
 #include "tumble/physics/collision/triangle.h"
 #include "tumble/physics/shapes/sphere.h"
 #include "tumble/physics/shapes/utils/bvh.h"
 #include "tumble/physics/shapes/utils/triangle_mesh_builder.h"
 #include "tumble/physics/shapes/utils/triangle_mesh_bvh.h"
-#include "tumble/util/sort.h"
 #include "tumble/util/assert.h"
 
 TUMBLE_NAMESPACE_BEGIN

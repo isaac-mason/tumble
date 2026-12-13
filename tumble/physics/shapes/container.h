@@ -5,12 +5,10 @@
 #include "tumble/config.h"
 #include "tumble/math/aabox.h"
 #include "tumble/math/mat4f.h"
-#include "tumble/physics/collision/convex_manifold.h"
-#include "tumble/physics/collision/gjk.h"
+#include "tumble/physics/collision/pair_manifold.h"
 #include "tumble/physics/collision/support.h"
 #include "tumble/physics/shapes/convex.h"
 #include "tumble/physics/shapes/shapes.h"
-#include "tumble/util/collections.h"
 
 TUMBLE_NAMESPACE_BEGIN
 

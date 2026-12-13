@@ -1,7 +1,6 @@
 #include "tumble/physics/constraints/constraints.h"
 
 #include "tumble/util/error.h"
-#include "tumble/physics/body/motion_type.h"
 #include "tumble/physics/body/rigid_body.h"
 #include "tumble/physics/constraints/cone_constraint.h"
 #include "tumble/physics/constraints/distance_constraint.h"
@@ -15,7 +14,6 @@
 #include "tumble/physics/pairs.h"
 #include "tumble/physics/world.h"
 #include "tumble/util/assert.h"
-#include "tumble/util/mem.h"
 
 TUMBLE_NAMESPACE_BEGIN
 

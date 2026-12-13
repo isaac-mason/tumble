@@ -3,6 +3,7 @@
 #include <stdint.h>
 
 #include "tumble/config.h"
+#include "tumble/physics/body/sub_shape.h"
 #include "tumble/physics/ccd.h"
 #include "tumble/physics/collision/pair_manifold.h"
 #include "tumble/physics/constraints/contact_constraints.h"

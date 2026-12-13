@@ -3,7 +3,6 @@
 #include "tumble/math/scalar.h"
 #include "tumble/math/vec3f.h"
 #include "tumble/util/assert.h"
-#include "tumble/util/mem.h"
 
 TUMBLE_NAMESPACE_BEGIN
 

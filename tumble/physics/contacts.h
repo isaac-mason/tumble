@@ -11,7 +11,6 @@
 #include "tumble/physics/collision/convex_manifold.h"
 #include "tumble/physics/events.h"
 #include "tumble/physics/island_links.h"
-#include "tumble/physics/manifold/manifold.h"
 #include "tumble/physics/manifold/persistent_manifold.h"
 #include "tumble/physics/shapes/container.h"
 #include "tumble/util/collections.h"

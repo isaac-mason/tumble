@@ -9,9 +9,7 @@
 #include "tumble/physics/collision/segment.h"
 #include "tumble/physics/shapes/child_walk.h"
 #include "tumble/physics/shapes/static_compound.h"
-#include "tumble/util/alloc.h"
 #include "tumble/util/assert.h"
-#include "tumble/util/mem.h"
 
 TUMBLE_NAMESPACE_BEGIN
 

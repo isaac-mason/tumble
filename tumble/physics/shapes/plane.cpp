@@ -3,7 +3,6 @@
 #include "tumble/math/aabox.h"
 #include "tumble/math/mat4f.h"
 #include "tumble/math/plane3f.h"
-#include "tumble/math/quatf.h"
 #include "tumble/math/scalar.h"
 #include "tumble/math/vec3f.h"
 #include "tumble/physics/shapes/convex.h"

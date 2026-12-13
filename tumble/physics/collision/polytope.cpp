@@ -3,7 +3,6 @@
 #include <float.h>
 
 #include "tumble/math/scalar.h"
-#include "tumble/math/simd.h"
 #include "tumble/physics/collision/support.h"
 #include "tumble/util/alloc.h"
 #include "tumble/util/assert.h"

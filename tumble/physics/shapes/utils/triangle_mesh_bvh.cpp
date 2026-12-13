@@ -3,7 +3,6 @@
 #include "tumble/math/aabox.h"
 #include "tumble/math/scalar.h"
 #include "tumble/math/vec3f.h"
-#include "tumble/util/alloc.h"
 #include "tumble/util/assert.h"
 
 TUMBLE_NAMESPACE_BEGIN

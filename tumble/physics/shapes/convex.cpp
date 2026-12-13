@@ -7,7 +7,6 @@
 #include "tumble/math/vec3f.h"
 #include "tumble/physics/collision/gjk.h"
 #include "tumble/physics/shapes/cast_overlap.h"
-#include "tumble/physics/collision/simplex.h"
 #include "tumble/physics/collision/support.h"
 #include "tumble/physics/shapes/box.h"
 #include "tumble/physics/shapes/capsule.h"

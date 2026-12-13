@@ -1,7 +1,6 @@
 #include "tumble/physics/collision/support.h"
 
 #include "tumble/math/mat4f.h"
-#include "tumble/math/scalar.h"
 #include "tumble/math/simd.h"
 #include "tumble/math/vec3f.h"
 #include "tumble/util/assert.h"

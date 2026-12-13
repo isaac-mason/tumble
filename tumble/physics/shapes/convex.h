@@ -5,7 +5,6 @@
 #include "tumble/config.h"
 #include "tumble/math/types.h"
 #include "tumble/physics/collision/convex_manifold.h"
-#include "tumble/physics/collision/gjk.h"
 #include "tumble/physics/shapes/shapes.h"
 
 TUMBLE_NAMESPACE_BEGIN

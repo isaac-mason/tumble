@@ -11,7 +11,6 @@
 #include "tumble/physics/constraints/contact_settings.h"
 #include "tumble/physics/contacts.h"
 #include "tumble/physics/events.h"
-#include "tumble/physics/manifold/manifold.h"
 #include "tumble/physics/world_settings.h"
 #include "tumble/util/collections.h"
 

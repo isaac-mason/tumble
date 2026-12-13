@@ -3,7 +3,6 @@
 #include <stdint.h>
 
 #include "tumble/config.h"
-#include "tumble/math/simd.h"
 #include "tumble/math/types.h"
 #include "tumble/physics/body/bodies.h"
 #include "tumble/physics/broadphase/body_visitor.h"
