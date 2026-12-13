@@ -10,6 +10,7 @@
 #include "tumble/physics/collision/cast_utils.h"
 #include "tumble/physics/shapes/child_walk.h"
 #include "tumble/physics/collision/gjk.h"
+#include "tumble/physics/shapes/cast_overlap.h"
 #include "tumble/physics/collision/pair_manifold.h"
 #include "tumble/physics/collision/simplex.h"
 #include "tumble/physics/shapes/convex.h"
@@ -472,19 +473,12 @@ void collide_convex_vs_container(CollideShapeCollector &collector, const Collide
 
 namespace {
 
-/**
- * a cast that starts overlapping the triangle (the container's space), its separating axis and points from the triangle's manifold
- * against the shape at the start when the deepest point is asked for and the gjk cast has none; the cast direction as the
- * axis when the axis is degenerate otherwise
- */
 void resolve_starting_overlap(GjkCastShapeResult &result, const CastFrame &frame, Vec3f a, Vec3f b, Vec3f c, float radius) {
     const CastShapeSettings &settings = *frame.settings;
-    const float squared_tolerance = settings.collision_tolerance * settings.collision_tolerance;
-    const bool axis_invalid = vec3f::dot(result.separating_axis, result.separating_axis) < squared_tolerance;
-    static thread_local PolytopeScratch scratch;
-    ConvexGeometry geometry;
-    if (settings.return_deepest_point && result.lambda == 0.0f && (radius == 0.0f || axis_invalid) &&
-        convex::get_convex_geometry(geometry, frame.shape, frame.scale, scratch)) {
+    convex::resolve_overlap(result, settings, frame.displacement, radius, &frame.shape_in_container, [&](LocalManifold &manifold) {
+        static thread_local PolytopeScratch scratch;
+        ConvexGeometry geometry;
+        if (!convex::get_convex_geometry(geometry, frame.shape, frame.scale, scratch)) return false;
         Vec3f vertices[3] = {vec3f::transform_mat4(a, frame.container_in_shape), vec3f::transform_mat4(b, frame.container_in_shape),
                              vec3f::transform_mat4(c, frame.container_in_shape)};
         const Vec3f normal = vec3f::cross(vec3f::subtract(vertices[1], vertices[0]), vec3f::subtract(vertices[2], vertices[0]));
@@ -493,31 +487,10 @@ void resolve_starting_overlap(GjkCastShapeResult &result, const CastFrame &frame
         vec3f::store(triangle[0], vertices[0]);
         vec3f::store(triangle[1], vertices[behind ? 2 : 1]);
         vec3f::store(triangle[2], vertices[behind ? 1 : 2]);
-        LocalManifold manifold;
         convex::collide_geometry_and_triangle(manifold, geometry, triangle, 0b111, settings.extra_radius, nullptr);
-        if (manifold.count == 0) {
-            result.hit = false;
-            return;
-        }
-        uint32_t deepest = 0;
-        for (uint32_t i = 1; i < manifold.count; i++) {
-            if (manifold.points[i].separation < manifold.points[deepest].separation) deepest = i;
-        }
-        const Vec3f n = vec3f::load(manifold.normal);
-        Vec3f on_convex, on_triangle;
-        convex::surface_witnesses(on_convex, on_triangle, vec3f::load(manifold.points[deepest].point), vec3f::negate(n),
-                                  manifold.points[deepest].separation, manifold.points_on_b);
-        result.separating_axis = mat4f::multiply3x3_vec(frame.shape_in_container, vec3f::negate(n));
-        result.point_a = vec3f::transform_mat4(on_convex, frame.shape_in_container);
-        result.point_b = vec3f::transform_mat4(on_triangle, frame.shape_in_container);
-        return;
-    }
-    if (axis_invalid) result.separating_axis = frame.displacement;
+        return true;
+    });
 }
-
-}  // namespace
-
-namespace {
 
 constexpr float SWEEP_CULL_SLACK = 1e-3f;
 

@@ -6,6 +6,7 @@
 #include "tumble/math/scalar.h"
 #include "tumble/math/vec3f.h"
 #include "tumble/physics/collision/gjk.h"
+#include "tumble/physics/shapes/cast_overlap.h"
 #include "tumble/physics/collision/simplex.h"
 #include "tumble/physics/collision/support.h"
 #include "tumble/physics/shapes/box.h"
@@ -240,10 +241,7 @@ void add_manifold_hit(CollideShapeCollector &collector, const CollideShapeSettin
                       const Mat4f &b_in_a, const Mat4f &a_in_world, Vec3f scale_a, Vec3f scale_b) {
     if (manifold.count == 0) return;
 
-    uint32_t deepest = 0;
-    for (uint32_t i = 1; i < manifold.count; i++) {
-        if (manifold.points[i].separation < manifold.points[deepest].separation) deepest = i;
-    }
+    const uint32_t deepest = deepest_point(manifold);
     const float penetration = -manifold.points[deepest].separation;
     if (-penetration >= collector.early_out_fraction) return;
 
@@ -354,10 +352,7 @@ void add_reversed_hit(CollideShapeCollector &collector, const CollideShapeSettin
                       const SupportingFace *face_b, uint32_t primitive) {
     if (manifold.count == 0) return;
 
-    uint32_t deepest = 0;
-    for (uint32_t i = 1; i < manifold.count; i++) {
-        if (manifold.points[i].separation < manifold.points[deepest].separation) deepest = i;
-    }
+    const uint32_t deepest = deepest_point(manifold);
     const float penetration = -manifold.points[deepest].separation;
     if (-penetration >= collector.early_out_fraction) return;
 
@@ -517,38 +512,15 @@ void collide_convex_vs_convex_local(CollideShapeCollector &collector, const Coll
 
 /* cast convex vs convex */
 
-/**
- * a cast that starts overlapping, its separating axis and points from the shapes' manifold at the start when the deepest
- * point is asked for and the gjk cast has none (no radius to measure it by, or a degenerate axis); the cast direction
- * as the axis when the axis is degenerate otherwise
- */
 static void resolve_starting_overlap(GjkCastShapeResult &result, const CastShapeSettings &settings, const Shape *shape_a, Vec3f scale_a,
                                      const Shape *shape_b, Vec3f scale_b, const Mat4f &a_in_b, Vec3f displacement, float radii) {
-    const float squared_tolerance = settings.collision_tolerance * settings.collision_tolerance;
-    const bool axis_invalid = vec3f::dot(result.separating_axis, result.separating_axis) < squared_tolerance;
-    if (settings.return_deepest_point && result.lambda == 0.0f && (radii == 0.0f || axis_invalid)) {
+    resolve_overlap(result, settings, displacement, radii, nullptr, [&](LocalManifold &manifold) {
         ConvexGeometry geometry_a, geometry_b;
-        if (get_convex_geometry(geometry_a, shape_a, scale_a, g_pair_scratch[0]) && get_convex_geometry(geometry_b, shape_b, scale_b, g_pair_scratch[1])) {
-            LocalManifold manifold;
-            collide_geometries(manifold, geometry_b, geometry_a, a_in_b, settings.extra_radius, nullptr);
-            if (manifold.count == 0) {
-                result.hit = false;
-                return;
-            }
-            uint32_t deepest = 0;
-            for (uint32_t i = 1; i < manifold.count; i++) {
-                if (manifold.points[i].separation < manifold.points[deepest].separation) deepest = i;
-            }
-            const Vec3f normal = vec3f::load(manifold.normal);
-            const Vec3f middle = vec3f::load(manifold.points[deepest].point);
-            const float half = 0.5f * manifold.points[deepest].separation;
-            result.separating_axis = vec3f::negate(normal);
-            result.point_b = vec3f::scale_and_add(middle, normal, -half);
-            result.point_a = vec3f::scale_and_add(middle, normal, half);
-            return;
-        }
-    }
-    if (axis_invalid) result.separating_axis = displacement;
+        if (!get_convex_geometry(geometry_a, shape_a, scale_a, g_pair_scratch[0]) ||
+            !get_convex_geometry(geometry_b, shape_b, scale_b, g_pair_scratch[1])) return false;
+        collide_geometries(manifold, geometry_b, geometry_a, a_in_b, settings.extra_radius, nullptr);
+        return true;
+    });
 }
 
 void cast_pose(Mat4f &a_in_b, Mat4f &b_in_world, Vec3f &displacement_in_b, const Transform &a, const Transform &b, Vec3f displacement) {

@@ -28,19 +28,65 @@ TUMBLE_NAMESPACE_BEGIN
 namespace triangle_mesh {
 
 
-/** the walks' fixed stacks: each pop pushes at most two, so this holds any tree up to this deep */
-static constexpr int32_t STACK_SIZE = triangle_mesh_bvh::STACK_SIZE;
+struct Entry {
+    int32_t node;
+    float fraction;
+};
 
-static inline void push_node(int32_t *stack_nodes, int32_t &stack_size, int32_t node) {
-    TUMBLE_ASSERT(stack_size < STACK_SIZE);
-    stack_nodes[stack_size++] = node;
+template <typename Distance, typename Cutoff, typename Nearer, typename Visit>
+static void walk_triangles(const TriangleMeshShape::Data &data, Distance distance, Cutoff cutoff, Nearer nearer, Visit visit) {
+    const BvhNode *nodes = data.nodes;
+    Entry stack[triangle_mesh_bvh::STACK_SIZE];
+    uint32_t size = 0;
+    stack[size++] = {0, -scalar::INF};
+    while (size > 0) {
+        const Entry entry = stack[--size];
+        if (entry.fraction >= cutoff()) continue;
+        if (bvh::node_is_leaf(nodes, entry.node)) {
+            const uint32_t start = triangle_mesh_bvh::node_tri_start(nodes, entry.node);
+            const uint32_t count = triangle_mesh_bvh::node_tri_count(nodes, entry.node);
+            for (uint32_t i = start; i < start + count; i++) {
+                if (!visit(i)) return;
+            }
+            continue;
+        }
+        const int32_t left = bvh::node_left(entry.node);
+        const int32_t right = bvh::node_right(nodes, entry.node);
+        const Entry a{left, distance(left)}, b{right, distance(right)};
+        const float limit = cutoff();
+        TUMBLE_ASSERT(size + 2 <= triangle_mesh_bvh::STACK_SIZE);
+        if (a.fraction < limit && b.fraction < limit) {
+            const bool left_first = nearer(a, b);
+            stack[size++] = left_first ? b : a;
+            stack[size++] = left_first ? a : b;
+        } else if (a.fraction < limit) {
+            stack[size++] = a;
+        } else if (b.fraction < limit) {
+            stack[size++] = b;
+        }
+    }
 }
 
-static inline void push_node(int32_t *stack_nodes, float *stack_dist, int32_t &stack_size, int32_t node, float distance) {
-    TUMBLE_ASSERT(stack_size < STACK_SIZE);
-    stack_nodes[stack_size] = node;
-    stack_dist[stack_size] = distance;
-    stack_size++;
+template <typename Nearer, typename Visit>
+static void walk_overlapping(const TriangleMeshShape::Data &data, const AABox &bounds, Nearer nearer, Visit visit) {
+    if (data.node_count == 0 || !bvh::node_intersects_box(data.nodes, 0, bounds)) return;
+    auto distance = [&](int32_t node) { return bvh::node_intersects_box(data.nodes, node, bounds) ? 0.0f : scalar::INF; };
+    walk_triangles(data, distance, [] { return scalar::INF; }, nearer, visit);
+}
+
+static bool nearer_entry(Entry a, Entry b) { return a.fraction <= b.fraction; }
+
+template <typename Visit>
+static void walk_cast(const TriangleMeshShape::Data &data, const CastShapeCollector &collector, const Rayf &ray, Vec3f extents, Visit visit) {
+    auto distance = [&](int32_t node) {
+        return cast_utils::ray_distance_to_box3(ray, aabox::expand_by_extents(aabox::load(data.nodes[node].bounds), extents));
+    };
+    auto cutoff = [&] { return scalar::max(scalar::FLOAT_MIN_NORMAL, collector.early_out_fraction); };
+    walk_triangles(data, distance, cutoff, nearer_entry, [&](uint32_t index) {
+        if (collector.early_out_fraction <= -collector::UNBOUNDED) return false;
+        visit(index);
+        return true;
+    });
 }
 
 Shape *create(const TriangleMeshShapeSettings &settings) {
@@ -163,72 +209,35 @@ void cast_ray_vs_triangle_mesh(CastRayCollector &collector, const CastRaySetting
     bool found_hit = false;
     RayIntersectsTriangleResult hit_result = cast_utils::create_result();
 
-    int32_t stack_nodes[STACK_SIZE];
-    float stack_dist[STACK_SIZE];
-    int32_t stack_size = 0;
-    push_node(stack_nodes, stack_dist, stack_size, 0, -scalar::INF);  // root always visited
+    auto distance = [&](int32_t node) { return cast_utils::ray_fraction_to_box3(local_ray.origin, inv_displacement, aabox::load(nodes[node].bounds)); };
+    walk_triangles(data, distance, [&] { return early_out; }, nearer_entry, [&](uint32_t triangle_index) {
+        if (early_out <= 0.0f) return false;
+        Vec3f a, b, c;
+        triangle_mesh_data::get_triangle_vertices(a, b, c, data, triangle_index);
 
-    while (stack_size > 0) {
-        stack_size--;
-        const int32_t node = stack_nodes[stack_size];
-        const float node_distance = stack_dist[stack_size];
+        // note: no per-triangle aabb test, the bvh node aabb already provides tight culling
+        // and the ray x triangle test is cheap next to a triangle manifold or a shape cast
+        cast_utils::ray_intersects_triangle(hit_result, local_ray, max_t, a, b, c, backface_culling);
 
-        // early out: if fraction to this node >= closest hit, skip it. a node is only ever pushed
-        // with a finite entry fraction, so no re-test of its bounds is needed here
-        if (node_distance >= early_out) continue;
+        // the triangle test already rejected anything beyond max_t
+        if (hit_result.hit) {
+            found_hit = true;
 
-        if (bvh::node_is_leaf(nodes, node)) {
-            // leaf: check triangles
-            const uint32_t tri_start = triangle_mesh_bvh::node_tri_start(nodes, node);
-            const uint32_t tri_count = triangle_mesh_bvh::node_tri_count(nodes, node);
-            for (uint32_t i = 0; i < tri_count; i++) {
-                // an any-hit collector drops its early-out to zero: nothing further can qualify
-                if (early_out <= 0.0f) break;
+            SubShapeIdBuilder triangle_sub_shape_id;
+            sub_shape::push_index(triangle_sub_shape_id, sub_shape_id, triangle_index, data.triangle_count);
 
-                const uint32_t triangle_index = tri_start + i;
-                Vec3f a, b, c;
-                triangle_mesh_data::get_triangle_vertices(a, b, c, data, triangle_index);
+            CastRayHit hit = cast_ray::create_hit();
+            hit.status = CastRayStatus::COLLIDING;
+            hit.fraction = hit_result.fraction;
+            hit.sub_shape_id = triangle_sub_shape_id.value;
+            hit.body_id_b = collector.body_id_b;
+            cast_ray::add_hit(collector, hit);
 
-                // note: no per-triangle aabb test, the bvh node aabb already provides tight culling
-                // and the ray x triangle test is cheap next to a triangle manifold or a shape cast
-                cast_utils::ray_intersects_triangle(hit_result, local_ray, max_t, a, b, c, backface_culling);
-
-                // the triangle test already rejected anything beyond max_t
-                if (hit_result.hit) {
-                    found_hit = true;
-
-                    SubShapeIdBuilder triangle_sub_shape_id;
-                    sub_shape::push_index(triangle_sub_shape_id, sub_shape_id, triangle_index, data.triangle_count);
-
-                    CastRayHit hit = cast_ray::create_hit();
-                    hit.status = CastRayStatus::COLLIDING;
-                    hit.fraction = hit_result.fraction;
-                    hit.sub_shape_id = triangle_sub_shape_id.value;
-                    hit.body_id_b = collector.body_id_b;
-                    cast_ray::add_hit(collector, hit);
-
-                    early_out = collector.early_out_fraction;
-                    max_t = early_out < 1.0f ? early_out * ray.length : ray.length;
-                }
-            }
-        } else {
-            // internal node: entry fractions of both children; push the farther child first so the
-            // closer one is popped first
-            const int32_t left = bvh::node_left(node);
-            const int32_t right = bvh::node_right(nodes, node);
-
-            const float left_dist = cast_utils::ray_fraction_to_box3(local_ray.origin, inv_displacement, aabox::load(nodes[left].bounds));
-            const float right_dist = cast_utils::ray_fraction_to_box3(local_ray.origin, inv_displacement, aabox::load(nodes[right].bounds));
-
-            if (left_dist <= right_dist) {
-                if (right_dist < early_out) push_node(stack_nodes, stack_dist, stack_size, right, right_dist);
-                if (left_dist < early_out) push_node(stack_nodes, stack_dist, stack_size, left, left_dist);
-            } else {
-                if (left_dist < early_out) push_node(stack_nodes, stack_dist, stack_size, left, left_dist);
-                if (right_dist < early_out) push_node(stack_nodes, stack_dist, stack_size, right, right_dist);
-            }
+            early_out = collector.early_out_fraction;
+            max_t = early_out < 1.0f ? early_out * ray.length : ray.length;
         }
-    }
+        return early_out > 0.0f;
+    });
 
     if (!found_hit) cast_ray::add_miss(collector);
 }
@@ -301,7 +310,6 @@ void cast_convex_vs_triangle_mesh(CastShapeCollector &collector, const CastShape
                                   Vec3f displacement_a, const Shape *shape_b, const SubShapeIdBuilder &sub_shape_id_b,
                                   const Transform &transform_b) {
     const TriangleMeshShape::Data &data = *shapes::as<TriangleMeshShape>(shape_b).data;
-    const BvhNode *nodes = data.nodes;
 
     if (data.node_count == 0) return;
 
@@ -310,64 +318,20 @@ void cast_convex_vs_triangle_mesh(CastShapeCollector &collector, const CastShape
     const Rayf &walk_ray = frame.walk_ray;
     const Vec3f half_extents = frame.half_extents;
 
-    int32_t stack_nodes[STACK_SIZE];
-    float stack_dist[STACK_SIZE];
-    int32_t stack_size = 0;
-    push_node(stack_nodes, stack_dist, stack_size, 0, 0.0f);  // root always visited
+    walk_cast(data, collector, walk_ray, half_extents, [&](uint32_t triangle_index) {
+        // triangle aabb (precomputed at build) expanded by the cast shape's half-extents
+        const float *triangle_aabb = data.triangle_aabbs + triangle_index * 6;
+        const AABox tri_bounds = aabox::expand_by_extents({vec3f::load(triangle_aabb, 0), vec3f::load(triangle_aabb, 3)}, half_extents);
 
-    while (stack_size > 0) {
-        stack_size--;
-        const int32_t node = stack_nodes[stack_size];
-        const float node_distance = stack_dist[stack_size];
+        // early out: ray x triangle expanded bounds
+        if (!cast_utils::ray_hits_box3(walk_ray, tri_bounds)) return;
 
-        // early out: if fraction to this node >= closest hit, skip it
-        if (node_distance >= scalar::max(scalar::FLOAT_MIN_NORMAL, collector.early_out_fraction)) continue;
-
-        if (bvh::node_is_leaf(nodes, node)) {
-            const uint32_t tri_start = triangle_mesh_bvh::node_tri_start(nodes, node);
-            const uint32_t tri_count = triangle_mesh_bvh::node_tri_count(nodes, node);
-
-            for (uint32_t i = 0; i < tri_count; i++) {
-                const uint32_t triangle_index = tri_start + i;
-
-                // triangle aabb (precomputed at build) expanded by the cast shape's half-extents
-                const float *triangle_aabb = data.triangle_aabbs + triangle_index * 6;
-                const AABox tri_bounds = aabox::expand_by_extents({vec3f::load(triangle_aabb, 0), vec3f::load(triangle_aabb, 3)}, half_extents);
-
-                // early out: ray x triangle expanded bounds
-                if (!cast_utils::ray_hits_box3(walk_ray, tri_bounds)) continue;
-
-                // stop once the collector wants no more hits
-                if (collector.early_out_fraction <= -collector::UNBOUNDED) return;
-
-                Vec3f a, b, c;
-                triangle_mesh_data::get_triangle_vertices(a, b, c, data, triangle_index);
-                SubShapeIdBuilder triangle_sub_shape_id;
-                sub_shape::push_index(triangle_sub_shape_id, sub_shape_id_b, triangle_index, data.triangle_count);
-                container::cast_triangle(collector, frame, a, b, c, triangle_mesh_data::get_active_edges(data, triangle_index), triangle_sub_shape_id.value);
-            }
-        } else {
-            // internal node: entry fractions of both children's bounds expanded by the cast shape's
-            // half-extents, along the ray from the swept aabb centre
-            const int32_t left = bvh::node_left(node);
-            const int32_t right = bvh::node_right(nodes, node);
-
-            const float left_dist = cast_utils::ray_distance_to_box3(walk_ray, aabox::expand_by_extents(aabox::load(nodes[left].bounds), half_extents));
-            const float right_dist = cast_utils::ray_distance_to_box3(walk_ray, aabox::expand_by_extents(aabox::load(nodes[right].bounds), half_extents));
-
-            // floored at FLT_MIN so nodes the cast starts inside survive a hit at fraction 0
-            const float positive_early_out = scalar::max(scalar::FLOAT_MIN_NORMAL, collector.early_out_fraction);
-
-            // push farther child first (so closer child is on top of stack), lifo traversal
-            if (left_dist <= right_dist) {
-                if (right_dist < positive_early_out) push_node(stack_nodes, stack_dist, stack_size, right, right_dist);
-                if (left_dist < positive_early_out) push_node(stack_nodes, stack_dist, stack_size, left, left_dist);
-            } else {
-                if (left_dist < positive_early_out) push_node(stack_nodes, stack_dist, stack_size, left, left_dist);
-                if (right_dist < positive_early_out) push_node(stack_nodes, stack_dist, stack_size, right, right_dist);
-            }
-        }
-    }
+        Vec3f a, b, c;
+        triangle_mesh_data::get_triangle_vertices(a, b, c, data, triangle_index);
+        SubShapeIdBuilder triangle_sub_shape_id;
+        sub_shape::push_index(triangle_sub_shape_id, sub_shape_id_b, triangle_index, data.triangle_count);
+        container::cast_triangle(collector, frame, a, b, c, triangle_mesh_data::get_active_edges(data, triangle_index), triangle_sub_shape_id.value);
+    });
 }
 
 /* collide shape */
@@ -426,44 +390,11 @@ void collide_convex_vs_triangle_mesh(CollideShapeCollector &collector, const Col
     // query shape centre in b's space for the centre-to-centre distance ordering
     const Vec3f query_center = aabox::center(query_bounds);
 
-    int32_t stack_nodes[STACK_SIZE];
-    int32_t stack_size = 0;
-    if (!bvh::node_intersects_box(nodes, 0, query_bounds)) return;
-    push_node(stack_nodes, stack_size, 0);
-
-    while (stack_size > 0) {
-        const int32_t node = stack_nodes[--stack_size];
-
-        if (bvh::node_is_leaf(nodes, node)) {
-            const uint32_t tri_start = triangle_mesh_bvh::node_tri_start(nodes, node);
-            const uint32_t tri_count = triangle_mesh_bvh::node_tri_count(nodes, node);
-            for (uint32_t i = 0; i < tri_count; i++) {
-                if (collide_convex_and_triangle(query, tri_start + i)) return;
-            }
-        } else {
-            const int32_t left = bvh::node_left(node);
-            const int32_t right = bvh::node_right(nodes, node);
-
-            const bool left_overlaps = bvh::node_intersects_box(nodes, left, query_bounds);
-            const bool right_overlaps = bvh::node_intersects_box(nodes, right, query_bounds);
-            if (!left_overlaps || !right_overlaps) {
-                if (left_overlaps) push_node(stack_nodes, stack_size, left);
-                if (right_overlaps) push_node(stack_nodes, stack_size, right);
-                continue;
-            }
-            // Only overlapping siblings need a traversal order. Visit the nearer centre first.
-            const float left_dist = vec3f::squared_distance(query_center, bvh::node_get_center(nodes, left));
-            const float right_dist = vec3f::squared_distance(query_center, bvh::node_get_center(nodes, right));
-
-            if (left_dist <= right_dist) {
-                push_node(stack_nodes, stack_size, right);
-                push_node(stack_nodes, stack_size, left);
-            } else {
-                push_node(stack_nodes, stack_size, left);
-                push_node(stack_nodes, stack_size, right);
-            }
-        }
-    }
+    auto nearer = [&](Entry a, Entry b) {
+        return vec3f::squared_distance(query_center, bvh::node_get_center(nodes, a.node)) <=
+               vec3f::squared_distance(query_center, bvh::node_get_center(nodes, b.node));
+    };
+    walk_overlapping(data, query_bounds, nearer, [&](uint32_t i) { return !collide_convex_and_triangle(query, i); });
 }
 
 /* leaves */
@@ -480,33 +411,9 @@ static void make_leaf(ShapeLeaf &leaf, const TriangleMeshShape::Data &data, uint
     leaf.active_edges = triangle_mesh_data::get_active_edges(data, triangle_index);
 }
 
-/** every triangle of a node the box meets, from the bvh, as `visit` takes it */
-template <typename Visit>
-static void walk_triangles(const TriangleMeshShape::Data &data, const AABox &bounds, Visit visit) {
-    if (data.node_count == 0) return;
-    const BvhNode *nodes = data.nodes;
-    int32_t stack_nodes[STACK_SIZE];
-    int32_t stack_size = 0;
-    push_node(stack_nodes, stack_size, 0);
-    while (stack_size > 0) {
-        const int32_t node = stack_nodes[--stack_size];
-        if (!bvh::node_intersects_box(nodes, node, bounds)) continue;
-        if (bvh::node_is_leaf(nodes, node)) {
-            const uint32_t tri_start = triangle_mesh_bvh::node_tri_start(nodes, node);
-            const uint32_t tri_count = triangle_mesh_bvh::node_tri_count(nodes, node);
-            for (uint32_t i = 0; i < tri_count; i++) {
-                if (!visit(tri_start + i)) return;
-            }
-        } else {
-            push_node(stack_nodes, stack_size, bvh::node_right(nodes, node));
-            push_node(stack_nodes, stack_size, bvh::node_left(node));
-        }
-    }
-}
-
 static void for_each_leaf(const Shape *shape, const AABox &bounds, LeafVisitor visit, void *context) {
     const TriangleMeshShape::Data &data = *shapes::as<TriangleMeshShape>(shape).data;
-    walk_triangles(data, bounds, [&](uint32_t index) {
+    walk_overlapping(data, bounds, [](Entry, Entry) { return true; }, [&](uint32_t index) {
         ShapeLeaf leaf;
         make_leaf(leaf, data, index);
         return visit(context, leaf);
@@ -583,7 +490,6 @@ void cast_sphere_vs_triangle_mesh(CastShapeCollector &collector, const CastShape
                                   Vec3f displacement_a, const Shape *shape_b, const SubShapeIdBuilder &sub_shape_id_b,
                                   const Transform &transform_b) {
     const TriangleMeshShape::Data &data = *shapes::as<TriangleMeshShape>(shape_b).data;
-    const BvhNode *nodes = data.nodes;
 
     if (data.node_count == 0) return;
 
@@ -626,169 +532,126 @@ void cast_sphere_vs_triangle_mesh(CastShapeCollector &collector, const CastShape
 
     ClosestPointOnTriangleResult closest_point = triangle::create_closest_point_on_triangle_result();
 
-    int32_t stack_nodes[STACK_SIZE];
-    float stack_dist[STACK_SIZE];
-    int32_t stack_size = 0;
-    push_node(stack_nodes, stack_dist, stack_size, 0, 0.0f);  // root always visited
+    walk_cast(data, collector, walk_ray, walk_radius, [&](uint32_t triangle_index) {
+        // scaled triangle vertices, relative to the sweep start
+        Vec3f rv0, rv1, rv2;
+        triangle_mesh_data::get_triangle_vertices(rv0, rv1, rv2, data, triangle_index);
+        rv0 = vec3f::multiply(rv0, scale_b);
+        rv1 = vec3f::multiply(rv1, scale_b);
+        rv2 = vec3f::multiply(rv2, scale_b);
+        rv0 = vec3f::subtract(rv0, start);
+        rv1 = vec3f::subtract(rv1, start);
+        rv2 = vec3f::subtract(rv2, start);
 
-    while (stack_size > 0) {
-        stack_size--;
-        const int32_t node = stack_nodes[stack_size];
-        const float node_distance = stack_dist[stack_size];
+        // triangle normal
+        Vec3f edge1 = vec3f::subtract(rv1, rv0);
+        Vec3f edge2 = vec3f::subtract(rv2, rv0);
+        Vec3f triangle_normal = vec3f::cross(edge1, edge2);
+        const float triangle_normal_len = vec3f::length(triangle_normal);
 
-        // early out: if fraction to this node >= closest hit, skip it
-        if (node_distance >= scalar::max(scalar::FLOAT_MIN_NORMAL, collector.early_out_fraction)) continue;
+        if (triangle_normal_len == 0.0f) return;  // degenerate triangle
 
-        if (bvh::node_is_leaf(nodes, node)) {
-            // leaf node: test triangles
-            const uint32_t tri_start = triangle_mesh_bvh::node_tri_start(nodes, node);
-            const uint32_t tri_count = triangle_mesh_bvh::node_tri_count(nodes, node);
+        triangle_normal = vec3f::scale(triangle_normal, scale_sign / triangle_normal_len);
 
-            for (uint32_t i = 0; i < tri_count; i++) {
-                if (collector.early_out_fraction <= -collector::UNBOUNDED) return;
+        // backface check
+        const float normal_dot_direction = vec3f::dot(triangle_normal, direction);
+        const bool back_facing = normal_dot_direction > 0.0f;
+        if (!settings.collide_with_backfaces_triangles && back_facing) return;
 
-                const uint32_t triangle_index = tri_start + i;
+        const uint32_t triangle_active_edges = triangle_mesh_data::get_active_edges(data, triangle_index);
 
-                // scaled triangle vertices, relative to the sweep start
-                Vec3f rv0, rv1, rv2;
-                triangle_mesh_data::get_triangle_vertices(rv0, rv1, rv2, data, triangle_index);
-                rv0 = vec3f::multiply(rv0, scale_b);
-                rv1 = vec3f::multiply(rv1, scale_b);
-                rv2 = vec3f::multiply(rv2, scale_b);
-                rv0 = vec3f::subtract(rv0, start);
-                rv1 = vec3f::subtract(rv1, start);
-                rv2 = vec3f::subtract(rv2, start);
+        // case 1: already penetrating at t=0
+        if (scalar::abs(vec3f::dot(rv0, triangle_normal)) <= sphere_radius) {
+            triangle::get_closest_point_on_triangle(closest_point, rv0, rv1, rv2);
+            const Vec3f q = closest_point.point;
+            const float q_len_sq = closest_point.distance_sq;
 
-                // triangle normal
-                Vec3f edge1 = vec3f::subtract(rv1, rv0);
-                Vec3f edge2 = vec3f::subtract(rv2, rv0);
-                Vec3f triangle_normal = vec3f::cross(edge1, edge2);
-                const float triangle_normal_len = vec3f::length(triangle_normal);
+            if (q_len_sq <= sphere_radius * sphere_radius) {
+                const float q_len = scalar::sqrt(q_len_sq);
+                const float penetration_depth = sphere_radius - q_len;
 
-                if (triangle_normal_len == 0.0f) continue;  // degenerate triangle
+                if (-penetration_depth >= collector.early_out_fraction) return;
 
-                triangle_normal = vec3f::scale(triangle_normal, scale_sign / triangle_normal_len);
+                Vec3f contact_normal = vec3f::make(0.0f, 1.0f, 0.0f);
+                if (q_len > 0.0f) (contact_normal = vec3f::scale(q, 1.0f / q_len));
+                const Vec3f contact_point_a = vec3f::scale_and_add(q, contact_normal, penetration_depth);
+                const Vec3f contact_point_b = q;
 
-                // backface check
-                const float normal_dot_direction = vec3f::dot(triangle_normal, direction);
-                const bool back_facing = normal_dot_direction > 0.0f;
-                if (!settings.collide_with_backfaces_triangles && back_facing) continue;
-
-                const uint32_t triangle_active_edges = triangle_mesh_data::get_active_edges(data, triangle_index);
-
-                // case 1: already penetrating at t=0
-                if (scalar::abs(vec3f::dot(rv0, triangle_normal)) <= sphere_radius) {
-                    triangle::get_closest_point_on_triangle(closest_point, rv0, rv1, rv2);
-                    const Vec3f q = closest_point.point;
-                    const float q_len_sq = closest_point.distance_sq;
-
-                    if (q_len_sq <= sphere_radius * sphere_radius) {
-                        const float q_len = scalar::sqrt(q_len_sq);
-                        const float penetration_depth = sphere_radius - q_len;
-
-                        if (-penetration_depth >= collector.early_out_fraction) continue;
-
-                        Vec3f contact_normal = vec3f::make(0.0f, 1.0f, 0.0f);
-                        if (q_len > 0.0f) (contact_normal = vec3f::scale(q, 1.0f / q_len));
-                        const Vec3f contact_point_a = vec3f::scale_and_add(q, contact_normal, penetration_depth);
-                        const Vec3f contact_point_b = q;
-
-                        cast_sphere_vs_triangle_mesh_add_hit(context, rv0, rv1, rv2, back_facing, triangle_normal, triangle_active_edges, triangle_index, 0.0f,
-                                                             contact_point_a, contact_point_b, contact_normal);
-                        continue;
-                    }
-                }
-
-                // case 2: plane intersection test
-                const float abs_normal_dot_direction = scalar::abs(normal_dot_direction);
-                if (abs_normal_dot_direction > 1e-6f) {
-                    // the point on the sphere that hits the plane first
-                    const Vec3f d = vec3f::scale(triangle_normal, scalar::sign(normal_dot_direction) * sphere_radius);
-
-                    const Vec3f plane_intersection_temp = vec3f::subtract(rv0, d);
-                    const float plane_intersection = vec3f::dot(plane_intersection_temp, triangle_normal) / normal_dot_direction;
-
-                    // check if hit is within sweep range
-                    if (plane_intersection * abs_normal_dot_direction >= -sphere_radius && plane_intersection < collector.early_out_fraction &&
-                        plane_intersection >= 0.0f) {
-                        // contact point on plane
-                        Vec3f p = vec3f::scale_and_add(d, direction, plane_intersection);
-
-                        // check if this is an interior point
-                        const Vec3f v0_rel = vec3f::subtract(rv0, p);
-                        const Vec3f v1_rel = vec3f::subtract(rv1, p);
-                        const Vec3f v2_rel = vec3f::subtract(rv2, p);
-                        BarycentricCoordinatesResult barycentric = closest_points::create_barycentric_coordinates_result();
-                        closest_points::compute_barycentric_coordinates_3d(barycentric, v0_rel, v1_rel, v2_rel, 1e-10f);
-                        if (barycentric.is_valid && barycentric.u >= 0.0f && barycentric.v >= 0.0f && barycentric.w >= 0.0f) {
-                            // interior hit, all edges active
-                            const Vec3f contact_normal = back_facing ? triangle_normal : vec3f::negate(triangle_normal);
-                            cast_sphere_vs_triangle_mesh_add_hit(context, rv0, rv1, rv2, back_facing, triangle_normal, 0b111, triangle_index,
-                                                                 plane_intersection, p, p, contact_normal);
-                            continue;
-                        }
-                    }
-                }
-
-                // case 3: edge and vertex tests
-                float fraction = scalar::INF;
-
-                // test 3 edges (swept sphere vs cylinder)
-                fraction = scalar::min(fraction, sphere_triangle::ray_cylinder(direction, rv0, rv1, sphere_radius));
-                fraction = scalar::min(fraction, sphere_triangle::ray_cylinder(direction, rv1, rv2, sphere_radius));
-                fraction = scalar::min(fraction, sphere_triangle::ray_cylinder(direction, rv2, rv0, sphere_radius));
-
-                // test 3 vertices (swept sphere vs sphere)
-                fraction = scalar::min(fraction, sphere_triangle::ray_sphere_from_origin(direction, rv0, sphere_radius));
-                fraction = scalar::min(fraction, sphere_triangle::ray_sphere_from_origin(direction, rv1, sphere_radius));
-                fraction = scalar::min(fraction, sphere_triangle::ray_sphere_from_origin(direction, rv2, sphere_radius));
-
-                // check if we have a valid hit
-                if (fraction >= 0.0f && fraction < collector.early_out_fraction) {
-                    // sphere center at collision point
-                    Vec3f p = vec3f::scale(direction, fraction);
-
-                    // closest point on triangle
-                    const Vec3f v0_relative_to_hit = vec3f::subtract(rv0, p);
-                    const Vec3f v1_relative_to_hit = vec3f::subtract(rv1, p);
-                    const Vec3f v2_relative_to_hit = vec3f::subtract(rv2, p);
-                    triangle::get_closest_point_on_triangle(closest_point, v0_relative_to_hit, v1_relative_to_hit, v2_relative_to_hit);
-
-                    // the distance between p and the triangle should be the radius, but floating point accuracy can put p on the
-                    // plane with q zero, so fall back to the normal the triangle is hit along
-                    const Vec3f q = closest_point.point;
-                    Vec3f contact_normal, contact_point_ab;
-                    const float q_len_sq = vec3f::squared_length(q);
-                    if (q_len_sq > scalar::FLOAT_MIN_NORMAL) (contact_normal = vec3f::scale(q, 1.0f / scalar::sqrt(q_len_sq)));
-                    else if (back_facing) contact_normal = triangle_normal;
-                    else (contact_normal = vec3f::negate(triangle_normal));
-                    contact_point_ab = vec3f::add(p, q);
-
-                    cast_sphere_vs_triangle_mesh_add_hit(context, rv0, rv1, rv2, back_facing, triangle_normal, triangle_active_edges, triangle_index, fraction,
-                                                         contact_point_ab, contact_point_ab, contact_normal);
-                }
-            }
-        } else {
-            // internal node: distance-order both children along the cast ray, node bounds expanded by the sphere radius
-            const int32_t left = bvh::node_left(node);
-            const int32_t right = bvh::node_right(nodes, node);
-
-            const float left_dist = cast_utils::ray_distance_to_box3(walk_ray, aabox::expand_by_extents(aabox::load(nodes[left].bounds), walk_radius));
-            const float right_dist = cast_utils::ray_distance_to_box3(walk_ray, aabox::expand_by_extents(aabox::load(nodes[right].bounds), walk_radius));
-
-            // floored at FLT_MIN so nodes the cast starts inside survive a hit at fraction 0
-            const float positive_early_out = scalar::max(scalar::FLOAT_MIN_NORMAL, collector.early_out_fraction);
-
-            // push farther child first (so closer child is on top of stack), lifo traversal
-            if (left_dist <= right_dist) {
-                if (right_dist < positive_early_out) push_node(stack_nodes, stack_dist, stack_size, right, right_dist);
-                if (left_dist < positive_early_out) push_node(stack_nodes, stack_dist, stack_size, left, left_dist);
-            } else {
-                if (left_dist < positive_early_out) push_node(stack_nodes, stack_dist, stack_size, left, left_dist);
-                if (right_dist < positive_early_out) push_node(stack_nodes, stack_dist, stack_size, right, right_dist);
+                cast_sphere_vs_triangle_mesh_add_hit(context, rv0, rv1, rv2, back_facing, triangle_normal, triangle_active_edges, triangle_index, 0.0f,
+                                                     contact_point_a, contact_point_b, contact_normal);
+                return;
             }
         }
-    }
+
+        // case 2: plane intersection test
+        const float abs_normal_dot_direction = scalar::abs(normal_dot_direction);
+        if (abs_normal_dot_direction > 1e-6f) {
+            // the point on the sphere that hits the plane first
+            const Vec3f d = vec3f::scale(triangle_normal, scalar::sign(normal_dot_direction) * sphere_radius);
+
+            const Vec3f plane_intersection_temp = vec3f::subtract(rv0, d);
+            const float plane_intersection = vec3f::dot(plane_intersection_temp, triangle_normal) / normal_dot_direction;
+
+            // check if hit is within sweep range
+            if (plane_intersection * abs_normal_dot_direction >= -sphere_radius && plane_intersection < collector.early_out_fraction &&
+                plane_intersection >= 0.0f) {
+                // contact point on plane
+                Vec3f p = vec3f::scale_and_add(d, direction, plane_intersection);
+
+                // check if this is an interior point
+                const Vec3f v0_rel = vec3f::subtract(rv0, p);
+                const Vec3f v1_rel = vec3f::subtract(rv1, p);
+                const Vec3f v2_rel = vec3f::subtract(rv2, p);
+                BarycentricCoordinatesResult barycentric = closest_points::create_barycentric_coordinates_result();
+                closest_points::compute_barycentric_coordinates_3d(barycentric, v0_rel, v1_rel, v2_rel, 1e-10f);
+                if (barycentric.is_valid && barycentric.u >= 0.0f && barycentric.v >= 0.0f && barycentric.w >= 0.0f) {
+                    // interior hit, all edges active
+                    const Vec3f contact_normal = back_facing ? triangle_normal : vec3f::negate(triangle_normal);
+                    cast_sphere_vs_triangle_mesh_add_hit(context, rv0, rv1, rv2, back_facing, triangle_normal, 0b111, triangle_index,
+                                                         plane_intersection, p, p, contact_normal);
+                    return;
+                }
+            }
+        }
+
+        // case 3: edge and vertex tests
+        float fraction = scalar::INF;
+
+        // test 3 edges (swept sphere vs cylinder)
+        fraction = scalar::min(fraction, sphere_triangle::ray_cylinder(direction, rv0, rv1, sphere_radius));
+        fraction = scalar::min(fraction, sphere_triangle::ray_cylinder(direction, rv1, rv2, sphere_radius));
+        fraction = scalar::min(fraction, sphere_triangle::ray_cylinder(direction, rv2, rv0, sphere_radius));
+
+        // test 3 vertices (swept sphere vs sphere)
+        fraction = scalar::min(fraction, sphere_triangle::ray_sphere_from_origin(direction, rv0, sphere_radius));
+        fraction = scalar::min(fraction, sphere_triangle::ray_sphere_from_origin(direction, rv1, sphere_radius));
+        fraction = scalar::min(fraction, sphere_triangle::ray_sphere_from_origin(direction, rv2, sphere_radius));
+
+        // check if we have a valid hit
+        if (fraction >= 0.0f && fraction < collector.early_out_fraction) {
+            // sphere center at collision point
+            Vec3f p = vec3f::scale(direction, fraction);
+
+            // closest point on triangle
+            const Vec3f v0_relative_to_hit = vec3f::subtract(rv0, p);
+            const Vec3f v1_relative_to_hit = vec3f::subtract(rv1, p);
+            const Vec3f v2_relative_to_hit = vec3f::subtract(rv2, p);
+            triangle::get_closest_point_on_triangle(closest_point, v0_relative_to_hit, v1_relative_to_hit, v2_relative_to_hit);
+
+            // the distance between p and the triangle should be the radius, but floating point accuracy can put p on the
+            // plane with q zero, so fall back to the normal the triangle is hit along
+            const Vec3f q = closest_point.point;
+            Vec3f contact_normal, contact_point_ab;
+            const float q_len_sq = vec3f::squared_length(q);
+            if (q_len_sq > scalar::FLOAT_MIN_NORMAL) (contact_normal = vec3f::scale(q, 1.0f / scalar::sqrt(q_len_sq)));
+            else if (back_facing) contact_normal = triangle_normal;
+            else (contact_normal = vec3f::negate(triangle_normal));
+            contact_point_ab = vec3f::add(p, q);
+
+            cast_sphere_vs_triangle_mesh_add_hit(context, rv0, rv1, rv2, back_facing, triangle_normal, triangle_active_edges, triangle_index, fraction,
+                                                 contact_point_ab, contact_point_ab, contact_normal);
+        }
+    });
 }
 
 ShapeDef def() {
