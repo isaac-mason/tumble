@@ -38,45 +38,16 @@ class Pool<Hit> {
     /** stable, and allocation free once the pool has seen as many hits */
     sort(before: (a: Hit, b: Hit) => boolean): void {
         const hits = this.hits;
-        const count = hits.length;
-        for (let start = 0; start < count; start += MERGE_RUN)
-            insertionSort(hits, start, Math.min(start + MERGE_RUN, count), before);
-        if (count <= MERGE_RUN) return;
-        const scratch = this.#scratch;
-        while (scratch.length < count) scratch.push(hits[0]!);
-        let source = hits;
-        let target = scratch;
-        for (let width = MERGE_RUN; width < count; width *= 2) {
-            for (let start = 0; start < count; start += 2 * width) {
-                const middle = Math.min(start + width, count);
-                const stop = Math.min(start + 2 * width, count);
-                let left = start;
-                let right = middle;
-                for (let out = start; out < stop; out++) {
-                    if (left < middle && (right >= stop || !before(source[right]!, source[left]!))) target[out] = source[left++]!;
-                    else target[out] = source[right++]!;
-                }
-            }
-            const swap = source;
-            source = target;
-            target = swap;
+        for (let i = 1; i < hits.length; i++) {
+            const moving = hits[i]!;
+            if (!before(moving, hits[i - 1]!)) continue;
+            let j = i;
+            do {
+                hits[j] = hits[j - 1]!;
+                j--;
+            } while (j > 0 && before(moving, hits[j - 1]!));
+            hits[j] = moving;
         }
-        if (source !== hits) for (let i = 0; i < count; i++) hits[i] = source[i]!;
-    }
-    readonly #scratch: Hit[] = [];
-}
-
-const MERGE_RUN = 8;
-
-function insertionSort<Hit>(hits: Hit[], begin: number, end: number, before: (a: Hit, b: Hit) => boolean): void {
-    for (let i = begin + 1; i < end; i++) {
-        const moving = hits[i]!;
-        let j = i;
-        while (j > begin && before(moving, hits[j - 1]!)) {
-            hits[j] = hits[j - 1]!;
-            j--;
-        }
-        hits[j] = moving;
     }
 }
 

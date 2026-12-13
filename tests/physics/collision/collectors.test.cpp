@@ -305,3 +305,33 @@ void test_world_tier_types(TestCtx &ctx) {
     CCD sweeps = ccd::create();
     CHECK(ctx, sweeps.ccd_bodies.length == 0);
 }
+
+void test_collectors_sort_accumulated_casts_stably(TestCtx &ctx) {
+    auto rays = cast_ray::create_collector(CollectorKind::ALL);
+    auto shapes = cast_shape::create_collector(CollectorKind::ALL);
+    const float fractions[] = {0.5f, 0, 0.25f, 0, 0.5f, 0, 0.25f, 0, 0.5f, 0};
+    for (uint32_t i = 0; i < 10; i++) {
+        if (i == 5) {
+            cast_ray::sort(rays);
+            cast_shape::sort(shapes);
+        }
+        auto ray = ray_hit(fractions[i]);
+        ray.body_id_b = i;
+        cast_ray::add_hit(rays, ray);
+        auto shape = cast_shape::create_hit();
+        shape.status = CastShapeStatus::COLLIDING;
+        shape.body_id_b = i;
+        shape.fraction = fractions[i];
+        shape.penetration_depth = i % 4 == 3 ? 2.0f : 1.0f;
+        cast_shape::add_hit(shapes, shape);
+    }
+    cast_ray::sort(rays);
+    cast_shape::sort(shapes);
+    const BodyId ray_order[] = {1, 3, 5, 7, 9, 2, 6, 0, 4, 8};
+    const BodyId shape_order[] = {3, 7, 1, 5, 9, 2, 6, 0, 4, 8};
+    CHECK(ctx, rays.hits.length == 10 && shapes.hits.length == 10);
+    for (uint32_t i = 0; i < 10; i++) {
+        CHECK(ctx, rays.hits[i].body_id_b == ray_order[i]);
+        CHECK(ctx, shapes.hits[i].body_id_b == shape_order[i]);
+    }
+}
