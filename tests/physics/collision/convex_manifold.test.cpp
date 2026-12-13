@@ -102,6 +102,21 @@ void test_convex_manifold_capsules_and_spheres(TestCtx &ctx) {
     CHECK_NEAR(ctx, m.points[0].separation, -0.55f, 1e-5f);
 }
 
+void test_convex_manifold_box_separated_from_triangle_edge(TestCtx &ctx) {
+    Polytope box;
+    polytope::create_box(box, {0.5f, 0.5f, 0.5f});
+    const Float3 seam[3] = {{0.399930477f, -0.504920721f, -1.50000286f},
+                            {-0.600069523f, -0.504786789f, -0.500002384f},
+                            {0.399930477f, -0.504925549f, -0.500002861f}};
+    SatCache cache = convex_manifold::create_sat_cache();
+    LocalManifold m;
+    convex_manifold::collide_triangle_and_polytope(m, seam, box, SPECULATIVE, cache);
+    CHECK(ctx, m.count == 1);
+    CHECK(ctx, m.triangle_feature == convex_manifold::TriangleFeature::EDGE_2);
+    CHECK_NEAR(ctx, min_separation(m), 0.004800675f, 1e-6f);
+    polytope::destroy(box);
+}
+
 void test_convex_manifold_box_on_triangle(TestCtx &ctx) {
     Polytope box;
     polytope::create_box(box, {0.5f, 0.5f, 0.5f});
@@ -112,6 +127,7 @@ void test_convex_manifold_box_on_triangle(TestCtx &ctx) {
     CHECK(ctx, m.count == 4);
     CHECK_NEAR(ctx, m.normal.y, 1.0f, 1e-5f);
     CHECK_NEAR(ctx, min_separation(m), 0.01f, 1e-5f);
+    CHECK(ctx, m.triangle_feature == convex_manifold::TriangleFeature::FACE);
 
     const Float3 behind[3] = {{-5.0f, 0.6f, -5.0f}, {0.0f, 0.6f, 5.0f}, {5.0f, 0.6f, -5.0f}};
     SatCache behind_cache = convex_manifold::create_sat_cache();

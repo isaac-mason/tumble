@@ -1635,7 +1635,6 @@ void collide_triangle_and_polytope_edges(LocalManifold &manifold, V3 triangle_po
     manifold.triangle_feature = EDGE_FEATURES[query.index_a];
 }
 
-/** the closest points of a triangle and a polytope; the triangle's feature from the face the closest point is on */
 TriangleDistance triangle_polytope_distance(const TriangleData &t, const Polytope &p) {
     Support support_a;
     support::set_triangle_support(support_a, vec3f::make(t.v[0].x, t.v[0].y, t.v[0].z), vec3f::make(t.v[1].x, t.v[1].y, t.v[1].z),
@@ -1656,7 +1655,19 @@ TriangleDistance triangle_polytope_distance(const TriangleData &t, const Polytop
     out.point_a = v3(pa);
     out.point_b = v3(pb);
     out.distance = closest.squared_distance == scalar::FLOAT_MAX ? FLT_MAX : scalar::sqrt(closest.squared_distance);
-    out.feature = closest_point_on_triangle(t.v[0], t.v[1], t.v[2], out.point_a).feature;
+    constexpr TriangleFeature simplex_features[8] = {
+        TriangleFeature::NONE, TriangleFeature::VERTEX_1, TriangleFeature::VERTEX_2, TriangleFeature::EDGE_1,
+        TriangleFeature::VERTEX_3, TriangleFeature::EDGE_3, TriangleFeature::EDGE_2, TriangleFeature::FACE,
+    };
+    uint32_t mask = 0;
+    const Vec3f *vertices = support_a.triangle.vertices;
+    for (uint32_t i = 0; i < closest.simplex.size; ++i) {
+        const Vec3f point = closest.simplex.p[i];
+        mask |= vec3f::exact_equals(point, vertices[0]) ? triangle::VERTEX_A
+              : vec3f::exact_equals(point, vertices[1]) ? triangle::VERTEX_B
+                                                        : triangle::VERTEX_C;
+    }
+    out.feature = simplex_features[mask];
     return out;
 }
 
@@ -2086,7 +2097,7 @@ void collide_triangle_and_polytope(LocalManifold &out, const Float3 *triangle, c
 
     float clip_separation;
     const bool pushing_down = dot(face_query_b.normal, t.plane.normal) < -0.25f;
-    if (face_query_b.separation >= face_query_a.separation && !pushing_down) {
+    if (face_query_b.separation > face_query_a.separation + LINEAR_SLOP && !pushing_down) {
         clip_separation = collide_polytope_face(out, t, polytope, face_query_b, cache, speculative_distance);
     } else {
         clip_separation = collide_triangle_face(out, t, polytope, face_query_a, cache, speculative_distance);
