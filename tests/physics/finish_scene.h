@@ -86,7 +86,7 @@ inline void act(Scene &scene, uint32_t step) {
 struct Trace {
     collections::Array<uint32_t> step_hashes;
     uint32_t ccd_bodies;
-    uint32_t split_candidates;
+    uint32_t tower_splits;
     uint32_t sleeping_peak;
     uint32_t wakes;
     uint32_t islands_at_end;
@@ -101,11 +101,16 @@ inline Trace run(const WorldSettings::Tasks &tasks) {
     uint32_t previous_sleeping = 0;
     for (uint32_t step = 0; step < STEP_COUNT; step++) {
         act(scene, step);
-        if (world.islands.split_candidate.island_id != islands::NONE) trace.split_candidates++;
+        const auto connected = [&](uint32_t t) {
+            return bodies::get(world.bodies, scene.towers[t][0])->island.island == bodies::get(world.bodies, scene.towers[t][2])->island.island;
+        };
+        bool together[TOWER_COUNT];
+        for (uint32_t t = 0; t < TOWER_COUNT; t++) together[t] = connected(t);
         step_world(world);
+        for (uint32_t t = 0; t < TOWER_COUNT; t++) trace.tower_splits += together[t] && !connected(t);
         Hash hash;
         collide_scene::hash_world(hash, world);
-        hash.word(world.islands.split_candidate.island_id);
+        hash.word(world.islands.split_pending);
         collide_scene::hash_events(hash, world);
         hash.word(world.ccd.ccd_bodies.length);
         trace.ccd_bodies += world.ccd.ccd_bodies.length;

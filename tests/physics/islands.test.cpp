@@ -295,11 +295,12 @@ void test_islands_sleeping_singleton_clears_pending_split(TestCtx &ctx) {
     bodies::sim(world.bodies, record_of(scene, body)).motion.sleep_test_timer = world.settings.sleeping.time_before_sleep;
     step_world(world);
     CHECK(ctx, rigid_body::is_sleeping(world, body));
-    CHECK(ctx, world.islands.split_candidate.island_id == islands::NONE);
+    CHECK(ctx, !world.islands.split_pending);
+    CHECK(ctx, island_of(scene, body).constraint_remove_count == 0);
     release_contact_scene(scene);
 }
 
-void test_islands_merging_away_a_split_candidate_cancels_the_task(TestCtx &ctx) {
+void test_islands_merge_preserves_removals_when_the_old_id_is_reused(TestCtx &ctx) {
     ContactScene scene = make_contact_scene();
     World &world = *scene.world;
     world.settings.gravity = vec3f::zero();
@@ -309,16 +310,31 @@ void test_islands_merging_away_a_split_candidate_cancels_the_task(TestCtx &ctx) 
     BodyId d = add_sphere(scene, MotionType::DYNAMIC, {6.0f, 0.0f, 0.0f});
     untouch(scene, touch(scene, a, b));
     point_constraint::create(world, c, d, {});
-    bodies::sim(world.bodies, record_of(scene, a)).motion.sleep_test_timer = world.settings.sleeping.time_before_sleep;
-    step_world(world);
-    const uint32_t candidate = record_of(scene, a).island.island;
-    CHECK(ctx, world.islands.split_candidate.island_id == candidate && same_island(scene, a, b));
+    const uint32_t old_id = record_of(scene, a).island.island;
     point_constraint::create(world, c, b, {});
-    CHECK(ctx, record_of(scene, a).island.island != candidate && world.islands.split_candidate.island_id == islands::NONE);
+    CHECK(ctx, record_of(scene, a).island.island != old_id && same_island(scene, a, c));
     BodyId other = add_sphere(scene, MotionType::DYNAMIC, {8.0f, 0.0f, 0.0f});
-    CHECK(ctx, record_of(scene, other).island.island == candidate);
+    CHECK(ctx, record_of(scene, other).island.island == old_id);
     step_world(world);
-    CHECK(ctx, same_island(scene, a, b) && islands::validate(world));
+    CHECK(ctx, !same_island(scene, a, b) && same_island(scene, b, d));
+    CHECK(ctx, island_of(scene, other).bodies.count == 1 && islands::validate(world));
+    release_contact_scene(scene);
+}
+
+void test_islands_wake_schedules_a_split_after_a_sleeping_joint_is_disabled(TestCtx &ctx) {
+    ContactScene scene = make_contact_scene();
+    World &world = *scene.world;
+    BodyId a = add_sphere(scene, MotionType::DYNAMIC, {0, 0, 0});
+    BodyId b = add_sphere(scene, MotionType::DYNAMIC, {2, 0, 0});
+    BodyId c = add_sphere(scene, MotionType::DYNAMIC, {4, 0, 0});
+    const ConstraintId joint = point_constraint::create(world, a, b, {});
+    rigid_body::sleep(world, a);
+    CHECK(ctx, constraints::set_enabled(world, joint, false));
+    step_world(world);
+    CHECK(ctx, same_island(scene, a, b) && rigid_body::is_sleeping(world, b) && rigid_body::is_active(world, c));
+    rigid_body::wake(world, b);
+    step_world(world);
+    CHECK(ctx, !same_island(scene, a, b) && awake_island_count(scene) == 3 && islands::validate(world));
     release_contact_scene(scene);
 }
 

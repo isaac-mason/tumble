@@ -24,7 +24,7 @@ void check_same_as_one_worker(TestCtx &ctx, uint32_t worker_count) {
     for (uint32_t i = 0; i < STEP_COUNT; i++) differing += one.step_hashes[i] != many.step_hashes[i];
     CHECK(ctx, differing == 0);
     CHECK(ctx, one.valid && many.valid);
-    CHECK(ctx, one.split_candidates > 0 && many.split_candidates == one.split_candidates);
+    CHECK(ctx, one.tower_splits > 0 && many.tower_splits == one.tower_splits);
     CHECK(ctx, one.ccd_bodies > 0 && one.ccd_bodies == many.ccd_bodies);
     CHECK(ctx, one.sleeping_peak > 0 && one.sleeping_peak == many.sleeping_peak);
     CHECK(ctx, one.wakes > 0 && one.wakes == many.wakes);

@@ -93,7 +93,6 @@ static uint32_t create_island(World &world) {
 
 static void remove_from_awake_islands(World &world, Island &island) {
     SolverSet &awake = world.bodies.sets.sets[solver_set::AWAKE];
-    if (world.islands.split_candidate.island_id == awake.islands[island.local_index]) world.islands.split_candidate = {};
     const uint32_t last = awake.islands.length - 1;
     if (island.local_index != last) {
         const uint32_t moved = awake.islands[last];
@@ -175,6 +174,11 @@ void link_contact(World &world, int32_t contact_index) {
     append(world.islands.list[id].contacts, id, (uint32_t)contact_index, [&](uint32_t i) -> IslandLinks & { return contact_links(contacts, i); });
 }
 
+static void mark_removal(Islands &islands, Island &island) {
+    island.constraint_remove_count++;
+    if (island.set_index == solver_set::AWAKE) islands.split_pending = true;
+}
+
 void unlink_contact(Islands &islands, Contacts &contacts, int32_t contact_index) {
     constraint_graph::remove_contact(islands.graph, contacts, contact_index);
     contacts.contacts[contact_index].touching = false;
@@ -182,7 +186,7 @@ void unlink_contact(Islands &islands, Contacts &contacts, int32_t contact_index)
     if (island_id == NONE) return;
     Island &island = islands.list[island_id];
     remove(island.contacts, (uint32_t)contact_index, [&](uint32_t i) -> IslandLinks & { return contact_links(contacts, i); });
-    if (contacts.contacts[contact_index].connects_dynamic_bodies) island.constraint_remove_count++;
+    if (contacts.contacts[contact_index].connects_dynamic_bodies) mark_removal(islands, island);
 }
 
 static void remove_joint_from_set(World &world, ConstraintBase &joint) {
@@ -231,7 +235,7 @@ void unlink_joint(World &world, ConstraintBase &joint) {
     Constraints &constraints = world.constraints;
     Island &island = world.islands.list[joint.island.island];
     remove(island.joints, joint.id, [&](uint32_t i) -> IslandLinks & { return joint_links(constraints, i); });
-    island.constraint_remove_count++;
+    mark_removal(world.islands, island);
     remove_joint_from_set(world, joint);
 }
 
@@ -253,6 +257,7 @@ void wake_set(World &world, uint32_t set_index) {
     island.set_index = solver_set::AWAKE;
     island.local_index = awake.islands.length;
     island.awake_stamp = islands.stamp;
+    if (island.constraint_remove_count > 0) islands.split_pending = true;
     awake.islands.push(island_id);
 
     uint32_t next;
@@ -388,7 +393,6 @@ static void split(World &world, uint32_t island_id, TempAllocator &temp) {
     const auto contact_of = [&](uint32_t i) -> IslandLinks & { return contact_links(contacts, i); };
     const auto joint_of = [&](uint32_t i) -> IslandLinks & { return joint_links(constraints, i); };
 
-    if (world.islands.split_candidate.island_id == island_id) world.islands.split_candidate = {};
     const uint32_t component_count = find_components(world, island_id, temp);
     if (component_count == 1) {
         world.islands.list[island_id].constraint_remove_count = 0;
@@ -451,13 +455,6 @@ void begin_finish(Islands &islands) {
         for (uint32_t i = 0; i < islands.list.length; i++) islands.list[i].awake_stamp = 0;
     }
     islands.num_sleepy = 0;
-    islands.split_candidate = {};
-}
-
-static void consider_split(SplitCandidate &best, SplitCandidate candidate) {
-    if (candidate.sleep_time > best.sleep_time || (candidate.sleep_time == best.sleep_time && candidate.island_id > best.island_id)) {
-        best = candidate;
-    }
 }
 
 void finish_body(FinishOutput &out, Islands &islands, RigidBody *body, BodySim &sim, const WorldSettings &settings, float delta_time) {
@@ -473,24 +470,26 @@ void finish_body(FinishOutput &out, Islands &islands, RigidBody *body, BodySim &
             return;
         }
         out.num_sleepy++;
-        if (island.constraint_remove_count > 0) consider_split(out.split_candidate, {body->island.island, sim.motion.sleep_test_timer});
     }
 }
 
 void merge_finish(Islands &islands, FinishOutput &out) {
     islands.num_sleepy += out.num_sleepy;
-    consider_split(islands.split_candidate, out.split_candidate);
     out.num_sleepy = 0;
-    out.split_candidate = {};
 }
 
 static void split_task(void *context) {
     World &world = *static_cast<World *>(context);
-    split(world, world.islands.split_candidate.island_id, world.split_allocator);
+    const auto &awake = world.bodies.sets.sets[solver_set::AWAKE].islands;
+    for (uint32_t i = awake.length; i-- > 0;) {
+        const uint32_t id = awake[i];
+        if (world.islands.list[id].constraint_remove_count > 0) split(world, id, world.split_allocator);
+    }
 }
 
 void *enqueue_split(World &world) {
-    if (world.islands.split_candidate.island_id == NONE || !world.settings.sleeping.allow_sleeping) return nullptr;
+    if (!world.settings.sleeping.allow_sleeping || !world.islands.split_pending) return nullptr;
+    world.islands.split_pending = false;
     temp_allocator::grow(world.split_allocator);
     return task_dispatch::submit(world, split_task, &world);
 }

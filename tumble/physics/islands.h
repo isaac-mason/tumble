@@ -52,7 +52,7 @@ struct Islands {
     uint32_t stamp;
     /** the dynamic bodies that ended the step ready to sleep */
     uint32_t num_sleepy;
-    SplitCandidate split_candidate;
+    bool split_pending;
 };
 
 namespace islands {
@@ -84,7 +84,6 @@ void sleep_lone_body(World &world, RigidBody &body);
  */
 bool sleep_body(World &world, RigidBody &body);
 
-/** the end of a step begins: no body found ready to sleep yet, no island to split */
 void begin_finish(Islands &islands);
 void finish_body(FinishOutput &out, Islands &islands, RigidBody *body, BodySim &sim, const WorldSettings &settings, float delta_time);
 void merge_finish(Islands &islands, FinishOutput &out);

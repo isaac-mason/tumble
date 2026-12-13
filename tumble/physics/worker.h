@@ -9,7 +9,6 @@
 #include "tumble/physics/constraints/contact_constraints.h"
 #include "tumble/physics/events.h"
 #include "tumble/physics/filter.h"
-#include "tumble/physics/island_links.h"
 #include "tumble/physics/manifold/manifold.h"
 #include "tumble/physics/pairs.h"
 #include "tumble/physics/shapes/convex.h"
@@ -36,11 +35,6 @@ struct CollideOutput {
     collections::Array<int32_t> rejected_contacts;
 };
 
-struct SplitCandidate {
-    uint32_t island_id = islands::NONE;
-    float sleep_time = 0.0f;
-};
-
 struct FinishOutput {
     struct Move {
         uint32_t body_index;
@@ -48,7 +42,6 @@ struct FinishOutput {
     };
     collections::Array<Move> escaped;
     collections::Array<CCD::Body> ccd_bodies;
-    SplitCandidate split_candidate;
     uint32_t num_sleepy = 0;
 };
 

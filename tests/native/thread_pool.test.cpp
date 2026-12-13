@@ -291,7 +291,7 @@ bool same_finish_trace(const finish_scene::Trace &a, const finish_scene::Trace &
     for (uint32_t i = 0; i < a.step_hashes.length; i++) {
         if (a.step_hashes[i] != b.step_hashes[i]) return false;
     }
-    return a.split_candidates > 0 && a.split_candidates == b.split_candidates && a.ccd_bodies == b.ccd_bodies && a.sleeping_peak == b.sleeping_peak &&
+    return a.tower_splits > 0 && a.tower_splits == b.tower_splits && a.ccd_bodies == b.ccd_bodies && a.sleeping_peak == b.sleeping_peak &&
            a.wakes == b.wakes && a.islands_at_end == b.islands_at_end && b.valid;
 }
 
