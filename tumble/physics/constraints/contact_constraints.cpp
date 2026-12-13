@@ -235,6 +235,7 @@ bool add_pair_manifold(ContactOutput &out, const ContactConstraints &contact_con
     Manifold fresh = {};
     vec3f::store(fresh.normal, normal);
     fresh.point_count = pair.point_count;
+    fresh.mesh = pair.mesh;
     fresh.sub_shape_id_a = swapped ? pair.sub_shape_id_b : pair.sub_shape_id_a;
     fresh.sub_shape_id_b = swapped ? pair.sub_shape_id_a : pair.sub_shape_id_b;
     fresh.last_processed_frame = contacts.frame_stamp;

@@ -205,6 +205,6 @@ uint32_t digest() {
 }
 
 /** a change that moves any bit of the primitives or the pile changes this; the runners print the new value */
-constexpr uint32_t PINNED_DIGEST = 0x41456748u;
+constexpr uint32_t PINNED_DIGEST = 0x37ed82afu;
 
 void test_digest_matches_the_pin(TestCtx &ctx) { CHECK(ctx, digest() == PINNED_DIGEST); }

@@ -33,13 +33,14 @@ void clear(PairScratch &scratch) {
 }
 
 static void add_manifold(PairScratch &scratch, Vec3f normal, uint32_t first_point, uint32_t point_count, SubShapeId sub_shape_id_a,
-                         SubShapeId sub_shape_id_b) {
+                         SubShapeId sub_shape_id_b, bool mesh) {
     PairManifold manifold;
     vec3f::store(manifold.normal, normal);
     manifold.first_point = first_point;
     manifold.point_count = point_count;
     manifold.sub_shape_id_a = sub_shape_id_a;
     manifold.sub_shape_id_b = sub_shape_id_b;
+    manifold.mesh = mesh;
     scratch.manifolds.push(manifold);
 }
 
@@ -220,7 +221,7 @@ void add_midpoint_manifold(PairContext &context, const LocalManifold &local, con
     uint32_t count = local.count;
     if (count > manifold::MAX_CONTACT_POINTS) reduce_points(scratch.points.data + first, count, normal, normal);
     scratch.points.length = first + count;
-    add_manifold(scratch, normal, first, count, sub_shape_id_a, sub_shape_id_b);
+    add_manifold(scratch, normal, first, count, sub_shape_id_a, sub_shape_id_b, false);
 }
 
 void add_child_part(PairContext &context, const LocalManifold &local, const Mat4f &a_in_world, SubShapeId sub_shape_id_a,
@@ -305,7 +306,7 @@ void add_single_part(PairContext &context, const PairPart &part) {
     uint32_t count = part.point_count;
     const Vec3f normal = vec3f::load(part.normal);
     if (count > manifold::MAX_CONTACT_POINTS) reduce_points(scratch.points.data + part.first_point, count, normal, normal);
-    add_manifold(scratch, normal, part.first_point, count, part.sub_shape_id_a, part.sub_shape_id_b);
+    add_manifold(scratch, normal, part.first_point, count, part.sub_shape_id_a, part.sub_shape_id_b, part.mesh);
 }
 
 void add_parts(PairContext &context, const uint32_t *order, uint32_t count) {
@@ -353,7 +354,7 @@ void add_parts(PairContext &context, const uint32_t *order, uint32_t count) {
             reduce_points(scratch.points.data + first, point_count, normal, cluster.by_normal ? vec3f::load(cluster.reference_normal) : normal);
         }
         scratch.points.length = first + point_count;
-        add_manifold(scratch, normal, first, point_count, cluster.sub_shape_id_a, cluster.sub_shape_id_b);
+        add_manifold(scratch, normal, first, point_count, cluster.sub_shape_id_a, cluster.sub_shape_id_b, cluster.mesh);
     }
 }
 

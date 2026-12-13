@@ -36,6 +36,7 @@ struct PairManifold {
     uint32_t point_count;
     SubShapeId sub_shape_id_a;
     SubShapeId sub_shape_id_b;
+    bool mesh;
 };
 
 /** a triangle's or a hit's points before parts of one normal join into a manifold */
@@ -49,6 +50,7 @@ struct PairPart {
     SubShapeId sub_shape_id_b;
     /** joins the parts of its normal when the context merges, else only those of its own sub shape ids */
     bool by_normal;
+    bool mesh;
 };
 
 /** what a surface part's contact needs for internal edge removal: a triangle's or a child shape's supporting face */

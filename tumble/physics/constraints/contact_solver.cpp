@@ -6,6 +6,7 @@
 #include "tumble/physics/body/motion_properties.h"
 #include "tumble/physics/body/rigid_body.h"
 #include "tumble/physics/body/sleep.h"
+#include "tumble/physics/collision/convex_manifold.h"
 #include "tumble/physics/manifold/manifold.h"
 #include "tumble/physics/world.h"
 
@@ -285,6 +286,7 @@ void fill_batch(ContactBatch &batch, ContactPointBlock *points, const ContactSol
     const SolverBody *body_b[4];
     Vec3f tangents[4];
     float valid[4];
+    float rest_offsets[4] = {};
     batch.translation_locked_lanes = 0;
     batch.write_lanes = 0;
     for (uint32_t lane = 0; lane < batch.lane_count; lane++) {
@@ -294,6 +296,7 @@ void fill_batch(ContactBatch &batch, ContactPointBlock *points, const ContactSol
         if constexpr (STATIC != StaticBody::B) body_b[lane] = fill_body_lane(batch.state_b[lane], batch, solver, row.body_index_b, 16u << lane);
         rows[lane] = &row;
         manifolds[lane] = &manifold;
+        rest_offsets[lane] = manifold.mesh ? convex_manifold::LINEAR_SLOP : 0.0f;
         tangents[lane] = vec3f::normalized_perpendicular(vec3f::load(manifold.normal));
         valid[lane] = __builtin_bit_cast(float, ~0u);
     }
@@ -308,6 +311,7 @@ void fill_batch(ContactBatch &batch, ContactPointBlock *points, const ContactSol
 
     const V128 zero = v4f::zero();
     const V128 mask = lanes(valid);
+    const V128 rest_offset = lanes(rest_offsets);
     const V128 warm = v4f::splat(solver.warm_start_ratio);
     WSym ii_a = {}, ii_b = {};
     if constexpr (STATIC != StaticBody::A) {
@@ -345,7 +349,7 @@ void fill_batch(ContactBatch &batch, ContactPointBlock *points, const ContactSol
         for (uint32_t lane = 0; lane < 4; lane++) p[lane] = &manifolds[lane]->points[i];
         const W3 anchor_a = gather_vector(p, &ContactPoint::anchor_a);
         const W3 anchor_b = gather_vector(p, &ContactPoint::anchor_b);
-        const V128 separation = gather_scalar(p, &ContactPoint::separation);
+        const V128 separation = v4f::sub(gather_scalar(p, &ContactPoint::separation), rest_offset);
         const V128 lambda = gather_scalar(p, &ContactPoint::normal_impulse);
 
         V128 normal_k = inv_mass_sum;

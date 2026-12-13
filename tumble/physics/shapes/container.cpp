@@ -211,6 +211,7 @@ void collide_reached_triangle(PairWalk &walk, uint32_t index, uint32_t count, Ve
     sub_shape::push_index(leaf_id, *walk.container_id, index, count);
     const SubShapeId triangle_id = leaf_id.value;
     PairPart part = pair::add_surface_part(context, manifold, frame.shape_to_world, !walk.container_is_a, primitive);
+    part.mesh = true;
     part.sub_shape_id_a = walk.container_is_a ? triangle_id : walk.other_id->value;
     part.sub_shape_id_b = walk.container_is_a ? walk.other_id->value : triangle_id;
     const Vec3f from_container = mat4f::multiply3x3_vec(frame.shape_to_world, triangle_normal);

@@ -36,6 +36,7 @@ struct Manifold {
     float twist_impulse;
     SubShapeId sub_shape_id_a;
     SubShapeId sub_shape_id_b;
+    bool mesh;
     bool accepted;
     /** its begin event was pushed, so its removal pushes the end event */
     bool began;

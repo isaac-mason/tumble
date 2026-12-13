@@ -1,3 +1,4 @@
+#include "physics/contact_test_scene.h"
 #include "physics/world_test_scene.h"
 #include "tumble/physics/shapes/triangle_mesh.h"
 
@@ -25,10 +26,21 @@ static void check_translated_contact(TestCtx &ctx, bool mesh_ground, float heigh
         if (world.contact_constraints.rows.length == 0) break;
         const auto &row = contact_constraints::manifold_of(world.contact_constraints, world.contacts, 0);
         CHECK(ctx, row.point_count > 0);
+        const auto &events = frame == 0 ? step_events(world).contacts_added : step_events(world).contacts_persisted;
+        CHECK(ctx, events.length == 1);
+        if (events.length) CHECK_NEAR(ctx, events[0].penetration, 0.0078125f, 1e-6f);
+        ContactScene solve = {&world, scene.moving, {}};
+        begin_contact_solve(solve);
+        CHECK(ctx, solve.solver.points.length == row.point_count);
         for (uint32_t i = 0; i < row.point_count; ++i) {
             CHECK_NEAR(ctx, row.points[i].anchor_b.y, -0.2578125f, 1e-6f);
             CHECK_NEAR(ctx, row.points[i].separation, -0.0078125f, 1e-6f);
+            if (i < solve.solver.points.length) {
+                const float base = v4f::lane<0>(solve.solver.points[i].base_separation);
+                CHECK_NEAR(ctx, base, mesh_ground ? 0.245f : 0.75f, 1e-6f);
+            }
         }
+        end_contact_solve(solve);
     }
     release_world_scene(scene);
 }
@@ -86,8 +98,6 @@ void test_contact_geometry_reduced_seam_keeps_source_surfaces(TestCtx &ctx) {
         release_world_scene(scene);
     }
 }
-
-#include "physics/contact_test_scene.h"
 
 void test_contact_geometry_claims_each_old_impulse_once(TestCtx &ctx) {
     ContactScene scene = make_contact_scene();
