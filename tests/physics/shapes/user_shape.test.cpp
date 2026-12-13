@@ -275,18 +275,20 @@ void plate_collide_point(CollidePointCollector &, const CollidePointSettings &, 
 void destroy_tiles(Shape *shape) { shapes::release<TilesShape>(shape); }
 
 /** one quad, 20 m a side, whose corners the plate's origin carries */
-void plate_for_each_leaf(const Shape *, const AABox &, LeafVisitor visit, void *context) {
+void plate_for_each_leaf_index(const Shape *, const AABox &, LeafIndexVisitor visit, void *context) {
     plate_leaf_walks++;
-    ShapeLeaf leaf = {};
+    visit(context, 0);
+}
+
+void plate_get_leaf(ShapeLeaf &leaf, const Shape *, uint32_t index) {
     leaf.kind = ShapeLeaf::Kind::QUAD;
-    leaf.index = 0;
+    leaf.index = index;
     leaf.count = 1;
     leaf.corners[0] = {-10.0f, 0.0f, -10.0f};
     leaf.corners[1] = {-10.0f, 0.0f, 10.0f};
     leaf.corners[2] = {10.0f, 0.0f, 10.0f};
     leaf.corners[3] = {10.0f, 0.0f, -10.0f};
     leaf.active_edges = 0xF;
-    visit(context, leaf);
 }
 
 void init_with_plates() {
@@ -299,7 +301,8 @@ void init_with_plates() {
     defs[1].get_material = plate_material;
     defs[1].cast_ray = plate_cast_ray;
     defs[1].collide_point = plate_collide_point;
-    defs[1].for_each_leaf = plate_for_each_leaf;
+    defs[1].for_each_leaf_index = plate_for_each_leaf_index;
+    defs[1].get_leaf = plate_get_leaf;
     defs[1] = shapes::define_shape(defs[1]);
     dispatch::init(defs, 2);
     counters = {};

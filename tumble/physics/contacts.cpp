@@ -224,7 +224,7 @@ void destroy_contact(Contacts &contacts, Bodies &bodies, Islands &islands, int32
 
     release_block(contacts, contact.manifold_class, contact.manifold_block);
     if (contact.leaf_cache_index != -1) {
-        contacts.leaf_caches[(uint32_t)contact.leaf_cache_index].valid = false;
+        contacts.leaf_caches[(uint32_t)contact.leaf_cache_index].invalidate();
         contacts.free_leaf_caches.push(contact.leaf_cache_index);
         contact.leaf_cache_index = -1;
     }
@@ -415,7 +415,7 @@ void invalidate_body_cache(Contacts &contacts, const RigidBody &body) {
         Contacts::Contact &contact = contacts.contacts[(uint32_t)edge_contact(key)];
         contact.pose_cache.valid = false;
         contact.simplex_cache.shape_a = nullptr;
-        if (contact.leaf_cache_index != -1) contacts.leaf_caches[(uint32_t)contact.leaf_cache_index].valid = false;
+        if (contact.leaf_cache_index != -1) contacts.leaf_caches[(uint32_t)contact.leaf_cache_index].invalidate();
         key = contact.edges[edge_side(key)].next;
     }
 }

@@ -71,15 +71,20 @@ bool pop_cell(uint32_t &out_index, SubShapeId &out_remainder, const CellsShape &
     return pop_face(out_index, face, cells, sub_shape_id);
 }
 
-void make_face_leaf(ShapeLeaf &leaf, const CellsShape &cells, uint32_t cell, const CellFace &face) {
+void cells_get_leaf(ShapeLeaf &leaf, const Shape *shape, uint32_t index) {
+    const CellsShape &cells = cells_of(shape);
+    uint32_t x, y, z;
+    cell_at(x, y, z, cells, index / FACE_COUNT);
+    CellFace face;
+    convex::get_cell_face(face, (int)x, (int)y, (int)z, index % FACE_COUNT, cell_solid, &cells);
     leaf.kind = ShapeLeaf::Kind::QUAD;
-    leaf.index = cell * FACE_COUNT + face.direction;
+    leaf.index = index;
     leaf.count = leaf_count(cells);
     for (uint32_t k = 0; k < 4; k++) leaf.corners[k] = face.corners[k];
     leaf.active_edges = face.active_edges;
 }
 
-void cells_for_each_leaf(const Shape *shape, const AABox &bounds, LeafVisitor visit, void *context) {
+void cells_for_each_leaf_index(const Shape *shape, const AABox &bounds, LeafIndexVisitor visit, void *context) {
     const CellsShape &cells = cells_of(shape);
     const int size = (int)cells.size;
     const auto cell_at_or_within = [size](float v) { return (int)scalar::max(0.0f, scalar::min((float)(size - 1), scalar::floor(v))); };
@@ -89,12 +94,10 @@ void cells_for_each_leaf(const Shape *shape, const AABox &bounds, LeafVisitor vi
         for (int z = min[2]; z <= max[2]; z++) {
             for (int x = min[0]; x <= max[0]; x++) {
                 if (!cell_solid(&cells, x, y, z)) continue;
-                CellFace faces[6];
-                const uint32_t face_count = convex::exposed_cell_faces(faces, x, y, z, cell_solid, &cells);
-                for (uint32_t f = 0; f < face_count; f++) {
-                    ShapeLeaf leaf = {};
-                    make_face_leaf(leaf, cells, (uint32_t)(y * size * size + z * size + x), faces[f]);
-                    if (!visit(context, leaf)) return;
+                const uint32_t cell = (uint32_t)(y * size * size + z * size + x);
+                for (uint32_t d = 0; d < FACE_COUNT; d++) {
+                    if (!convex::cell_face_exposed(x, y, z, d, cell_solid, &cells)) continue;
+                    if (!visit(context, cell * FACE_COUNT + d)) return;
                 }
             }
         }
@@ -232,7 +235,8 @@ void init_cells() {
     defs[1].get_supporting_face = cells_get_supporting_face;
     defs[1].get_material = cells_get_material;
     defs[1].get_inner_radius = cells_get_inner_radius;
-    defs[1].for_each_leaf = cells_for_each_leaf;
+    defs[1].for_each_leaf_index = cells_for_each_leaf_index;
+    defs[1].get_leaf = cells_get_leaf;
     defs[1].cast_ray = cells_cast_ray;
     defs[1].collide_point = cells_collide_point;
     defs[1].skips_pair_cache = true;

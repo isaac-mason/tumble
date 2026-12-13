@@ -77,7 +77,8 @@ void init(const ShapeDef *user_defs, uint32_t user_def_count) {
     }
 
     for (const ShapeDef &surface : shapes::shape_defs) {
-        if (surface.for_each_leaf == nullptr) continue;
+        TUMBLE_ASSERT((surface.for_each_leaf_index == nullptr) == (surface.get_leaf == nullptr));
+        if (surface.for_each_leaf_index == nullptr) continue;
         for (const ShapeDef &convex : shapes::shape_defs) {
             if (convex.set_support == nullptr) continue;
             if (surface.type == ShapeType::TRIANGLE_MESH) {

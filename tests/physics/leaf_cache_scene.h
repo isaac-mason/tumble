@@ -66,8 +66,8 @@ inline uint32_t run(TestCtx &ctx, const WorldSettings::Tasks &tasks, Start start
         CHECK(ctx, world.contacts.leaf_cache_count == COUNT);
         const Polytope &tetra = shapes::as<ConvexHullShape>(small).data->polytope;
         for (uint32_t i = 0; i < world.contacts.leaf_cache_count; i++) {
-            const auto &triangles = world.contacts.leaf_caches[i].leaves.triangles;
-            CHECK(ctx, triangles.length == 1 && leaf_index(triangles[0]) == 0);
+            const auto &triangles = world.contacts.leaf_caches[i].states.leaves;
+            CHECK(ctx, triangles.length == 1 && triangles[0].index == 0);
             if (!triangles.length) continue;
             const SatCache &axis = triangles[0].sat;
             CHECK(ctx, axis.type == convex_manifold::Axis::FACE_B && axis.index_b >= tetra.face_count);
@@ -101,8 +101,8 @@ inline uint32_t run(TestCtx &ctx, const WorldSettings::Tasks &tasks, Start start
         const auto &contact = world.contacts.contacts[(uint32_t)event.contact_index];
         CHECK(ctx, contact.manifold_count == 1 && contact.leaf_cache_index >= 0);
         if (!contact.manifold_count || contact.leaf_cache_index < 0) continue;
-        const auto &triangles = world.contacts.leaf_caches[(uint32_t)contact.leaf_cache_index].leaves.triangles;
-        CHECK(ctx, triangles.length == 1 && leaf_index(triangles[0]) == 0 && !triangles[0].sat.hit);
+        const auto &triangles = world.contacts.leaf_caches[(uint32_t)contact.leaf_cache_index].states.leaves;
+        CHECK(ctx, triangles.length == 1 && triangles[0].index == 0 && !triangles[0].sat.hit);
         const Manifold &m = first_manifold(world, (uint32_t)event.contact_index);
         hash.word(m.sub_shape_id_a);
         hash.word(m.sub_shape_id_b);

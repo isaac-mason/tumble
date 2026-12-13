@@ -188,7 +188,7 @@ void collide_point(CollidePointCollector &collector, const CollidePointSettings 
     }
 }
 
-void for_each_leaf(const Shape *shape, const AABox &bounds, LeafVisitor visit, void *context) {
+void for_each_leaf_index(const Shape *shape, const AABox &bounds, LeafIndexVisitor visit, void *context) {
     const StaticCompoundShape::Data &data = *shapes::as<StaticCompoundShape>(shape).data;
     if (data.bvh.length == 0) return;
     const BvhNode *nodes = data.bvh.data;
@@ -202,14 +202,12 @@ void for_each_leaf(const Shape *shape, const AABox &bounds, LeafVisitor visit, v
             const uint32_t start = static_compound_bvh::node_child_start(nodes, node);
             const uint32_t count = static_compound_bvh::node_child_count(nodes, node);
             for (uint32_t i = start; i < start + count; i++) {
-                ShapeLeaf leaf = {};
-                compound::make_leaf(leaf, data.children[i], i, data.children.length);
-                if (!visit(context, leaf)) return;
+                if (!visit(context, i)) return;
             }
         } else {
             TUMBLE_ASSERT(size + 2 <= STACK_SIZE);
-            stack[size++] = bvh::node_left(node);
             stack[size++] = bvh::node_right(nodes, node);
+            stack[size++] = bvh::node_left(node);
         }
     }
 }
@@ -333,7 +331,8 @@ ShapeDef def() {
     shape_def.get_inner_radius = compound::get_inner_radius;
     shape_def.get_leaf_shape = compound::get_leaf_shape;
     shape_def.get_sub_shape_transformed_shape = compound::get_sub_shape_transformed_shape;
-    shape_def.for_each_leaf = for_each_leaf;
+    shape_def.for_each_leaf_index = for_each_leaf_index;
+    shape_def.get_leaf = compound::get_leaf;
     shape_def.cast_ray = cast_ray;
     shape_def.collide_point = collide_point;
     return shapes::define_shape(shape_def);

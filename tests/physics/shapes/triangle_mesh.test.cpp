@@ -1399,10 +1399,11 @@ void test_triangle_mesh_unbalanced_tree_visits_every_triangle(TestCtx &ctx) {
         const auto &data = mesh_data(shape);
         CHECK(ctx, bvh_stats(data.nodes, data.node_count).max_depth <= triangle_mesh_bvh::MAX_DEPTH);
         uint32_t visited = 0;
-        shapes::def_of(shape).for_each_leaf(shape, bounds, [](void *context, const ShapeLeaf &) {
-            ++*static_cast<uint32_t *>(context);
+        shapes::for_each_leaf(shape, bounds, [&](const ShapeLeaf &leaf) {
+            CHECK(ctx, leaf.index == visited && leaf.count == count);
+            ++visited;
             return true;
-        }, &visited);
+        });
         CHECK(ctx, visited == count);
     };
     Ref<Shape> shape = mesh(positions, indices);

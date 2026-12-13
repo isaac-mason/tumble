@@ -325,23 +325,23 @@ void collide_point_vs_compound(CollidePointCollector &collector, const CollidePo
 
 /* leaves */
 
-void make_leaf(ShapeLeaf &leaf, const CompoundShape::Child &child, uint32_t index, uint32_t count) {
+void get_leaf(ShapeLeaf &leaf, const Shape *shape, uint32_t index) {
+    const auto &children = children_of(shape);
+    const CompoundShape::Child &child = children[index];
     leaf.kind = ShapeLeaf::Kind::SHAPE;
     leaf.index = index;
-    leaf.count = count;
+    leaf.count = children.length;
     leaf.shape = child.shape;
     leaf.position = child.position;
     leaf.quaternion = child.quaternion;
 }
 
-void for_each_leaf(const Shape *shape, const AABox &bounds, LeafVisitor visit, void *context) {
+void for_each_leaf_index(const Shape *shape, const AABox &bounds, LeafIndexVisitor visit, void *context) {
     const collections::Array<CompoundShape::Child> &children = shapes::as<CompoundShape>(shape).data->children;
     const collections::Array<Box3f> &child_bounds = shapes::as<CompoundShape>(shape).data->child_bounds;
     for (uint32_t child_index = 0; child_index < children.length; child_index++) {
         if (!aabox::intersects(aabox::load(child_bounds[child_index]), bounds)) continue;
-        ShapeLeaf leaf = {};
-        make_leaf(leaf, children[child_index], child_index, children.length);
-        if (!visit(context, leaf)) return;
+        if (!visit(context, child_index)) return;
     }
 }
 
@@ -349,17 +349,11 @@ void for_each_leaf(const Shape *shape, const AABox &bounds, LeafVisitor visit, v
 
 static void collide_children(CollideShapeCollector &collector, const CollideShapeSettings &settings, const Shape *shape,
                              const container::ChildWalk &walk) {
-    struct Query {
-        CollideShapeCollector &collector;
-        const CollideShapeSettings &settings;
-        const container::ChildWalk &walk;
-    } query{collector, settings, walk};
-    shapes::def_of(shape).for_each_leaf(shape, walk.bounds(settings.max_separation_distance), [](void *context, const ShapeLeaf &leaf) {
-        auto &q = *static_cast<Query *>(context);
-        if (collide_shape::should_early_out(q.collector)) return false;
-        q.walk.collide(q.collector, q.settings, leaf.shape, leaf.index, leaf.count, leaf.position, leaf.quaternion);
-        return !collide_shape::should_early_out(q.collector);
-    }, &query);
+    shapes::for_each_leaf(shape, walk.bounds(settings.max_separation_distance), [&](const ShapeLeaf &leaf) {
+        if (collide_shape::should_early_out(collector)) return false;
+        walk.collide(collector, settings, leaf.shape, leaf.index, leaf.count, leaf.position, leaf.quaternion);
+        return !collide_shape::should_early_out(collector);
+    });
 }
 
 void collide_compound_vs_shape(CollideShapeCollector &collector, const CollideShapeSettings &settings,
@@ -383,18 +377,11 @@ void cast_compound_vs_shape(CastShapeCollector &collector, const CastShapeSettin
     const AABox start = walk.bounds(settings.extra_radius);
     const Vec3f delta = vec3f::divide(vec3f::transform_quat(vec3f::negate(displacement_a), quatf::conjugate(transform_a.quaternion)), transform_a.scale);
     const AABox swept = aabox::union_(start, {vec3f::add(start.min, delta), vec3f::add(start.max, delta)});
-    struct Sweep {
-        CastShapeCollector &collector;
-        const CastShapeSettings &settings;
-        const container::ChildWalk &walk;
-        Vec3f displacement;
-    } sweep{collector, settings, walk, displacement_a};
-    shapes::def_of(shape_a).for_each_leaf(shape_a, swept, [](void *context, const ShapeLeaf &leaf) {
-        auto &q = *static_cast<Sweep *>(context);
-        if (q.collector.early_out_fraction <= -collector::UNBOUNDED) return false;
-        q.walk.cast(q.collector, q.settings, q.displacement, leaf, leaf.index, leaf.count);
-        return q.collector.early_out_fraction > -collector::UNBOUNDED;
-    }, &sweep);
+    shapes::for_each_leaf(shape_a, swept, [&](const ShapeLeaf &leaf) {
+        if (collector.early_out_fraction <= -collector::UNBOUNDED) return false;
+        walk.cast(collector, settings, displacement_a, leaf, leaf.index, leaf.count);
+        return collector.early_out_fraction > -collector::UNBOUNDED;
+    });
 }
 
 void cast_shape_vs_compound(CastShapeCollector &collector, const CastShapeSettings &settings, const Shape *shape_a,
@@ -437,7 +424,8 @@ ShapeDef def() {
     shape_def.get_inner_radius = get_inner_radius;
     shape_def.get_leaf_shape = get_leaf_shape;
     shape_def.get_sub_shape_transformed_shape = get_sub_shape_transformed_shape;
-    shape_def.for_each_leaf = for_each_leaf;
+    shape_def.for_each_leaf_index = for_each_leaf_index;
+    shape_def.get_leaf = get_leaf;
     shape_def.cast_ray = cast_ray_vs_compound;
     shape_def.collide_point = collide_point_vs_compound;
     return shapes::define_shape(shape_def);

@@ -228,14 +228,9 @@ typedef void (*CastShapeVsShapeFn)(CastShapeCollector &collector, const CastShap
                                    Vec3f displacement_a, const Shape *shape_b, const SubShapeIdBuilder &sub_shape_id_b,
                                    const Transform &transform_b);
 
-/** called for each leaf; false stops the enumeration */
-typedef bool (*LeafVisitor)(void *context, const ShapeLeaf &leaf);
-/**
- * calls `visit` for each leaf of the container whose bounds may meet `bounds`, a box in the container's unscaled local
- * space; leaves out of the box may come too. a sub shape id names a leaf by its index among the container's, stable while
- * the leaf exists
- */
-typedef void (*ForEachLeafFn)(const Shape *shape, const AABox &bounds, LeafVisitor visit, void *context);
+typedef bool (*LeafIndexVisitor)(void *context, uint32_t index);
+typedef void (*ForEachLeafIndexFn)(const Shape *shape, const AABox &bounds, LeafIndexVisitor visit, void *context);
+typedef void (*GetLeafFn)(ShapeLeaf &out, const Shape *shape, uint32_t index);
 
 /** appends the shape's wireframe at `transform` (scale included) to `out`, through debug::line */
 typedef void (*ShapeDrawFn)(DebugDraw &out, const Shape *shape, const Transform &transform, Color color);
@@ -261,13 +256,8 @@ struct ShapeDef {
     GetSubShapeTransformedShapeFn get_sub_shape_transformed_shape;
     CastRayFn cast_ray;
     CollidePointFn collide_point;
-    /**
-     * present for containers: shapes made of leaves the engine collides one by one against a convex shape, matching each to
-     * its last step's by sub shape id; null otherwise. a container collides, is cast against and queried through its leaves
-     * unless its type's rows are set otherwise. a pair keeps the leaves near its shapes between steps and asks again only once the
-     * shapes leave the box it asked about
-     */
-    ForEachLeafFn for_each_leaf;
+    ForEachLeafIndexFn for_each_leaf_index;
+    GetLeafFn get_leaf;
     /** null draws the shape's bounds */
     ShapeDrawFn draw;
     /**
@@ -296,6 +286,22 @@ extern CollidePairFn pair_table[SHAPE_TYPE_COUNT][SHAPE_TYPE_COUNT];
 extern CastShapeVsShapeFn cast_table[SHAPE_TYPE_COUNT][SHAPE_TYPE_COUNT];
 
 inline const ShapeDef &def_of(const Shape *shape) { return shape_defs[shape_type_index(shape->type)]; }
+template <typename Visit>
+void for_each_leaf(const Shape *shape, const AABox &bounds, Visit visit) {
+    const ShapeDef &def = def_of(shape);
+    struct Walk {
+        const Shape *shape;
+        GetLeafFn get_leaf;
+        Visit &visit;
+    } walk{shape, def.get_leaf, visit};
+    def.for_each_leaf_index(shape, bounds, [](void *context, uint32_t index) {
+        Walk &walk = *static_cast<Walk *>(context);
+        ShapeLeaf leaf;
+        walk.get_leaf(leaf, walk.shape, index);
+        return walk.visit(leaf);
+    }, &walk);
+}
+
 inline bool is_convex(const Shape *shape) { return def_of(shape).set_support != nullptr; }
 /** false when a leaf anywhere in the shape (under wrappers and compound children) skips the pair cache */
 bool caches_pairs(const Shape *shape);

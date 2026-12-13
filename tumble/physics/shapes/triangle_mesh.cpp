@@ -400,25 +400,9 @@ void collide_convex_vs_triangle_mesh(CollideShapeCollector &collector, const Col
 
 /* leaves */
 
-static void make_leaf(ShapeLeaf &leaf, const TriangleMeshShape::Data &data, uint32_t triangle_index) {
-    leaf.kind = ShapeLeaf::Kind::TRIANGLE;
-    leaf.index = triangle_index;
-    leaf.count = data.triangle_count;
-    Vec3f a, b, c;
-    triangle_mesh_data::get_triangle_vertices(a, b, c, data, triangle_index);
-    vec3f::store(leaf.corners[0], a);
-    vec3f::store(leaf.corners[1], b);
-    vec3f::store(leaf.corners[2], c);
-    leaf.active_edges = triangle_mesh_data::get_active_edges(data, triangle_index);
-}
-
-static void for_each_leaf(const Shape *shape, const AABox &bounds, LeafVisitor visit, void *context) {
-    const TriangleMeshShape::Data &data = *shapes::as<TriangleMeshShape>(shape).data;
-    walk_overlapping(data, bounds, [](Entry, Entry) { return true; }, [&](uint32_t index) {
-        ShapeLeaf leaf;
-        make_leaf(leaf, data, index);
-        return visit(context, leaf);
-    });
+static void for_each_leaf_index(const Shape *shape, const AABox &bounds, LeafIndexVisitor visit, void *context) {
+    const auto &data = *shapes::as<TriangleMeshShape>(shape).data;
+    walk_overlapping(data, bounds, [](Entry, Entry) { return true; }, [&](uint32_t index) { return visit(context, index); });
 }
 
 /* cast sphere vs triangle mesh */
@@ -655,7 +639,8 @@ ShapeDef def() {
     shape_def.get_surface_normal = get_surface_normal;
     shape_def.get_supporting_face = get_supporting_face;
     shape_def.get_material = get_material;
-    shape_def.for_each_leaf = for_each_leaf;
+    shape_def.for_each_leaf_index = for_each_leaf_index;
+    shape_def.get_leaf = get_leaf;
     shape_def.cast_ray = cast_ray_vs_triangle_mesh;
     shape_def.collide_point = collide_point_vs_triangle_mesh;
     return shapes::define_shape(shape_def);

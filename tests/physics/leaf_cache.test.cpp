@@ -21,34 +21,46 @@ void test_leaf_cache_bounds_refresh_and_same_address_edit(TestCtx &ctx) {
     const BodyId hull = add_body(scene, many_faces(), MotionType::DYNAMIC, {-0.5625f, 0.75f, 0});
     step_world(world);
     LeafCache &cache = world.contacts.leaf_caches[0];
-    CHECK(ctx, cache.leaves.triangles.length == 1 && !cache.leaves.triangles[0].sat.hit);
+    CHECK(ctx, cache.states.leaves.length == 1 && !cache.states.leaves[0].sat.hit);
     const AABox before = cache.query_bounds;
     rigid_body::set_position(world, hull, vec3f::make(-0.5625f, 0.75f, 0.625f), true);
     step_world(world);
     CHECK(ctx, !aabox::contains(before, cache.query_bounds));
-    CHECK(ctx, cache.leaves.triangles.length == 1 && cache.leaves.triangles[0].sat.hit);
+    CHECK(ctx, cache.states.leaves.length == 1 && cache.states.leaves[0].sat.hit);
     rigid_body::set_shape(world, ground, floor, true);
-    CHECK(ctx, !cache.valid);
+    CHECK(ctx, cache.container == nullptr);
     step_world(world);
-    CHECK(ctx, cache.valid && cache.leaves.triangles.length == 1 && !cache.leaves.triangles[0].sat.hit);
+    CHECK(ctx, cache.container == floor && cache.states.leaves.length == 1 && !cache.states.leaves[0].sat.hit);
     release_world_scene(scene);
 }
 
-void test_leaf_cache_wide_leaf_kind_and_cache_opt_out(TestCtx &ctx) {
+void test_leaf_cache_ordered_merge_and_cache_opt_out(TestCtx &ctx) {
+    struct Surface : Shape {
+        mutable uint32_t walks = 0;
+        mutable uint32_t reads = 0;
+    };
     ShapeDef def = {};
     def.type = ShapeType::USER_1;
-    def.for_each_leaf = [](const Shape *, const AABox &, LeafVisitor visit, void *context) {
-        ShapeLeaf leaf = {};
+    def.for_each_leaf_index = [](const Shape *shape, const AABox &bounds, LeafIndexVisitor visit, void *context) {
+        static_cast<const Surface *>(shape)->walks++;
+        const bool right = vec3f::x(aabox::center(bounds)) > 0;
+        if (!right && !visit(context, 0)) return;
+        if (!visit(context, 2)) return;
+        if (right) visit(context, 3);
+    };
+    def.get_leaf = [](ShapeLeaf &leaf, const Shape *shape, uint32_t index) {
+        static_cast<const Surface *>(shape)->reads++;
         leaf.kind = ShapeLeaf::Kind::QUAD;
-        leaf.count = 1;
-        leaf.corners[0] = {-1, 0, -1};
-        leaf.corners[1] = {-1, 0, 1};
-        leaf.corners[2] = {1, 0, 1};
-        leaf.corners[3] = {1, 0, -1};
-        visit(context, leaf);
+        leaf.index = index;
+        leaf.count = 4;
+        leaf.active_edges = 0;
+        leaf.corners[0] = {-4, 0, -4};
+        leaf.corners[1] = {-4, 0, 4};
+        leaf.corners[2] = {4, 0, 4};
+        leaf.corners[3] = {4, 0, -4};
     };
     dispatch::init(&def, 1);
-    Shape surface = {};
+    Surface surface = {};
     surface.type = def.type;
     Ref<Shape> box_shape = box::create({.half_extents = vec3f::splat(0.5f)});
     LeafCache cache = {};
@@ -56,24 +68,45 @@ void test_leaf_cache_wide_leaf_kind_and_cache_opt_out(TestCtx &ctx) {
     PairContext context = pair::create(scratch, vec3f::zero());
     context.leaf_cache = &cache;
     const auto refresh = [&](float x) {
-        const Transform pose = transform::make(vec3f::make(x, 0.75f, 0), quatf::identity());
-        container::collide_pair_container<true>(context, collide_shape::default_settings(), &surface, sub_shape::builder(), transform::identity(),
+        const Transform pose = transform::make(vec3f::make(8, 0.75f, 0), quatf::identity());
+        const Transform parent = transform::make(vec3f::make(x, 0, 0), quatf::identity(), vec3f::make(-2, 1, 1));
+        container::collide_pair_container<true>(context, collide_shape::default_settings(), &surface, sub_shape::builder(), parent,
                                                 box_shape, sub_shape::builder(), pose);
     };
-    refresh(0);
-    CHECK(ctx, cache.leaves.wide.length == 1);
-    CachedWideLeaf &leaf = cache.leaves.wide[0];
-    leaf.sat[0].type = leaf.sat[1].type = convex_manifold::Axis::FACE_A;
-    refresh(0.5f);
-    CHECK(ctx, leaf.sat[0].type == convex_manifold::Axis::FACE_A && leaf.sat[1].type == convex_manifold::Axis::FACE_A);
-    leaf.kind = (uint8_t)ShapeLeaf::Kind::SHAPE;
-    leaf.shape = box_shape;
-    refresh(0);
-    CHECK(ctx, leaf.sat[0].type == convex_manifold::Axis::INVALID && leaf.sat[1].type == convex_manifold::Axis::INVALID);
-    leaf.sat[0].type = leaf.sat[1].type = convex_manifold::Axis::FACE_A;
+    refresh(6);
+    CHECK_NEAR(ctx, vec3f::x(aabox::center(cache.query_bounds)), 8.0f, 1e-5f);
+    CHECK(ctx, cache.states.leaves.length == 2 && cache.states.leaves[1].index == 2);
+    cache.states.second_axes.resize(2);
+    cache.states.leaves[1].sat.type = cache.states.second_axes[1].type = convex_manifold::Axis::FACE_A;
+    refresh(6);
+    CHECK(ctx, surface.walks == 1 && surface.reads == 4);
+    refresh(10);
+    CHECK(ctx, surface.walks == 2 && surface.reads == 6);
+    CHECK(ctx, cache.states.leaves.length == 2 && cache.states.leaves[0].index == 2 && cache.states.leaves[1].index == 3);
+    CHECK(ctx, cache.states.leaves[0].sat.type == convex_manifold::Axis::FACE_A && cache.states.second_axes[0].type == convex_manifold::Axis::FACE_A);
+    CHECK(ctx, cache.states.leaves[1].sat.type == convex_manifold::Axis::INVALID && cache.states.second_axes[1].type == convex_manifold::Axis::INVALID);
     def.skips_pair_cache = true;
     shapes::set_shape_def(def);
-    refresh(0);
-    CHECK(ctx, !cache.valid && leaf.sat[0].type == convex_manifold::Axis::INVALID && leaf.sat[1].type == convex_manifold::Axis::INVALID);
+    refresh(10);
+    CHECK(ctx, cache.container == nullptr && cache.states.leaves.length == 0 && cache.states.second_axes.length == 0);
+    CHECK(ctx, surface.walks == 3 && surface.reads == 8);
     dispatch::init();
+}
+
+void test_leaf_cache_child_simplex(TestCtx &ctx) {
+    dispatch::init();
+    Ref<Shape> hull = many_faces();
+    const CompoundShapeSettings::Child child = {vec3f::zero(), quatf::identity(), hull};
+    Ref<Shape> shape = compound::create({.children = &child, .num_children = 1});
+    Ref<Shape> ball = sphere::create({.radius = 0.5f});
+    LeafCache cache = {};
+    PairScratch scratch;
+    PolytopeScratch polytopes[2];
+    PairContext context = pair::create(scratch, vec3f::zero());
+    context.leaf_cache = &cache;
+    context.polytopes = polytopes;
+    const Transform pose = transform::make(vec3f::make(0, 0.95f, 0), quatf::identity());
+    container::collide_pair_container<true>(context, collide_shape::default_settings(), shape, sub_shape::builder(), transform::identity(),
+                                            ball, sub_shape::builder(), pose);
+    CHECK(ctx, cache.states.simplices.length == 1 && cache.states.simplices[0].size > 0);
 }

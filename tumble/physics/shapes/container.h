@@ -14,20 +14,18 @@
 
 TUMBLE_NAMESPACE_BEGIN
 
-// the narrowphase of a container shape, the shape a ShapeDef describes by its leaves: the engine collides each leaf near the
-// other shape, keeps the leaves a contact touches and their separating axes between steps, removes the contacts internal
-// edges would ghost and merges the rest into manifolds. meshes, compounds and user containers all collide here
-
-/** a convex shape's leaves of a container, kept between steps: every leaf within the query bounds, by index, so the container is walked again only once the shape leaves the bounds */
 struct LeafCache {
     const Shape *container;
     const Shape *other;
-    /** in the container's unscaled space */
     AABox query_bounds;
-    bool valid;
-    /** the `count` every leaf was given */
-    uint32_t leaf_count;
-    CachedLeaves leaves;
+    AABox local_bounds;
+    LeafStates states;
+
+    void invalidate() {
+        container = nullptr;
+        other = nullptr;
+        states.clear();
+    }
 };
 
 namespace container {
@@ -64,9 +62,9 @@ struct OrientedTriangle {
 
 /** the corners of a triangle in the container's unscaled space moved into the shape's frame; false when the triangle's bounds are out of the shape's reach */
 inline bool corners_in_reach(const LeafFrame &frame, Vec3f &a, Vec3f &b, Vec3f &c) {
-    a = vec3f::transform_mat4(a, frame.container_to_shape);
-    b = vec3f::transform_mat4(b, frame.container_to_shape);
-    c = vec3f::transform_mat4(c, frame.container_to_shape);
+    a = mat4f::multiply_vec3(frame.container_to_shape, a);
+    b = mat4f::multiply_vec3(frame.container_to_shape, b);
+    c = mat4f::multiply_vec3(frame.container_to_shape, c);
     return aabox::intersects(aabox::from_triangle(a, b, c), frame.shape_bounds);
 }
 

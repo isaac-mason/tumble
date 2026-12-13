@@ -149,6 +149,14 @@ void test_static_compound_bvh_structure(TestCtx &ctx) {
     CHECK(ctx, stats.max_depth > 0);
     CHECK(ctx, stats.total_children == 10);
 
+    uint32_t visited = 0;
+    shapes::for_each_leaf(shape, shape->aabb, [&](const ShapeLeaf &leaf) {
+        CHECK(ctx, leaf.index == visited && leaf.count == 10 && leaf.shape == s);
+        CHECK(ctx, leaf.position.x == children_of(shape)[visited].position.x);
+        return ++visited < 7;
+    });
+    CHECK(ctx, visited == 7);
+
     // every leaf's children lie inside the leaf's bounds, and every node inside its parent's
     for (uint32_t node = 0; node < tree.length; node++) {
         const BvhNode &n = tree[node];

@@ -116,6 +116,9 @@ void add_triangle_hit(CollideShapeCollector &collector, const CollideShapeSettin
                       const Shape *shape_a, SubShapeId sub_shape_id_a, const Float3 *triangle, SubShapeId sub_shape_id_b,
                       const Mat4f &a_in_world, Vec3f scale_a, uint32_t primitive = UINT32_MAX);
 
+bool cell_face_exposed(int x, int y, int z, uint32_t direction, CellSolidFn solid, const void *context);
+void get_cell_face(CellFace &face, int x, int y, int z, uint32_t direction, CellSolidFn solid, const void *context);
+
 /**
  * the faces of the solid cell at (x, y, z), spanning [x, x + 1) on each axis, that no solid cell covers, into `out` (room
  * for 6): an edge is active only where the surface folds outward there, so the seam between coplanar faces of two cells

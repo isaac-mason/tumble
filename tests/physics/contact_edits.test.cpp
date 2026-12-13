@@ -25,7 +25,7 @@ uint32_t compound_collision(TestCtx &ctx, bool compound_first, Axis axis, bool c
     if (change_type) {
         step_world(world);
         CHECK(ctx, world::contact_begin_events(world).length == 1);
-        const SatCache &old = world.contacts.leaf_caches[0].leaves.wide[0].sat[0];
+        const SatCache &old = world.contacts.leaf_caches[0].states.leaves[0].sat;
         CHECK(ctx, old.type == axis);
         if (axis == Axis::FACE_B) CHECK(ctx, old.index_b >= small.face_count);
         if (axis == Axis::EDGE_PAIR) CHECK(ctx, old.index_b >= small.half_edge_count);
@@ -42,7 +42,7 @@ uint32_t compound_collision(TestCtx &ctx, bool compound_first, Axis axis, bool c
     CHECK(ctx, step_events(world).contacts_removed.length == uint32_t(change_type));
     CHECK(ctx, world::contact_begin_events(world).length == 1 && step_events(world).contacts_added.length == 1);
     CHECK(ctx, body_contact_count(world, body) == 1 && islands::validate(world));
-    const SatCache &fresh = world.contacts.leaf_caches[0].leaves.wide[0].sat[0];
+    const SatCache &fresh = world.contacts.leaf_caches[0].states.leaves[0].sat;
     CHECK(ctx, !fresh.hit);
     const auto &large = shapes::as<ConvexHullShape>(child.shape).data->polytope;
     const auto &poly_a = compound_first ? large : small;

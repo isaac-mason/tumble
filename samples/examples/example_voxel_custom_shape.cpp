@@ -151,8 +151,12 @@ static bool set_voxel(Voxels &voxels, int x, int y, int z, bool filled) {
 static uint32_t leaf_count(const Voxels &voxels) { return (uint32_t)voxels.chunks.length * CHUNK_VOXEL_COUNT * VOXEL_FACE_COUNT; }
 
 static uint32_t leaf_index(const Voxels &voxels, VoxelFace face, int x, int y, int z) {
-    const uint32_t chunk = (uint32_t)chunk_index(voxels, floor_div_chunk(x), floor_div_chunk(y), floor_div_chunk(z));
-    return (chunk * CHUNK_VOXEL_COUNT + (uint32_t)voxel_index(x, y, z)) * VOXEL_FACE_COUNT + face;
+    const uint32_t width = voxels.chunk_count[0] * CHUNK_SIZE;
+    const uint32_t height = voxels.chunk_count[1] * CHUNK_SIZE;
+    const uint32_t ix = x - voxels.chunk_bounds[0] * CHUNK_SIZE;
+    const uint32_t iy = y - voxels.chunk_bounds[1] * CHUNK_SIZE;
+    const uint32_t iz = z - voxels.chunk_bounds[2] * CHUNK_SIZE;
+    return ((iz * height + iy) * width + ix) * VOXEL_FACE_COUNT + face;
 }
 
 static SubShapeId with_face(const SubShapeIdBuilder &parent, VoxelFace face, const Voxels &voxels, int x, int y, int z) {
@@ -165,14 +169,11 @@ static SubShapeId with_face(const SubShapeIdBuilder &parent, VoxelFace face, con
 static void split_leaf(VoxelFace &face, int &x, int &y, int &z, const Voxels &voxels, uint32_t index) {
     face = (VoxelFace)(index % VOXEL_FACE_COUNT);
     const uint32_t cell = index / VOXEL_FACE_COUNT;
-    const int chunk = (int)(cell / CHUNK_VOXEL_COUNT);
-    const int within = (int)(cell % CHUNK_VOXEL_COUNT);
-    const int cx = chunk % voxels.chunk_count[0];
-    const int cy = (chunk / voxels.chunk_count[0]) % voxels.chunk_count[1];
-    const int cz = chunk / (voxels.chunk_count[0] * voxels.chunk_count[1]);
-    x = (cx + voxels.chunk_bounds[0]) * CHUNK_SIZE + (within & CHUNK_MASK);
-    y = (cy + voxels.chunk_bounds[1]) * CHUNK_SIZE + ((within >> CHUNK_BITS) & CHUNK_MASK);
-    z = (cz + voxels.chunk_bounds[2]) * CHUNK_SIZE + ((within >> (2 * CHUNK_BITS)) & CHUNK_MASK);
+    const uint32_t width = voxels.chunk_count[0] * CHUNK_SIZE;
+    const uint32_t height = voxels.chunk_count[1] * CHUNK_SIZE;
+    x = voxels.chunk_bounds[0] * CHUNK_SIZE + (int)(cell % width);
+    y = voxels.chunk_bounds[1] * CHUNK_SIZE + (int)((cell / width) % height);
+    z = voxels.chunk_bounds[2] * CHUNK_SIZE + (int)(cell / (width * height));
 }
 
 static VoxelFace face_of(SubShapeId sub_shape_id, const Voxels &voxels) {
@@ -352,9 +353,15 @@ static void voxels_collide_point(CollidePointCollector &collector, const Collide
 
 static bool voxel_solid(const void *context, int x, int y, int z) { return get_voxel(*static_cast<const Voxels *>(context), x, y, z); }
 
-static void make_face_leaf(ShapeLeaf &leaf, const Voxels &voxels, const CellFace &face, int x, int y, int z) {
+static void voxels_get_leaf(ShapeLeaf &leaf, const Shape *shape, uint32_t index) {
+    const Voxels &voxels = voxels_of(shape);
+    VoxelFace direction;
+    int x, y, z;
+    split_leaf(direction, x, y, z, voxels, index);
+    CellFace face;
+    convex::get_cell_face(face, x, y, z, direction, voxel_solid, &voxels);
     leaf.kind = ShapeLeaf::Kind::QUAD;
-    leaf.index = leaf_index(voxels, (VoxelFace)face.direction, x, y, z);
+    leaf.index = index;
     leaf.count = leaf_count(voxels);
     for (uint32_t k = 0; k < 4; k++) leaf.corners[k] = face.corners[k];
     leaf.active_edges = face.active_edges;
@@ -364,7 +371,7 @@ static void make_face_leaf(ShapeLeaf &leaf, const Voxels &voxels, const CellFace
  * the faces of the filled voxels the bounds reach that no voxel covers: a seam between two voxels' faces, or the inside corner
  * of a step, catches nothing
  */
-static void voxels_for_each_leaf(const Shape *shape, const AABox &bounds, LeafVisitor visit, void *context) {
+static void voxels_for_each_leaf_index(const Shape *shape, const AABox &bounds, LeafIndexVisitor visit, void *context) {
     const Voxels &voxels = voxels_of(shape);
     const int min[3] = {(int)floorf(vec3f::x(bounds.min)), (int)floorf(vec3f::y(bounds.min)), (int)floorf(vec3f::z(bounds.min))};
     const int max[3] = {(int)floorf(vec3f::x(bounds.max)), (int)floorf(vec3f::y(bounds.max)), (int)floorf(vec3f::z(bounds.max))};
@@ -372,12 +379,9 @@ static void voxels_for_each_leaf(const Shape *shape, const AABox &bounds, LeafVi
         for (int y = min[1]; y <= max[1]; y++) {
             for (int x = min[0]; x <= max[0]; x++) {
                 if (!get_voxel(voxels, x, y, z)) continue;
-                CellFace faces[6];
-                const uint32_t face_count = convex::exposed_cell_faces(faces, x, y, z, voxel_solid, &voxels);
-                for (uint32_t f = 0; f < face_count; f++) {
-                    ShapeLeaf leaf = {};
-                    make_face_leaf(leaf, voxels, faces[f], x, y, z);
-                    if (!visit(context, leaf)) return;
+                for (uint32_t d = 0; d < VOXEL_FACE_COUNT; d++) {
+                    if (!convex::cell_face_exposed(x, y, z, d, voxel_solid, &voxels)) continue;
+                    if (!visit(context, leaf_index(voxels, (VoxelFace)d, x, y, z))) return;
                 }
             }
         }
@@ -395,7 +399,8 @@ static ShapeDef voxels_def() {
     def.get_surface_normal = voxels_surface_normal;
     def.get_supporting_face = voxels_supporting_face;
     def.get_material = voxels_material;
-    def.for_each_leaf = voxels_for_each_leaf;
+    def.for_each_leaf_index = voxels_for_each_leaf_index;
+    def.get_leaf = voxels_get_leaf;
     // the voxels are edited live: which faces are bare changes under a resting body, so its pairs collide anew every step
     def.skips_pair_cache = true;
     def.cast_ray = voxels_cast_ray;

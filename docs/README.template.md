@@ -755,8 +755,16 @@ leaf near the other shape. A leaf is a triangle, a quad cell face or a convex ch
 for triangles, which edges are active. Every leaf of one container gives the same sub shape id count. Internal edges are
 removed, so a body slides over the seams between triangle and quad leaves without catching, as it does over a triangle mesh.
 
-`for_each_leaf` is the one hook: it calls a visitor with every leaf within a bounds. The engine keeps the leaves a pair
-touches, with the geometry you gave, between steps and calls it again only once the other shape leaves their bounds.
+Implement both hooks on `ShapeDef` for a container.
+
+- `for_each_leaf_index(shape, bounds, visit, context)` calls `visit(context, index)` once for each candidate in strictly
+  increasing index order. Include every leaf that might meet the box in unscaled local space. Stop when the visitor returns false.
+- `get_leaf(out, shape, index)` fills a `ShapeLeaf` with that index, the common count, its kind and the geometry for that kind.
+  Indices may have gaps and must stay below the count.
+
+The engine caches candidate indices and collision state between steps. It fetches geometry by index whenever it collides
+the pair. Keep each index bound to the same leaf until you notify the engine of a shape change with `rigid_body::set_shape`.
+Set `skips_pair_cache` for containers that change without that notification.
 
 A pair function of your own, set with `shapes::set_pair_fn`, replaces the generic one for a pair of types. `shapes::set_collide_shape_fn` and `shapes::set_cast_shape_fn` replace the
 query and cast functions only. Call them after `dispatch::init`. A container with no override of its own is queried and
