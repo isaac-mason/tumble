@@ -41,6 +41,9 @@ inline void insertion_sort(T *begin, T *end, Before before) {
 /** runs of this many are insertion sorted before the merges start */
 constexpr uint32_t MERGE_RUN = 8;
 
+/** ranges of at most this many are insertion sorted instead of radix sorted */
+constexpr uint32_t INSERTION_SORT_LIMIT = 32;
+
 /** stable, bottom-up over insertion-sorted runs, through `scratch` (room for the range); the result is in place */
 template <typename T, typename Before>
 inline void merge_sort(T *begin, T *end, Before before, T *scratch) {
@@ -80,7 +83,10 @@ inline void merge_sort(T *begin, T *end, Before before, T *scratch) {
 /** lsd over the bytes the keys don't all share, through `scratch`; returns whichever of the two holds the result */
 template <typename T, typename Key>
 inline T *radix_sort_by(T *items, T *scratch, uint32_t count, Key key) {
-    if (count < 2) return items;
+    if (count <= INSERTION_SORT_LIMIT) {
+        insertion_sort(items, items + count, [&key](const T &a, const T &b) { return key(a) < key(b); });
+        return items;
+    }
     uint32_t counts[8][256];
     util::zero(counts, sizeof(counts));
     for (uint32_t i = 0; i < count; i++) {
