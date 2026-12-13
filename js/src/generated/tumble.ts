@@ -7,7 +7,7 @@
 import type { Instance } from '../module.js';
 
 /** fnv-1a of the description the manifest produced; the wasm carries the same and the loader refuses a mismatch. */
-export const SCHEMA_HASH = 0x445e2ba5;
+export const SCHEMA_HASH = 0x386c54de;
 /** bytes of scratch the loader allocates for value params: the most any one call needs. */
 export const SCRATCH_BYTES = 416;
 
@@ -7054,6 +7054,11 @@ export const RigidBody = {
         return r;
     },
 
+    getMass(world: World, body: number): number {
+        const r = wasm.exports.tumble_rigid_body_get_mass(world, body);
+        return r;
+    },
+
     isSleeping(world: World, body: number): boolean {
         const r = wasm.exports.tumble_rigid_body_is_sleeping(world, body);
         return r !== 0;
@@ -8193,11 +8198,6 @@ export function abiVersion(): number {
 export function schemaHash(): number {
     const r = wasm.exports.tumble_wasm_schema_hash();
     return r >>> 0;
-}
-
-export function simdCheck(): number {
-    const r = wasm.exports.tumble_wasm_simd_check();
-    return r;
 }
 
 export function error(): number {
@@ -9613,7 +9613,6 @@ export type WasmExports = {
     tumble_wasm_init(heapBegin: number): number;
     tumble_wasm_abi_version(): number;
     tumble_wasm_schema_hash(): number;
-    tumble_wasm_simd_check(): number;
     tumble_wasm_error(): number;
     tumble_wasm_error_clear(): void;
     tumble_wasm_alloc_bytes(bytes: number): number;
@@ -9655,6 +9654,7 @@ export type WasmExports = {
     tumble_rigid_body_get_angular_velocity(out: number, world: number, body: number): number;
     tumble_rigid_body_get_bounds(out: number, world: number, body: number): number;
     tumble_rigid_body_get_inverse_mass(world: number, body: number): number;
+    tumble_rigid_body_get_mass(world: number, body: number): number;
     tumble_rigid_body_is_sleeping(world: number, body: number): number;
     tumble_rigid_body_read_contact_data(world: number, body: number, capacity: number): number;
     tumble_rigid_body_contact_data(world: number): number;
