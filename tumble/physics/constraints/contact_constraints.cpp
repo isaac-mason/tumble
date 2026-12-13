@@ -54,16 +54,6 @@ static bool has_dynamic_mass(const RigidBody &body_a, const RigidBody &body_b, c
            (body_b.motion_type == MotionType::DYNAMIC && settings.inv_mass_scale_2 != 0.0f);
 }
 
-/**
- * calculate friction bias with surface velocity support, for conveyor belts, rotating platforms etc: the surface
- * velocity at r_a (relative linear + relative angular x r_a) projected onto the tangent
- */
-static float calculate_friction_bias(const ContactSettings &settings, Vec3f r_a, Vec3f tangent) {
-    const Vec3f surface_velocity =
-        vec3f::add(settings.relative_linear_surface_velocity, vec3f::cross(settings.relative_angular_surface_velocity, r_a));
-    return vec3f::dot(tangent, surface_velocity);
-}
-
 /** the row's combined materials and the bodies' inverse masses and inertia scales after the contact's scales */
 static void set_row_settings(ContactRow &row, const Bodies &bodies, const RigidBody &body_a, const RigidBody &body_b, const ContactSettings &settings) {
     row.static_body = body_a.motion_type == MotionType::STATIC ? StaticBody::A : body_b.motion_type == MotionType::STATIC ? StaticBody::B : StaticBody::NONE;
@@ -77,30 +67,15 @@ static void set_row_settings(ContactRow &row, const Bodies &bodies, const RigidB
 
 static Vec3f tangent_1_of(Vec3f normal) { return vec3f::normalized_perpendicular(normal); }
 
-/**
- * the manifold's friction from the given impulses, zero without friction, and the row's surface velocities: the relative
- * surface velocity at a's friction point (the mean of a's points, `r_as` each relative to a's centre of mass) along each
- * tangent, and about the normal with more than one point
- */
-static void set_friction(Manifold &manifold, ContactRow &row, const ContactSettings &settings, const Vec3f *r_as) {
+static void set_friction(Manifold &manifold, ContactRow &row, const ContactSettings &settings) {
     const uint32_t num_points = manifold.point_count;
-    row.surface_velocity_1 = row.surface_velocity_2 = row.surface_twist = 0.0f;
     if (settings.combined_friction <= 0.0f || num_points == 0) {
         manifold.friction_impulse_1 = manifold.friction_impulse_2 = manifold.twist_impulse = 0.0f;
         return;
     }
     if (num_points == 1) manifold.twist_impulse = 0.0f;
-    const bool still_surface = vec3f::exact_equals(settings.relative_linear_surface_velocity, vec3f::zero()) &&
-                               vec3f::exact_equals(settings.relative_angular_surface_velocity, vec3f::zero());
-    if (still_surface) return;
-    Vec3f friction_point_a = r_as[0];
-    for (uint32_t i = 1; i < num_points; i++) friction_point_a = vec3f::add(friction_point_a, r_as[i]);
-    friction_point_a = vec3f::divide(friction_point_a, vec3f::splat((float)num_points));
-    const Vec3f normal = vec3f::load(manifold.normal);
-    const Vec3f tangent_1 = tangent_1_of(normal);
-    row.surface_velocity_1 = calculate_friction_bias(settings, friction_point_a, tangent_1);
-    row.surface_velocity_2 = calculate_friction_bias(settings, friction_point_a, vec3f::cross(normal, tangent_1));
-    row.surface_twist = num_points > 1 ? vec3f::dot(settings.relative_angular_surface_velocity, normal) : 0.0f;
+    vec3f::store(row.relative_linear_surface_velocity, settings.relative_linear_surface_velocity);
+    vec3f::store(row.relative_angular_surface_velocity, settings.relative_angular_surface_velocity);
 }
 
 static ContactRow &push_row(collections::Array<ContactRow> &rows, int32_t contact_index, uint32_t manifold_index) {
@@ -160,7 +135,6 @@ bool report_manifold(collections::Array<ContactBeginEvent> &contact_begins, Worl
 }
 
 struct ContactGeometry {
-    Vec3f r_as[manifold::MAX_CONTACT_POINTS];
     Float3 world_a[manifold::MAX_CONTACT_POINTS];
     Float3 world_b[manifold::MAX_CONTACT_POINTS];
     float penetration = -scalar::FLOAT_MAX;
@@ -179,7 +153,7 @@ static bool finish_row(ContactOutput &out, Manifold &record, const Bodies &bodie
     ContactRow &row = push_row(out.rows, contact_index, manifold_index);
     row.point_count = (uint8_t)record.point_count;
     set_row_settings(row, bodies, body_a, body_b, settings);
-    set_friction(record, row, settings, geometry.r_as);
+    set_friction(record, row, settings);
     return true;
 }
 
@@ -244,8 +218,7 @@ bool add_pair_manifold(ContactOutput &out, const ContactConstraints &contact_con
         const Vec3f on_a = vec3f::load(swapped ? source.on_b : source.on_a);
         const Vec3f on_b = vec3f::load(swapped ? source.on_a : source.on_b);
         ContactPoint &point = fresh.points[i];
-        geometry.r_as[i] = vec3f::subtract(on_a, com_minus_base_a);
-        vec3f::store(point.anchor_a, geometry.r_as[i]);
+        vec3f::store(point.anchor_a, vec3f::subtract(on_a, com_minus_base_a));
         vec3f::store(point.anchor_b, vec3f::subtract(on_b, com_minus_base_b));
         point.separation = vec3f::dot(vec3f::subtract(on_b, on_a), normal);
         point.feature_id = source.feature;
@@ -341,8 +314,7 @@ bool add_contact_constraint_from_cache(ContactOutput &out, Contacts &contacts, c
         const Mat4f r_as = mat4f::transpose({{a.x, a.y, a.z, v4f::zero()}});
         const Mat4f r_bs = mat4f::transpose({{b.x, b.y, b.z, v4f::zero()}});
         for (uint32_t i = 0; i < num_points; i++) {
-            geometry.r_as[i] = {r_as.c[i]};
-            vec3f::store(geometry.world_a[i], vec3f::add(centre_a, geometry.r_as[i]));
+            vec3f::store(geometry.world_a[i], vec3f::add(centre_a, {r_as.c[i]}));
             vec3f::store(geometry.world_b[i], vec3f::add(centre_b, {r_bs.c[i]}));
             geometry.penetration = scalar::max(geometry.penetration, -distances[i]);
         }

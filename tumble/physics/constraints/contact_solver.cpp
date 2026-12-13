@@ -381,8 +381,9 @@ void fill_batch(ContactBatch &batch, ContactPointBlock *points, const ContactSol
     store3(batch.centre_a, centre_a, mask);
     store3(batch.centre_b, centre_b, mask);
     for (uint32_t i = 0; i < batch.num_points; i++) {
-        const W3 d = sub(centre_a, load3(points[i].anchor_a));
-        points[i].lever_arm = v4f::bit_and(v4f::sqrt(dot(d, d)), mask);
+        const W3 delta = sub(load3(points[i].anchor_a), centre_a);
+        const W3 radial = sub(delta, scale(normal, dot(delta, normal)));
+        points[i].lever_arm = v4f::bit_and(v4f::sqrt(dot(radial, radial)), mask);
     }
 
     const TangentMass ka = STATIC == StaticBody::A ? TangentMass{} : tangent_mass(ii_a, centre_a, tangent_1, tangent_2);
@@ -396,15 +397,17 @@ void fill_batch(ContactBatch &batch, ContactPointBlock *points, const ContactSol
     batch.inverse_tangent_mass_12 = v4f::bit_and(v4f::mul(v4f::neg(inv_determinant), k_12), mask);
     batch.inverse_tangent_mass_22 = v4f::bit_and(v4f::mul(inv_determinant, k_11), mask);
 
-    batch.tangent_velocity_1 = v4f::neg(gather_scalar(rows, &ContactRow::surface_velocity_1));
-    batch.tangent_velocity_2 = v4f::neg(gather_scalar(rows, &ContactRow::surface_velocity_2));
+    const W3 surface_angular = gather_vector(rows, &ContactRow::relative_angular_surface_velocity);
+    const W3 surface_velocity = add(gather_vector(rows, &ContactRow::relative_linear_surface_velocity), cross(surface_angular, centre_a));
+    batch.tangent_velocity_1 = v4f::neg(dot(tangent_1, surface_velocity));
+    batch.tangent_velocity_2 = v4f::neg(dot(tangent_2, surface_velocity));
     batch.friction_impulse_1 = v4f::mul(gather_scalar(manifolds, &Manifold::friction_impulse_1), warm);
     batch.friction_impulse_2 = v4f::mul(gather_scalar(manifolds, &Manifold::friction_impulse_2), warm);
 
     const WSym inertia = STATIC == StaticBody::A ? ii_b : STATIC == StaticBody::B ? ii_a : add(ii_a, ii_b);
     const V128 twist_k = dot(normal, multiply(inertia, normal));
-    batch.twist_mass = v4f::bit_and(inverse_or_zero(twist_k), mask);
-    batch.twist_velocity = v4f::neg(gather_scalar(rows, &ContactRow::surface_twist));
+    batch.twist_mass = batch.num_points > 1 ? v4f::bit_and(inverse_or_zero(twist_k), mask) : zero;
+    batch.twist_velocity = batch.num_points > 1 ? v4f::neg(dot(surface_angular, normal)) : zero;
     batch.twist_impulse = v4f::mul(gather_scalar(manifolds, &Manifold::twist_impulse), warm);
 
     if (!v4f::any_true(v4f::gt(batch.restitution, zero))) return;

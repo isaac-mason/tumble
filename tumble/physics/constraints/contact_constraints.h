@@ -35,10 +35,8 @@ struct ContactRow {
     float inv_mass_b;
     float inv_inertia_scale_a;
     float inv_inertia_scale_b;
-    /** the relative surface velocity along each tangent and about the normal; 0 without friction, the twist's also with one point */
-    float surface_velocity_1;
-    float surface_velocity_2;
-    float surface_twist;
+    Float3 relative_linear_surface_velocity;
+    Float3 relative_angular_surface_velocity;
     /** the contact's, as its collide left them, so the solve reaches the bodies and the manifold without the contact */
     uint32_t body_index_a;
     uint32_t body_index_b;

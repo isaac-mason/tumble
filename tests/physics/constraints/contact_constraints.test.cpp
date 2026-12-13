@@ -521,7 +521,7 @@ void test_contact_constraints_change_conveyor(TestCtx &ctx) {
     CHECK(ctx, add_contact(scene, belt, ball, ball_manifold()));
     CHECK(ctx, scene.world->contact_constraints.rows.length == 1);
     CHECK_NEAR(ctx, scene.world->contact_constraints.rows[0].friction, 1.0f, 0.0f);
-    CHECK(ctx, scene.world->contact_constraints.rows[0].surface_velocity_1 != 0.0f || scene.world->contact_constraints.rows[0].surface_velocity_2 != 0.0f);
+    CHECK_NEAR(ctx, scene.world->contact_constraints.rows[0].relative_linear_surface_velocity.x, -2.0f, 0.0f);
 
     // the ball's contact point is carried along with the belt (it sticks: 4/7 m of the m friction allows)
     solve_contact_velocities(scene, 10);
@@ -692,6 +692,70 @@ void test_recycled_contact_keeps_normal_under_passive_reporting(TestCtx &ctx) {
         if (mode == 2) CHECK(ctx, scene.world->events.contact_begins.length == 1);
         release_contact_scene(scene);
     }
+}
+
+void test_twist_radius_ignores_normal_spread(TestCtx &ctx) {
+    ContactScene scene = make_contact_scene();
+    const BodyId ground = add_ground(scene, {.friction = 1.0f});
+    const BodyId ball = add_ball(scene, {.friction = 1.0f});
+    const Float3 points[] = {{-0.15f, -0.2f, -0.5f}, {0.15f, 0.2f, 0.5f}};
+    begin_contact_step(scene);
+    CHECK(ctx, add_contact(scene, ground, ball, touching_manifold(points, 2, {0.6f, 0.8f, 0.0f})));
+    begin_contact_solve(scene);
+    CHECK_NEAR(ctx, v4f::lane<0>(scene.solver.points[0].lever_arm), 0.5f, 1e-6f);
+    CHECK_NEAR(ctx, v4f::lane<0>(scene.solver.points[1].lever_arm), 0.5f, 1e-6f);
+    end_contact_solve(scene);
+    release_contact_scene(scene);
+}
+
+void test_normal_spread_alone_cannot_brake_spin(TestCtx &ctx) {
+    ContactScene scene = make_contact_scene();
+    const BodyId ground = add_ground(scene, {.friction = 1.0f});
+    const BodyId ball = add_ball(scene, {.friction = 1.0f});
+    const Float3 points[] = {{0, 0, 0}, {0, 0.01f, 0}};
+    begin_contact_step(scene);
+    rigid_body::set_linear_velocity(*scene.world, ball, vec3f::make(0, -1, 0));
+    rigid_body::set_angular_velocity(*scene.world, ball, vec3f::make(0, 10, 0));
+    CHECK(ctx, add_contact(scene, ground, ball, touching_manifold(points, 2, {0, 1, 0})));
+    solve_contact_velocities(scene, 1);
+    const Manifold &row = contact_constraints::manifold_of(scene.world->contact_constraints, scene.world->contacts, 0);
+    CHECK(ctx, sum_normal_lambdas(row) > 0.0f);
+    CHECK(ctx, row.twist_impulse == 0.0f);
+    CHECK_NEAR(ctx, vec3f::y(rigid_body::get_angular_velocity(*scene.world, ball)), 10.0f, 1e-6f);
+    release_contact_scene(scene);
+}
+
+void test_rotating_surface_uses_weighted_friction_centre(TestCtx &ctx) {
+    ContactScene scene = make_contact_scene();
+    scene.world->settings.narrowphase.speculative_contact_distance = 0.125f;
+    const BodyId ground = add_ground(scene);
+    const BodyId ball = add_ball(scene);
+    const Float3 points[] = {{-0.375f, 0, 0}, {0.375f, 0, 0}};
+    ContactManifold manifold = touching_manifold(points, 2, {0, 1, 0});
+    manifold.relative_contact_points_on_b[1] = vec3f::make(0.375f, 0.1875f, 0);
+    ContactSettings settings = default_contact_settings();
+    settings.combined_friction = 1.0f;
+    settings.relative_angular_surface_velocity = vec3f::make(0, 2, 0);
+    begin_contact_step(scene);
+    change_next(scene, settings);
+    CHECK(ctx, add_contact(scene, ground, ball, manifold));
+    begin_contact_solve(scene);
+    const ContactBatch &batch = scene.solver.batches[0];
+    CHECK_NEAR(ctx, v4f::lane<0>(batch.centre_a[0]), -0.125f, 1e-6f);
+    CHECK_NEAR(ctx, v4f::lane<0>(batch.tangent_velocity_1), 0.25f, 1e-6f);
+    CHECK_NEAR(ctx, v4f::lane<0>(batch.twist_velocity), -2.0f, 1e-6f);
+    end_contact_solve(scene);
+
+    begin_contact_step(scene);
+    change_next(scene, settings);
+    CHECK(ctx, add_contact(scene, ground, ball, touching_manifold(points, 1, {0, 1, 0})));
+    begin_contact_solve(scene);
+    const ContactBatch &single = scene.solver.batches[0];
+    CHECK_NEAR(ctx, v4f::lane<0>(single.tangent_velocity_1), 0.75f, 1e-6f);
+    CHECK(ctx, v4f::lane<0>(single.twist_mass) == 0.0f);
+    CHECK(ctx, v4f::lane<0>(single.twist_velocity) == 0.0f);
+    end_contact_solve(scene);
+    release_contact_scene(scene);
 }
 
 void test_zero_speculative_distance_friction_centre(TestCtx &ctx) {
