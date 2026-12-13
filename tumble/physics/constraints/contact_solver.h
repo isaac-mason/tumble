@@ -40,15 +40,11 @@ struct TypeBatch;
 
 }  // namespace contact_solver
 
-struct ContactBatchReference {
+struct ContactBatch {
     uint32_t lane_count;
     uint32_t bundle_end;
     /** the lane's row in ContactConstraints::rows */
     uint32_t row_index[4];
-    V128 restitution;
-};
-
-struct ContactBatch {
     uint32_t state_a[4];
     uint32_t state_b[4];
     uint32_t first_point;
@@ -57,6 +53,7 @@ struct ContactBatch {
     /** the lanes whose bodies the batch writes back, a bit each for a's lanes then b's: those that are dynamic and in the awake set */
     uint16_t write_lanes;
     StaticBody static_body;
+    V128 restitution;
     V128 inv_mass_a;
     V128 inv_mass_b;
     /** world space inverse inertia: xx, xy, xz, yy, yz, zz */
@@ -89,11 +86,10 @@ struct ContactPointBlock {
     V128 total_normal_impulse;
     V128 base_separation;
     V128 lever_arm;
+    V128 initial_normal_velocity;
 };
 
 struct ContactSolver {
-    collections::Span<ContactBatchReference> references;
-    collections::Span<V128> restitution_velocities;
     collections::Span<ContactBatch> batches;
     collections::Span<ContactPointBlock> points;
     collections::Span<contact_solver::ContactEntry> entries;

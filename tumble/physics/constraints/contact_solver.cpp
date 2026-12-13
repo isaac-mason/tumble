@@ -277,7 +277,7 @@ inline TangentMass tangent_mass(const WSym &inertia, const W3 &centre, const W3 
 }
 
 template <StaticBody STATIC>
-void fill_batch(ContactBatch &batch, ContactBatchReference &ref, ContactPointBlock *points, V128 *velocities, const ContactSolver &solver) {
+void fill_batch(ContactBatch &batch, ContactPointBlock *points, const ContactSolver &solver) {
     static const ContactRow empty_row = {};
     static const Manifold empty_manifold = {};
     static const SolverBody still_body = {};
@@ -289,8 +289,8 @@ void fill_batch(ContactBatch &batch, ContactBatchReference &ref, ContactPointBlo
     float valid[4];
     batch.translation_locked_lanes = 0;
     batch.write_lanes = 0;
-    for (uint32_t lane = 0; lane < ref.lane_count; lane++) {
-        const ContactRow &row = solver.rows[ref.row_index[lane]];
+    for (uint32_t lane = 0; lane < batch.lane_count; lane++) {
+        const ContactRow &row = solver.rows[batch.row_index[lane]];
         const Manifold &manifold = contact_constraints::row_manifold(*solver.contacts, row);
         if constexpr (STATIC != StaticBody::A) body_a[lane] = fill_body_lane(batch.state_a[lane], batch, solver, row.body_index_a, 1u << lane);
         if constexpr (STATIC != StaticBody::B) body_b[lane] = fill_body_lane(batch.state_b[lane], batch, solver, row.body_index_b, 16u << lane);
@@ -299,7 +299,7 @@ void fill_batch(ContactBatch &batch, ContactBatchReference &ref, ContactPointBlo
         tangents[lane] = vec3f::normalized_perpendicular(vec3f::load(manifold.normal));
         valid[lane] = __builtin_bit_cast(float, ~0u);
     }
-    for (uint32_t lane = ref.lane_count; lane < 4; lane++) {
+    for (uint32_t lane = batch.lane_count; lane < 4; lane++) {
         rows[lane] = &empty_row;
         manifolds[lane] = &empty_manifold;
         body_a[lane] = body_b[lane] = &still_body;
@@ -331,7 +331,7 @@ void fill_batch(ContactBatch &batch, ContactBatchReference &ref, ContactPointBlo
     store3(batch.tangent_1, tangent_1, mask);
     store3(batch.tangent_2, tangent_2, mask);
     batch.friction = gather_scalar(rows, &ContactRow::friction);
-    ref.restitution = gather_scalar(rows, &ContactRow::restitution);
+    batch.restitution = gather_scalar(rows, &ContactRow::restitution);
     const V128 inv_mass_sum = inverse_mass_sum<STATIC>(batch);
     const float inv_speculative_distance = solver.inv_speculative_distance;
     const V128 inv_tau = v4f::splat(inv_speculative_distance);
@@ -405,12 +405,12 @@ void fill_batch(ContactBatch &batch, ContactBatchReference &ref, ContactPointBlo
     batch.twist_velocity = v4f::neg(gather_scalar(rows, &ContactRow::surface_twist));
     batch.twist_impulse = v4f::mul(gather_scalar(manifolds, &Manifold::twist_impulse), warm);
 
-    if (!v4f::any_true(v4f::gt(ref.restitution, zero))) return;
+    if (!v4f::any_true(v4f::gt(batch.restitution, zero))) return;
     BodyLanes a, b;
     gather_bodies<STATIC>(solver.states, batch, a, b);
     for (uint32_t i = 0; i < batch.num_points; i++) {
         const W3 velocity = relative_velocity<STATIC>(a, b, load3(points[i].anchor_a), load3(points[i].anchor_b));
-        velocities[i] = v4f::bit_and(dot(velocity, normal), mask);
+        points[i].initial_normal_velocity = v4f::bit_and(dot(velocity, normal), mask);
     }
 }
 
@@ -450,17 +450,16 @@ void add_to_bundle(ContactSolver &solver, TypeBatch &type, uint32_t first) {
     const uint32_t start = type.first_batch + bundle * type.row_count;
     uint32_t point = type.first_point + bundle * type.point_count;
     for (uint32_t i = 0; i < type.row_count; i++) {
-        ContactBatchReference &ref = solver.references[start + i];
+        ContactBatch &batch = solver.batches[start + i];
         if (lane == 0) {
-            ContactBatch &batch = solver.batches[start + i];
             batch.static_body = type.side;
-            ref.bundle_end = start + type.row_count;
+            batch.bundle_end = start + type.row_count;
             batch.first_point = point;
             batch.num_points = type.row_count == 1 ? type.point_count : solver.rows[first + i].point_count;
             point += batch.num_points;
         }
-        ref.row_index[lane] = first + i;
-        ref.lane_count = lane + 1;
+        batch.row_index[lane] = first + i;
+        batch.lane_count = lane + 1;
     }
 }
 
@@ -603,8 +602,6 @@ BodyState *reserve_states(Bodies &bodies) {
         }
     }
     solver.group_batch_start[GRAPH_GROUP_COUNT] = num_batches;
-    solver.references = temp_allocator::allocate_span<ContactBatchReference>(temp, num_batches);
-    solver.restitution_velocities = temp_allocator::allocate_span<V128>(temp, num_points);
     solver.batches = temp_allocator::allocate_span<ContactBatch>(temp, num_batches);
     solver.points = temp_allocator::allocate_span<ContactPointBlock>(temp, num_points);
     for (uint32_t i = 0; i < num_entries; i++) {
@@ -617,7 +614,7 @@ void fill_batches(ContactSolver &solver, uint32_t first, uint32_t end) {
     const ContactRow *rows = solver.rows;
     for_each_batch(solver, first, end, [&]<StaticBody STATIC>(ContactBatch &batch, uint32_t b) {
         if (b + 2 < end) {
-            const ContactBatchReference &ahead = solver.references[b + 2];
+            const ContactBatch &ahead = solver.batches[b + 2];
             for (uint32_t lane = 0; lane < ahead.lane_count; lane++) {
                 const char *manifold = (const char *)&contact_constraints::row_manifold(*solver.contacts, rows[ahead.row_index[lane]]);
                 __builtin_prefetch(manifold);
@@ -626,7 +623,7 @@ void fill_batches(ContactSolver &solver, uint32_t first, uint32_t end) {
                 __builtin_prefetch(manifold + 192);
             }
         }
-        fill_batch<STATIC>(batch, solver.references[b], &solver.points[batch.first_point], &solver.restitution_velocities[batch.first_point], solver);
+        fill_batch<STATIC>(batch, &solver.points[batch.first_point], solver);
     });
 }
 
@@ -815,9 +812,8 @@ void fill_batches(ContactSolver &solver, uint32_t first, uint32_t end) {
 [[gnu::noinline]] void apply_restitution(ContactSolver &solver, uint32_t first, uint32_t end, float threshold) {
     const V128 zero = v4f::zero();
     const V128 negative_threshold = v4f::splat(-threshold);
-    for_each_batch(solver, first, end, [&]<StaticBody STATIC>(const ContactBatch &batch, uint32_t i) {
-        const ContactBatchReference &ref = solver.references[i];
-        const V128 bouncy = v4f::gt(ref.restitution, zero);
+    for_each_batch(solver, first, end, [&]<StaticBody STATIC>(const ContactBatch &batch, uint32_t) {
+        const V128 bouncy = v4f::gt(batch.restitution, zero);
         if (!v4f::any_true(bouncy)) return;
         BodyLanes a, b;
         gather_bodies<STATIC>(solver.states, batch, a, b);
@@ -828,11 +824,11 @@ void fill_batches(ContactSolver &solver, uint32_t first, uint32_t end) {
             ContactPointBlock &point = solver.points[batch.first_point + p];
             const W3 anchor_a = load3(point.anchor_a);
             const W3 anchor_b = load3(point.anchor_b);
-            const V128 initial_velocity = solver.restitution_velocities[batch.first_point + p];
+            const V128 initial_velocity = point.initial_normal_velocity;
             const V128 fast = v4f::le(initial_velocity, negative_threshold);
             const V128 hit = v4f::gt(point.total_normal_impulse, zero);
             const V128 normal_mass = v4f::bit_and(point.normal_mass, v4f::bit_and(bouncy, v4f::bit_and(fast, hit)));
-            const V128 bias = v4f::mul(ref.restitution, initial_velocity);
+            const V128 bias = v4f::mul(batch.restitution, initial_velocity);
 
             const V128 vn = dot(relative_velocity<STATIC>(a, b, anchor_a, anchor_b), normal);
             const V128 negative_impulse = v4f::mul(normal_mass, v4f::add(vn, bias));
@@ -859,15 +855,14 @@ void fill_batches(ContactSolver &solver, uint32_t first, uint32_t end) {
     const ContactRow *rows = contact_constraints.rows.data;
     for (uint32_t i = first; i < end; i++) {
         if (i + 2 < end) {
-            const ContactBatchReference &ahead = solver.references[i + 2];
+            const ContactBatch &ahead = solver.batches[i + 2];
             for (uint32_t lane = 0; lane < ahead.lane_count; lane++) {
                 __builtin_prefetch(&contact_constraints::row_manifold(contacts, rows[ahead.row_index[lane]]));
             }
         }
         const ContactBatch &batch = solver.batches[i];
-        const ContactBatchReference &ref = solver.references[i];
-        for (uint32_t lane = 0; lane < ref.lane_count; lane++) {
-            Manifold &manifold = contact_constraints::row_manifold(contacts, rows[ref.row_index[lane]]);
+        for (uint32_t lane = 0; lane < batch.lane_count; lane++) {
+            Manifold &manifold = contact_constraints::row_manifold(contacts, rows[batch.row_index[lane]]);
             for (uint32_t p = 0; p < manifold.point_count; p++) {
                 manifold.points[p].normal_impulse = take(solver.points[batch.first_point + p].normal_impulse, lane);
             }
@@ -881,8 +876,6 @@ void fill_batches(ContactSolver &solver, uint32_t first, uint32_t end) {
 void release(ContactSolver &solver, TempAllocator &temp) {
     temp_allocator::free_span(temp, solver.points);
     temp_allocator::free_span(temp, solver.batches);
-    temp_allocator::free_span(temp, solver.restitution_velocities);
-    temp_allocator::free_span(temp, solver.references);
     temp_allocator::free_span(temp, solver.type_batches);
     temp_allocator::free_span(temp, solver.entries);
     temp_allocator::free_span(temp, solver.bodies);
