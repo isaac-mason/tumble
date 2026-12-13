@@ -62,6 +62,7 @@ struct World {
     TempAllocator split_allocator;
     BlockOutputs<CollideOutput> collide_outputs;
     BlockOutputs<FinishOutput> finish_outputs;
+    BlockOutputs<ccd::HitRange> ccd_outputs;
     BlockOutputs<SweepOutput> sweep_outputs;
 };
 

@@ -216,17 +216,12 @@ static bool report_hit(ContactSettings &settings, World &world, RigidBody &body_
     return true;
 }
 
-struct CCDFindContext {
-    HitRange *ranges;
-    World *world;
-};
+static constexpr uint32_t CCD_MIN_RANGE = 4;
 
-static constexpr uint32_t CCD_BLOCK_SIZE = 4;
-
-static void find_ccd_range(uint32_t begin, uint32_t end, uint32_t worker_index, void *context) {
-    const CCDFindContext &find = *static_cast<const CCDFindContext *>(context);
-    World &world = *find.world;
+static void find_ccd_range(HitRange &range, World &world, uint32_t begin, uint32_t end, uint32_t worker_index) {
     WorkerContext &worker = world.workers[worker_index];
+    range.worker = worker_index;
+    range.begin = worker.ccd_hits.length;
     Filter &body_filter = worker.ccd_filter;
 
     CCDSweep sweep = {};
@@ -255,30 +250,14 @@ static void find_ccd_range(uint32_t begin, uint32_t end, uint32_t worker_index, 
         filter::set_from_layer(body_filter, world.settings.layers, body_a.object_layer, body_a.collision_groups, body_a.collision_mask);
         broadphase::cast_aabb(world.broadphase, world.bodies, bounds, sweep.path->displacement, body_filter, visitor);
     }
-}
-
-static void find_ccd_blocks(uint32_t begin, uint32_t end, uint32_t worker, void *context) {
-    CCDFindContext &find = *static_cast<CCDFindContext *>(context);
-    World &world = *find.world;
-    const auto &hits = world.workers[worker].ccd_hits;
-    const uint32_t count = world.ccd.ccd_bodies.length;
-    for (uint32_t block = begin; block < end; block++) {
-        const uint32_t first = block * CCD_BLOCK_SIZE;
-        const uint32_t size = count - first < CCD_BLOCK_SIZE ? count - first : CCD_BLOCK_SIZE;
-        const uint32_t hit_begin = hits.length;
-        find_ccd_range(first, first + size, worker, context);
-        find.ranges[block] = {worker, hit_begin, hits.length};
-    }
+    range.end = worker.ccd_hits.length;
 }
 
 [[gnu::noinline]] collections::Span<HitRange> find_contacts(World &world) {
     const uint32_t count = world.ccd.ccd_bodies.length;
     if (!count) return {};
-    const uint32_t blocks = 1 + (count - 1) / CCD_BLOCK_SIZE;
-    auto ranges = temp_allocator::allocate_span<HitRange>(world.temp_allocator, blocks);
-    CCDFindContext find = {ranges.data, &world};
-    parallel_for_blocks(world, find_ccd_blocks, blocks, &find);
-    return ranges;
+    return parallel_for_outputs(world.ccd_outputs, world, count, CCD_MIN_RANGE,
+        [&](HitRange &range, uint32_t begin, uint32_t end, uint32_t worker) { find_ccd_range(range, world, begin, end, worker); });
 }
 
 /** the world inverse inertia of a dynamic body at its rotation, scaled by a contact's inverse inertia scale */
@@ -414,26 +393,33 @@ static void commit_hit(World &world, const CCDHit &hit) {
     apply_ccd(world, cast, a, b);
 }
 
+struct HitReference {
+    uint64_t key;
+    const CCDHit *hit;
+};
+
 [[gnu::noinline]] void resolve_contacts(World &world, collections::Span<HitRange> ranges) {
     uint32_t count = 0;
     for (uint32_t i = 0; i < ranges.length; i++) count += ranges[i].end - ranges[i].begin;
     TempAllocator &temp = world.temp_allocator;
-    auto hits = temp_allocator::allocate_span<CCDHit>(temp, count);
-    auto scratch = temp_allocator::allocate_span<CCDHit>(temp, count);
-    uint32_t offset = 0;
+    auto hits = temp_allocator::allocate_span<HitReference>(temp, count);
+    auto scratch = temp_allocator::allocate_span<HitReference>(temp, count);
+    uint32_t ordinal = 0;
     for (uint32_t r = 0; r < ranges.length; r++) {
         const HitRange &range = ranges[r];
         const auto &source = world.workers[range.worker].ccd_hits;
-        for (uint32_t i = range.begin; i < range.end; i++) hits[offset++] = source[i];
+        for (uint32_t i = range.begin; i < range.end; i++) {
+            const CCDHit &hit = source[i];
+            const uint64_t time = __builtin_bit_cast(uint32_t, hit.fraction);
+            hits[ordinal] = {(time << 32) | ordinal, &hit};
+            ordinal++;
+        }
     }
-    const CCDHit *sorted = sort::radix_sort_by(hits.data, scratch.data, count, [](const CCDHit &hit) {
-        return (uint64_t)__builtin_bit_cast(uint32_t, hit.fraction);
-    });
-    for (uint32_t i = 0; i < count; i++) commit_hit(world, sorted[i]);
+    const HitReference *sorted = sort::radix_sort_by(hits.data, scratch.data, count, [](const HitReference &ref) { return ref.key; });
+    for (uint32_t i = 0; i < count; i++) commit_hit(world, *sorted[i].hit);
     for (uint32_t w = 0; w < world.workers.length; w++) world.workers[w].ccd_hits.length = 0;
     temp_allocator::free_span(temp, scratch);
     temp_allocator::free_span(temp, hits);
-    temp_allocator::free_span(temp, ranges);
 }
 
 }  // namespace ccd
