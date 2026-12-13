@@ -381,21 +381,20 @@ void test_ccd_contact_whose_bodies_are_separating_is_still_solved(TestCtx &ctx) 
     release_world_scene(scene);
 }
 
-// b is linear cast but moves 0.04 this step, under its 0.05 threshold, so it has already moved.
-// its motion still counts against a's sweep: a sweeps 1 - 0.04 relative to b and stops short of b's face, which the
-// full 1 would have reached (at 0.97, inside the step even with a's 0.02 allowed penetration)
-void test_ccd_linear_cast_target_below_its_threshold_still_shortens_the_sweep(TestCtx &ctx) {
+void test_ccd_linear_cast_target_below_its_threshold_is_at_its_final_pose(TestCtx &ctx) {
     WorldScene scene = make_world_scene(ctx);
     const BodyId a = add_linear_cast_sphere(scene, 0.1f, 0.0f, 0.0f, 60.0f);
     const BodyId b = add_linear_cast_sphere(scene, 1.0f, 2.03f, 0.0f, 2.4f);
 
     step_world(*scene.world);
 
-    // b's face ends at 1.07, a's leading point at 1.1 after a full step and 1.06 after the relative one
-    CHECK(ctx, bodies::sim(scene.world->bodies, *bodies::get(scene.world->bodies, b)).ccd_body_index == -1);
-    CHECK(ctx, ccd_body_of(scene, *bodies::get(scene.world->bodies, a)).hit_body_index == ~0u);
-    CHECK_NEAR(ctx, vec3f::x(rigid_body::get_position(*scene.world, a)), 1.0f, 0.005f);
-    CHECK(ctx, vec3f::x(rigid_body::get_linear_velocity(*scene.world, a)) > 59.0f);
+    const RigidBody &target = *bodies::get(scene.world->bodies, b);
+    const CCD::Body &cast = ccd_body_of(scene, *bodies::get(scene.world->bodies, a));
+    CHECK(ctx, bodies::sim(scene.world->bodies, target).ccd_body_index == -1);
+    CHECK_NEAR(ctx, vec3f::x(rigid_body::get_position(*scene.world, b)), 2.07f, 0.001f);
+    CHECK(ctx, cast.hit_body_index == target.index);
+    CHECK_NEAR(ctx, cast.fraction, 0.97f, 0.001f);
+    CHECK(ctx, vec3f::x(rigid_body::get_position(*scene.world, a)) < 1.0f);
     release_world_scene(scene);
 }
 

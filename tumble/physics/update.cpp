@@ -517,9 +517,14 @@ static void integrate_positions_range(uint32_t begin, uint32_t end, uint32_t, vo
 
 static constexpr uint32_t FINISH_MIN_RANGE = 16;
 
+static void finish_bounds(FinishOutput &out, const World &world, const RigidBody *body, const BodySim &sim, const AABox &bounds) {
+    AABox fat_bounds;
+    if (broadphase::prepare_move(fat_bounds, world.broadphase, body, sim, bounds)) out.escaped.push({body->index, fat_bounds});
+}
+
 static void finish_body(FinishOutput &out, World &world, RigidBody *body, BodySim &sim) {
     rigid_body_step::derive_transform(*body, sim);
-    if (broadphase::escapes(world.broadphase, body, sim)) out.escaped.push(body->index);
+    finish_bounds(out, world, body, sim, sim.aabb);
     islands::finish_body(out, world.islands, body, sim, world.settings, world.delta_time);
 }
 
@@ -546,7 +551,7 @@ static void finish_range(FinishOutput &out, World &world, const BodyState *state
                 out.ccd_bodies.push(cast);
                 rigid_body_step::derive_transform(*body, sim);
                 bodies::update_center_of_mass_position(*body, sim);
-                if (broadphase::escapes(world.broadphase, body, sim)) out.escaped.push(body->index);
+                finish_bounds(out, world, body, sim, ccd::compute_swept_aabb(sim, displacement));
                 continue;
             }
         }
@@ -558,8 +563,8 @@ static void finish_range(FinishOutput &out, World &world, const BodyState *state
 
 static void apply_finish(World &world, FinishOutput &out) {
     for (uint32_t i = 0; i < out.escaped.length; i++) {
-        RigidBody *body = world.bodies.pool[out.escaped[i]];
-        broadphase::move_escaped(world.broadphase, body, bodies::sim(world.bodies, *body));
+        RigidBody *body = world.bodies.pool[out.escaped[i].body_index];
+        broadphase::move_escaped(world.broadphase, body, out.escaped[i].fat_bounds);
         pairs::mark_moved(world.pairs, *body);
     }
     out.escaped.length = 0;
@@ -574,6 +579,10 @@ static void apply_finish(World &world, FinishOutput &out) {
         auto &out = outputs[b];
         if (out.ccd_bodies.length) {
             util::copy(casts.data + casts.length, out.ccd_bodies.data, out.ccd_bodies.length * sizeof(CCD::Body));
+            for (uint32_t i = 0; i < out.ccd_bodies.length; i++) {
+                RigidBody &body = *world.bodies.pool[out.ccd_bodies[i].body_index];
+                bodies::sim(world.bodies, body).ccd_body_index = (int32_t)(casts.length + i);
+            }
             casts.length += out.ccd_bodies.length;
             out.ccd_bodies.length = 0;
         }
@@ -907,7 +916,7 @@ struct TreeRebuild {
     temp_allocator::free(world.temp_allocator, motions, active_body_count);
     timer.finish(world.profile.finish_positions);
 
-    ccd::find_contacts(world, delta_time);
+    ccd::find_contacts(world);
     timer.finish(world.profile.ccd_find);
     ccd::sort_bodies(world.ccd, world.temp_allocator);
     ccd::resolve_contacts(world);

@@ -168,19 +168,6 @@ static uint32_t child_slot(const QuadTree::Node &parent, uint32_t index) {
     return 0;
 }
 
-void set_cast_bounds(QuadTree &tree, const RigidBody &body, AABox bounds) {
-    uint32_t index, child;
-    get_body_location(body, index, child);
-    for (;;) {
-        QuadTree::Node &node = tree.nodes[index];
-        set_child_bounds(node, child, bounds);
-        if (node.parent_node_index == INVALID_NODE_INDEX) break;
-        bounds = get_node_bounds(node);
-        child = child_slot(tree.nodes[node.parent_node_index], index);
-        index = node.parent_node_index;
-    }
-}
-
 static void widen_and_mark_moved(QuadTree &tree, uint32_t index, uint32_t child_index, const AABox &new_bounds, bool widening) {
     for (;;) {
         QuadTree::Node &node = tree.nodes[index];
@@ -267,32 +254,34 @@ void remove(QuadTree &tree, RigidBody *body) {
     tree.num_bodies--;
 }
 
-static void replace_leaf(QuadTree &tree, const RigidBody *body, const BodySim &sim, bool widening) {
+static void replace_leaf(QuadTree &tree, const RigidBody *body, const AABox &new_bounds, bool widening) {
     uint32_t node_index, child_index;
     get_body_location(*body, node_index, child_index);
     QuadTree::Node &node = tree.nodes[node_index];
 
     // the fat box is replaced, so the persistent pairs see where the body is now, then the ancestors widen to fit
-    const AABox new_bounds = aabox::expand_by_margin(sim.aabb, leaf_margin(tree, sim));
     set_child_bounds(node, child_index, new_bounds);
     widen_and_mark_moved(tree, node_index, child_index, new_bounds, widening);
     tree.dirty = true;
 }
 
-bool escapes(const QuadTree &tree, const RigidBody *body, const BodySim &sim) {
+bool prepare_move(AABox &fat_bounds, const QuadTree &tree, const RigidBody *body, const BodySim &sim, const AABox &bounds) {
     if (body->broadphase_node == -1) return false;
     uint32_t node_index, child_index;
     get_body_location(*body, node_index, child_index);
-    return !aabox::contains(get_child_bounds(tree.nodes[node_index], child_index), sim.aabb);
-}
-
-bool update(QuadTree &tree, const RigidBody *body, const BodySim &sim) {
-    if (!escapes(tree, body, sim)) return false;
-    replace_leaf(tree, body, sim, true);
+    if (aabox::contains(get_child_bounds(tree.nodes[node_index], child_index), bounds)) return false;
+    fat_bounds = aabox::expand_by_margin(bounds, leaf_margin(tree, sim));
     return true;
 }
 
-void move_escaped(QuadTree &tree, const RigidBody *body, const BodySim &sim) { replace_leaf(tree, body, sim, false); }
+bool update(QuadTree &tree, const RigidBody *body, const BodySim &sim) {
+    AABox fat_bounds;
+    if (!prepare_move(fat_bounds, tree, body, sim, sim.aabb)) return false;
+    replace_leaf(tree, body, fat_bounds, true);
+    return true;
+}
+
+void move_escaped(QuadTree &tree, const RigidBody *body, const AABox &fat_bounds) { replace_leaf(tree, body, fat_bounds, false); }
 
 void mark_moved(QuadTree &tree, const RigidBody *body) {
     if (body->broadphase_node == -1) return;

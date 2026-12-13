@@ -128,9 +128,9 @@ void remove(QuadTree &tree, RigidBody *body);
  */
 bool update(QuadTree &tree, const RigidBody *body, const BodySim &sim);
 /** whether the body has left its fat box; reads the tree only */
-bool escapes(const QuadTree &tree, const RigidBody *body, const BodySim &sim);
+bool prepare_move(AABox &fat_bounds, const QuadTree &tree, const RigidBody *body, const BodySim &sim, const AABox &bounds);
 /** the fat box of a body that escapes it replaced by the body's, the ancestors only marked: refit fits them before the tree is next read */
-void move_escaped(QuadTree &tree, const RigidBody *body, const BodySim &sim);
+void move_escaped(QuadTree &tree, const RigidBody *body, const AABox &fat_bounds);
 /** the body's leaf and its ancestors marked moved, its fat box kept, so the next pair finding queries it again */
 void mark_moved(QuadTree &tree, const RigidBody *body);
 /** each node on a moved path fitted to its children, deepest first */
@@ -144,7 +144,6 @@ AABox bounds(const QuadTree &tree);
 
 /** the body's fat box, from its slot */
 AABox read_body_bounds(const QuadTree &tree, const RigidBody &body);
-void set_cast_bounds(QuadTree &tree, const RigidBody &body, AABox bounds);
 
 /** overlap walk against the fat boxes, no tight re-test and no filtering: the persistent pairs' discovery */
 void intersect_aabb_fat_leaves(const Bodies &bodies, const QuadTree &tree, const AABox &aabb, BodyVisitor &visitor);

@@ -51,15 +51,6 @@ AABox compute_swept_aabb(const BodySim &sim, Vec3f displacement) {
     return aabox::union_(aabb, {vec3f::add(aabb.min, displacement), vec3f::add(aabb.max, displacement)});
 }
 
-/** a body's motion still to come this step: a dynamic linear cast body has not moved yet, anything else (kinematic too) has */
-static void calculate_body_motion(Vec3f &out, const Bodies &bodies, const RigidBody &body, float delta_time) {
-    if (body.motion_type == MotionType::DYNAMIC && bodies::sim(bodies, body).motion.motion_quality == MotionQuality::LINEAR_CAST) {
-        out = vec3f::scale(bodies::linear_velocity(bodies, body), delta_time);
-        return;
-    }
-    out = vec3f::zero();
-}
-
 struct CCDSweep {
     World *world;
     WorkerContext *worker;
@@ -67,7 +58,7 @@ struct CCDSweep {
     const CCD::Body *ccd_body;
     RigidBody *body_a;
     const RigidBody *body_b;
-    float delta_time;
+    Vec3f target_displacement;
     CastShapeSettings cast_settings;
     bool can_skip_hit;
     CastShapeHit hit;
@@ -122,9 +113,7 @@ static void ccd_add_hit(CastShapeCollector &collector, const CastShapeHit &hit) 
     candidate.normal = normal;
 
     // the cast assumed body b still; a linear cast body b has not moved yet, so the hit moves with it to the impact
-    Vec3f body_b_motion;
-    calculate_body_motion(body_b_motion, sweep.world->bodies, *sweep.body_b, sweep.delta_time);
-    body_b_motion = vec3f::scale(body_b_motion, fraction);
+    const Vec3f body_b_motion = vec3f::scale(sweep.target_displacement, fraction);
     if (vec3f::squared_length(body_b_motion) > 1e-12f) {
         sweep.hit.point_a = vec3f::add(sweep.hit.point_a, body_b_motion);
         sweep.hit.point_b = vec3f::add(sweep.hit.point_b, body_b_motion);
@@ -155,10 +144,8 @@ static void visit_ccd_body(BodyVisitor *visitor, const RigidBody *body_b) {
     // ccd supports no sensors
     if (body_b->sensor) return;
 
-    // every dynamic linear cast body counts as moving by velocity * dt, also one below its threshold that already moved
-    Vec3f body_b_motion;
-    calculate_body_motion(body_b_motion, world.bodies, *body_b, sweep.delta_time);
-    const Vec3f relative_displacement = vec3f::subtract(ccd_body.delta_position, body_b_motion);
+    sweep.target_displacement = ccd_body_b_index >= 0 ? world.ccd.ccd_bodies[(uint32_t)ccd_body_b_index].delta_position : vec3f::zero();
+    const Vec3f relative_displacement = vec3f::subtract(ccd_body.delta_position, sweep.target_displacement);
 
     if (vec3f::squared_length(relative_displacement) < ccd_body.linear_cast_threshold_sq) return;
 
@@ -235,7 +222,6 @@ struct CCDHitRange {
 struct CCDFindContext {
     CCDHitRange *ranges;
     World *world;
-    float delta_time;
 };
 
 static constexpr uint32_t CCD_BLOCK_SIZE = 4;
@@ -251,7 +237,6 @@ static void find_ccd_range(uint32_t begin, uint32_t end, uint32_t worker_index, 
     const ContactListener *listener = world.events.listener;
     sweep.can_skip_hit = events::reports_contacts(world.events) || (listener && listener->on_body_pair_validate);
     sweep.world = &world;
-    sweep.delta_time = find.delta_time;
     sweep.cast_settings = cast_shape::default_settings();
     sweep.cast_settings.collect_faces = true;
     sweep.cast_settings.return_deepest_point = true;
@@ -319,8 +304,8 @@ static void apply_ccd_hits(World &world, const collections::Array<CCDHit> &hits,
  * each ccd body's earliest hit along its displacement, after velocity integration. the sweeps only read the world, so they
  * run over the workers; the contacts of the hits are made and told to the listener after them, in ccd body order
  */
-static void sweep_bodies(World &world, float delta_time) {
-    CCDFindContext find = {nullptr, &world, delta_time};
+[[gnu::noinline]] void find_contacts(World &world) {
+    CCDFindContext find = {nullptr, &world};
     const uint32_t count = world.ccd.ccd_bodies.length;
     if (world.workers.length == 1 || count <= CCD_BLOCK_SIZE || !world.settings.tasks.enqueue_task || !world.settings.tasks.finish_task) {
         find_ccd_range(0, count, 0, &find);
@@ -339,31 +324,6 @@ static void sweep_bodies(World &world, float delta_time) {
     }
     for (uint32_t w = 0; w < world.workers.length; w++) world.workers[w].ccd_hits.length = 0;
     temp_allocator::free(world.temp_allocator, find.ranges, blocks);
-}
-
-struct CastBounds {
-    RigidBody *body;
-    AABox original;
-};
-
-[[gnu::noinline]] void find_contacts(World &world, float delta_time) {
-    const auto bodies = world.ccd.ccd_bodies;
-    CastBounds *changed = temp_allocator::allocate<CastBounds>(world.temp_allocator, bodies.length);
-    uint32_t count = 0;
-    for (uint32_t i = 0; i < bodies.length; i++) {
-        RigidBody &body = *world.bodies.pool[bodies[i].body_index];
-        bodies::sim(world.bodies, body).ccd_body_index = (int32_t)i;
-        Vec3f displacement;
-        calculate_body_motion(displacement, world.bodies, body, delta_time);
-        const AABox swept = compute_swept_aabb(bodies::sim(world.bodies, body), displacement);
-        const AABox original = broadphase::read_fat_bounds(world.broadphase, body);
-        if (aabox::contains(original, swept)) continue;
-        changed[count++] = {&body, original};
-        broadphase::set_cast_bounds(world.broadphase, body, swept);
-    }
-    sweep_bodies(world, delta_time);
-    for (uint32_t i = 0; i < count; i++) broadphase::set_cast_bounds(world.broadphase, *changed[i].body, changed[i].original);
-    temp_allocator::free(world.temp_allocator, changed, bodies.length);
 }
 
 /** the world inverse inertia of a dynamic body at its rotation, scaled by a contact's inverse inertia scale */

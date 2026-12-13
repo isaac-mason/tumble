@@ -90,7 +90,10 @@ void test_finish_workers_ccd_listener_hears_hits_in_sweep_order(TestCtx &ctx) {
             CHECK(ctx, sim.ccd_body_index == (int32_t)i);
             CHECK_NEAR(ctx, vec3f::z(sim.position), vec3f::z(cast.delta_position) * cast.fraction_plus_slop, 1.0e-6f);
             CHECK_NEAR(ctx, vec3f::z(aabox::center(sim.aabb)), vec3f::z(sim.position), 1.0e-6f);
-            CHECK(ctx, aabox::contains(broadphase::read_fat_bounds(w.world->broadphase, body), sim.aabb));
+            const AABox fat = broadphase::read_fat_bounds(w.world->broadphase, body);
+            CHECK(ctx, aabox::contains(fat, sim.aabb));
+            CHECK(ctx, aabox::contains_point(fat, vec3f::make((float)i, 0.0f, 0.0f)));
+            CHECK(ctx, aabox::contains_point(fat, vec3f::make((float)i, 0.0f, vec3f::z(cast.delta_position))));
             if (cast.hit_body_index == ~0u) continue;
             CHECK(ctx, hit < listener.bullets.length && listener.bullets[hit] == cast.body_index);
             hit++;

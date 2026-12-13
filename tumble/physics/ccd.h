@@ -56,7 +56,7 @@ void clear(CCD &ccd, Bodies &bodies, TempAllocator &temp);
 /** the body's bounds swept along the displacement */
 AABox compute_swept_aabb(const BodySim &sim, Vec3f displacement);
 
-void find_contacts(World &world, float delta_time);
+void find_contacts(World &world);
 void sort_bodies(CCD &ccd, TempAllocator &temp);
 void advance(BodySim &sim, const RigidBody &body, const CCD::Body &cast);
 void resolve_contacts(World &world);

@@ -72,13 +72,13 @@ bool update_body(Broadphase &broadphase, const RigidBody *body, const BodySim &s
     return quad_tree::update(tree_of(broadphase, *body), body, sim);
 }
 
-bool escapes(const Broadphase &broadphase, const RigidBody *body, const BodySim &sim) {
+bool prepare_move(AABox &fat_bounds, const Broadphase &broadphase, const RigidBody *body, const BodySim &sim, const AABox &bounds) {
     if (body->broadphase_node == -1 || body->broadphase_layer == -1) return false;
-    return quad_tree::escapes(tree_of(broadphase, *body), body, sim);
+    return quad_tree::prepare_move(fat_bounds, tree_of(broadphase, *body), body, sim, bounds);
 }
 
-void move_escaped(Broadphase &broadphase, const RigidBody *body, const BodySim &sim) {
-    quad_tree::move_escaped(tree_of(broadphase, *body), body, sim);
+void move_escaped(Broadphase &broadphase, const RigidBody *body, const AABox &fat_bounds) {
+    quad_tree::move_escaped(tree_of(broadphase, *body), body, fat_bounds);
 }
 
 void mark_body_moved(Broadphase &broadphase, const RigidBody *body) {
@@ -93,10 +93,6 @@ void refit(Broadphase &broadphase) {
 void reinsert_body(Broadphase &broadphase, const Bodies &bodies, RigidBody *body, const Layers &layers) {
     remove_body(broadphase, body);
     add_body(broadphase, bodies, body, layers);
-}
-
-void set_cast_bounds(Broadphase &broadphase, const RigidBody &body, AABox bounds) {
-    quad_tree::set_cast_bounds(tree_of(broadphase, body), body, bounds);
 }
 
 AABox read_fat_bounds(const Broadphase &broadphase, const RigidBody &body) {

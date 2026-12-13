@@ -41,7 +41,11 @@ struct SplitCandidate {
 };
 
 struct FinishOutput {
-    collections::Array<uint32_t> escaped;
+    struct Move {
+        uint32_t body_index;
+        AABox fat_bounds;
+    };
+    collections::Array<Move> escaped;
     collections::Array<CCD::Body> ccd_bodies;
     SplitCandidate split_candidate;
     uint32_t num_sleepy = 0;
