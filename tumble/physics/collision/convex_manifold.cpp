@@ -1795,7 +1795,7 @@ void collide_polytope_and_sphere(LocalManifold &out, const Polytope &a, const Sp
     const float radius = b.radius;
 
     if (polytope::is_box(a)) {
-        const V3 half_extents = v3(a.aabb_extents);
+        const V3 half_extents = v3(a.box_half_extents);
         const V3 closest = {scalar::clamp(center.x, -half_extents.x, half_extents.x), scalar::clamp(center.y, -half_extents.y, half_extents.y),
                             scalar::clamp(center.z, -half_extents.z, half_extents.z)};
         const V3 offset = sub(center, closest);

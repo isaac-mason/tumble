@@ -55,8 +55,7 @@ struct Polytope {
     uint32_t face_stride;
     /** the point the inner radius is measured from */
     Float3 center;
-    Float3 aabb_center;
-    Float3 aabb_extents;
+    Float3 box_half_extents;
     /** the distance from the centre to the nearest face, at least 0 */
     float inner_radius;
     /** the distance from the origin to the furthest point */

@@ -73,16 +73,12 @@ static void finish(Polytope &out) {
         out.edge_cosines[i] = a.x * b.x + a.y * b.y + a.z * b.z;
     }
 
-    Float3 lo = {FLT_MAX, FLT_MAX, FLT_MAX}, hi = {-FLT_MAX, -FLT_MAX, -FLT_MAX};
     float reach_squared = 0.0f;
     for (uint32_t i = 0; i < out.vertex_count; i++) {
         const Float3 &p = out.points[i];
         reach_squared = scalar::max(reach_squared, dot3(p, p));
-        lo = {scalar::min(lo.x, p.x), scalar::min(lo.y, p.y), scalar::min(lo.z, p.z)};
-        hi = {scalar::max(hi.x, p.x), scalar::max(hi.y, p.y), scalar::max(hi.z, p.z)};
     }
-    out.aabb_center = {0.5f * (lo.x + hi.x), 0.5f * (lo.y + hi.y), 0.5f * (lo.z + hi.z)};
-    out.aabb_extents = {0.5f * (hi.x - lo.x), 0.5f * (hi.y - lo.y), 0.5f * (hi.z - lo.z)};
+    out.box_half_extents = {};
     out.reach = scalar::sqrt(reach_squared);
 
     float inner = FLT_MAX;
@@ -348,8 +344,7 @@ void make_box(Polytope &out, Float3 half_extents, void *block) {
         out.soa_points[16 + i] = out.points[i].z;
     }
     out.center = {0.0f, 0.0f, 0.0f};
-    out.aabb_center = {0.0f, 0.0f, 0.0f};
-    out.aabb_extents = half_extents;
+    out.box_half_extents = half_extents;
     out.inner_radius = scalar::min(half_extents.x, scalar::min(half_extents.y, half_extents.z));
     out.reach = scalar::sqrt(dot3(half_extents, half_extents));
     out.block = block;
