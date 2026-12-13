@@ -36,13 +36,11 @@ void clear(CCD &ccd, Bodies &bodies, TempAllocator &temp) {
         const RigidBody &body = *bodies.pool[ccd.ccd_bodies[i].body_index];
         if (body.set_index != solver_set::NONE) bodies::sim(bodies, body).ccd_body_index = -1;
     }
-    temp_allocator::free_span(temp, ccd.order);
     temp_allocator::free_span(temp, ccd.trajectories);
     ccd.trajectories = {};
     temp_allocator::free(temp, ccd.ccd_bodies.data, ccd.ccd_body_capacity);
     ccd.ccd_bodies = {};
     ccd.ccd_body_capacity = 0;
-    ccd.order = {};
 }
 
 AABox compute_swept_aabb(const BodySim &sim, Vec3f displacement) {
@@ -104,7 +102,7 @@ static void ccd_add_hit(CastShapeCollector &collector, const CastShapeHit &hit) 
     if (denominator < sweep.threshold || denominator <= allowance) return;
     const float fraction_plus_slop = fraction + allowance / denominator;
 
-    if (fraction_plus_slop >= collector.early_out_fraction) return;
+    if (fraction_plus_slop >= 1.0f || fraction >= collector.early_out_fraction) return;
 
     cast_shape::copy_hit(sweep.hit, hit);
     CCDHit &candidate = sweep.candidate;
@@ -123,8 +121,8 @@ static void ccd_add_hit(CastShapeCollector &collector, const CastShapeHit &hit) 
         for (uint32_t i = 0; i < sweep.hit.face_b.num_vertices; i++) sweep.hit.face_b.vertices[i] = vec3f::add(sweep.hit.face_b.vertices[i], body_b_motion);
     }
 
-    if (sweep.can_skip_hit) collect_hit(sweep);
-    else collector.early_out_fraction = fraction_plus_slop;
+    collect_hit(sweep);
+    if (!sweep.can_skip_hit && sweep.body_b->motion_type != MotionType::DYNAMIC) collector.early_out_fraction = fraction;
 }
 
 /** a body the swept bounds reach: the filters, a ray test against its bounds, then the shape cast */
@@ -218,14 +216,8 @@ static bool report_hit(ContactSettings &settings, World &world, RigidBody &body_
     return true;
 }
 
-struct CCDHitRange {
-    uint32_t worker;
-    uint32_t begin;
-    uint32_t end;
-};
-
 struct CCDFindContext {
-    CCDHitRange *ranges;
+    HitRange *ranges;
     World *world;
 };
 
@@ -252,7 +244,6 @@ static void find_ccd_range(uint32_t begin, uint32_t end, uint32_t worker_index, 
         RigidBody &body_a = *world.bodies.pool[ccd_body.body_index];
 
         const AABox &bounds = bodies::sim(world.bodies, body_a).aabb;
-        const uint32_t first = worker.ccd_hits.length;
         sweep.ccd_index = i;
         sweep.path = &world.ccd.trajectories[body_a.local_index];
         sweep.body_a = &body_a;
@@ -263,13 +254,6 @@ static void find_ccd_range(uint32_t begin, uint32_t end, uint32_t worker_index, 
 
         filter::set_from_layer(body_filter, world.settings.layers, body_a.object_layer, body_a.collision_groups, body_a.collision_mask);
         broadphase::cast_aabb(world.broadphase, world.bodies, bounds, sweep.path->displacement, body_filter, visitor);
-        if (visitor.early_out_fraction < 1.0f) collect_hit(sweep);
-        auto &hits = worker.ccd_hits;
-        if (hits.length > first + 1) {
-            sort::insertion_sort(hits.data + first, hits.data + hits.length, [](const CCDHit &a, const CCDHit &b) {
-                return a.fraction_plus_slop < b.fraction_plus_slop;
-            });
-        }
     }
 }
 
@@ -287,48 +271,14 @@ static void find_ccd_blocks(uint32_t begin, uint32_t end, uint32_t worker, void 
     }
 }
 
-static void apply_ccd_hits(World &world, const collections::Array<CCDHit> &hits, uint32_t begin, uint32_t end) {
-    for (uint32_t i = begin; i < end; i++) {
-        const CCDHit &hit = hits[i];
-        CCD::Body &body = world.ccd.ccd_bodies[hit.ccd_index];
-        if (body.hit_body_index != ~0u) continue;
-        RigidBody &a = *world.bodies.pool[body.body_index];
-        RigidBody &b = *world.bodies.pool[hit.body_index];
-        ContactSettings settings = {};
-        if (!report_hit(settings, world, a, b, hit)) continue;
-        body.hit_body_index = hit.body_index;
-        body.fraction = hit.fraction;
-        body.fraction_plus_slop = hit.fraction_plus_slop;
-        body.contact_normal = hit.normal;
-        body.contact_point = hit.contact_point;
-        body.contact_settings = settings;
-    }
-}
-
-/**
- * each ccd body's earliest hit along its displacement, after velocity integration. the sweeps only read the world, so they
- * run over the workers; the contacts of the hits are made and told to the listener after them, in ccd body order
- */
-[[gnu::noinline]] void find_contacts(World &world) {
-    CCDFindContext find = {nullptr, &world};
+[[gnu::noinline]] collections::Span<HitRange> find_contacts(World &world) {
     const uint32_t count = world.ccd.ccd_bodies.length;
-    if (world.workers.length == 1 || count <= CCD_BLOCK_SIZE || !world.settings.tasks.enqueue_task || !world.settings.tasks.finish_task) {
-        find_ccd_range(0, count, 0, &find);
-        auto &hits = world.workers[0].ccd_hits;
-        apply_ccd_hits(world, hits, 0, hits.length);
-        hits.length = 0;
-        return;
-    }
-
+    if (!count) return {};
     const uint32_t blocks = 1 + (count - 1) / CCD_BLOCK_SIZE;
-    find.ranges = temp_allocator::allocate<CCDHitRange>(world.temp_allocator, blocks);
+    auto ranges = temp_allocator::allocate_span<HitRange>(world.temp_allocator, blocks);
+    CCDFindContext find = {ranges.data, &world};
     parallel_for_blocks(world, find_ccd_blocks, blocks, &find);
-    for (uint32_t i = 0; i < blocks; i++) {
-        const CCDHitRange &range = find.ranges[i];
-        apply_ccd_hits(world, world.workers[range.worker].ccd_hits, range.begin, range.end);
-    }
-    for (uint32_t w = 0; w < world.workers.length; w++) world.workers[w].ccd_hits.length = 0;
-    temp_allocator::free(world.temp_allocator, find.ranges, blocks);
+    return ranges;
 }
 
 /** the world inverse inertia of a dynamic body at its rotation, scaled by a contact's inverse inertia scale */
@@ -435,69 +385,55 @@ static void apply_ccd(World &world, const CCD::Body &ccd_body, RigidBody &body_a
     }
 }
 
-/** a ccd body's place in the order: earliest impact first, the body index breaking ties */
-struct CCDOrderEntry {
-    uint64_t key;
-    uint32_t ccd_body_index;
-};
+static void commit_hit(World &world, const CCDHit &hit) {
+    CCD::Body &cast = world.ccd.ccd_bodies[hit.ccd_index];
+    RigidBody &a = *world.bodies.pool[cast.body_index];
+    RigidBody &b = *world.bodies.pool[hit.body_index];
+    const auto paths = world.ccd.trajectories;
+    CCD::Trajectory &path = paths[a.local_index];
+    if (path.stop < 1.0f) return;
+    const uint32_t target_index = bodies::active_index(b);
+    CCD::Trajectory *target = b.motion_type == MotionType::DYNAMIC && target_index < paths.length ? &paths[target_index] : nullptr;
+    if (target && target->stop < 1.0f) return;
 
-/**
- * the ccd bodies in time of impact order (fraction_plus_slop, which includes the penetration allowance, for stability), as
- * indices into ccd.order so the records and every body's ccd_body_index stay where they are. a non-negative fraction's
- * bits order as the fraction does
- */
-void sort_bodies(CCD &ccd, TempAllocator &temp) {
-    collections::Span<uint32_t> &order = ccd.order;
-    const uint32_t count = ccd.ccd_bodies.length;
-    order = temp_allocator::allocate_span<uint32_t>(temp, count);
-    collections::Span<CCDOrderEntry> entries = temp_allocator::allocate_span<CCDOrderEntry>(temp, count);
-    collections::Span<CCDOrderEntry> scratch = temp_allocator::allocate_span<CCDOrderEntry>(temp, count);
-    for (uint32_t i = 0; i < count; i++) {
-        const CCD::Body &ccd_body = ccd.ccd_bodies[i];
-        entries[i] = {((uint64_t)__builtin_bit_cast(uint32_t, ccd_body.fraction_plus_slop) << 32) | ccd_body.body_index, i};
+    ContactSettings settings = {};
+    if (!report_hit(settings, world, a, b, hit)) return;
+    cast.hit_body_index = hit.body_index;
+    cast.fraction = hit.fraction;
+    cast.fraction_plus_slop = hit.fraction_plus_slop;
+    cast.contact_normal = hit.normal;
+    cast.contact_point = hit.contact_point;
+    cast.contact_settings = settings;
+
+    path.stop = hit.fraction_plus_slop;
+    if (target) target->stop = path.stop;
+    if (b.motion_type == MotionType::DYNAMIC) {
+        sleep::wake(world, &b);
+        world.islands.list[b.island.island].awake_stamp = world.islands.stamp;
     }
-    const CCDOrderEntry *sorted =
-        sort::radix_sort_by(entries.data, scratch.data, count, [](const CCDOrderEntry &entry) { return entry.key; });
-    for (uint32_t i = 0; i < count; i++) order[i] = sorted[i].ccd_body_index;
-    temp_allocator::free_span(temp, scratch);
-    temp_allocator::free_span(temp, entries);
+    apply_ccd(world, cast, a, b);
 }
 
-[[gnu::noinline]] void resolve_contacts(World &world) {
-    const collections::Span<uint32_t> order = world.ccd.order;
-    for (uint32_t i = 0; i < order.length; i++) {
-        CCD::Body &ccd_body = world.ccd.ccd_bodies[order[i]];
-        if (ccd_body.fraction == 1.0f) break;
-        RigidBody &body_a = *world.bodies.pool[ccd_body.body_index];
-
-        if (ccd_body.hit_body_index != ~0u) {
-            RigidBody &body_b = *world.bodies.pool[ccd_body.hit_body_index];
-            const int32_t ccd_index_b = bodies::sim(world.bodies, body_b).ccd_body_index;
-            CCD::Body *ccd_body_b = ccd_index_b >= 0 ? &world.ccd.ccd_bodies[(uint32_t)ccd_index_b] : nullptr;
-
-            // hitting a ccd body earlier than it hits anything itself cancels its own hit (we do the response) and shortens
-            // its travel to the time of our impact
-            if (ccd_body_b != nullptr && ccd_body_b->fraction > ccd_body.fraction) {
-                ccd_body_b->hit_body_index = ~0u;
-                ccd_body_b->fraction_plus_slop = ccd_body.fraction_plus_slop;
-            }
-
-            // a ccd body that stopped against something else before we reached it is not where we hit it, so there is no
-            // response. we still only move to the impact, the last position known to be free
-            if (ccd_body_b == nullptr || ccd_body_b->fraction >= ccd_body.fraction) {
-                // woken first: its velocity lives in its state, which only an awake body has
-                if (body_b.motion_type == MotionType::DYNAMIC) {
-                    if (bodies::active_index(body_b) < world.ccd.trajectories.length)
-                        world.ccd.trajectories[body_b.local_index].stop = ccd_body.fraction_plus_slop;
-                    sleep::wake(world, &body_b);
-                    world.islands.list[body_b.island.island].awake_stamp = world.islands.stamp;
-                }
-                apply_ccd(world, ccd_body, body_a, body_b);
-            }
-        }
-
-        world.ccd.trajectories[body_a.local_index].stop = ccd_body.fraction_plus_slop;
+[[gnu::noinline]] void resolve_contacts(World &world, collections::Span<HitRange> ranges) {
+    uint32_t count = 0;
+    for (uint32_t i = 0; i < ranges.length; i++) count += ranges[i].end - ranges[i].begin;
+    TempAllocator &temp = world.temp_allocator;
+    auto hits = temp_allocator::allocate_span<CCDHit>(temp, count);
+    auto scratch = temp_allocator::allocate_span<CCDHit>(temp, count);
+    uint32_t offset = 0;
+    for (uint32_t r = 0; r < ranges.length; r++) {
+        const HitRange &range = ranges[r];
+        const auto &source = world.workers[range.worker].ccd_hits;
+        for (uint32_t i = range.begin; i < range.end; i++) hits[offset++] = source[i];
     }
+    const CCDHit *sorted = sort::radix_sort_by(hits.data, scratch.data, count, [](const CCDHit &hit) {
+        return (uint64_t)__builtin_bit_cast(uint32_t, hit.fraction);
+    });
+    for (uint32_t i = 0; i < count; i++) commit_hit(world, sorted[i]);
+    for (uint32_t w = 0; w < world.workers.length; w++) world.workers[w].ccd_hits.length = 0;
+    temp_allocator::free_span(temp, scratch);
+    temp_allocator::free_span(temp, hits);
+    temp_allocator::free_span(temp, ranges);
 }
 
 }  // namespace ccd

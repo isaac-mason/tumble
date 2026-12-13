@@ -167,9 +167,12 @@ inline void obstacles(TestCtx &ctx, Hash &hash, const WorldSettings::Tasks &task
         CHECK(ctx, rigid_body::get_contact_data(data, 2, world, id) == 0);
         if (policy == REJECT_PAIR || policy == REJECT_MANIFOLD) CHECK(ctx, pair_contact_count(world, near, id) == 0);
         for (uint32_t j = 0; j < stride; j++) {
-            const uint32_t k = i * stride + j;
+            const uint32_t k = j * count + i;
             const BodyId obstacle = blocks || (policy == SENSOR && j == 0) ? near : far;
-            CHECK(ctx, k < begins.length && begins[k].body_id_a == obstacle && begins[k].body_id_b == id);
+            CHECK(ctx, k < begins.length && begins[k].body_id_a == obstacle);
+            uint32_t matches = 0;
+            for (uint32_t n = 0; n < begins.length; n++) matches += begins[n].body_id_a == obstacle && begins[n].body_id_b == id;
+            CHECK(ctx, matches == 1);
             if (policy != NONE) CHECK(ctx, k < listener.added.length && listener.added[k] == obstacle);
         }
         trace(hash, world, id);

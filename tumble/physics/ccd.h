@@ -43,8 +43,6 @@ struct CCD {
     collections::Span<Trajectory> trajectories;
     collections::Span<Body> ccd_bodies;
     uint32_t ccd_body_capacity;
-    /** indices into ccd_bodies in time of impact order, so the records and every body's ccd_body_index stay put */
-    collections::Span<uint32_t> order;
 };
 
 namespace ccd {
@@ -61,9 +59,14 @@ void clear(CCD &ccd, Bodies &bodies, TempAllocator &temp);
 /** the body's bounds swept along the displacement */
 AABox compute_swept_aabb(const BodySim &sim, Vec3f displacement);
 
-void find_contacts(World &world);
-void sort_bodies(CCD &ccd, TempAllocator &temp);
-void resolve_contacts(World &world);
+struct HitRange {
+    uint32_t worker;
+    uint32_t begin;
+    uint32_t end;
+};
+
+collections::Span<HitRange> find_contacts(World &world);
+void resolve_contacts(World &world, collections::Span<HitRange> ranges);
 
 }  // namespace ccd
 

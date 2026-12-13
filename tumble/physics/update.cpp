@@ -925,10 +925,9 @@ struct TreeRebuild {
     finish_positions(world, states);
     timer.finish(world.profile.finish_positions);
 
-    ccd::find_contacts(world);
+    const auto ranges = ccd::find_contacts(world);
     timer.finish(world.profile.ccd_find);
-    ccd::sort_bodies(world.ccd, world.temp_allocator);
-    ccd::resolve_contacts(world);
+    ccd::resolve_contacts(world, ranges);
     timer.finish(world.profile.ccd_sort_resolve);
 
     finish_ccd(world);
