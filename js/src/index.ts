@@ -34,6 +34,9 @@ export * as debug from './debug.js';
 export * as debugDraw from './debug-draw.js';
 export { DEBUG_VERTEX_BYTES, DEBUG_VERTEX_COLOR_OFFSET, type DebugDraw, type DebugViews } from './debug-draw.js';
 export {
+    type BorrowedContactEvent,
+    type BorrowedContactRemovedEvent,
+    type BorrowedContactSettings,
     type ContactBeginEvent,
     type ContactEndEvent,
     type ContactEvent,
