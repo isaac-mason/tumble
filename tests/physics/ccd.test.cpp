@@ -555,3 +555,26 @@ void test_ccd_surface_velocity_does_not_change_the_impact_impulse(TestCtx &ctx) 
         }
     }
 }
+
+void test_ccd_separating_impact_point_gets_no_attractive_impulse(TestCtx &ctx) {
+    WorldScene scene = make_world_scene(ctx, gravity_off);
+    World &world = *scene.world;
+    add_body(scene, box::create({.half_extents = vec3f::make(0.05f, 0.2f, 1.0f)}), MotionType::STATIC, {0, 2, 0});
+    CompoundShapeSettings::Child children[] = {
+        {vec3f::make(0, 2, 0), quatf::identity(), sphere::create({.radius = 0.2f})},
+        {vec3f::make(0, -2, 0), quatf::identity(), sphere::create({.radius = 0.2f})},
+    };
+    RigidBodySettings settings = body_settings(compound::create({.children = children, .num_children = 2}), scene.moving,
+                                               MotionType::DYNAMIC, {-0.7f, 0, 0});
+    settings.motion_quality = MotionQuality::LINEAR_CAST;
+    settings.quaternion = quatf::set_axis_angle(vec3f::make(0, 0, 1), -0.6f);
+    settings.linear_damping = settings.angular_damping = 0.0f;
+    const BodyId id = rigid_body::create(world, settings);
+    rigid_body::set_linear_velocity(world, id, vec3f::make(48, 0, 0));
+    rigid_body::set_angular_velocity(world, id, vec3f::make(0, 0, 36));
+    step_world(world);
+    CHECK(ctx, step_events(world).contacts_added.length == 1);
+    CHECK_NEAR(ctx, vec3f::x(rigid_body::get_linear_velocity(world, id)), 48.0f, 0.001f);
+    CHECK_NEAR(ctx, vec3f::z(rigid_body::get_angular_velocity(world, id)), 36.0f, 0.001f);
+    release_world_scene(scene);
+}

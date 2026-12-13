@@ -57,7 +57,6 @@ struct CCDSweep {
     const RigidBody *body_b;
     Vec3f target_displacement;
     Vec3f relative_displacement;
-    float threshold;
     float max_penetration;
     CastShapeSettings cast_settings;
     bool can_skip_hit;
@@ -99,7 +98,7 @@ static void ccd_add_hit(CastShapeCollector &collector, const CastShapeHit &hit) 
     // A cast starting in contact has already spent part of its penetration allowance.
     const float denominator = vec3f::dot(normal, sweep.relative_displacement);
     const float allowance = fraction == 0.0f ? scalar::max(0.0f, sweep.max_penetration - hit.penetration_depth) : sweep.max_penetration;
-    if (denominator < sweep.threshold || denominator <= allowance) return;
+    if (denominator <= sweep.max_penetration) return;
     const float fraction_plus_slop = fraction + allowance / denominator;
 
     if (fraction_plus_slop >= 1.0f || fraction >= collector.early_out_fraction) return;
@@ -147,9 +146,8 @@ static void visit_ccd_body(BodyVisitor *visitor, const RigidBody *body_b) {
     const CCD::Trajectory *target = target_index < world.ccd.trajectories.length ? &world.ccd.trajectories[target_index] : nullptr;
     sweep.target_displacement = target ? target->displacement : vec3f::zero();
     sweep.relative_displacement = vec3f::subtract(sweep.path->displacement, sweep.target_displacement);
-    sweep.threshold = sweep.path->threshold + (target ? target->threshold :
-        world.settings.ccd.linear_cast_threshold * shapes::get_shape_inner_radius(body_b->shape));
-    if (vec3f::squared_length(sweep.relative_displacement) < sweep.threshold * sweep.threshold) return;
+    const float threshold = ccd_body_b_index >= 0 ? scalar::min(sweep.path->threshold, target->threshold) : sweep.path->threshold;
+    if (vec3f::squared_length(sweep.relative_displacement) < threshold * threshold) return;
     sweep.max_penetration = ccd_body_b_index >= 0 ? scalar::min(sweep.path->max_penetration, target->max_penetration) : sweep.path->max_penetration;
 
     const BodySim &sim_a = bodies::sim(world.bodies, body_a);
@@ -291,6 +289,7 @@ static void resolve_ccd_contact(World &world, const CCD::Body &ccd_body, RigidBo
     const Vec3f v2 = TYPE_B != MotionType::STATIC ? bodies::get_velocity_at_point_com(bodies, body_b, r2) : vec3f::zero();
     const Vec3f relative_velocity = vec3f::subtract(v2, v1);
     const float normal_velocity = vec3f::dot(relative_velocity, contact_normal);
+    if (normal_velocity >= 0.0f) return;
 
     const ContactSettings &settings = ccd_body.contact_settings;
 
