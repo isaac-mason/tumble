@@ -22,7 +22,8 @@ struct Layout {
 static Layout layout_of(uint32_t vertex_count, uint32_t triangle_count, uint32_t node_count) {
     Layout layout;
     layout.positions = util::align_up(sizeof(TriangleMeshShape::Data), ARRAY_ALIGN);
-    layout.triangles = util::align_up(layout.positions + vertex_count * sizeof(Float3), ARRAY_ALIGN);
+    const uint32_t padded_positions = vertex_count * sizeof(Float3) + sizeof(float);
+    layout.triangles = util::align_up(layout.positions + padded_positions, ARRAY_ALIGN);
     layout.triangle_aabbs = util::align_up(layout.triangles + triangle_count * sizeof(TriangleMeshShape::Triangle), ARRAY_ALIGN);
     layout.nodes = util::align_up(layout.triangle_aabbs + triangle_count * 6 * sizeof(float), ARRAY_ALIGN);
     layout.bytes = layout.nodes + node_count * sizeof(BvhNode);

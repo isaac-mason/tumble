@@ -16,6 +16,7 @@
 #include "tumble/physics/collision/pair_manifold.h"
 #include "tumble/physics/shapes/convex.h"
 #include "tumble/util/assert.h"
+#include "tumble/util/bits.h"
 
 TUMBLE_NAMESPACE_BEGIN
 
@@ -219,6 +220,76 @@ void collide_reached_triangle(PairWalk &walk, uint32_t index, uint32_t count, Ve
     scratch.faces.push(info);
 }
 
+struct CornerLanes {
+    V128 x, y, z;
+
+    Vec3f lane(uint32_t i) const {
+        float xs[4], ys[4], zs[4];
+        v4f::store4(xs, x);
+        v4f::store4(ys, y);
+        v4f::store4(zs, z);
+        return vec3f::make(xs[i], ys[i], zs[i]);
+    }
+};
+
+CornerLanes load_padded_corners(const Float3 &a, const Float3 &b, const Float3 &c, const Float3 &d) {
+    CornerLanes corners;
+    v4f::transpose3x4(v4f::load4(&a.x), v4f::load4(&b.x), v4f::load4(&c.x), v4f::load4(&d.x), corners.x, corners.y, corners.z);
+    return corners;
+}
+
+template <int axis>
+V128 transform_axis(const Mat4f &m, CornerLanes p) {
+    V128 r = v4f::mul(v4f::splat(v4f::lane<axis>(m.c[0])), p.x);
+    r = v4f::mul_add(v4f::splat(v4f::lane<axis>(m.c[1])), p.y, r);
+    r = v4f::mul_add(v4f::splat(v4f::lane<axis>(m.c[2])), p.z, r);
+    return v4f::add(r, v4f::splat(v4f::lane<axis>(m.c[3])));
+}
+
+template <int axis>
+V128 corners_in_reach_on_axis(V128 &a, V128 &b, V128 &c, const LeafFrame &frame, CornerLanes u, CornerLanes v, CornerLanes w) {
+    a = transform_axis<axis>(frame.container_to_shape, u);
+    b = transform_axis<axis>(frame.container_to_shape, v);
+    c = transform_axis<axis>(frame.container_to_shape, w);
+    const AABox &bounds = frame.shape_bounds;
+    const V128 lo = v4f::min(a, v4f::min(b, c));
+    const V128 hi = v4f::max(a, v4f::max(b, c));
+    return v4f::bit_and(v4f::le(lo, v4f::splat(v4f::lane<axis>(bounds.max.v))), v4f::ge(hi, v4f::splat(v4f::lane<axis>(bounds.min.v))));
+}
+
+void replay_mesh(PairWalk &walk, LeafStates &states, const TriangleMeshShape::Data &data) {
+    const LeafFrame &frame = *walk.frame;
+    const Float3 *p = data.positions;
+    const uint32_t count = states.leaves.length;
+    for (uint32_t base = 0; base < count; base += 4) {
+        const uint32_t lanes = count - base < 4 ? count - base : 4;
+        CachedLeaf *batch = states.leaves.data + base;
+        const auto triangle = [&](uint32_t lane) -> const TriangleMeshShape::Triangle & {
+            const uint32_t index = batch[lane < lanes ? lane : 0].index;
+            TUMBLE_ASSERT(index < data.triangle_count);
+            return data.triangles[index];
+        };
+        const auto &t0 = triangle(0), &t1 = triangle(1), &t2 = triangle(2), &t3 = triangle(3);
+        const CornerLanes u = load_padded_corners(p[t0.index_a], p[t1.index_a], p[t2.index_a], p[t3.index_a]);
+        const CornerLanes v = load_padded_corners(p[t0.index_b], p[t1.index_b], p[t2.index_b], p[t3.index_b]);
+        const CornerLanes w = load_padded_corners(p[t0.index_c], p[t1.index_c], p[t2.index_c], p[t3.index_c]);
+        CornerLanes a, b, c;
+        const V128 x = corners_in_reach_on_axis<0>(a.x, b.x, c.x, frame, u, v, w);
+        if (!v4f::any_true(x)) continue;
+        const V128 xy = v4f::bit_and(x, corners_in_reach_on_axis<1>(a.y, b.y, c.y, frame, u, v, w));
+        if (!v4f::any_true(xy)) continue;
+        const V128 z = corners_in_reach_on_axis<2>(a.z, b.z, c.z, frame, u, v, w);
+        uint32_t mask = v4f::bitmask(v4f::bit_and(xy, z)) & ((1u << lanes) - 1);
+        while (mask) {
+            const uint32_t lane = bits::count_trailing_zeros(mask);
+            mask &= mask - 1;
+            CachedLeaf &leaf = batch[lane];
+            const uint32_t edges = data.triangles[leaf.index].active_edges;
+            collide_reached_triangle(walk, leaf.index, data.triangle_count, a.lane(lane), b.lane(lane), c.lane(lane), edges, leaf.index, &leaf.sat);
+        }
+    }
+}
+
 void collide_child(PairWalk &walk, const ShapeLeaf &leaf, LeafStates *states, uint32_t slot) {
     PairContext &context = *walk.context;
     const ChildWalk children{walk.other, *walk.other_id, *walk.other_transform, *walk.container_id, *walk.container_transform, walk.container_is_a};
@@ -311,7 +382,7 @@ void collide_pair_container(PairContext &context, const CollideShapeSettings &se
             }
         };
         switch (container->type) {
-            case ShapeType::TRIANGLE_MESH: replay(triangle_mesh::get_leaf); break;
+            case ShapeType::TRIANGLE_MESH: replay_mesh(walk, states, *shapes::as<TriangleMeshShape>(container).data); break;
             case ShapeType::COMPOUND:
             case ShapeType::STATIC_COMPOUND: replay(compound::get_leaf); break;
             default: replay(def.get_leaf); break;

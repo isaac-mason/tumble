@@ -34,6 +34,36 @@ void test_leaf_cache_bounds_refresh_and_same_address_edit(TestCtx &ctx) {
     release_world_scene(scene);
 }
 
+void test_leaf_cache_mesh_replay_order_and_tail(TestCtx &ctx) {
+    dispatch::init();
+    const float heights[] = {0, -0.5f, 0.125f, -0.25f, 0.25f, -0.125f, 0.375f};
+    float positions[7 * 9];
+    uint32_t indices[7 * 3];
+    for (uint32_t i = 0; i < 7; i++) {
+        const float y = heights[i];
+        const float triangle[9] = {-1, y, -1, 0, y, 1, 1, y, -1};
+        for (uint32_t j = 0; j < 9; j++) positions[9 * i + j] = triangle[j];
+        for (uint32_t j = 0; j < 3; j++) indices[3 * i + j] = 3 * i + j;
+    }
+
+    Ref<Shape> ball = sphere::create({0.5f});
+    auto settings = collide_shape::default_settings();
+    settings.max_separation_distance = 0.03125f;
+    const Transform parent = transform::make(vec3f::zero(), quatf::identity(), vec3f::make(-2, 0.5f, 1));
+    const Transform pose = transform::make(vec3f::make(0, 0.5f + settings.max_separation_distance, 0), quatf::identity());
+    for (uint32_t count = 1; count <= 7; count++) {
+        Ref<Shape> floor = triangle_mesh::create({.positions = positions, .num_positions = 3 * count, .indices = indices, .num_indices = 3 * count});
+        LeafCache cache = {};
+        PairScratch scratch;
+        PairContext context = pair::create(scratch, vec3f::zero());
+        context.leaf_cache = &cache;
+        container::collide_pair_container<true>(context, settings, floor, sub_shape::builder(), parent, ball, sub_shape::builder(), pose);
+        CHECK(ctx, cache.states.leaves.length == count);
+        CHECK(ctx, scratch.points.length == (count + 1) / 2);
+        for (uint32_t i = 0; i < scratch.points.length; i++) CHECK(ctx, scratch.points[i].primitive == 2 * i);
+    }
+}
+
 void test_leaf_cache_ordered_merge_and_cache_opt_out(TestCtx &ctx) {
     struct Surface : Shape {
         mutable uint32_t walks = 0;
