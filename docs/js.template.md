@@ -154,6 +154,9 @@ the part's normal at a point on it, in world space.
 
 <Snippet source="../js/docs/bodies.ts" select="motion-types" />
 
+Changing a body's motion type ends its current contacts. The next positive-duration step reports the removals and
+checks for overlaps even if the body hasn't moved. A pair that still touches can end and begin again in that step.
+
 ### Position and rotation
 
 <Snippet source="../js/docs/bodies.ts" select="transform" />
@@ -213,6 +216,9 @@ is not dynamic.
 <Snippet source="../js/docs/bodies.ts" select="shape" />
 
 <Snippet source="../js/docs/bodies.ts" select="layer" />
+
+Changing a body's layer immediately drops contacts the new layer excludes. Losing a supporting contact wakes the
+bodies it connected. The next positive-duration step reports the removals and checks for newly allowed pairs.
 
 ## Shapes
 

@@ -3,7 +3,6 @@
 #include "tumble/util/error.h"
 #include "tumble/physics/body/motion_type.h"
 #include "tumble/physics/body/rigid_body.h"
-#include "tumble/physics/broadphase/broadphase.h"
 #include "tumble/physics/constraints/cone_constraint.h"
 #include "tumble/physics/constraints/distance_constraint.h"
 #include "tumble/physics/constraints/fixed_constraint.h"
@@ -132,8 +131,7 @@ static void find_pair_again(World &world, uint32_t body_index_a, uint32_t body_i
     RigidBody &body_a = *world.bodies.pool[body_index_a];
     RigidBody &body_b = *world.bodies.pool[body_index_b];
     RigidBody &marked = body_a.broadphase_node != -1 ? body_a : body_b;
-    broadphase::mark_body_moved(world.broadphase, &marked);
-    pairs::mark_moved(world.pairs, marked);
+    pairs::rediscover(world, marked);
 }
 
 void link(World &world, ConstraintBase &constraint, RigidBody &body_a, RigidBody &body_b) {

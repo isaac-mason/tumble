@@ -155,7 +155,7 @@ struct StepTimer {
     const float distance = world.settings.narrowphase.speculative_contact_distance;
     pairs::discover_pairs(world, distance);
     timer.finish(world.profile.pair_discovery);
-    pairs::add_found_pairs(world.pairs, world.contacts, world.bodies, world.constraints);
+    pairs::add_found_pairs(world.pairs, world.contacts, world.bodies);
     timer.finish(world.profile.add_found_pairs);
     pairs::sweep_pairs(world, distance);
     timer.finish(world.profile.pair_sweep);
@@ -481,7 +481,8 @@ static void add_woken_contacts(World &world, WorkerContext &worker, uint32_t &re
 
             RigidBody &body_a = *world.bodies.pool[(uint32_t)contact.body_index[0]];
             RigidBody &body_b = *world.bodies.pool[(uint32_t)contact.body_index[1]];
-            if (contacts::rejects_pair(world.contacts, world.events, body_a, body_b, contact_index)) {
+            if (!pairs::can_collide(world, body_a, body_b) ||
+                contacts::rejects_pair(world.contacts, world.events, body_a, body_b, contact_index)) {
                 remove_rejected_pair(world, output.contact_ends, contact_index);
                 continue;
             }

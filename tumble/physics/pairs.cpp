@@ -26,6 +26,11 @@ void mark_moved(Pairs &pairs, RigidBody &body) {
     body.in_move_set = true;
 }
 
+void rediscover(World &world, RigidBody &body) {
+    broadphase::mark_body_moved(world.broadphase, &body);
+    mark_moved(world.pairs, body);
+}
+
 enum SweepBodyFlags : uint32_t {
     SWEEP_BODY_MOVED = 1u << 0,
     SWEEP_BODY_OUT_OF_BROADPHASE = 1u << 1,
@@ -43,6 +48,13 @@ static bool bodies_can_collide(uint32_t flags_a, uint32_t flags_b) {
 static uint32_t collide_flags(const RigidBody &body) {
     return (body.motion_type == MotionType::DYNAMIC ? SWEEP_BODY_DYNAMIC : 0u) | (body.motion_type == MotionType::KINEMATIC ? SWEEP_BODY_KINEMATIC : 0u) |
            (body.sensor ? SWEEP_BODY_SENSOR : 0u) | (body.collide_kinematic_vs_non_dynamic ? SWEEP_BODY_COLLIDES_KINEMATIC_VS_NON_DYNAMIC : 0u);
+}
+
+bool can_collide(const World &world, const RigidBody &a, const RigidBody &b) {
+    return bodies_can_collide(collide_flags(a), collide_flags(b)) &&
+           layers::object_layer_collides_with_object_layer(world.settings.layers, a.object_layer, b.object_layer) &&
+           filter::should_pair_collide(a.collision_groups, a.collision_mask, b.collision_groups, b.collision_mask) &&
+           constraints::should_bodies_collide(world.constraints, a, b);
 }
 
 static Vec3f load_padded(const Float3 &a) {
@@ -92,9 +104,7 @@ static void probe_pair(PairQuery &query, BodyPairKey key) {
     if (key.value == 0 || world.contacts.pair_contacts.get(key) != nullptr) return;
     const RigidBody &body = *world.bodies.pool[(uint32_t)(key.value >> 32)];
     const RigidBody &other = *world.bodies.pool[(uint32_t)key.value];
-    if (!bodies_can_collide(collide_flags(body), collide_flags(other))) return;
-    if (!layers::object_layer_collides_with_object_layer(world.settings.layers, body.object_layer, other.object_layer)) return;
-    query.keys.push(key.value);
+    if (can_collide(world, body, other)) query.keys.push(key.value);
 }
 
 static void visit_pair(void *context, uint32_t a, uint32_t b) {
@@ -210,7 +220,7 @@ void discover_pairs(World &world, float margin) {
     for (uint32_t i = 0; i < world.broadphase.trees.length; i++) quad_tree::clear_moved(world.broadphase.trees[i]);
 }
 
-void add_found_pairs(Pairs &pairs, Contacts &contacts, Bodies &bodies, const Constraints &constraints) {
+void add_found_pairs(Pairs &pairs, Contacts &contacts, Bodies &bodies) {
     collections::Array<uint64_t> &keys = pairs.new_pair_keys;
     const uint32_t count = keys.length;
     if (count == 0) return;
@@ -226,7 +236,7 @@ void add_found_pairs(Pairs &pairs, Contacts &contacts, Bodies &bodies, const Con
         if (i > 0 && sorted[i] == sorted[i - 1]) continue;
         RigidBody &body = *bodies.pool[(uint32_t)(sorted[i] >> 32)];
         RigidBody &other = *bodies.pool[(uint32_t)sorted[i]];
-        if (constraints::should_bodies_collide(constraints, body, other)) contacts::create_contact(contacts, body, other);
+        contacts::create_contact(contacts, body, other);
     }
 }
 
@@ -391,7 +401,7 @@ void apply_contact_changes(World &world) {
 
 void find_colliding_pairs(World &world, float speculative_contact_distance) {
     discover_pairs(world, speculative_contact_distance);
-    add_found_pairs(world.pairs, world.contacts, world.bodies, world.constraints);
+    add_found_pairs(world.pairs, world.contacts, world.bodies);
     sweep_pairs(world, speculative_contact_distance);
     apply_contact_changes(world);
 }

@@ -149,11 +149,7 @@ void add_body(World &world, RigidBody &body) {
 }
 
 void remove_body(World &world, RigidBody &body) {
-    for (int32_t key = body.head_pair_key; key != contacts::INVALID_CONTACT_KEY;) {
-        const int32_t contact_index = contacts::edge_contact(key);
-        key = world.contacts.contacts[(uint32_t)contact_index].edges[contacts::edge_side(key)].next;
-        unlink_contact(world.islands, world.contacts, contact_index);
-    }
+    TUMBLE_ASSERT(body.head_pair_key == contacts::INVALID_CONTACT_KEY);
     if (body.island.island == NONE) return;
     const uint32_t id = body.island.island;
     Bodies &bodies = world.bodies;

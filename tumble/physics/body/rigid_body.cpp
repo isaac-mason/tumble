@@ -357,8 +357,8 @@ bool remove(World &world, BodyId body_id) {
 
     if (bodies::is_active(*body)) sleep::notify_deactivated(bodies, *body);
     constraints::destroy_body_constraints(world, *body);
-    islands::remove_body(world, *body);
     contacts::purge_body_contacts(world.contacts, bodies, world.islands, *body, world.events);
+    islands::remove_body(world, *body);
     broadphase::remove_body(world.broadphase, body);
     solver_sets::remove_body(bodies, *body);
 
@@ -599,11 +599,30 @@ void set_allowed_degrees_of_freedom(World &world, BodyId body_id, uint32_t allow
     bodies::refresh_world_inverse_inertia(*body, bodies::sim(world.bodies, *body));
 }
 
+static void refilter(World &world, RigidBody &body) {
+    for (int32_t key = body.head_pair_key; key != contacts::INVALID_CONTACT_KEY;) {
+        const int32_t index = contacts::edge_contact(key);
+        const int32_t side = contacts::edge_side(key);
+        const Contacts::Contact &contact = world.contacts.contacts[(uint32_t)index];
+        key = contact.edges[side].next;
+        RigidBody &other = *world.bodies.pool[(uint32_t)contact.body_index[1 - side]];
+        if (pairs::can_collide(world, body, other)) continue;
+        const bool touching = contact.touching;
+        contacts::destroy_contact(world.contacts, world.bodies, world.islands, index, world.events, true);
+        if (touching) {
+            sleep::wake(world, &body);
+            sleep::wake(world, &other);
+        }
+    }
+    pairs::rediscover(world, body);
+}
+
 void set_collide_kinematic_vs_non_dynamic(World &world, BodyId body_id, bool collide) {
     TUMBLE_ASSERT(!world::is_stepping(world));
     RigidBody *body = resolve(world, body_id);
-    if (body == nullptr) return;
+    if (body == nullptr || body->collide_kinematic_vs_non_dynamic == collide) return;
     body->collide_kinematic_vs_non_dynamic = collide;
+    refilter(world, *body);
 }
 
 int32_t get_material(const World &world, BodyId body_id, SubShapeId sub_shape_id) {
@@ -705,9 +724,8 @@ void set_object_layer(World &world, BodyId body_id, uint32_t object_layer) {
     if (body == nullptr) return;
     TUMBLE_ASSERT(object_layer < world.settings.layers.object_layers);
     body->object_layer = object_layer;
-    // a layer change is a move: the body finds its overlaps in the new layer's tree
-    pairs::mark_moved(world.pairs, *body);
     broadphase::reinsert_body(world.broadphase, world.bodies, body, world.settings.layers);
+    refilter(world, *body);
 }
 
 void set_friction(World &world, BodyId body_id, float friction) {
@@ -750,6 +768,7 @@ void set_motion_type(World &world, BodyId body_id, MotionType motion_type, bool 
     const MotionType old_motion_type = body->motion_type;
     if (old_motion_type == motion_type) return;
 
+    contacts::purge_body_contacts(world.contacts, bodies, world.islands, *body, world.events);
     sleep::wake(world, body);
     for (uint32_t i = 0; i < body->constraint_ids.length; i++) {
         ConstraintBase &joint = *constraints::get(world.constraints, body->constraint_ids[i]);
@@ -763,10 +782,8 @@ void set_motion_type(World &world, BodyId body_id, MotionType motion_type, bool 
     const bool changes_tree = (old_motion_type == MotionType::STATIC) != (motion_type == MotionType::STATIC);
     if (changes_tree) broadphase::remove_body(world.broadphase, body);
     body->motion_type = motion_type;
-    if (changes_tree) {
-        pairs::mark_moved(world.pairs, *body);
-        broadphase::add_body(world.broadphase, world.bodies, body, world.settings.layers);
-    }
+    if (changes_tree) broadphase::add_body(world.broadphase, world.bodies, body, world.settings.layers);
+    pairs::rediscover(world, *body);
 
     // a static body is in the static set; one that stops being static starts awake
     if (motion_type == MotionType::STATIC) {

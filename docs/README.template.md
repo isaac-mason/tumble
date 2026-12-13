@@ -324,6 +324,9 @@ after its slot is reused.
 
 <Snippet source="./cpp/bodies.cpp" select="motion-types" />
 
+Changing a body's motion type ends its current contacts. The next positive-duration step reports the removals and
+checks for overlaps even if the body hasn't moved. A pair that still touches can end and begin again in that step.
+
 ### Position and rotation
 
 <Snippet source="./cpp/bodies.cpp" select="transform" />
@@ -413,6 +416,9 @@ part's material id.
 ### Changing a body's layer
 
 <Snippet source="./cpp/bodies.cpp" select="layer" />
+
+Changing a body's layer immediately drops contacts the new layer excludes. Losing a supporting contact wakes the
+bodies it connected. The next positive-duration step reports the removals and checks for newly allowed pairs.
 
 ## Shapes
 

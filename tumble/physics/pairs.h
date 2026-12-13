@@ -15,7 +15,6 @@
 TUMBLE_NAMESPACE_BEGIN
 
 struct World;
-struct Constraints;
 
 struct SweepBody {
     alignas(16) Float3 aabb_min;
@@ -68,11 +67,13 @@ Pairs create();
 
 /** adds a body to the move set once, so the next find_colliding_pairs discovers its pairs */
 void mark_moved(Pairs &pairs, RigidBody &body);
+void rediscover(World &world, RigidBody &body);
+bool can_collide(const World &world, const RigidBody &a, const RigidBody &b);
 
 /** the moved bodies' overlaps found in the trees, the colliding pairs emptied */
 void discover_pairs(World &world, float speculative_contact_distance);
 /** a contact for each found pair that has none, may collide and is not kept apart by a constraint, in key order */
-void add_found_pairs(Pairs &pairs, Contacts &contacts, Bodies &bodies, const Constraints &constraints);
+void add_found_pairs(Pairs &pairs, Contacts &contacts, Bodies &bodies);
 void sweep_pairs(World &world, float speculative_contact_distance);
 void apply_contact_changes(World &world);
 
