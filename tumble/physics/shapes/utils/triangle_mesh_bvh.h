@@ -5,6 +5,7 @@
 #include "tumble/config.h"
 #include "tumble/physics/shapes/utils/bvh.h"
 #include "tumble/physics/shapes/utils/triangle_mesh_data.h"
+#include "tumble/util/assert.h"
 #include "tumble/util/collections.h"
 
 TUMBLE_NAMESPACE_BEGIN
@@ -43,6 +44,45 @@ inline uint32_t node_tri_start(const BvhNode *nodes, int32_t node) { return (uin
 
 /** get triangle count (leaf only). decodes from negative flag. */
 inline uint32_t node_tri_count(const BvhNode *nodes, int32_t node) { return (uint32_t)(-(nodes[node].axis_or_count + 1)); }
+
+struct Entry {
+    int32_t node;
+    float fraction;
+};
+
+template <typename Distance, typename Cutoff, typename Nearer, typename Visit>
+static void walk_triangles(const TriangleMeshShape::Data &data, Distance distance, Cutoff cutoff, Nearer nearer, Visit visit) {
+    const BvhNode *nodes = data.nodes;
+    Entry stack[triangle_mesh_bvh::STACK_SIZE];
+    uint32_t size = 0;
+    stack[size++] = {0, -scalar::INF};
+    while (size > 0) {
+        const Entry entry = stack[--size];
+        if (entry.fraction >= cutoff()) continue;
+        if (bvh::node_is_leaf(nodes, entry.node)) {
+            const uint32_t start = triangle_mesh_bvh::node_tri_start(nodes, entry.node);
+            const uint32_t count = triangle_mesh_bvh::node_tri_count(nodes, entry.node);
+            for (uint32_t i = start; i < start + count; i++) {
+                if (!visit(i)) return;
+            }
+            continue;
+        }
+        const int32_t left = bvh::node_left(entry.node);
+        const int32_t right = bvh::node_right(nodes, entry.node);
+        const Entry a{left, distance(left)}, b{right, distance(right)};
+        const float limit = cutoff();
+        TUMBLE_ASSERT(size + 2 <= triangle_mesh_bvh::STACK_SIZE);
+        if (a.fraction < limit && b.fraction < limit) {
+            const bool left_first = nearer(a, b);
+            stack[size++] = left_first ? b : a;
+            stack[size++] = left_first ? a : b;
+        } else if (a.fraction < limit) {
+            stack[size++] = a;
+        } else if (b.fraction < limit) {
+            stack[size++] = b;
+        }
+    }
+}
 
 /**
  * builds the bvh over data's triangles into `out` (pre-order, the root at 0; empty when there are
