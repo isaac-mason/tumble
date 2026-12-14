@@ -16,6 +16,7 @@
 #include "samples/app/vec.h"
 #include "simulation.h"
 #include "hud.h"
+#include "tumble/physics/collision/cast_utils.h"
 
 using tumble::Float3;
 
@@ -182,8 +183,26 @@ static void event(const sapp_event *e) {
     }
 }
 
+static float clear_view(const Playback &sample, Float3 focus, Float3 eye) {
+    using namespace tumble;
+    float reach = 1;
+    for (int i = 0; i < sample.to.fixture_count; i++) {
+        const auto &bounds = sample.to.fixtures[i];
+        const Instance obj = sample.pose(bounds.instance);
+        const auto q = obj.rotation;
+        const Float4 inverse = {-q.x, -q.y, -q.z, q.w};
+        Float3 origin = vec::rotate(inverse, vec::subtract(focus, obj.position));
+        Float3 delta = vec::rotate(inverse, vec::subtract(eye, focus));
+        Vec3f half = vec3f::add(vec3f::load(bounds.half_size), vec3f::splat(.3f));
+        float hit = cast_utils::ray_distance_to_box3({vec3f::load(origin), vec3f::load(delta), 1}, {vec3f::negate(half), half});
+        reach = std::min(reach, hit);
+    }
+    return std::max(.43f, reach);
+}
+
 static void draw() {
-    const Frame &frame = latest_frame();
+    const Playback sample = playback();
+    const Frame &frame = sample.to;
     if (!frame.count || sapp_width() <= 0 || sapp_height() <= 0) return;
     if (sapp_frame_count() % 15 == 0) {
         char title[80];
@@ -195,22 +214,35 @@ static void draw() {
         sapp_set_window_title(title);
 #endif
     }
-    const Instance &car = frame.instances[0];
+    const Instance car = sample.pose(0);
     static Float3 previous = car.position;
     static auto heading = car.rotation;
-    static Float3 target = car.position;
+    static uint32_t generation = frame.generation;
+    static float reach = 1;
     const float dt = fminf(float(sapp_frame_duration()), 0.05f);
     float movement = vec::length(vec::subtract(previous, car.position));
     previous = car.position;
-    if (movement > 3) {
+    if (generation != frame.generation || movement > 3) {
         heading = car.rotation;
-        target = car.position;
+        generation = frame.generation;
+        reach = 1;
     }
     if (following && movement > 0.01f && movement < 3) orbit *= expf(-dt * 2.1f);
     heading = vec::quat_slerp(heading, car.rotation, 1 - expf(-dt * 9));
-    target = vec::lerp(target, car.position, 1 - expf(-dt * 21));
-    const Float3 offset = vec::rotate(heading, {8.5f * sinf(orbit), elevation, 8.5f * cosf(orbit)});
-    camera_t view = camera(vec::add(target, offset), vec::scale_and_add(target, {offset.x, 0, offset.z}, -0.32f));
+    const Float3 offset = vec::rotate(heading, {8.5f * sinf(orbit), 0, 8.5f * cosf(orbit)});
+    Float3 eye = vec::add(car.position, offset);
+    eye.x = std::clamp(eye.x, -23.5f, 23.5f);
+    eye.z = std::clamp(eye.z, -28.2f, 29.9f);
+    float distance = vec::length(vec::subtract(eye, car.position));
+    eye.y = std::min(9.1f, car.position.y + elevation + 0.65f * (8.5f - distance));
+    const float clear = clear_view(sample, vec::add(car.position, {0, .4f, 0}), eye);
+    reach += (clear - reach) * (1 - expf(-dt * (clear < reach ? 15 : 4)));
+    eye.x = car.position.x + (eye.x - car.position.x) * reach;
+    eye.z = car.position.z + (eye.z - car.position.z) * reach;
+    eye.y = std::min(9.1f, eye.y + 2.8f * (1 - reach));
+    const float near_sign = std::clamp((4.f - std::abs(eye.z - 16.5f)) * .35f, 0.f, 1.f);
+    eye.y = std::min(eye.y, 9.1f - 3.3f * near_sign);
+    camera_t view = camera(eye, vec::scale_and_add(car.position, offset, -0.32f * reach));
     Float3 right = vec::rotate(car.rotation, {1, 0, 0});
     view.truck[0] = car.position.x;
     view.truck[1] = car.position.z;
@@ -227,8 +259,7 @@ static void draw() {
     for (int i = 1; i < MESH_COUNT; i++)
         starts[i] = starts[i - 1] + counts[i - 1];
     for (int i = 0; i < frame.count; i++) {
-        const Instance &item = frame.instances[i];
-        grouped[starts[item.mesh]++] = item;
+        grouped[starts[frame.instances[i].mesh]++] = sample.pose(i);
     }
     sg_write_buffer_desc upload{};
     upload.src.data = {grouped, frame.count * sizeof(Instance)};

@@ -1,26 +1,52 @@
 #include "simulation.h"
 
+#include <algorithm>
 #include <atomic>
+#include <cstring>
 #include <chrono>
 #include <thread>
 
 #include "store.h"
+#include "samples/app/vec.h"
 #include "tumble_thread_pool/thread_pool.h"
 
 using namespace tumble;
 using Clock = std::chrono::steady_clock;
 
 static constexpr int WORKERS = 4;
-static constexpr int READY = 4;
-static Frame frames[3];
+static constexpr int READY = 8;
+static Frame frames[5];
 static std::atomic<int> pending{2};
 static std::atomic<bool> running;
 static std::thread simulation;
 
-const Frame &latest_frame() {
-    static int front = 0;
-    if (pending.load() & READY) front = pending.exchange(front) & ~READY;
-    return frames[front];
+Instance Playback::pose(int index) const {
+    const Instance &a = from.instances[index];
+    const Instance &b = to.instances[index];
+    if (fraction >= 1 || std::memcmp(&a, &b, sizeof(Instance)) == 0) return b;
+    Instance item = b;
+    item.position = vec::lerp(a.position, b.position, fraction);
+    item.rotation = vec::quat_slerp(a.rotation, b.rotation, fraction);
+    return item;
+}
+
+Playback playback() {
+    static int oldest = 4, previous = 3, latest = 0;
+    if (pending.load() & READY) {
+        int acquired = pending.exchange(oldest) & ~READY;
+        oldest = previous;
+        previous = latest;
+        latest = acquired;
+    }
+    const auto time = Clock::now() - std::chrono::milliseconds(25);
+    const Frame &newest = frames[latest];
+    const Frame &middle = frames[previous];
+    bool earlier = time < middle.time && middle.generation == newest.generation;
+    const Frame &a = earlier ? frames[oldest] : middle;
+    const Frame &b = earlier ? middle : newest;
+    if (a.generation != b.generation || a.time >= b.time) return {b, b, 1};
+    float fraction = std::chrono::duration<float>(time - a.time) / std::chrono::duration<float>(b.time - a.time);
+    return {a, b, std::clamp(fraction, 0.0f, 1.0f)};
 }
 
 static std::atomic<unsigned> controls;
@@ -42,11 +68,13 @@ static void simulate() {
     settings.ccd.linear_cast_threshold = 0.65f;
 
     int back = 1;
-    auto next = Clock::now();
+    uint32_t generation = 0;
     while (running) {
         World *world = world::create(settings);
         {
             Store store(*world, moving, fixed);
+            ++generation;
+            auto next = Clock::now();
             while (running) {
                 unsigned keys = controls.fetch_and(~(RESET | RESTOCK | THREADS));
                 if (keys & THREADS) {
@@ -55,7 +83,10 @@ static void simulate() {
                     world::set_worker_count(*world, count);
                 }
                 if (keys & RESTOCK) break;
+                if (keys & RESET) ++generation;
                 Frame &frame = frames[back];
+                frame.time = next;
+                frame.generation = generation;
                 const auto start = Clock::now();
                 store.drive(keys & ~(THREADS | RESTOCK));
                 world::step(*world, STEP);

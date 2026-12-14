@@ -25,7 +25,7 @@ out vec3 local;
 out vec3 n;
 out vec4 paint;
 out vec4 world;
-out vec4 shadow;
+out vec2 shadow;
 flat out uint kind;
 vec3 rotate(vec3 v) {
     return v + 2.0 * cross(rotation.xyz, cross(rotation.xyz, v) + rotation.w * v);
@@ -41,7 +41,7 @@ void main() {
     paint = vec4(tint.rgb, point.w * 128.0);
     kind = mesh;
     vec2 d = p.xz - truck.xy;
-    shadow = vec4(dot(d,truck.zw),dot(d,vec2(-truck.w,truck.z)),length(eye.xyz-vec3(truck.x,1.15,truck.y)),dot(v,normalize(right.xyz)));
+    shadow = vec2(dot(d,truck.zw),dot(d,vec2(-truck.w,truck.z)));
 }
 @end
 
@@ -53,7 +53,7 @@ in vec3 local;
 in vec3 n;
 in vec4 paint;
 in vec4 world;
-in vec4 shadow;
+in vec2 shadow;
 flat in uint kind;
 layout(location=0) out vec4 frag;
 layout(location=1) out vec4 geometry;
@@ -61,7 +61,6 @@ void main() {
     float d = threshold(gl_FragCoord.xy);
     float z = world.w;
     vec3 p = world.xyz;
-    if (kind != 1u && kind != 2u && kind != 11u && z < shadow.z-3.2 && p.y > 0.04 && (abs(shadow.w)<1.95+d*0.32 || p.y>4.0 || abs(p.x)>23.8 || abs(p.z)>28.8)) discard;
     vec3 texel = texelFetch(sampler2D(colormap,nearest_map),ivec2(int(paint.w+0.5),0),0).rgb;
     vec3 color = paint.w < 0.5 ? paint.rgb : texel;
     float light = dot(n,normalize(vec3(-0.5,0.85,0.38))) + d*0.23;
@@ -72,9 +71,6 @@ void main() {
         color = mix(vec3(0.94,0.89,0.79),vec3(0.74,0.84,0.81),tile);
         if (min(fract(grid.x),fract(grid.y)) < 0.018) color *= 0.88;
         float blob = length(max(abs(shadow.xy)-vec2(1.05,2.15),0.0));
-        vec2 rack = abs(mod(p.xz,vec2(7,9))-vec2(3.5,4.5));
-        float shelf = length(max(rack-vec2(0.53,2.8),0.0));
-        if (abs(p.x)<21 && abs(p.z)<18) blob = min(blob,shelf+0.18);
         if (blob < 0.76+d*0.31) color *= vec3(0.52,0.56,0.7);
         if (blob < 0.45+d*0.22) color *= 0.68;
     }

@@ -2,27 +2,49 @@
 #include "font.h"
 #include <cstring>
 
-void Store::interior() {
-    const uint32_t navy = 0x203458, cream = 0xfff7d2, red = 0xf43f46, yellow = 0xffca35;
-    auto text = [&](float x, float y, float z, float step, const char *word, uint32_t color) {
-        float start = x - (std::strlen(word) * 3 - 1) * step;
-        for (; *word; word++, start += 6 * step) {
-            for (int row = 0; row < 7; row++) {
-                int column = 0;
-                while (column < 5) {
-                    if (!(glyph(*word, column) & (1 << row))) {
-                        column++;
-                        continue;
-                    }
-                    int from = column++;
-                    while (column < 5 && (glyph(*word, column) & (1 << row)))
-                        ++column;
-                    decorate({start + (column + from - 1) * step * .5f, y + (3 - row) * step, z},
-                             {(column - from + .14f) * step, 1.12f * step, .025f}, color);
+static constexpr uint32_t navy = 0x203458, cream = 0xfff7d2, red = 0xf43f46, yellow = 0xffca35;
+
+void Store::text(float x, float y, float z, float step, const char *word, uint32_t color) {
+    float start = x - (std::strlen(word) * 3 - 1) * step;
+    for (; *word; word++, start += 6 * step) {
+        for (int row = 0; row < 7; row++) {
+            int column = 0;
+            while (column < 5) {
+                if (!(glyph(*word, column) & (1 << row))) {
+                    column++;
+                    continue;
                 }
+                int from = column++;
+                while (column < 5 && (glyph(*word, column) & (1 << row)))
+                    ++column;
+                decorate({start + (column + from - 1) * step * .5f, y + (3 - row) * step, z},
+                         {(column - from + .14f) * step, 1.12f * step, .025f}, color);
             }
         }
-    };
+    }
+}
+
+void Store::rack_details() {
+    decorate({0, 1.7f, 0}, {0.12f, 3.4f, 5.7f}, 0x38556d);
+    for (int level = 0; level < 5; level++)
+        decorate({0, 0.21f + level * 0.73f, 0}, {1.2f, 0.09f, 5.7f}, 0xfdf2c8);
+    for (float side : {-1.f, 1.f}) {
+        decorate({0, 1.7f, side * 2.9f}, {1.21f, 3.4f, .1f}, 0x245384);
+        decorate({0, 3.29f, side * 2.96f}, {1.24f, .24f, .06f}, yellow);
+        for (int level = 0; level < 5; level++) {
+            float y = .21f + .73f * level;
+            decorate({side * .607f, y, 0}, {.02f, .105f, 5.7f}, navy);
+            for (float dz : {-1.9f, 0.f, 1.9f})
+                decorate({side * .62f, y, dz}, {.025f, .11f, .48f}, yellow);
+        }
+    }
+    decorate({0, 2.33f, 2.98f}, {1.13f, 1.4f, .06f}, red);
+    text(0, 2.7f, 3.025f, .043f, "SALE", cream);
+    text(0, 2.12f, 3.025f, .092f, "99", yellow);
+    decorate({0, .37f, 2.96f}, {1.17f, .64f, .03f}, navy);
+}
+
+void Store::interior() {
     decorate({0, 10.2f, 0}, {50, .4f, 62}, 0x93abc3);
     for (int i = -5; i <= 5; i++) {
         decorate({i * 4.5f, 9.91f, 0}, {.10f, .18f, 62}, 0x667896);
@@ -47,43 +69,29 @@ void Store::interior() {
     text(0, 6, -30.27f, .36f, "TUMBLE MART", cream);
     text(-18, 6, -30.27f, .21f, "FROZEN", yellow);
     text(18, 6, -30.27f, .21f, "DAIRY", yellow);
-    for (int aisle = 0; aisle < 6; aisle++) {
-        float x = (aisle - 2.5f) * 7;
-        {
-            float z = 16.5f;
-            for (float side : {-.88f, .88f})
-                decorate({x + side, 8, z}, {.045f, 3.8f, .045f}, navy);
-            decorate({x, 5.8f, z}, {2.72f, 1.75f, .18f}, navy);
-            decorate({x, 5.87f, z + .09f}, {2.65f, 1.58f, .05f}, yellow);
-            char number[] = {'0', char('1' + aisle), 0};
-            text(x, 5.87f, z + .13f, .164f, number, navy);
-        }
-        for (int section = 0; section < 4; section++) {
-            float z = (section - 1.5f) * 9;
-            for (float side : {-1.f, 1.f}) {
-                decorate({x, 1.7f, z + side * 2.9f}, {1.21f, 3.4f, .1f}, 0x245384);
-                decorate({x, 3.29f, z + side * 2.96f}, {1.24f, .24f, .06f}, yellow);
-                for (int level = 0; level < 5; level++) {
-                    float y = .21f + .73f * level;
-                    decorate({x + side * .607f, y, z}, {.02f, .105f, 5.7f}, navy);
-                    for (float dz : {-1.9f, 0.f, 1.9f})
-                        decorate({x + side * .62f, y, z + dz}, {.025f, .11f, .48f}, yellow);
-                }
-            }
-            decorate({x, 2.33f, z + 2.98f}, {1.13f, 1.4f, .06f}, red);
-            text(x, 2.7f, z + 3.025f, .043f, "SALE", cream);
-            text(x, 2.12f, z + 3.025f, .092f, "99", yellow);
-            decorate({x, .37f, z + 2.96f}, {1.17f, .64f, .03f}, navy);
-        }
+}
+
+void Store::sign_details(int number) {
+    for (float side : {-.88f, .88f})
+        decorate({side, 1.95f, 0}, {.045f, 2.1f, .045f}, navy);
+    decorate({0, 0, 0}, {2.72f, 1.75f, .18f}, navy);
+    decorate({0, .07f, .09f}, {2.65f, 1.58f, .05f}, yellow);
+    char label[] = {'0', char('1' + number), 0};
+    text(0, .07f, .13f, .164f, label, navy);
+}
+
+void Store::checkout_details() {
+    decorate({0, 0, 0}, {2, 1.5f, 5}, 0x238e97);
+    decorate({0, .77f, -.54f}, {1.7f, .08f, 3.55f}, navy);
+    decorate({0, .76f, 1.42f}, {2.15f, .17f, 1.2f}, cream);
+    for (float side : {-.94f, .94f}) {
+        decorate({side, .75f, -.54f}, {.16f, .2f, 3.62f}, cream);
+        decorate({side, -.45f, 0}, {.18f, .3f, 5.05f}, navy);
     }
-    for (float x : {-18.f, -12.f, -6.f, 6.f, 12.f, 18.f}) {
-        decorate({x, 1.32f, 23.46f}, {1.7f, .08f, 3.55f}, navy);
-        decorate({x, 1.41f, 25.42f}, {2.15f, .17f, 1.2f}, cream);
-        decorate({x, 1.9f, 25.28f}, {.84f, .78f, .14f}, navy);
-        decorate({x, 1.92f, 25.36f}, {.7f, .52f, .03f}, 0x6cedb1);
-        for (float side : {-.94f, .94f}) {
-            decorate({x + side, 1.4f, 23.46f}, {.16f, .2f, 3.62f}, cream);
-            decorate({x + side, .2f, 24}, {.18f, .3f, 5.05f}, navy);
-        }
-    }
+}
+
+void Store::register_details() {
+    decorate({0, -.21f, 0}, {1, .46f, .7f}, 0x243559);
+    decorate({0, .05f, .28f}, {.84f, .78f, .14f}, navy);
+    decorate({0, .07f, .36f}, {.7f, .52f, .03f}, 0x6cedb1);
 }

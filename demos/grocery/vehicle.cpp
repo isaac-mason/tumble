@@ -97,11 +97,24 @@ void Store::snapshot(Frame &frame) const {
         wheel.color = 0xff39271e;
         wheel.mesh = WHEEL;
     }
+    frame.fixture_count = 0;
+    for (const Fixture &fixture : fixtures)
+        frame.fixtures[frame.fixture_count++] = {frame.count + int(fixture.details), fixture.half_size};
+
+    BodyId previous = body_id::INVALID_BODY_ID;
+    Vec3f position = vec3f::zero();
+    Quatf orientation = quatf::identity();
     for (const Object &object : objects) {
         Instance &item = frame.instances[frame.count++];
         item = object.instance;
         if (object.body == body_id::INVALID_BODY_ID) continue;
-        vec3f::store(item.position, rigid_body::get_position(world, object.body));
-        quatf::store(item.rotation, rigid_body::get_quaternion(world, object.body));
+        if (object.body != previous) {
+            position = rigid_body::get_position(world, object.body);
+            orientation = rigid_body::get_quaternion(world, object.body);
+            previous = object.body;
+        }
+        Vec3f local = vec3f::load(item.position);
+        vec3f::store(item.position, vec3f::add(position, vec3f::transform_quat(local, orientation)));
+        quatf::store(item.rotation, orientation);
     }
 }
