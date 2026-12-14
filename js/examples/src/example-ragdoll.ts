@@ -379,7 +379,6 @@ renderer.canvas.addEventListener('pointerdown', (event) => {
         pointB: held,
         minDistance: 0,
         maxDistance: 1,
-        constraintPriority: 100,
     });
     rigidBody.wake(world, body);
     renderer.controls.enabled = false;
