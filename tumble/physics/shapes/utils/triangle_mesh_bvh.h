@@ -3,6 +3,7 @@
 #include <stdint.h>
 
 #include "tumble/config.h"
+#include "tumble/math/mat4f.h"
 #include "tumble/physics/shapes/utils/bvh.h"
 #include "tumble/physics/shapes/utils/triangle_mesh_data.h"
 #include "tumble/util/assert.h"
@@ -44,6 +45,21 @@ inline uint32_t node_tri_start(const BvhNode *nodes, int32_t node) { return (uin
 
 /** get triangle count (leaf only). decodes from negative flag. */
 inline uint32_t node_tri_count(const BvhNode *nodes, int32_t node) { return (uint32_t)(-(nodes[node].axis_or_count + 1)); }
+
+struct LocalBoundsTest {
+    Mat4f linear;
+    Mat4f magnitude;
+
+    LocalBoundsTest(const Mat4f &mesh_to_shape, Vec3f scale)
+        : linear(mat4f::scale(mesh_to_shape, scale)),
+          magnitude{{v4f::abs(linear.c[0]), v4f::abs(linear.c[1]), v4f::abs(linear.c[2]), v4f::zero()}} {}
+
+    bool intersects(const AABox &box, Vec3f offset, Vec3f half_extent) const {
+        const Vec3f center = vec3f::add(offset, mat4f::multiply3x3_vec(linear, aabox::center(box)));
+        const Vec3f extent = vec3f::add(half_extent, mat4f::multiply3x3_vec(magnitude, aabox::extents(box)));
+        return !(v4f::bitmask(v4f::gt(vec3f::abs(center).v, extent.v)) & 7u);
+    }
+};
 
 struct Entry {
     int32_t node;

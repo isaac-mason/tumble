@@ -1052,6 +1052,20 @@ void test_triangle_mesh_convex_cast(TestCtx &ctx) {
     drop(quad);
 }
 
+void test_triangle_mesh_convex_cast_mirrored_grid(TestCtx &ctx) {
+    dispatch::init();
+    Ref<Shape> floor = grid(8, 1.0f);
+    Ref<Shape> plank = box::create({.half_extents = vec3f::make(2.0f, 0.1f, 0.1f)});
+    const Transform target = pose({17, 1, 3}, {0, 0, 0, 1}, {-2, 1, 0.5f});
+    const Transform start = pose({-1, 5, 5}, stored_axis_angle(vec3f::make(0, 1, 0), scalar::PI / 4.0f));
+    CastShapeSettings settings = cast_shape::default_settings();
+    settings.extra_radius = 0.1f;
+    CastShapeCollector collector = cast_shape::create_collector(CollectorKind::ALL);
+    cast(collector, settings, plank, start, {12, -4, 0}, floor, target);
+    CHECK(ctx, collector.hits.length > 2);
+    CHECK_NEAR(ctx, first_fraction(collector), 0.95f, 1e-3f);
+}
+
 void test_triangle_mesh_closest_cast_orders_overlaps(TestCtx &ctx) {
     dispatch::init();
     CastShapeSettings deepest = cast_shape::default_settings();

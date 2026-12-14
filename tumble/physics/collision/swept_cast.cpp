@@ -291,14 +291,10 @@ static void visit_terrain(const Shape *shape, const AABox &query, const SurfaceB
         return;
     }
     const auto &data = *shapes::as<TriangleMeshShape>(shape).data;
-    const Mat4f linear = mat4f::scale(bounds.start, scale);
-    const Mat4f magnitude = {{v4f::abs(linear.c[0]), v4f::abs(linear.c[1]), v4f::abs(linear.c[2]), v4f::zero()}};
+    const triangle_mesh_bvh::LocalBoundsTest local(bounds.start, scale);
     auto distance = [&](int32_t node) {
         const AABox box = bvh::node_get_bounds(data.nodes, node);
-        if (!aabox::intersects(box, query)) return scalar::INF;
-        const Vec3f center = vec3f::add(bounds.offset, mat4f::multiply3x3_vec(linear, aabox::center(box)));
-        const Vec3f extent = vec3f::add(bounds.extent, mat4f::multiply3x3_vec(magnitude, aabox::extents(box)));
-        return (v4f::bitmask(v4f::gt(vec3f::abs(center).v, extent.v)) & 7u) ? scalar::INF : 0.0f;
+        return aabox::intersects(box, query) && local.intersects(box, bounds.offset, bounds.extent) ? 0.0f : scalar::INF;
     };
     if (!data.node_count || distance(0) == scalar::INF) return;
     triangle_mesh_bvh::walk_triangles(data, distance, [] { return scalar::INF; }, [](auto, auto) { return true; }, [&](uint32_t index) {

@@ -37,11 +37,14 @@ static void walk_overlapping(const TriangleMeshShape::Data &data, const AABox &b
 
 static bool nearer_entry(Entry a, Entry b) { return a.fraction <= b.fraction; }
 
-template <typename Visit>
-static void walk_cast(const TriangleMeshShape::Data &data, const CastShapeCollector &collector, const Rayf &ray, Vec3f extents, Visit visit) {
+template <typename Intersects, typename Visit>
+static void walk_cast(const TriangleMeshShape::Data &data, const CastShapeCollector &collector, const Rayf &ray, Vec3f extents,
+                      Intersects intersects, Visit visit) {
     const auto segment_ray = segment::make(ray.origin, vec3f::scale(ray.direction, ray.length));
     auto distance = [&](int32_t node) {
-        const AABox box = aabox::expand_by_extents(aabox::load(data.nodes[node].bounds), extents);
+        const AABox bounds = bvh::node_get_bounds(data.nodes, node);
+        if (!intersects(bounds)) return scalar::INF;
+        const AABox box = aabox::expand_by_extents(bounds, extents);
         return segment::entry(segment_ray, box.min.v, box.max.v);
     };
     auto cutoff = [&] { return scalar::max(scalar::FLOAT_MIN_NORMAL, collector.early_out_fraction); };
@@ -279,7 +282,15 @@ void cast_convex_vs_triangle_mesh(CastShapeCollector &collector, const CastShape
     const Rayf &walk_ray = frame.walk_ray;
     const Vec3f half_extents = frame.half_extents;
 
-    walk_cast(data, collector, walk_ray, half_extents, [&](uint32_t triangle_index) {
+    const triangle_mesh_bvh::LocalBoundsTest local(frame.container_in_shape, frame.container_scale);
+    const Vec3f half_travel = vec3f::scale(frame.displacement_in_shape, 0.5f);
+    const Vec3f center = vec3f::add(aabox::center(frame.shape_bounds), half_travel);
+    const Vec3f offset = vec3f::subtract(mat4f::get_translation(frame.container_in_shape), center);
+    const Vec3f extent = vec3f::add(aabox::extents(frame.shape_bounds), vec3f::abs(half_travel));
+    auto intersects = [&](const AABox &box) {
+        return aabox::intersects(box, frame.swept_bounds) && local.intersects(box, offset, extent);
+    };
+    walk_cast(data, collector, walk_ray, half_extents, intersects, [&](uint32_t triangle_index) {
         // triangle aabb (precomputed at build) expanded by the cast shape's half-extents
         const float *triangle_aabb = data.triangle_aabbs + triangle_index * 6;
         const AABox tri_bounds = aabox::expand_by_extents({vec3f::load(triangle_aabb, 0), vec3f::load(triangle_aabb, 3)}, half_extents);
@@ -467,7 +478,7 @@ void cast_sphere_vs_triangle_mesh(CastShapeCollector &collector, const CastShape
 
     ClosestPointOnTriangleResult closest_point = triangle::create_closest_point_on_triangle_result();
 
-    walk_cast(data, collector, walk_ray, walk_radius, [&](uint32_t triangle_index) {
+    walk_cast(data, collector, walk_ray, walk_radius, [](const AABox &) { return true; }, [&](uint32_t triangle_index) {
         // scaled triangle vertices, relative to the sweep start
         Vec3f rv0, rv1, rv2;
         triangle_mesh_data::get_triangle_vertices(rv0, rv1, rv2, data, triangle_index);
