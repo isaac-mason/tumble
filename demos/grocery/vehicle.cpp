@@ -80,6 +80,7 @@ void Store::snapshot(Frame &frame) const {
     Instance &car = frame.instances[frame.count++];
     vec3f::store(car.position, center);
     quatf::store(car.rotation, rotation);
+    car.position.y += 0.28f;
     car.size = {2.85f, 2.09f, 5.42f};
     car.color = 0xff2856ff;
     car.mesh = TRUCK;

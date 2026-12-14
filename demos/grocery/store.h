@@ -29,6 +29,7 @@ struct Store {
     void drive(unsigned keys);
     void snapshot(Frame &frame) const;
     void build();
+    void interior();
     void decorate(tumble::Float3 p, tumble::Float3 size, uint32_t color, Mesh mesh = CUBE);
     tumble::BodyId spawn(tumble::Shape *shape, tumble::Float3 p, float mass);
     tumble::BodyId product(tumble::Shape *shape, tumble::Float3 p, tumble::Float3 size, uint32_t color, Mesh mesh,

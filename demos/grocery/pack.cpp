@@ -1,0 +1,180 @@
+#include <algorithm>
+#include <array>
+#include <cmath>
+#include <cstdio>
+#include <cstdlib>
+#include <cstring>
+#include <map>
+#include <vector>
+
+#define CGLTF_IMPLEMENTATION
+#include "cgltf.h"
+
+using Point = std::array<float, 3>;
+using Vertex = std::array<int, 7>;
+
+static std::vector<unsigned> palette{0};
+static std::vector<Vertex> vertices;
+static std::vector<unsigned> indices;
+static std::map<Vertex, unsigned> lookup;
+static std::vector<unsigned> offsets;
+
+static int material(unsigned rgb) {
+    auto it = std::find(palette.begin(), palette.end(), rgb);
+    if (it == palette.end()) {
+        palette.push_back(rgb);
+        return int(palette.size()) - 1;
+    }
+    return int(it - palette.begin());
+}
+
+static int paint(const cgltf_material &mat) {
+    const char *name = mat.name;
+    if (!strcmp(name, "red") || !strcmp(name, "purple") || !strcmp(name, "paintGreen")) return 0;
+    if (!strcmp(name, "window")) return material(0x203957);
+    if (!strcmp(name, "plastic")) return material(0x393550);
+    if (!strcmp(name, "carTire")) return material(0x19182e);
+    if (!strcmp(name, "lightBack")) return material(0xfe1b32);
+    if (!strcmp(name, "metal")) return material(0x448dbc);
+    unsigned color = 0;
+    for (int i = 0; i < 3; i++)
+        color = color * 256 + std::lround(std::pow(mat.pbr_metallic_roughness.base_color_factor[i], 1.f / 2.2f) * 255);
+    return material(color);
+}
+
+static void vertex(Point p, Point n, int color) {
+    Vertex v{};
+    for (int i = 0; i < 3; i++) {
+        v[i] = std::lround(p[i] * 32766);
+        v[i + 4] = std::lround(n[i] * 127);
+    }
+    v[3] = color;
+    auto [it, added] = lookup.emplace(v, vertices.size());
+    if (added) vertices.push_back(v);
+    indices.push_back(it->second);
+}
+
+static void model(const char *file, int selected = -1) {
+    offsets.push_back(indices.size());
+    cgltf_options options{};
+    cgltf_data *data = nullptr;
+    if (cgltf_parse_file(&options, file, &data) || cgltf_load_buffers(&options, data, file) || cgltf_validate(data)) {
+        fprintf(stderr, "Invalid GLB %s\n", file);
+        exit(1);
+    }
+    struct Corner {
+        Point p, n;
+        int color;
+    };
+    std::vector<Corner> corners;
+    Point low{100, 100, 100}, high{-100, -100, -100};
+    for (size_t i = 0; i < data->nodes_count; i++) {
+        auto &node = data->nodes[i];
+        if (!node.mesh || (selected >= 0 && int(i) != selected)) continue;
+        float m[16];
+        cgltf_node_transform_world(&node, m);
+        for (size_t j = 0; j < node.mesh->primitives_count; j++) {
+            auto &prim = node.mesh->primitives[j];
+            auto positions = cgltf_find_accessor(&prim, cgltf_attribute_type_position, 0);
+            auto normals = cgltf_find_accessor(&prim, cgltf_attribute_type_normal, 0);
+            int color = paint(*prim.material);
+            for (size_t k = 0; k < prim.indices->count; k++) {
+                size_t index = cgltf_accessor_read_index(prim.indices, k);
+                Point p, n;
+                cgltf_accessor_read_float(positions, index, p.data(), 3);
+                cgltf_accessor_read_float(normals, index, n.data(), 3);
+                Corner c{{}, {}, color};
+                for (int a = 0; a < 3; a++) {
+                    c.p[a] = m[12 + a];
+                    for (int b = 0; b < 3; b++) {
+                        c.p[a] += m[b * 4 + a] * p[b];
+                        c.n[a] += m[b * 4 + a] * n[b];
+                    }
+                    low[a] = std::min(low[a], c.p[a]);
+                    high[a] = std::max(high[a], c.p[a]);
+                }
+                corners.push_back(c);
+            }
+        }
+    }
+    for (auto c : corners) {
+        for (int i = 0; i < 3; i++)
+            c.p[i] = (c.p[i] - low[i]) / (high[i] - low[i]) - 0.5f;
+        vertex(c.p, c.n, c.color);
+    }
+    cgltf_free(data);
+}
+
+static void box(Point center, Point size, int color = 0) {
+    for (int axis = 0; axis < 3; axis++)
+        for (int sign : {-1, 1}) {
+            Point n{};
+            n[axis] = sign;
+            for (int i : {0, 1, 3, 0, 3, 2}) {
+                Point p = center;
+                int u = (axis + 1) % 3, v = (axis + 2) % 3;
+                p[axis] += size[axis] * sign * 0.5f;
+                p[u] += size[u] * ((i & 1) ? 0.5f : -0.5f);
+                p[v] += size[v] * sign * ((i & 2) ? 0.5f : -0.5f);
+                vertex(p, n, color);
+            }
+        }
+}
+
+static void cart() {
+    offsets.push_back(indices.size());
+    box({0, -.45f, 0}, {1, .1f, 1});
+    for (float s : {-.48f, .48f}) {
+        for (float y : {-.25f, 0.f, .25f, .45f}) {
+            box({s, y, 0}, {.04f, .055f, 1});
+            box({0, y, s}, {1, .055f, .04f});
+        }
+        for (int i = -3; i <= 3; i++) {
+            box({s, 0, i * .145f}, {.05f, 1, .034f});
+            box({i * .145f, 0, s}, {.034f, 1, .05f});
+        }
+    }
+    box({0, .51f, .53f}, {1, .12f, .12f}, material(0xff403d));
+    offsets.push_back(indices.size());
+    for (float s : {-.42f, .42f}) {
+        box({s, .16f, 0}, {.1f, .66f, .94f}, material(0x9daec2));
+        for (float z : {-.35f, .35f})
+            box({s, -.25f, z}, {.15f, .5f, .2f});
+    }
+}
+
+int main(int argc, char **argv) {
+    if (argc != 2) return 1;
+    offsets.push_back(0);
+    box({}, {1, 1, 1});
+    model("Car/truck.glb", 1);
+    model("Car/truck.glb", 3);
+    model("Food/sodaCan.glb");
+    model("Food/carton.glb");
+    model("Food/sodaBottle.glb");
+    model("Food/apple.glb");
+    offsets.push_back(indices.size());
+    box({}, {1, 1, 1});
+    model("Furniture/kitchenFridge.glb");
+    cart();
+    offsets.push_back(indices.size());
+    box({}, {1, 1, 1});
+    offsets.push_back(indices.size());
+    if (vertices.size() > 65535 || palette.size() > 128) return 1;
+    FILE *out = fopen(argv[1], "w");
+    if (!out) return 1;
+    fprintf(out, "static const struct { int16_t p[4]; int8_t n[4]; } vertices[] = {\n");
+    for (auto v : vertices)
+        fprintf(out, "{{%d,%d,%d,%d},{%d,%d,%d,0}},\n", v[0], v[1], v[2], v[3] * 256, v[4], v[5], v[6]);
+    fprintf(out, "};\nstatic const uint16_t indices[] = {");
+    for (auto i : indices)
+        fprintf(out, "%d,", i);
+    fprintf(out, "};\nstatic const int offsets[] = {");
+    for (auto i : offsets)
+        fprintf(out, "%d,", i);
+    fprintf(out, "};\nstatic const uint8_t palette[][4] = {");
+    for (auto c : palette)
+        fprintf(out, "{%d,%d,%d,255},", c >> 16, (c >> 8) & 255, c & 255);
+    fprintf(out, "};\n");
+    return fclose(out);
+}

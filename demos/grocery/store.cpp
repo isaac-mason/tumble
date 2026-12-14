@@ -33,11 +33,12 @@ BodyId Store::product(Shape *shape, Float3 p, Float3 size, uint32_t color, Mesh 
 static Ref<Shape> block(Float3 size) { return box::create({.half_extents = vec3f::scale(vec3f::load(size), 0.5f)}); }
 
 void Store::build() {
+    interior();
     auto fixture = [&](Float3 p, Float3 size, uint32_t color, Mesh mesh = CUBE) {
         spawn(block(size), p, 0);
         decorate(p, size, color, mesh);
     };
-    fixture({0, -0.5f, 0}, {52, 1, 64}, 0xffebce);
+    fixture({0, -0.5f, 0}, {52, 1, 64}, 0xffebce, FLOOR);
     for (float side : {-1.f, 1.f}) {
         fixture({side * 25, 5, 0}, {1, 10, 64}, 0x8ad6cc);
         fixture({0, 5, side * 31}, {51, 10, 1}, 0x8ad6cc);
@@ -123,8 +124,8 @@ void Store::build() {
     Ref<Shape> base = block({0.85f, 0.5f, 1.3f});
     for (float x : {-14.f, -7.f, 0.f, 7.f, 14.f}) {
         float z = x == 0 ? -17 : 5;
-        BodyId a = product(base, {x, 0.25f, z}, {0.85f, 0.5f, 1.3f}, 0x335171, CUBE, 12);
-        BodyId b = product(basket, {x, 0.85f, z}, {0.9f, 0.7f, 1.45f}, 0x9daec2, CUBE, 8);
+        BodyId a = product(base, {x, 0.25f, z}, {0.85f, 0.5f, 1.3f}, 0x222137, CASTERS, 12);
+        BodyId b = product(basket, {x, 0.85f, z}, {0.9f, 0.7f, 1.45f}, 0xaacde0, BASKET, 8);
         fixed_constraint::create(world, a, b, {.auto_detect_point = true});
         rigid_body::sleep(world, a);
     }

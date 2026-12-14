@@ -4,7 +4,7 @@
 
 enum Control : unsigned { GAS = 1, REVERSE = 2, LEFT = 4, RIGHT = 8, BRAKE = 16, RESET = 32 };
 
-enum Mesh { CUBE, TRUCK, WHEEL, CAN, CARTON, BOTTLE, APPLE, CEREAL, FRIDGE, MESH_COUNT };
+enum Mesh { CUBE, TRUCK, WHEEL, CAN, CARTON, BOTTLE, APPLE, CEREAL, FRIDGE, BASKET, CASTERS, FLOOR, MESH_COUNT };
 
 struct Instance {
     tumble::Float3 position;
@@ -15,7 +15,7 @@ struct Instance {
 };
 
 struct Frame {
-    Instance instances[8192];
+    Instance instances[12288];
     int count;
     int workers;
     int bodies;
