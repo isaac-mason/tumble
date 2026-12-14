@@ -208,6 +208,37 @@ static bool overlaps_triangle(Vec3f extent, Vec3f a, Vec3f b, Vec3f c) {
            !separated_edge(ca, vec3f::add(b, c), bc, extent);
 }
 
+struct SurfaceBounds {
+    Mat4f start;
+    Mat4f end;
+    AABox box;
+    AABox rotated;
+    float padding;
+    float limit;
+    Vec3f extent;
+    Vec3f offset;
+
+    void shorten(float fraction) {
+        limit = fraction;
+        const AABox clipped{vec3f::lerp(box.min, rotated.min, fraction), vec3f::lerp(box.max, rotated.max, fraction)};
+        const AABox local = aabox::expand_by_margin(aabox::union_(box, clipped), padding);
+        extent = aabox::extents(local);
+        offset = vec3f::subtract(mat4f::get_translation(start), aabox::center(local));
+    }
+
+    Vec3f relative(Vec3f point) const { return vec3f::add(offset, mat4f::multiply3x3_vec(start, point)); }
+
+    bool above(Support &core, Vec3f n, Vec3f origin) const {
+        const Vec3f axis = mat4f::multiply3x3_vec(start, n);
+        const float gap = vec3f::dot(axis, vec3f::subtract(support::evaluate(core, vec3f::negate(axis)), mat4f::multiply_vec3(start, origin)));
+        const float margin = (padding + core.radius) * vec3f::length(n);
+        if (gap <= margin) return false;
+        const Vec3f last_axis = mat4f::multiply3x3_vec(end, n);
+        const float last_gap = vec3f::dot(last_axis, vec3f::subtract(support::evaluate(core, vec3f::negate(last_axis)), mat4f::multiply_vec3(end, origin)));
+        return gap + limit * (last_gap - gap) > margin;
+    }
+};
+
 struct Query {
     CastShapeCollector &collector;
     CCD::Result &result;
@@ -266,13 +297,15 @@ struct Query {
         return true;
     }
 
-    void cast_triangle(const Leaf &a, const Leaf &b, Surface &surface, uint32_t ordinal) {
+    void cast_triangle(const Leaf &a, const Leaf &b, Surface &surface, uint32_t ordinal, const SurfaceBounds &bounds) {
         Vec3f *v = surface.corners;
         const Vec3f normal = vec3f::cross(vec3f::subtract(v[1], v[0]), vec3f::subtract(v[2], v[0]));
         if (!(vec3f::squared_length(normal) > 0)) return;
+        if (bounds.above(core_a, normal, v[0]) || bounds.above(core_a, vec3f::negate(normal), v[0])) return;
         support::set_triangle_support(core_b, v[0], v[1], v[2]);
         const toi::ToiProxy triangle{core_b, 3, b.local};
-        auto hit = toi::time_of_impact(b.path.sweep, triangle, a.path.sweep, {core_a, vertex_count(a.shape), a.local});
+        const float limit = collector.early_out_fraction;
+        auto hit = toi::time_of_impact(b.path.sweep, triangle, a.path.sweep, {core_a, vertex_count(a.shape), a.local}, limit);
         float radius = core_a.radius;
         if (!accept(hit)) {
             if (hit.fraction != 0) return;
@@ -283,7 +316,7 @@ struct Query {
             Support centroid;
             support::set_point_support(centroid, vec3f::multiply(a.shape->center_of_mass, a.local.scale));
             centroid.radius = radius;
-            hit = toi::time_of_impact(b.path.sweep, triangle, a.path.sweep, {centroid, 1, a.local});
+            hit = toi::time_of_impact(b.path.sweep, triangle, a.path.sweep, {centroid, 1, a.local}, limit);
             if (!accept(hit)) return;
         }
         const Vec3f on_triangle = hit.point_a;
@@ -322,10 +355,10 @@ struct Query {
         const float margin = arc_margin(a.path.sweep, a.radius());
         const AABox world = aabox::union_(aabox::transform_mat4(box, first), aabox::transform_mat4(box, last));
         const AABox query = b.query_bounds(translated_bounds(world, {}, margin));
-        const AABox local = aabox::expand_by_margin(aabox::union_(box, aabox::transform_mat4(box, mat4f::multiply(inverse, last))), margin);
-        const Vec3f extent = aabox::extents(local);
-        const Mat4f to_a = mat4f::multiply(inverse, mat4f::from_rotation_translation(target.quaternion, target.position));
-        const Vec3f offset = vec3f::subtract(mat4f::get_translation(to_a), aabox::center(local));
+        const Mat4f mesh = mat4f::from_rotation_translation(target.quaternion, target.position);
+        SurfaceBounds bounds{mat4f::multiply(inverse, mesh), mat4f::multiply(mat4f::invert_rotation_translation(last), mesh),
+                             box, aabox::transform_mat4(box, mat4f::multiply(inverse, last)), margin, 1, {}, {}};
+        bounds.shorten(collector.early_out_fraction);
         shapes::for_each_leaf(b.shape, query, [&](const ShapeLeaf &item) {
             if (item.kind == ShapeLeaf::Kind::SHAPE) {
                 const Leaf next = b.child(item);
@@ -341,16 +374,15 @@ struct Query {
                     surface.edges = quad ? container::quad_active_edges(item.active_edges, half) : item.active_edges;
                     Vec3f *v = surface.corners;
                     for (uint32_t i = 0; i < 3; i++) v[i] = vec3f::multiply(vec3f::load(item.corners[indices[i]]), target.scale);
-                    if (!overlaps_triangle(extent, vec3f::add(offset, mat4f::multiply3x3_vec(to_a, v[0])),
-                                           vec3f::add(offset, mat4f::multiply3x3_vec(to_a, v[1])),
-                                           vec3f::add(offset, mat4f::multiply3x3_vec(to_a, v[2])))) continue;
+                    if (!overlaps_triangle(bounds.extent, bounds.relative(v[0]), bounds.relative(v[1]), bounds.relative(v[2]))) continue;
                     if (vec3f::is_scale_inside_out(target.scale)) {
                         const Vec3f tmp = v[1];
                         v[1] = v[2];
                         v[2] = tmp;
                         surface.edges = ((surface.edges & 1) << 2) | (surface.edges & 2) | ((surface.edges & 4) >> 2);
                     }
-                    cast_triangle(a, triangle, surface, half);
+                    cast_triangle(a, triangle, surface, half, bounds);
+                    if (collector.early_out_fraction < bounds.limit) bounds.shorten(collector.early_out_fraction);
                     if (cast_shape::should_early_out(collector)) return false;
                 }
             }

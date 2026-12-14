@@ -166,16 +166,16 @@ static float evaluate_separation(const Witnesses &points, const Separation &s, c
     return vec3f::dot(n, vec3f::subtract(mb.point(points.b), ma.point(points.a)));
 }
 
-static bool advance(ToiResult &out, Separation s, const Operand &a, const Operand &b, float target) {
+static bool advance(ToiResult &out, Separation s, const Operand &a, const Operand &b, float target, float limit) {
     const float lower = out.fraction;
-    float upper = 1.0f;
+    float upper = limit;
     for (uint32_t push = 0; push < a.proxy.count + b.proxy.count; push++) {
         Witnesses points;
         float s2 = find_min_separation(points, s, a, b, upper);
         if (!__builtin_isfinite(s2)) return false;
         if (s2 - target > TOLERANCE) {
             out.state = State::SEPARATED;
-            out.fraction = 1.0f;
+            out.fraction = limit;
             return false;
         }
         if (s2 >= target - TOLERANCE) {
@@ -211,7 +211,7 @@ static bool advance(ToiResult &out, Separation s, const Operand &a, const Operan
             }
         }
         if (roots == MAX_ROOTS - 1 && s.kind == Kind::EDGES) {
-            upper = 1.0f;
+            upper = limit;
             s = {Kind::FIXED, s.axis(a.at(lower), b.at(lower)), {}};
         }
         out.push_backs++;
@@ -236,7 +236,7 @@ static bool finished(ToiResult &out, float target) {
     return out.distances == 25;
 }
 
-ToiResult time_of_impact(const Sweep &sa, const ToiProxy &pa, const Sweep &sb, const ToiProxy &pb) {
+ToiResult time_of_impact(const Sweep &sa, const ToiProxy &pa, const Sweep &sb, const ToiProxy &pb, float limit) {
     Operand a{sa, pa}, b{sb, pb};
     const Vec3f origin = sa.center;
     a.sweep.center = vec3f::zero();
@@ -255,7 +255,7 @@ ToiResult time_of_impact(const Sweep &sa, const ToiProxy &pa, const Sweep &sb, c
         out.point_a = vec3f::add(origin, ma.point(closest.point_a));
         out.point_b = vec3f::add(origin, ma.point(closest.point_b));
         if (finished(out, target)) break;
-        if (!advance(out, make_separation(cache, a, ma, b, mb, out.normal), a, b, target)) break;
+        if (!advance(out, make_separation(cache, a, ma, b, mb, out.normal), a, b, target, limit)) break;
     } while (true);
     return out;
 }
@@ -278,7 +278,7 @@ ToiResult cast_plane(const Sweep &sa, const ToiProxy &pa, Plane plane) {
         out.point_a = vec3f::add(origin, a.at(out.fraction).point(points.a));
         out.point_b = vec3f::scale_and_add(out.point_a, out.normal, out.distance);
         if (finished(out, target)) break;
-    } while (advance(out, axis, a, b, target));
+    } while (advance(out, axis, a, b, target, 1.0f));
     return out;
 }
 

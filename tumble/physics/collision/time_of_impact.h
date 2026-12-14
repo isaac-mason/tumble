@@ -40,7 +40,7 @@ struct ToiResult {
 Quatf rotation_at(const Sweep &sweep, float t);
 Transform pose_at(const Sweep &sweep, const Transform &local, float t);
 Vec3f point_motion(const Sweep &sweep, Vec3f point, float t);
-ToiResult time_of_impact(const Sweep &a, const ToiProxy &proxy_a, const Sweep &b, const ToiProxy &proxy_b);
+ToiResult time_of_impact(const Sweep &a, const ToiProxy &proxy_a, const Sweep &b, const ToiProxy &proxy_b, float limit = 1.0f);
 ToiResult cast_plane(const Sweep &a, const ToiProxy &proxy_a, Plane plane);
 
 }
