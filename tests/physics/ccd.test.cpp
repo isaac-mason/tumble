@@ -971,21 +971,30 @@ void test_ccd_swept_nested_compound_pivot_and_materials(TestCtx &ctx) {
 }
 
 void test_ccd_swept_transformed_scaled_hull(TestCtx &ctx) {
-    WorldScene scene = make_world_scene(ctx);
-    World &world = *scene.world;
-    Vec3f points[8];
-    for (uint32_t i = 0; i < 8; i++) points[i] = vec3f::make((i & 1) ? 1 : -1, (i & 2) ? 1 : -1, (i & 4) ? 1 : -1);
-    Shape *shape = convex_hull::create({.positions = points, .num_positions = 8});
-    shape = scaled::create({.shape = shape, .scale = vec3f::make(-2, 0.025f, 0.025f)});
-    shape = transformed::create({.shape = shape, .position = vec3f::make(1, 0, 0)});
-    add_body(scene, box::create({.half_extents = vec3f::make(4, 1, 4)}), MotionType::STATIC, {0, -1, 0});
-    const BodyId id = ccd_scene::blade(scene, shape, {-1, 0.6f, 0});
-    step_world(world);
-    CHECK(ctx, world.ccd.paths.length == 1 && world.ccd.results[0].tests == 1 && world.ccd.results[0].failed == 0);
-    CHECK(ctx, step_events(world).contacts_added.length == 1);
-    const Quatf q = rigid_body::get_quaternion(world, id);
-    CHECK_NEAR(ctx, 0.6f + vec3f::y(vec3f::transform_quat(vec3f::make(-2, -0.025f, 0), q)), 0.005f, toi::TOLERANCE);
-    release_world_scene(scene);
+    for (int mesh = 0; mesh < 2; mesh++) {
+        WorldScene scene = make_world_scene(ctx);
+        World &world = *scene.world;
+        Vec3f points[8];
+        for (uint32_t i = 0; i < 8; i++) points[i] = vec3f::make((i & 1) ? 1 : -1, (i & 2) ? 1 : -1, (i & 4) ? 1 : -1);
+        Shape *shape = convex_hull::create({.positions = points, .num_positions = 8});
+        shape = scaled::create({.shape = shape, .scale = vec3f::make(-2, 0.025f, 0.025f)});
+        shape = transformed::create({.shape = shape, .position = vec3f::make(1, 0, 0)});
+        if (mesh) {
+            const float vertices[] = {-5, 0, -5, -5, 0, 5, 5, 0, 0};
+            const uint32_t indices[] = {0, 1, 2};
+            add_body(scene, triangle_mesh::create({.positions = vertices, .num_positions = 3, .indices = indices, .num_indices = 3}),
+                     MotionType::STATIC, {});
+        } else {
+            add_body(scene, box::create({.half_extents = vec3f::make(4, 1, 4)}), MotionType::STATIC, {0, -1, 0});
+        }
+        const BodyId id = ccd_scene::blade(scene, shape, {-1, 0.6f, 0});
+        step_world(world);
+        CHECK(ctx, world.ccd.paths.length == 1 && world.ccd.results[0].tests == 1 && world.ccd.results[0].failed == 0);
+        CHECK(ctx, step_events(world).contacts_added.length == 1);
+        const Quatf q = rigid_body::get_quaternion(world, id);
+        CHECK_NEAR(ctx, 0.6f + vec3f::y(vec3f::transform_quat(vec3f::make(-2, -0.025f, 0), q)), 0.005f, toi::TOLERANCE);
+        release_world_scene(scene);
+    }
 }
 
 void test_ccd_swept_rejected_nearer_and_equal_time_order(TestCtx &ctx) {

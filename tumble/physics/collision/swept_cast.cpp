@@ -239,6 +239,50 @@ struct SurfaceBounds {
     }
 };
 
+struct HullBounds {
+    const Polytope *hull = nullptr;
+    V128 offsets[(polytope::MAX_FACES + 3) / 4];
+
+    void set(const Leaf &a, Support &core) {
+        hull = nullptr;
+        if (a.shape->type != ShapeType::CONVEX_HULL) return;
+        hull = &shapes::as<ConvexHullShape>(a.shape).data->polytope;
+        const auto &s = a.path.sweep;
+        const float chord = angular_reach(1.0f, s.start, s.end);
+        const float margin = arc_margin(s, a.radius() + toi::PADDING) + 0.25f * chord * vec3f::length(s.displacement);
+        for (uint32_t i = 0; i < hull->face_stride; i += 4) {
+            float distances[4] = {};
+            for (uint32_t k = 0; k < 4 && i + k < hull->face_count; k++) {
+                const Vec3f n = vec3f::load(&hull->planes[i + k].x, 0);
+                distances[k] = vec3f::dot(n, support::evaluate(core, n)) + margin * vec3f::length(n);
+            }
+            offsets[i / 4] = v4f::load4(distances);
+        }
+    }
+
+    bool outside(const SurfaceBounds &bounds, const Vec3f *v) const {
+        if (!hull) return false;
+        Vec3f p[6];
+        for (uint32_t i = 0; i < 3; i++) {
+            p[i] = mat4f::multiply_vec3(bounds.start, v[i]);
+            p[i + 3] = vec3f::lerp(p[i], mat4f::multiply_vec3(bounds.end, v[i]), bounds.limit);
+        }
+        const float *n = hull->soa_normals;
+        const uint32_t stride = hull->face_stride;
+        for (uint32_t i = 0; i < stride; i += 4) {
+            const V128 x = v4f::load4(n + i), y = v4f::load4(n + stride + i), z = v4f::load4(n + 2 * stride + i);
+            auto project = [&](Vec3f point) {
+                const V128 xy = v4f::add(v4f::mul(x, v4f::splat(vec3f::x(point))), v4f::mul(y, v4f::splat(vec3f::y(point))));
+                return v4f::add(xy, v4f::mul(z, v4f::splat(vec3f::z(point))));
+            };
+            const V128 start = v4f::min(project(p[0]), v4f::min(project(p[1]), project(p[2])));
+            const V128 end = v4f::min(project(p[3]), v4f::min(project(p[4]), project(p[5])));
+            if (v4f::bitmask(v4f::gt(v4f::min(start, end), offsets[i / 4]))) return true;
+        }
+        return false;
+    }
+};
+
 struct Query {
     CastShapeCollector &collector;
     CCD::Result &result;
@@ -246,6 +290,7 @@ struct Query {
     float tolerance;
     Support core_a;
     Support core_b;
+    HullBounds hull;
 
     bool accept(const toi::ToiResult &hit) {
         result.tests++;
@@ -302,6 +347,7 @@ struct Query {
         const Vec3f normal = vec3f::cross(vec3f::subtract(v[1], v[0]), vec3f::subtract(v[2], v[0]));
         if (!(vec3f::squared_length(normal) > 0)) return;
         if (bounds.above(core_a, normal, v[0]) || bounds.above(core_a, vec3f::negate(normal), v[0])) return;
+        if (hull.outside(bounds, v)) return;
         support::set_triangle_support(core_b, v[0], v[1], v[2]);
         const toi::ToiProxy triangle{core_b, 3, b.local};
         const float limit = collector.early_out_fraction;
@@ -394,6 +440,7 @@ struct Query {
         if (vertex_count(a.shape)) {
             if constexpr (CHECK_ONLY) return preflight(b, bounds_a, a.shape->type);
             shapes::set_shape_support(core_a, a.shape, a.local.scale);
+            hull.set(a, core_a);
             visit_targets(a, b, bounds_a);
             return true;
         }
@@ -419,7 +466,7 @@ bool visit_pair(CastShapeCollector &collector, CCD::Result &result, const CastSh
                 const Shape *shape_a, const CCD::Path &a, const Shape *shape_b, const CCD::Path &b) {
     const Leaf first = root(shape_a, a), second = root(shape_b, b);
     if (!a.swept && !supports_mover(shape_a)) return false;
-    Query query{collector, result, settings, tolerance, {}, {}};
+    Query query{collector, result, settings, tolerance, {}, {}, {}};
     if (vertex_count(first.shape) && vertex_count(second.shape)) {
         shapes::set_shape_support(query.core_a, first.shape, first.local.scale);
         query.cast_leaf(first, second);

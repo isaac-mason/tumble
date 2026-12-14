@@ -32,6 +32,11 @@ void test_toi_square_and_segment(TestCtx &ctx) {
     CHECK_NEAR(ctx, vec3f::x(hit.point_b), 1.005f, 1e-5f);
     CHECK(ctx, near3(hit.normal, 1, 0, 0, 1e-5f));
     CHECK(ctx, hit.distances == 2 && hit.roots > 0 && hit.push_backs == 1);
+    const auto before = toi::time_of_impact(stationary(), {a, 4}, s, {b, 2}, 0.4f);
+    CHECK(ctx, before.state == toi::State::SEPARATED && before.fraction == 0.4f);
+    const auto after = toi::time_of_impact(stationary(), {a, 4}, s, {b, 2}, 0.6f);
+    CHECK(ctx, after.state == toi::State::HIT);
+    CHECK_NEAR(ctx, after.fraction, hit.fraction, 1e-5f);
 }
 
 void test_toi_rounded_cores_and_endpoint_states(TestCtx &ctx) {
