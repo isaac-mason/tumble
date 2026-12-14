@@ -13,6 +13,7 @@
 #include "tumble/physics/collision/narrowphase.h"
 #include "tumble/physics/collision/swept_cast.h"
 #include "tumble/physics/constraints/constraint_part/contact_constraint_part.h"
+#include "tumble/physics/contacts.h"
 #include "tumble/physics/filter.h"
 #include "tumble/physics/manifold/manifold.h"
 #include "tumble/physics/parallel_for.h"
@@ -511,6 +512,7 @@ static void resolve_all(World &world) {
             const uint32_t index = (uint32_t)sim.ccd_body_index;
             const auto &path = world.ccd.paths[index];
             if (path.swept) {
+                contacts::invalidate_recycling(world.contacts, a);
                 sim.quaternion = world.ccd.results[index].linear ? path.sweep.end : toi::rotation_at(path.sweep, cast.fraction_plus_slop);
                 bodies::refresh_world_inverse_inertia(a, sim);
                 if (cast.fraction_plus_slop < 1.0f) world.islands.list[a.island.island].awake_stamp = world.islands.stamp;

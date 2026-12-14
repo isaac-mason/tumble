@@ -804,7 +804,7 @@ void test_ccd_swept_pure_spin_plane(TestCtx &ctx) {
     for (int swept = 0; swept < 2; swept++) {
         WorldScene scene = make_world_scene(ctx);
         World &world = *scene.world;
-        add_body(scene, plane::create({}), MotionType::STATIC, {});
+        const BodyId ground = add_body(scene, plane::create({}), MotionType::STATIC, {});
         const auto quality = swept ? MotionQuality::SWEPT_CAST : MotionQuality::LINEAR_CAST;
         const BodyId id = ccd_scene::blade(scene, ccd_scene::rod(), {0, 0.6f, 0}, quality);
         step_world(world);
@@ -815,6 +815,8 @@ void test_ccd_swept_pure_spin_plane(TestCtx &ctx) {
         CHECK(ctx, near3(sim.center_of_mass_position, 0, 0.6f, 0, 1e-6f));
         if (swept && world.ccd.paths.length) {
             CHECK_NEAR(ctx, tip, 0.005f, toi::TOLERANCE);
+            const int32_t pair = contacts::find_contact(world.contacts, *bodies::get(world.bodies, ground), *bodies::get(world.bodies, id));
+            CHECK(ctx, pair != contacts::INVALID_CONTACT_KEY && !world.contacts.contacts[(uint32_t)pair].pose_cache.valid);
             const auto &cast = world.ccd.ccd_bodies[0];
             CHECK(ctx, cast.fraction > 0 && cast.fraction < 1 && cast.fraction == cast.fraction_plus_slop);
             CHECK(ctx, vec3f::z(rigid_body::get_angular_velocity(world, id)) < 30);
