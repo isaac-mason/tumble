@@ -476,16 +476,30 @@ for (let i = 1; i <= 60; i++) {
 
 ### Continuous collision detection
 
-Each fast, non-sensor dynamic body with linear casting enabled sweeps along its own displacement. When both bodies
-cast, only the one with the lower body ID checks the pair. Two fast bodies can pass through each other if that sweep
-misses the other body's starting bounds.
+Choose a motion quality when you create a body. Only awake, non-sensor dynamic bodies cast.
 
-The cast allows up to `settings.ccd.maxPenetration` of additional travel along the contact normal, 2 cm by default.
+- `DISCRETE` (default) costs least. It checks contacts at each step and can miss a thin wall between steps.
+- `LINEAR_CAST` applies the full turn, then sweeps along the displacement. Use it for a fast ball. By default it
+  casts when the centre travels more than 5% of the shape's inner radius. Spin alone never triggers it.
+- `SWEPT_CAST` sweeps translation and rotation together. It costs more. Use it when a rotor or a thrown plank can
+  hit something with its tip even if its centre barely moves. The speed and travel tests include rotation and
+  use half the inner radius as the travel threshold.
+
+`SWEPT_CAST` supports spheres, capsules, boxes and convex hulls, including shapes with a scale, a transform or
+an offset centre of mass. Compounds of these shapes test fast children individually. Fixed planes and triangle
+meshes can be targets. Unsupported movers fall back to linear casting.
+
+When both bodies cast, only the one with the lower body ID checks the pair. It can miss a moving target if its
+sweep misses the target's starting bounds.
+
+A swept hit stops the turn and translation at impact. A linear hit allows additional travel along the contact
+normal, limited by `settings.ccd.maxPenetration` and a fraction of the inner radius (2 cm and 25% by default).
+
 A listener can reject a candidate during validation to let the cast keep searching. Turning the selected contact into
 a sensor cancels the response and lets the body travel the full step without checking for a farther obstacle.
 
 ```ts
-// a fast body can jump over a thin wall between two steps. this one moves 5 m a step. linear cast stops that
+// sweep the ball along its path to the wall
 const wallShape = box.create({ halfExtents: [0.05, 2, 2] });
 rigidBody.create(world, { shape: wallShape, objectLayer: notMoving, motionType: MotionType.STATIC, position: [20, 2, 0] });
 const fastBall = rigidBody.create(world, {
@@ -497,6 +511,18 @@ const fastBall = rigidBody.create(world, {
     gravityFactor: 0,
 });
 rigidBody.setLinearVelocity(world, fastBall, [300, 0, 0]);
+
+// the tip can reach the floor in one step just by turning
+const plankShape = box.create({ halfExtents: [2, 0.05, 0.2] });
+const plank = rigidBody.create(world, {
+    shape: plankShape,
+    objectLayer: moving,
+    motionType: MotionType.DYNAMIC,
+    position: [25, 0.6, 0],
+    motionQuality: MotionQuality.SWEPT_CAST,
+    gravityFactor: 0,
+});
+rigidBody.setAngularVelocity(world, plank, [0, 0, 30]);
 ```
 
 ### User data

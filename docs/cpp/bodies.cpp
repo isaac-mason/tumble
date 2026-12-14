@@ -249,8 +249,7 @@ int main() {
 
     {
         /* SNIPPET_START: ccd */
-        // a small fast body can pass through a thin one between two steps. linear casting sweeps
-        // it, so it stops at what it would hit. this costs more
+        // sweep the pellet along its path to the floor
         Ref<Shape> pellet_shape = sphere::create({.radius = 0.05f});
         BodyId pellet = rigid_body::create(*world, {
             .shape = pellet_shape,
@@ -260,9 +259,24 @@ int main() {
             .motion_quality = MotionQuality::LINEAR_CAST,
         });
         rigid_body::set_linear_velocity(*world, pellet, vec3f::make(0.0f, -200.0f, 0.0f));
+
+        // the tip can reach the floor in one step just by turning
+        Ref<Shape> plank_shape = box::create({.half_extents = vec3f::make(2.0f, 0.05f, 0.2f)});
+        BodyId plank = rigid_body::create(*world, {
+            .shape = plank_shape,
+            .object_layer = moving,
+            .motion_type = MotionType::DYNAMIC,
+            .position = vec3f::make(15.0f, 0.6f, 0.0f),
+            .motion_quality = MotionQuality::SWEPT_CAST,
+            .gravity_factor = 0.0f,
+        });
+        rigid_body::set_angular_velocity(*world, plank, vec3f::make(0.0f, 0.0f, 30.0f));
         /* SNIPPET_END: ccd */
         /* HIDE_START */
-        steps(*world, 30);
+        steps(*world, 1);
+        if (vec3f::z(rigid_body::get_angular_velocity(*world, plank)) >= 29.0f) return 1;
+        rigid_body::remove(*world, plank);
+        steps(*world, 29);
         if (vec3f::y(rigid_body::get_position(*world, pellet)) < 0.0f) return 1;
         rigid_body::remove(*world, pellet);
         pellet_shape = nullptr;

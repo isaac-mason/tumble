@@ -384,11 +384,25 @@ A triangle mesh has no volume, so it has no mass. A dynamic body with a mesh sha
 
 ### Continuous collision detection
 
-Each fast, non-sensor dynamic body with linear casting enabled sweeps along its own displacement. When both bodies
-cast, only the one with the lower body ID checks the pair. Two fast bodies can pass through each other if that sweep
-misses the other body's starting bounds.
+Choose a motion quality when you create a body. Only awake, non-sensor dynamic bodies cast.
 
-The cast allows up to `settings.ccd.max_penetration` of additional travel along the contact normal, 2 cm by default.
+- `DISCRETE` (default) costs least. It checks contacts at each step and can miss a thin wall between steps.
+- `LINEAR_CAST` applies the full turn, then sweeps along the displacement. Use it for a fast ball. By default it
+  casts when the centre travels more than 5% of the shape's inner radius. Spin alone never triggers it.
+- `SWEPT_CAST` sweeps translation and rotation together. It costs more. Use it when a rotor or a thrown plank can
+  hit something with its tip even if its centre barely moves. The speed and travel tests include rotation and
+  use half the inner radius as the travel threshold.
+
+`SWEPT_CAST` supports spheres, capsules, boxes and convex hulls, including shapes with a scale, a transform or
+an offset centre of mass. Compounds of these shapes test fast children individually. Fixed planes and triangle
+meshes can be targets. Unsupported movers fall back to linear casting.
+
+When both bodies cast, only the one with the lower body ID checks the pair. It can miss a moving target if its
+sweep misses the target's starting bounds.
+
+A swept hit stops the turn and translation at impact. A linear hit allows additional travel along the contact
+normal, limited by `settings.ccd.max_penetration` and a fraction of the inner radius (2 cm and 25% by default).
+
 A listener can reject a candidate during validation to let the cast keep searching. Turning the selected contact into
 a sensor cancels the response and lets the body travel the full step without checking for a farther obstacle.
 
