@@ -253,14 +253,14 @@ void test_allocations_queries_run_without_allocating(TestCtx &ctx) {
     release_world_scene(scene);
 }
 
-void test_allocations_continuous_collision_steps_without_allocating(TestCtx &ctx) {
+static void continuous_allocations(TestCtx &ctx, MotionQuality quality) {
     WorldScene scene = make_world_scene(ctx, no_sleeping);
     add_floor(scene);
     BodyId balls[8];
     for (uint32_t i = 0; i < 8; i++) {
         RigidBodySettings settings =
             body_settings(sphere::create({.radius = 0.2f}), scene.moving, MotionType::DYNAMIC, {(float)i - 4.0f, 6.0f, 0.0f});
-        settings.motion_quality = MotionQuality::LINEAR_CAST;
+        settings.motion_quality = quality;
         balls[i] = rigid_body::create(*scene.world, settings);
     }
     const auto throw_and_step = [&](uint32_t steps) {
@@ -279,4 +279,12 @@ void test_allocations_continuous_collision_steps_without_allocating(TestCtx &ctx
     throw_and_step(WARM_UP_STEPS);
     CHECK(ctx, throw_and_step(MEASURED_STEPS) == 0);
     release_world_scene(scene);
+}
+
+void test_allocations_continuous_collision_steps_without_allocating(TestCtx &ctx) {
+    continuous_allocations(ctx, MotionQuality::LINEAR_CAST);
+}
+
+void test_allocations_swept_cast_steps_without_allocating(TestCtx &ctx) {
+    continuous_allocations(ctx, MotionQuality::SWEPT_CAST);
 }

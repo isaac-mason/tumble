@@ -100,11 +100,6 @@ void leaf_transform(Transform &out, const Transform &container_transform, const 
 
 namespace {
 
-/** a quad's triangles, as (0, 1, 2) and (0, 2, 3): which corners, and which of the quad's edges are theirs */
-constexpr uint32_t QUAD_CORNERS[2][3] = {{0, 1, 2}, {0, 2, 3}};
-
-uint32_t quad_active_edges(uint32_t active_edges, uint32_t half) { return half == 0 ? active_edges & 0b011 : (active_edges >> 1) & 0b110; }
-
 struct LeafCollector {
     LeafStates &found;
     const LeafStates &old;

@@ -350,3 +350,27 @@ void test_user_shape_container_collides_by_its_leaves_and_asks_for_them_only_whe
     CHECK(ctx, plate_leaf_walks > 0);
     CHECK(ctx, plate_leaf_walks < 20);
 }
+
+void test_user_shape_swept_cast_linear_fallback(TestCtx &ctx) {
+    for (int moving = 0; moving < 2; moving++) {
+        WorldScene scene = make_world_scene(ctx);
+        init_with_ball();
+        World &world = *scene.world;
+        Shape *user = create_ball(0.2f);
+        Shape *built_in = sphere::create({.radius = 0.2f});
+        add_body(scene, moving ? built_in : user, MotionType::STATIC, {});
+        auto settings = body_settings(moving ? user : built_in, scene.moving, MotionType::DYNAMIC, {-2, 0, 0});
+        settings.motion_quality = MotionQuality::SWEPT_CAST;
+        settings.gravity_factor = settings.angular_damping = settings.linear_damping = 0;
+        const BodyId id = rigid_body::create(world, settings);
+        rigid_body::set_linear_velocity(world, id, vec3f::make(240, 0, 0));
+        rigid_body::set_angular_velocity(world, id, vec3f::make(0, 0, 30));
+        step_world(world);
+        CHECK(ctx, world.ccd.downgraded == (uint32_t)moving);
+        CHECK(ctx, world.ccd.ccd_bodies.length == 1 && world.ccd.ccd_bodies[0].hit_body_index != ~0u);
+        if (!moving) CHECK(ctx, world.ccd.results.length == 1 && world.ccd.results[0].fallback == 1 && world.ccd.results[0].linear);
+        CHECK_NEAR(ctx, quatf::z(rigid_body::get_quaternion(world, id)), 0.2471f, 0.001f);
+        CHECK_NEAR(ctx, vec3f::x(rigid_body::get_position(world, id)), -0.38f, 0.001f);
+        release_world_scene(scene);
+    }
+}

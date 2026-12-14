@@ -28,6 +28,8 @@ struct TransformedShapeSettings {
 
 namespace transformed {
 
+void inner_transform(Transform &out, const Transform &parent, const Shape *shape);
+
 Shape *create(const TransformedShapeSettings &settings);
 /** bounds, centre of mass and volume from the inner shape; call after changing the fields or the inner shape */
 void update(Shape *shape);

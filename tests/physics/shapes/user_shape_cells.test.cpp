@@ -658,3 +658,51 @@ void test_user_shape_material_overrides_follow_reported_manifold(TestCtx &ctx) {
         release_world_scene(scene);
     }
 }
+
+void test_user_shape_cells_swept_quad_halves_and_diagonal(TestCtx &ctx) {
+    for (int half = -1; half <= 1; half++) {
+        Floor floor;
+        make_floor(floor);
+        WorldScene scene = make_world_scene(ctx);
+        init_cells();
+        World &world = *scene.world;
+        add_floor_body(scene, floor.shape);
+        auto settings = body_settings(sphere::create({.radius = 0.1f}), scene.moving, MotionType::DYNAMIC,
+                                      {1.5f + 0.25f * (float)half, 1, -1.5f});
+        settings.motion_quality = MotionQuality::SWEPT_CAST;
+        settings.gravity_factor = settings.linear_damping = 0;
+        const BodyId id = rigid_body::create(world, settings);
+        rigid_body::set_linear_velocity(world, id, vec3f::make(0, -120, 0));
+        step_world(world);
+        CHECK(ctx, world.ccd.results.length == 1 && world.ccd.results[0].fallback == 0 && world.ccd.results[0].failed == 0);
+        const auto &added = step_events(world).contacts_added;
+        CHECK(ctx, added.length == 1);
+        if (added.length) {
+            CHECK(ctx, added[0].material_id_a == 110);
+            CHECK(ctx, vec3f::y(added[0].normal) > 0.999f);
+            CHECK_NEAR(ctx, vec3f::y(rigid_body::get_position(world, id)), 0.1f, toi::TOLERANCE);
+            CHECK(ctx, vec3f::length(rigid_body::get_linear_velocity(world, id)) < 0.001f);
+        }
+        release_world_scene(scene);
+        floor.shape = nullptr;
+    }
+}
+
+void test_user_shape_cells_swept_missing_pair_handler(TestCtx &ctx) {
+    Floor floor;
+    make_floor(floor);
+    WorldScene scene = make_world_scene(ctx);
+    init_cells();
+    shapes::set_cast_shape_fn(ShapeType::SPHERE, ShapeType::USER_2, nullptr);
+    World &world = *scene.world;
+    add_floor_body(scene, floor.shape);
+    auto settings = body_settings(sphere::create({.radius = 0.1f}), scene.moving, MotionType::DYNAMIC, {0, 1, 0});
+    settings.motion_quality = MotionQuality::SWEPT_CAST;
+    const BodyId id = rigid_body::create(world, settings);
+    rigid_body::set_linear_velocity(world, id, vec3f::make(0, -120, 0));
+    step_world(world);
+    CHECK(ctx, world.ccd.results.length == 1 && world.ccd.results[0].fallback == 1 && world.ccd.results[0].missing_handler == 1);
+    CHECK(ctx, step_events(world).contacts_added.length == 0);
+    release_world_scene(scene);
+    floor.shape = nullptr;
+}

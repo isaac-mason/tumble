@@ -577,7 +577,7 @@ static void finish_range(FinishOutput &out, World &world, const BodyState *state
                     travel = motion_properties::apply_translation_dof_constraint(displacement, sim.motion.allowed_degrees_of_freedom);
                     const float extent = vec3f::length(sim.max_extent);
                     const float reach = swept_cast::angular_reach(extent, sim.quaternion, end);
-                    swept = !aabox::is_empty(sim.aabb) && vec3f::length(travel) + reach > threshold;
+                    swept = body->shape->type != ShapeType::EMPTY && !aabox::is_empty(sim.aabb) && vec3f::length(travel) + reach > threshold;
                     if (swept) out.turns.push({out.ccd_bodies.length, end, extent, reach});
                 } else {
                     out.downgraded++;

@@ -28,6 +28,10 @@ struct LeafCache {
 
 namespace container {
 
+constexpr uint32_t QUAD_CORNERS[2][3] = {{0, 1, 2}, {0, 2, 3}};
+
+inline uint32_t quad_active_edges(uint32_t active_edges, uint32_t half) { return half == 0 ? active_edges & 0b011 : (active_edges >> 1) & 0b110; }
+
 /** the box in the container's unscaled space that a box in its scaled space covers; a negative scale component swaps that axis' ends */
 AABox divide_box_by_scale(const AABox &box, Vec3f scale);
 

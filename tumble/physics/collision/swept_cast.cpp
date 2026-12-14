@@ -1,7 +1,13 @@
 #include "tumble/physics/collision/swept_cast.h"
 
+#include "tumble/physics/collision/active_edges.h"
+#include "tumble/physics/shapes/compound.h"
+#include "tumble/physics/shapes/container.h"
 #include "tumble/physics/shapes/convex_hull.h"
+#include "tumble/physics/shapes/offset_center_of_mass.h"
 #include "tumble/physics/shapes/plane.h"
+#include "tumble/physics/shapes/scaled.h"
+#include "tumble/physics/shapes/transformed.h"
 
 TUMBLE_NAMESPACE_BEGIN
 
@@ -36,7 +42,21 @@ static uint32_t vertex_count(const Shape *shape) {
 }
 
 bool supports_mover(const Shape *shape) {
-    return vertex_count(shape) != 0 || shape->type == ShapeType::EMPTY;
+    switch (shape->type) {
+        case ShapeType::EMPTY: return true;
+        case ShapeType::SCALED: return supports_mover(shapes::as<ScaledShape>(shape).shape);
+        case ShapeType::TRANSFORMED: return supports_mover(shapes::as<TransformedShape>(shape).shape);
+        case ShapeType::OFFSET_CENTER_OF_MASS: return supports_mover(shapes::as<OffsetCenterOfMassShape>(shape).shape);
+        case ShapeType::COMPOUND:
+        case ShapeType::STATIC_COMPOUND: {
+            const auto &children = compound::children_of(shape);
+            for (uint32_t i = 0; i < children.length; i++) {
+                if (!supports_mover(children[i].shape)) return false;
+            }
+            return true;
+        }
+        default: return vertex_count(shape) != 0;
+    }
 }
 
 struct Leaf {
@@ -47,12 +67,77 @@ struct Leaf {
 
     Transform at(float t) const { return toi::pose_at(path.sweep, local, t); }
 
+    void unwrap() {
+        for (;;) {
+            if (shape->type == ShapeType::TRANSFORMED) {
+                const Transform parent = local;
+                transformed::inner_transform(local, parent, shape);
+                shape = shapes::as<TransformedShape>(shape).shape;
+            } else if (shape->type == ShapeType::SCALED) {
+                const auto &scaled = shapes::as<ScaledShape>(shape);
+                local.scale = vec3f::multiply(local.scale, scaled.scale);
+                shape = scaled.shape;
+            } else if (shape->type == ShapeType::OFFSET_CENTER_OF_MASS) {
+                shape = shapes::as<OffsetCenterOfMassShape>(shape).shape;
+            } else return;
+        }
+    }
+
+    Leaf child(const ShapeLeaf &leaf) const {
+        Leaf next{leaf.shape, path, {}, {}};
+        sub_shape::push_index(next.id, id, leaf.index, leaf.count);
+        container::leaf_transform(next.local, local, leaf.position, leaf.quaternion);
+        next.unwrap();
+        return next;
+    }
+
+    float radius() const {
+        const AABox box = aabox::transform_mat4(shape->aabb, mat4f::from_rotation_translation_scale(local.quaternion, local.position, local.scale));
+        return vec3f::length(vec3f::max(vec3f::abs(box.min), vec3f::abs(box.max)));
+    }
+
+    AABox bounds() const {
+        const Transform start = at(0);
+        const AABox box = aabox::transform_mat4(shape->aabb, mat4f::from_rotation_translation_scale(start.quaternion, start.position, start.scale));
+        const float r = radius();
+        return sweep_bounds(path.sweep, box, r, angular_reach(r, path.sweep.start, path.sweep.end));
+    }
+
+    AABox query_bounds(const AABox &other) const {
+        if (path.swept) return shape->aabb;
+        const Transform pose = at(0);
+        const Mat4f inverse = mat4f::invert_rotation_translation(mat4f::from_rotation_translation(pose.quaternion, pose.position));
+        const AABox relative = translated_bounds(other, vec3f::negate(path.sweep.displacement), 0);
+        return container::divide_box_by_scale(aabox::transform_mat4(relative, inverse), local.scale);
+    }
+
     void face_at(SupportingFace &face, float t, Vec3f direction) const {
         const Transform pose = at(t);
         const Mat4f matrix = mat4f::from_rotation_translation(pose.quaternion, pose.position);
         shapes::get_shape_supporting_face(face, shape, sub_shape::EMPTY_SUB_SHAPE_ID,
                                           mat4f::multiply3x3_transposed_vec(matrix, direction), matrix, pose.scale);
     }
+};
+
+static bool preflight(const Leaf &leaf, const AABox &other, ShapeType mover) {
+    const ShapeType type = leaf.shape->type;
+    if (type == ShapeType::EMPTY || vertex_count(leaf.shape)) return true;
+    const bool fixed = !leaf.path.swept && vec3f::squared_length(leaf.path.sweep.displacement) == 0;
+    if (type == ShapeType::PLANE || type == ShapeType::TRIANGLE_MESH) return fixed;
+    const auto &def = shapes::def_of(leaf.shape);
+    if (!def.for_each_leaf_index || !def.get_leaf) return false;
+    if (shapes::is_user_shape_type(type) && (!fixed || shapes::cast_fn(mover, type) != container::cast_convex_vs_container)) return false;
+    bool supported = true;
+    shapes::for_each_leaf(leaf.shape, leaf.query_bounds(other), [&](const ShapeLeaf &item) {
+        supported = item.kind == ShapeLeaf::Kind::SHAPE ? preflight(leaf.child(item), other, mover) : fixed;
+        return supported;
+    });
+    return supported;
+}
+
+struct Surface {
+    Vec3f corners[3];
+    uint32_t edges;
 };
 
 struct Query {
@@ -72,7 +157,7 @@ struct Query {
         return hit.state == toi::State::HIT && hit.fraction > 0.0f && hit.fraction < 1.0f;
     }
 
-    void make_hit(const Leaf &a, const Leaf &b, const toi::ToiResult &contact, uint32_t ordinal) {
+    void make_hit(const Leaf &a, const Leaf &b, const toi::ToiResult &contact, uint32_t ordinal, const Surface *surface = nullptr) {
         CastShapeHit hit = cast_shape::create_hit();
         hit.body_id_b = collector.body_id_b;
         hit.status = CastShapeStatus::COLLIDING;
@@ -87,7 +172,13 @@ struct Query {
         hit.sub_shape_id_b = b.id.value;
         if (gap <= tolerance) {
             a.face_at(hit.face_a, hit.fraction, hit.normal);
-            b.face_at(hit.face_b, hit.fraction, hit.penetration_axis);
+            if (surface) {
+                const Transform pose = b.at(hit.fraction);
+                hit.face_b.num_vertices = 3;
+                for (uint32_t i = 0; i < 3; i++) {
+                    hit.face_b.vertices[i] = vec3f::add(pose.position, vec3f::transform_quat(surface->corners[i], pose.quaternion));
+                }
+            } else b.face_at(hit.face_b, hit.fraction, hit.penetration_axis);
         }
         ccd::add_toi_hit(collector, hit, ordinal);
     }
@@ -105,19 +196,110 @@ struct Query {
         if (accept(hit)) make_hit(a, b, hit, 0);
         return hit.state != toi::State::FAILED;
     }
+
+    void cast_triangle(const Leaf &a, const Leaf &b, Surface &surface, uint32_t ordinal) {
+        Vec3f *v = surface.corners;
+        const Vec3f normal = vec3f::cross(vec3f::subtract(v[1], v[0]), vec3f::subtract(v[2], v[0]));
+        if (!(vec3f::squared_length(normal) > 0)) return;
+        support::set_triangle_support(core_b, v[0], v[1], v[2]);
+        auto hit = toi::time_of_impact(a.path.sweep, {core_a, vertex_count(a.shape), a.local}, b.path.sweep, {core_b, 3, b.local});
+        if (!accept(hit)) return;
+        const Transform pose = b.at(hit.fraction);
+        const Quatf inverse = quatf::conjugate(pose.quaternion);
+        const Vec3f motion = vec3f::subtract(toi::point_motion(a.path.sweep, hit.point_a, hit.fraction),
+                                             toi::point_motion(b.path.sweep, hit.point_b, hit.fraction));
+        const Vec3f direction = vec3f::transform_quat(motion, inverse);
+        const Vec3f axis = vec3f::transform_quat(hit.normal, inverse);
+        if (vec3f::dot(normal, direction) > 0 || vec3f::dot(normal, axis) > 0) return;
+        if (settings.collide_only_with_active_edges && surface.edges != 7) {
+            const Vec3f point = vec3f::transform_quat(vec3f::subtract(hit.point_b, pose.position), inverse);
+            const Vec3f fixed = active_edges::fix_normal(v[0], v[1], v[2], vec3f::negate(normal), surface.edges, point, axis, direction);
+            hit.normal = vec3f::normalize(vec3f::transform_quat(fixed, pose.quaternion));
+        }
+        make_hit(a, b, hit, ordinal, &surface);
+    }
+
+    void visit_targets(const Leaf &a, const Leaf &b, const AABox &bounds_a) {
+        if (b.shape->type == ShapeType::EMPTY) return;
+        if (vertex_count(b.shape) || b.shape->type == ShapeType::PLANE) {
+            cast_leaf(a, b);
+            return;
+        }
+        const AABox query = b.query_bounds(bounds_a);
+        const Transform start = a.at(0), target = b.at(0);
+        const Mat4f inverse = mat4f::invert_rotation_translation(mat4f::from_rotation_translation(start.quaternion, start.position));
+        const Mat4f to_a = mat4f::multiply(inverse, mat4f::from_rotation_translation(target.quaternion, target.position));
+        const auto &sweep = a.path.sweep;
+        const float margin = angular_reach(a.radius(), sweep.start, sweep.end) + toi::PADDING;
+        const AABox local = translated_bounds(aabox::scale(a.shape->aabb, start.scale), mat4f::multiply3x3_vec(inverse, sweep.displacement), margin);
+        shapes::for_each_leaf(b.shape, query, [&](const ShapeLeaf &item) {
+            if (item.kind == ShapeLeaf::Kind::SHAPE) {
+                const Leaf next = b.child(item);
+                if (aabox::intersects(bounds_a, next.bounds())) visit_targets(a, next, bounds_a);
+            } else {
+                Leaf triangle = b;
+                sub_shape::push_index(triangle.id, b.id, item.index, item.count);
+                const bool quad = item.kind == ShapeLeaf::Kind::QUAD;
+                for (uint32_t half = 0; half < (quad ? 2u : 1u); half++) {
+                    const uint32_t *indices = container::QUAD_CORNERS[half];
+                    Surface surface;
+                    surface.edges = quad ? container::quad_active_edges(item.active_edges, half) : item.active_edges;
+                    Vec3f *v = surface.corners;
+                    for (uint32_t i = 0; i < 3; i++) v[i] = vec3f::multiply(vec3f::load(item.corners[indices[i]]), target.scale);
+                    if (!aabox::intersects(local, aabox::from_triangle(mat4f::multiply_vec3(to_a, v[0]), mat4f::multiply_vec3(to_a, v[1]),
+                                                                      mat4f::multiply_vec3(to_a, v[2])))) continue;
+                    if (vec3f::is_scale_inside_out(target.scale)) {
+                        const Vec3f tmp = v[1];
+                        v[1] = v[2];
+                        v[2] = tmp;
+                        surface.edges = ((surface.edges & 1) << 2) | (surface.edges & 2) | ((surface.edges & 4) >> 2);
+                    }
+                    cast_triangle(a, triangle, surface, half);
+                    if (cast_shape::should_early_out(collector)) return false;
+                }
+            }
+            return !cast_shape::should_early_out(collector);
+        });
+    }
+
+    template <bool CHECK_ONLY>
+    bool visit_leaves(const Leaf &a, const Leaf &b, const AABox &bounds_a) {
+        if (a.shape->type == ShapeType::EMPTY) return true;
+        if (vertex_count(a.shape)) {
+            if constexpr (CHECK_ONLY) return preflight(b, bounds_a, a.shape->type);
+            shapes::set_shape_support(core_a, a.shape, a.local.scale);
+            visit_targets(a, b, bounds_a);
+            return true;
+        }
+        bool supported = true;
+        shapes::for_each_leaf(a.shape, a.query_bounds(b.path.bounds), [&](const ShapeLeaf &item) {
+            const Leaf next = a.child(item);
+            const AABox bounds = next.bounds();
+            if (aabox::intersects(bounds, b.path.bounds)) supported = visit_leaves<CHECK_ONLY>(next, b, bounds);
+            return supported && !cast_shape::should_early_out(collector);
+        });
+        return supported;
+    }
 };
 
 static Leaf root(const Shape *shape, const CCD::Path &path) {
-    return {shape, path, transform::make(vec3f::negate(shape->center_of_mass), quatf::identity()), sub_shape::builder()};
+    Leaf leaf{shape, path, transform::make(vec3f::negate(shape->center_of_mass), quatf::identity()), sub_shape::builder()};
+    leaf.unwrap();
+    return leaf;
 }
 
 bool visit_pair(CastShapeCollector &collector, CCD::Result &result, const CastShapeSettings &settings, float tolerance,
                 const Shape *shape_a, const CCD::Path &a, const Shape *shape_b, const CCD::Path &b) {
-    if (shape_a->type == ShapeType::EMPTY || shape_b->type == ShapeType::EMPTY) return true;
-    if (!vertex_count(shape_a) || (!vertex_count(shape_b) && shape_b->type != ShapeType::PLANE)) return false;
+    const Leaf first = root(shape_a, a), second = root(shape_b, b);
+    if (!a.swept && !supports_mover(shape_a)) return false;
     Query query{collector, result, settings, tolerance, {}, {}};
-    shapes::set_shape_support(query.core_a, shape_a, vec3f::splat(1.0f));
-    return query.cast_leaf(root(shape_a, a), root(shape_b, b));
+    if (vertex_count(first.shape) && vertex_count(second.shape)) {
+        shapes::set_shape_support(query.core_a, first.shape, first.local.scale);
+        return query.cast_leaf(first, second);
+    }
+    if (!query.visit_leaves<true>(first, second, a.bounds)) return false;
+    query.visit_leaves<false>(first, second, a.bounds);
+    return true;
 }
 
 }

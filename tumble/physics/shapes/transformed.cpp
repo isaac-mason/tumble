@@ -67,7 +67,7 @@ void update(Shape *shape) {
 }
 
 /** the inner shape's world transform: the parent's scale applies to this shape's position, and reaches the inner shape rotated into its frame */
-static void inner_transform(Transform &out, const Transform &parent, const Shape *shape) {
+void inner_transform(Transform &out, const Transform &parent, const Shape *shape) {
     Vec3f translation = vec3f::multiply(shapes::as<TransformedShape>(shape).position, parent.scale);
     translation = vec3f::transform_quat(translation, parent.quaternion);
     out.position = vec3f::add(parent.position, translation);

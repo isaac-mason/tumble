@@ -1,4 +1,7 @@
 #include "tumble/physics/shapes/plane.h"
+#include "tumble/physics/shapes/offset_center_of_mass.h"
+#include "tumble/physics/shapes/scaled.h"
+#include "tumble/physics/shapes/convex_hull.h"
 #include "physics/ccd_scene.h"
 #include "tumble/physics/ccd.h"
 #include "tumble/physics/shapes/compound.h"
@@ -899,6 +902,163 @@ void test_ccd_swept_arc_only_post_and_clearance(TestCtx &ctx) {
             const Quatf q = rigid_body::get_quaternion(world, id);
             CHECK_NEAR(ctx, -2 * post * quatf::z(q) * quatf::w(q) - 0.025f, 0.02f, toi::TOLERANCE);
         }
+        release_world_scene(scene);
+    }
+}
+
+void test_ccd_swept_mesh_seam_front_back_and_mirror(TestCtx &ctx) {
+    const float vertices[] = {-4, 0, -4, -4, 0, 4, 4, 0, 4, 4, 0, -4};
+    const uint32_t indices[] = {0, 1, 2, 0, 2, 3};
+    const int32_t materials[] = {7, 8};
+    for (int mode = 0; mode < 4; mode++) {
+        WorldScene scene = make_world_scene(ctx);
+        World &world = *scene.world;
+        Shape *mesh = triangle_mesh::create({.positions = vertices, .num_positions = 4, .indices = indices, .num_indices = 6,
+                                              .material_ids = materials});
+        const bool mirrored = (mode & 1) != 0;
+        const bool back = mode >= 2;
+        if (mirrored) mesh = scaled::create({.shape = mesh, .scale = vec3f::make(-1, 1, 1)});
+        add_body(scene, mesh, MotionType::STATIC, {});
+        const BodyId id = ccd_scene::blade(scene, ccd_scene::rod(), {0, back ? -0.6f : 0.6f, mirrored ? 1.9f : -1.9f});
+        rigid_body::set_linear_velocity(world, id, vec3f::make(0, back ? -1.0f : 1.0f, 0));
+        step_world(world);
+        const auto &events = step_events(world).contacts_added;
+        CHECK(ctx, world.ccd.paths.length == 1 && world.ccd.results[0].tests > 0 && world.ccd.results[0].failed == 0);
+        CHECK(ctx, events.length == (back ? 0u : 1u));
+        if (events.length) {
+            CHECK(ctx, vec3f::y(events[0].normal) > 0.999f);
+            CHECK(ctx, events[0].material_id_a == 7 || events[0].material_id_a == 8);
+            CHECK(ctx, events[0].penetration == 0);
+            const Vec3f tip = vec3f::add(rigid_body::get_position(world, id),
+                                         vec3f::transform_quat(vec3f::make(-2, -0.025f, 0), rigid_body::get_quaternion(world, id)));
+            CHECK_NEAR(ctx, vec3f::y(tip), 0.005f, toi::TOLERANCE);
+        }
+        release_world_scene(scene);
+    }
+}
+
+void test_ccd_swept_nested_compound_pivot_and_materials(TestCtx &ctx) {
+    WorldScene scene = make_world_scene(ctx);
+    World &world = *scene.world;
+    const CompoundShapeSettings::Child obstacles[] = {
+        {vec3f::make(-1.9f, -0.5f, 0), quatf::identity(), box::create({.half_extents = vec3f::splat(0.5f), .material_id = 37})},
+        {vec3f::make(5, 0, 0), quatf::identity(), sphere::create({.radius = 0.1f})}};
+    Shape *ground = static_compound::create({.children = obstacles, .num_children = 2});
+    add_body(scene, ground, MotionType::STATIC, {});
+    const CompoundShapeSettings::Child tips[] = {
+        {vec3f::make(-2, 0, 0), quatf::identity(), sphere::create({.radius = 0.1f, .material_id = 42})},
+        {vec3f::make(2, 0, 0), quatf::identity(), sphere::create({.radius = 0.1f})}};
+    const CompoundShapeSettings::Child arms[] = {
+        {vec3f::zero(), quatf::identity(), compound::create({.children = tips, .num_children = 2})},
+        {vec3f::zero(), quatf::identity(), sphere::create({.radius = 0.15f})}};
+    Shape *arm = compound::create({.children = arms, .num_children = 2});
+    Shape *pivot = offset_center_of_mass::create({.shape = arm, .offset = vec3f::make(0.25f, 0, 0)});
+    const BodyId id = ccd_scene::blade(scene, pivot, {0, 0.6f, 0});
+    step_world(world);
+    const auto &events = step_events(world).contacts_added;
+    CHECK(ctx, world.ccd.paths.length == 1 && world.ccd.results[0].fallback == 0 && world.ccd.results[0].failed == 0);
+    CHECK(ctx, events.length == 1);
+    if (events.length) {
+        CHECK(ctx, events[0].material_id_a == 37 && events[0].material_id_b == 42);
+        CHECK(ctx, (events[0].sub_shape_id_b & 3u) == 0);
+        CHECK(ctx, shapes::get_shape_material(ground, events[0].sub_shape_id_a) == 37);
+        CHECK(ctx, near3(rigid_body::get_center_of_mass_position(world, id), 0.25f, 0.6f, 0, 1e-5f));
+        const Quatf q = rigid_body::get_quaternion(world, id);
+        CHECK_NEAR(ctx, 0.6f - 4.5f * quatf::z(q) * quatf::w(q), 0.1f, toi::TOLERANCE);
+    }
+    release_world_scene(scene);
+}
+
+void test_ccd_swept_transformed_scaled_hull(TestCtx &ctx) {
+    WorldScene scene = make_world_scene(ctx);
+    World &world = *scene.world;
+    Vec3f points[8];
+    for (uint32_t i = 0; i < 8; i++) points[i] = vec3f::make((i & 1) ? 1 : -1, (i & 2) ? 1 : -1, (i & 4) ? 1 : -1);
+    Shape *shape = convex_hull::create({.positions = points, .num_positions = 8});
+    shape = scaled::create({.shape = shape, .scale = vec3f::make(-2, 0.025f, 0.025f)});
+    shape = transformed::create({.shape = shape, .position = vec3f::make(1, 0, 0)});
+    add_body(scene, box::create({.half_extents = vec3f::make(4, 1, 4)}), MotionType::STATIC, {0, -1, 0});
+    const BodyId id = ccd_scene::blade(scene, shape, {-1, 0.6f, 0});
+    step_world(world);
+    CHECK(ctx, world.ccd.paths.length == 1 && world.ccd.results[0].tests == 1 && world.ccd.results[0].failed == 0);
+    CHECK(ctx, step_events(world).contacts_added.length == 1);
+    const Quatf q = rigid_body::get_quaternion(world, id);
+    CHECK_NEAR(ctx, 0.6f + vec3f::y(vec3f::transform_quat(vec3f::make(-2, -0.025f, 0), q)), 0.005f, toi::TOLERANCE);
+    release_world_scene(scene);
+}
+
+void test_ccd_swept_rejected_nearer_and_equal_time_order(TestCtx &ctx) {
+    for (int reverse = 0; reverse < 2; reverse++) {
+        WorldScene scene = make_world_scene(ctx, gravity_off);
+        World &world = *scene.world;
+        const BodyId near = add_thin_wall(scene);
+        const BodyId first = add_thin_wall(scene);
+        const BodyId second = add_thin_wall(scene);
+        rigid_body::set_position(world, near, vec3f::make(-1, 0, 0), false);
+        if (reverse) {
+            auto *a = bodies::get(world.bodies, first);
+            auto *b = bodies::get(world.bodies, second);
+            broadphase::remove_body(world.broadphase, a);
+            broadphase::remove_body(world.broadphase, b);
+            broadphase::add_body(world.broadphase, world.bodies, b, world.settings.layers);
+            broadphase::add_body(world.broadphase, world.bodies, a, world.settings.layers);
+        }
+        auto &log = step_events(world);
+        log.user = (void *)&near;
+        log.reject_contact = [](EventLog &log, const ContactEvent &event) {
+            return event.body_id_a == *static_cast<const BodyId *>(log.user);
+        };
+        const BodyId id = ccd_scene::blade(scene, sphere::create({.radius = 0.2f}), {-2, 0, 0});
+        rigid_body::set_linear_velocity(world, id, vec3f::make(300, 0, 0));
+        step_world(world);
+        CHECK(ctx, log.contacts_added.length == 1 && log.contacts_added[0].body_id_a == first);
+        CHECK_NEAR(ctx, vec3f::x(rigid_body::get_position(world, id)), -0.3f, toi::TOLERANCE);
+        release_world_scene(scene);
+    }
+}
+
+void test_ccd_swept_incoming_hit_clips_reused_slot_before_its_wall(TestCtx &ctx) {
+    WorldScene scene = make_world_scene(ctx, gravity_off);
+    World &world = *scene.world;
+    const BodyId removed = add_bullet(scene);
+    const BodyId rear = ccd_scene::blade(scene, sphere::create({.radius = 0.2f}), {-2, 0, 0});
+    CHECK(ctx, rigid_body::remove(world, removed));
+    const BodyId front = ccd_scene::blade(scene, sphere::create({.radius = 0.2f}), {-1.5f, 0, 0});
+    CHECK(ctx, body_id::index(front) < body_id::index(rear) && rear < front);
+    rigid_body::set_linear_velocity(world, rear, vec3f::make(300, 0, 0));
+    rigid_body::set_linear_velocity(world, front, vec3f::make(120, 0, 0));
+    add_thin_wall(scene);
+    step_world(world);
+    const auto &a = ccd_body_of(scene, *bodies::get(world.bodies, rear));
+    const auto &b = ccd_body_of(scene, *bodies::get(world.bodies, front));
+    CHECK(ctx, step_events(world).contacts_added.length == 2);
+    CHECK(ctx, a.hit_body_index == body_id::index(front) && b.hit_body_index == ~0u && b.fraction_plus_slop == a.fraction);
+    CHECK(ctx, b.fraction > a.fraction);
+    CHECK_NEAR(ctx, quatf::z(rigid_body::get_quaternion(world, front)), 0.00825f, 0.0002f);
+    release_world_scene(scene);
+}
+
+void test_ccd_swept_equal_translation_and_locked_pivot(TestCtx &ctx) {
+    for (int locked = 0; locked < 2; locked++) {
+        WorldScene scene = make_world_scene(ctx, gravity_off);
+        World &world = *scene.world;
+        auto settings = body_settings(ccd_scene::rod(), scene.moving, MotionType::DYNAMIC, {0, 0.6f, 0});
+        settings.motion_quality = MotionQuality::SWEPT_CAST;
+        if (locked) settings.allowed_degrees_of_freedom = dof::ROTATION_Z;
+        const BodyId id = rigid_body::create(world, settings);
+        rigid_body::set_angular_velocity(world, id, vec3f::make(0, 0, 30));
+        settings = body_settings(sphere::create({.radius = 0.1f}), scene.moving, MotionType::DYNAMIC, {-1.8f, 0, 0});
+        settings.motion_quality = MotionQuality::SWEPT_CAST;
+        const BodyId target = rigid_body::create(world, settings);
+        if (!locked) {
+            rigid_body::set_linear_velocity(world, id, vec3f::make(5, 0, 0));
+            rigid_body::set_linear_velocity(world, target, vec3f::make(5, 0, 0));
+        }
+        step_world(world);
+        CHECK(ctx, step_events(world).contacts_added.length == 1 && world.ccd.results[0].failed == 0);
+        CHECK(ctx, vec3f::y(rigid_body::get_linear_velocity(world, target)) < 0);
+        CHECK(ctx, vec3f::y(rigid_body::get_position(world, id)) == 0.6f);
+        if (locked) CHECK(ctx, vec3f::exact_equals(rigid_body::get_linear_velocity(world, id), vec3f::zero()));
         release_world_scene(scene);
     }
 }
