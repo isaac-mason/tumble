@@ -1,6 +1,8 @@
 #include "tumble/physics/collision/swept_cast.h"
 
 #include "tumble/physics/collision/active_edges.h"
+#include "tumble/physics/body/rigid_body.h"
+#include "tumble/physics/shapes/capsule.h"
 #include "tumble/physics/shapes/compound.h"
 #include "tumble/physics/shapes/container.h"
 #include "tumble/physics/shapes/convex_hull.h"
@@ -12,6 +14,23 @@
 TUMBLE_NAMESPACE_BEGIN
 
 namespace swept_cast {
+
+static float point_travel(Vec3f rotation, Vec3f extent) {
+    const V128 a = vec3f::abs(rotation).v;
+    const V128 b = extent.v;
+    return vec3f::length({v4f::add(v4f::mul(v4f::shuffle<1, 2, 0, 0>(a), v4f::shuffle<2, 0, 1, 1>(b)),
+                                   v4f::mul(v4f::shuffle<2, 0, 1, 1>(a), v4f::shuffle<1, 2, 0, 0>(b)))});
+}
+
+bool fast_body(const BodySim &sim, const BodyState &state, Vec3f travel, float dt, float inner_radius, float sleep_speed) {
+    const Quatf inverse = quatf::conjugate(sim.quaternion);
+    const Vec3f omega = vec3f::transform_quat(state.angular_velocity, inverse);
+    const Vec3f delta = vec3f::transform_quat(quatf::xyz(state.rotation), inverse);
+    const float speed = vec3f::length(state.linear_velocity) + point_travel(omega, sim.max_extent);
+    const float distance = vec3f::length(travel) + 2.0f * point_travel(delta, sim.max_extent);
+    if (scalar::max(speed, 0.5f * (1.0f / dt) * distance) <= sleep_speed) return false;
+    return scalar::max(distance, dt * speed) > SAFETY_FACTOR * inner_radius;
+}
 
 float angular_reach(float radius, Quatf start, Quatf end) {
     const Vec3f turn = quatf::xyz(quatf::multiply(end, quatf::conjugate(start)));
@@ -39,6 +58,26 @@ static uint32_t vertex_count(const Shape *shape) {
         case ShapeType::CONVEX_HULL: return shapes::as<ConvexHullShape>(shape).data->polytope.vertex_count;
         default: return 0;
     }
+}
+
+static bool fast_leaf(const Shape *shape, const toi::Sweep &sweep, const Transform &local) {
+    if (!vertex_count(shape)) return shape->type != ShapeType::EMPTY;
+    const Vec3f scale = vec3f::abs(local.scale);
+    const float min_scale = scalar::min(vec3f::x(scale), scalar::min(vec3f::y(scale), vec3f::z(scale)));
+    const float inner = min_scale * shapes::get_shape_inner_radius(shape);
+    float radius;
+    if (shape->type == ShapeType::SPHERE) radius = inner;
+    else if (shape->type == ShapeType::CAPSULE) radius = inner + min_scale * shapes::as<CapsuleShape>(shape).half_height_of_cylinder;
+    else {
+        const Vec3f far = vec3f::max(vec3f::abs(vec3f::subtract(shape->aabb.max, shape->center_of_mass)),
+                                     vec3f::abs(vec3f::subtract(shape->aabb.min, shape->center_of_mass)));
+        radius = vec3f::length(vec3f::multiply(far, scale));
+    }
+    const Vec3f offset = vec3f::add(local.position, vec3f::transform_quat(vec3f::multiply(shape->center_of_mass, local.scale), local.quaternion));
+    const Vec3f start = vec3f::transform_quat(offset, sweep.start);
+    const Vec3f end = vec3f::add(sweep.displacement, vec3f::transform_quat(offset, sweep.end));
+    const float chord = 2.0f * vec3f::length(quatf::xyz(quatf::multiply(quatf::conjugate(sweep.start), sweep.end)));
+    return vec3f::distance(start, end) + chord * radius > SAFETY_FACTOR * inner;
 }
 
 bool supports_mover(const Shape *shape) {
@@ -118,6 +157,13 @@ struct Leaf {
                                           mat4f::multiply3x3_transposed_vec(matrix, direction), matrix, pose.scale);
     }
 };
+
+bool fast_shape(const Shape *shape, const toi::Sweep &sweep) {
+    const CCD::Path path{sweep, {}, true};
+    Leaf leaf{shape, path, transform::make(vec3f::negate(shape->center_of_mass), quatf::identity()), sub_shape::builder()};
+    leaf.unwrap();
+    return fast_leaf(leaf.shape, sweep, leaf.local);
+}
 
 static bool preflight(const Leaf &leaf, const AABox &other, ShapeType mover) {
     const ShapeType type = leaf.shape->type;
@@ -235,7 +281,8 @@ struct Query {
         shapes::for_each_leaf(b.shape, query, [&](const ShapeLeaf &item) {
             if (item.kind == ShapeLeaf::Kind::SHAPE) {
                 const Leaf next = b.child(item);
-                if (aabox::intersects(bounds_a, next.bounds())) visit_targets(a, next, bounds_a);
+                if ((!b.path.swept || a.path.swept || fast_leaf(next.shape, b.path.sweep, next.local)) &&
+                    aabox::intersects(bounds_a, next.bounds())) visit_targets(a, next, bounds_a);
             } else {
                 Leaf triangle = b;
                 sub_shape::push_index(triangle.id, b.id, item.index, item.count);
@@ -275,7 +322,8 @@ struct Query {
         shapes::for_each_leaf(a.shape, a.query_bounds(b.path.bounds), [&](const ShapeLeaf &item) {
             const Leaf next = a.child(item);
             const AABox bounds = next.bounds();
-            if (aabox::intersects(bounds, b.path.bounds)) supported = visit_leaves<CHECK_ONLY>(next, b, bounds);
+            if ((!a.path.swept || fast_leaf(next.shape, a.path.sweep, next.local)) && aabox::intersects(bounds, b.path.bounds))
+                supported = visit_leaves<CHECK_ONLY>(next, b, bounds);
             return supported && !cast_shape::should_early_out(collector);
         });
         return supported;

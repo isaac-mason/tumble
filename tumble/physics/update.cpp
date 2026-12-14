@@ -575,10 +575,15 @@ static void finish_range(FinishOutput &out, World &world, const BodyState *state
                 if (swept_cast::supports_mover(body->shape)) {
                     linear = false;
                     travel = motion_properties::apply_translation_dof_constraint(displacement, sim.motion.allowed_degrees_of_freedom);
-                    const float extent = vec3f::length(sim.max_extent);
-                    const float reach = swept_cast::angular_reach(extent, sim.quaternion, end);
-                    swept = body->shape->type != ShapeType::EMPTY && !aabox::is_empty(sim.aabb) && vec3f::length(travel) + reach > threshold;
-                    if (swept) out.turns.push({out.ccd_bodies.length, end, extent, reach});
+                    const auto &sleeping = world.settings.sleeping;
+                    const float sleep_speed = sleeping.allow_sleeping && sim.motion.allow_sleeping ? sleeping.point_velocity_sleep_threshold : 0.0f;
+                    if (!aabox::is_empty(sim.aabb) && swept_cast::fast_body(sim, states[i], travel, world.delta_time, radius, sleep_speed)) {
+                        swept = swept_cast::fast_shape(body->shape, {sim.center_of_mass_position, travel, sim.quaternion, end});
+                        if (swept) {
+                            const float extent = vec3f::length(sim.max_extent);
+                            out.turns.push({out.ccd_bodies.length, end, extent, swept_cast::angular_reach(extent, sim.quaternion, end)});
+                        }
+                    }
                 } else {
                     out.downgraded++;
                 }

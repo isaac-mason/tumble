@@ -13,6 +13,10 @@ void add_toi_hit(CastShapeCollector &collector, const CastShapeHit &hit, uint32_
 
 namespace swept_cast {
 
+constexpr float SAFETY_FACTOR = 0.5f;
+
+bool fast_body(const BodySim &sim, const BodyState &state, Vec3f travel, float dt, float inner_radius, float sleep_speed);
+bool fast_shape(const Shape *shape, const toi::Sweep &sweep);
 bool supports_mover(const Shape *shape);
 float angular_reach(float radius, Quatf start, Quatf end);
 AABox translated_bounds(const AABox &start, Vec3f displacement, float padding);

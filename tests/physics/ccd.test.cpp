@@ -1,3 +1,4 @@
+#include "tumble/physics/collision/swept_cast.h"
 #include "tumble/physics/shapes/plane.h"
 #include "tumble/physics/shapes/offset_center_of_mass.h"
 #include "tumble/physics/shapes/scaled.h"
@@ -1061,4 +1062,38 @@ void test_ccd_swept_equal_translation_and_locked_pivot(TestCtx &ctx) {
         if (locked) CHECK(ctx, vec3f::exact_equals(rigid_body::get_linear_velocity(world, id), vec3f::zero()));
         release_world_scene(scene);
     }
+}
+
+void test_ccd_swept_admission_uses_both_motion_estimates(TestCtx &ctx) {
+    BodySim sim = {};
+    sim.quaternion = quatf::set_axis_angle(vec3f::axis_z(), 0.5f * scalar::PI);
+    sim.max_extent = vec3f::make(20, 0.25f, 0.25f);
+    BodyState state = body_state::at_rest();
+    const auto fast = [&]() { return swept_cast::fast_body(sim, state, state.position, 0.125f, 0.25f, 0.03f); };
+    state.position = vec3f::make(0.125f, 0, 0);
+    CHECK(ctx, !fast());
+    state.position = vec3f::make(0.126f, 0, 0);
+    CHECK(ctx, fast());
+    state.position = vec3f::zero();
+    state.linear_velocity = vec3f::make(1.01f, 0, 0);
+    CHECK(ctx, fast());
+    state.linear_velocity = vec3f::zero();
+    state.angular_velocity = vec3f::axis_y();
+    CHECK(ctx, !fast());
+    state.angular_velocity = vec3f::axis_x();
+    CHECK(ctx, fast());
+    state.angular_velocity = vec3f::zero();
+    state.rotation = quatf::set_axis_angle(vec3f::axis_x(), 0.01f);
+    CHECK(ctx, fast());
+}
+
+void test_ccd_swept_slow_body_advances_without_a_cast(TestCtx &ctx) {
+    WorldScene scene = make_world_scene(ctx, gravity_off);
+    World &world = *scene.world;
+    const BodyId id = ccd_scene::blade(scene, sphere::create({.radius = 1}), {}, MotionQuality::SWEPT_CAST, quatf::identity(), {});
+    rigid_body::set_linear_velocity(world, id, vec3f::make(6, 0, 0));
+    step_world(world);
+    CHECK(ctx, world.ccd.ccd_bodies.length == 0 && world.ccd.paths.length == 0);
+    CHECK_NEAR(ctx, vec3f::x(rigid_body::get_position(world, id)), 0.1f, 1e-6f);
+    release_world_scene(scene);
 }
