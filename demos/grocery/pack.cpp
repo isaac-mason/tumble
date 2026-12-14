@@ -44,6 +44,10 @@ static int paint(const cgltf_material &mat) {
 
 static void vertex(Point p, Point n, int color) {
     Vertex v{};
+    float length = std::hypot(n[0], n[1], n[2]);
+    if (length > 0)
+        for (float &value : n)
+            value /= length;
     for (int i = 0; i < 3; i++) {
         v[i] = std::lround(p[i] * 32766);
         v[i + 4] = std::lround(n[i] * 127);
@@ -54,7 +58,7 @@ static void vertex(Point p, Point n, int color) {
     indices.push_back(it->second);
 }
 
-static void model(const char *file, int selected = -1) {
+static void model(const char *file, int selected = -1, bool tint = false) {
     offsets.push_back(indices.size());
     cgltf_options options{};
     cgltf_data *data = nullptr;
@@ -77,7 +81,7 @@ static void model(const char *file, int selected = -1) {
             auto &prim = node.mesh->primitives[j];
             auto positions = cgltf_find_accessor(&prim, cgltf_attribute_type_position, 0);
             auto normals = cgltf_find_accessor(&prim, cgltf_attribute_type_normal, 0);
-            int color = paint(*prim.material);
+            int color = tint ? 0 : paint(*prim.material);
             for (size_t k = 0; k < prim.indices->count; k++) {
                 size_t index = cgltf_accessor_read_index(prim.indices, k);
                 Point p, n;
@@ -143,6 +147,19 @@ static void cart() {
     }
 }
 
+static void sphere() {
+    offsets.push_back(indices.size());
+    for (int i = 0; i < 10; i++)
+        for (int j = 0; j < 6; j++) {
+            for (int index : {0, 2, 3, 0, 3, 1}) {
+                float a = (i + (index & 1)) * .62831853f;
+                float b = (j + (index >> 1) - 3) * .52359878f;
+                Point n{std::cos(a) * std::cos(b), std::sin(b), std::sin(a) * std::cos(b)};
+                vertex({n[0] * .5f, n[1] * .5f, n[2] * .5f}, n, 0);
+            }
+        }
+}
+
 int main(int argc, char **argv) {
     if (argc != 2) return 1;
     offsets.push_back(0);
@@ -159,6 +176,35 @@ int main(int argc, char **argv) {
     cart();
     offsets.push_back(indices.size());
     box({}, {1, 1, 1});
+    model("Food/orange.glb");
+    model("Food/banana.glb");
+    model("Food/avocado.glb", -1, true);
+    model("Food/carrot.glb");
+    model("Food/pumpkinBasic.glb");
+    model("Food/cabbage.glb");
+    model("Food/loaf.glb");
+    model("Food/loafBaguette.glb");
+    model("Food/cake.glb");
+    model("Food/meatRaw.glb");
+    model("Food/egg.glb", -1, true);
+    model("Food/fish.glb");
+    model("Food/bag.glb", -1, true);
+    model("Food/bagFlat.glb", -1, true);
+    model("Food/candyBarWrapper.glb");
+    model("Food/bottleKetchup.glb");
+    model("Furniture/pottedPlant.glb");
+    model("Furniture/cardboardBoxClosed.glb");
+    model("Commercial/detail_awningWide.glb", -1, true);
+    offsets.push_back(indices.size());
+    box({0, -.05f, 0}, {1, .9f, 1});
+    for (float x : {-.33f, 0.f, .33f})
+        for (float z : {-.24f, .24f})
+            box({x, .45f, z}, {.18f, .1f, .23f}, material(0xd0f1ff));
+    sphere();
+    sphere();
+    offsets.push_back(indices.size());
+    for (int i : {0, 2, 3, 0, 3, 1})
+        vertex({i & 1 ? .5f : -.5f, 0, i & 2 ? .5f : -.5f}, {0, 1, 0}, 0);
     offsets.push_back(indices.size());
     if (vertices.size() > 65535 || palette.size() > 128) return 1;
     FILE *out = fopen(argv[1], "w");

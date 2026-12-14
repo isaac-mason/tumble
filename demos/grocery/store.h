@@ -5,6 +5,39 @@
 #include "simulation.h"
 #include "tumble/tumble.h"
 
+enum Goods {
+    FLAKES,
+    TIN,
+    SPAGHETTI,
+    KETCHUP,
+    CRISPS,
+    SODA,
+    CLEANER,
+    KIBBLE,
+    BALL,
+    JUICE,
+    WATER,
+    MELON,
+    POME,
+    CITRUS,
+    BUNCH,
+    AVOCADOS,
+    ROOT,
+    SQUASH,
+    GREENS,
+    BREAD,
+    STICK,
+    GATEAU,
+    CUT,
+    COD,
+    MILK,
+    CHEDDAR,
+    EGGS,
+    BAR,
+    BOX,
+    GOODS_COUNT
+};
+
 struct Store {
     struct Object {
         tumble::BodyId body;
@@ -34,13 +67,38 @@ struct Store {
     float approach_speed = 0;
     std::vector<tumble::BodyId> displays[2];
 
+    tumble::Ref<tumble::Shape> shapes[GOODS_COUNT];
+    tumble::BodyId doors[2];
+    float opening = 4.05f;
+    tumble::BodyId ceiling;
     Store(tumble::World &world, uint32_t moving, uint32_t fixed);
     void collapse_displays();
     void drive(unsigned keys);
     void snapshot(Frame &frame) const;
     void build();
     void interior();
-    void rack_details();
+    void aisles();
+    void promotions();
+    void entrance();
+    void slide_doors(bool reset);
+    void front();
+    void produce();
+    void fresh();
+    void shelving(tumble::Float3 p, float width, float depth, float bottom, float pitch, int levels, uint32_t color);
+    void chilled();
+    void receiving();
+    void cart(float x, float z);
+    void pallet(float x, float y, float z);
+    void rack_details(uint32_t color);
+    void marquee(tumble::Float3 center, float width, float yaw, const char *name, uint32_t color);
+    void rotate_group(size_t first, tumble::Float3 center, tumble::Quatf rotation);
+    void partition(tumble::Float3 p, tumble::Float3 size, uint32_t color);
+    void stand(tumble::Float3 position, tumble::Float3 size, uint32_t color, float mass, float yaw = 0);
+    void trim(tumble::Float3 local, tumble::Float3 size, uint32_t color, Mesh mesh = CUBE);
+    void stocked();
+    static float height(Goods kind);
+    void put(Goods kind, float x, float bottom, float z, uint32_t color);
+    static tumble::Ref<tumble::Shape> block(tumble::Float3 size);
     void checkout_details();
     void register_details();
     void sign_details(int number);

@@ -38,25 +38,123 @@ BodyId Store::product(Shape *shape, Float3 p, Float3 size, uint32_t color, Mesh 
     return body;
 }
 
-static Ref<Shape> block(Float3 size) { return box::create({.half_extents = vec3f::scale(vec3f::load(size), 0.5f)}); }
+Ref<Shape> Store::block(Float3 size) { return box::create({.half_extents = vec3f::scale(vec3f::load(size), 0.5f)}); }
+
+void Store::stand(Float3 p, Float3 size, uint32_t color, float mass, float yaw) {
+    size_t first = objects.size();
+    BodyId body = product(block(size), p, size, color, CUBE, mass);
+    if (yaw) rigid_body::set_quaternion(world, body, quatf::set_axis_angle(vec3f::axis_y(), yaw), false);
+    fixtures.push_back({body, first, objects.size(), objects.size(), {size.x * .5f, size.y * .5f, size.z * .5f}});
+}
+
+void Store::trim(Float3 p, Float3 size, uint32_t color, Mesh mesh) {
+    decorate(p, size, color, mesh);
+    objects.back().body = fixtures.back().body;
+    fixtures.back().stock = fixtures.back().end = objects.size();
+}
+
+void Store::stocked() { fixtures.back().end = objects.size(); }
+
+struct Product {
+    Mesh mesh;
+    Float3 size;
+    float mass;
+    enum ShapeType { BOXED, ROUND, DRINK, CYLINDER } shape = BOXED;
+};
+
+static constexpr Product catalog[] = {
+    {CEREAL, {.33f, .57f, .39f}, .5f},
+    {CAN, {.35f, .46f, .35f}, .44f, Product::CYLINDER},
+    {CEREAL, {.32f, .58f, .32f}, .65f},
+    {SAUCE, {.27f, .59f, .27f}, .6f, Product::DRINK},
+    {BAG, {.39f, .59f, .44f}, .12f},
+    {BOTTLE, {.30f, .60f, .30f}, 1.4f, Product::DRINK},
+    {SAUCE, {.39f, .57f, .39f}, 2, Product::DRINK},
+    {SACK, {.48f, .48f, .66f}, 8},
+    {TOY, {.49f, .49f, .49f}, .24f, Product::ROUND},
+    {CARTON, {.36f, .57f, .36f}, 1.2f},
+    {WRAP, {.83f, .53f, .62f}, 12},
+    {ROUND_FRUIT, {.69f, .69f, .69f}, 4, Product::ROUND},
+    {APPLE, {.43f, .43f, .43f}, .22f, Product::ROUND},
+    {ORANGE, {.43f, .43f, .43f}, .26f, Product::ROUND},
+    {BANANA, {.29f, .32f, .55f}, .32f},
+    {AVOCADO, {.35f, .48f, .35f}, .3f, Product::DRINK},
+    {CARROT, {.22f, .67f, .22f}, .15f, Product::DRINK},
+    {PUMPKIN, {.62f, .58f, .62f}, 3, Product::ROUND},
+    {LETTUCE, {.53f, .53f, .53f}, .54f, Product::ROUND},
+    {LOAF, {.51f, .43f, .37f}, .58f},
+    {BAGUETTE, {.26f, 1.13f, .27f}, .4f, Product::DRINK},
+    {CAKE, {.73f, .53f, .73f}, 1.1f},
+    {STEAK, {.51f, .16f, .61f}, .8f},
+    {FISH, {.36f, .36f, .79f}, 1.3f},
+    {CARTON, {.35f, .64f, .35f}, 1},
+    {CEREAL, {.44f, .26f, .49f}, .53f},
+    {EGG, {.205f, .28f, .205f}, .075f, Product::DRINK},
+    {CANDY, {.31f, .14f, .19f}, .09f},
+    {PARCEL, {1.18f, .87f, .94f}, 9},
+};
+static_assert(std::size(catalog) == GOODS_COUNT);
+
+float Store::height(Goods kind) { return catalog[kind].size.y; }
+
+void Store::put(Goods kind, float x, float bottom, float z, uint32_t color) {
+    const auto &item = catalog[kind];
+    Float3 size = item.size;
+    auto &shape = shapes[kind];
+    if (!shape) {
+        switch (item.shape) {
+        case Product::BOXED:
+            shape = block(size);
+            break;
+        case Product::ROUND:
+            shape = sphere::create({.radius = size.y * .5f});
+            break;
+        case Product::DRINK:
+            shape = capsule::create({.half_height_of_cylinder = (size.y - size.x) * .5f, .radius = size.x * .5f});
+            break;
+        case Product::CYLINDER:
+            shape = cylinder::create({.half_height = size.y * .5f, .radius = size.x * .5f, .sides = 8});
+            break;
+        }
+    }
+    BodyId body = product(shape, {x, bottom + size.y * .5f, z}, size, color, item.mesh, item.mass);
+    if (kind == BALL) rigid_body::set_restitution(world, body, .91f);
+}
 
 void Store::build() {
+    objects.reserve(20000);
     interior();
-    auto fixture = [&](Float3 p, Float3 size, uint32_t color, Mesh mesh = CUBE) {
+    auto wall = [&](Float3 p, Float3 size, uint32_t color, Mesh mesh = CUBE) {
         spawn(block(size), p, 0);
         decorate(p, size, color, mesh);
     };
-    fixture({0, -0.5f, 0}, {52, 1, 64}, 0xffebce, FLOOR);
+    wall({0, -.5f, 0}, {96, 1, 96}, 0xffebce, FLOOR);
     for (float side : {-1.f, 1.f}) {
-        fixture({side * 25, 5, 0}, {1, 10, 64}, 0x8ad6cc);
-        fixture({0, 5, side * 31}, {51, 10, 1}, 0x8ad6cc);
+        wall({side * (WALL + .5f), 5, 0}, {1, 10, 96}, 0x8ad6cc);
+        wall({0, 5, side * (WALL + .5f)}, {94, 10, 1}, 0x8ad6cc);
     }
-    BodyId ceiling = spawn(block({50, .4f, 62}), {0, 10.2f, 0}, 0);
-    Ref<Shape> sign = block({2.72f, 1.75f, .18f});
-    for (int aisle = 0; aisle < 6; aisle++) {
-        float x = (aisle - 2.5f) * 7;
-        BodyId body = spawn(sign, {x, 7, 16.5f}, 9);
-        Vec3f pivot = vec3f::make(x, 10, 16.5f);
+    ceiling = spawn(block({94, .4f, 94}), {0, 10.2f, 0}, 0);
+    entrance();
+    front();
+    produce();
+    fresh();
+    chilled();
+    receiving();
+    aisles();
+    promotions();
+}
+
+static constexpr uint32_t colors[] = {0xf44b48, 0xffbc35, 0x45bf9e, 0x4694ef, 0xfd7643};
+static constexpr uint32_t aisle_colors[] = {0xf5ac29, 0xe54742, 0x358a51, 0xed6735, 0x3094c6, 0x339991, 0xb56e46, 0xb54885};
+static constexpr Goods groups[][2] = {{FLAKES, JUICE}, {TIN, TIN},         {SPAGHETTI, KETCHUP}, {CRISPS, CRISPS},
+                                      {SODA, TIN},     {CLEANER, CLEANER}, {KIBBLE, KIBBLE},     {BALL, BALL}};
+
+void Store::aisles() {
+    Ref<Shape> sign = block({3.6f, 2.15f, .18f});
+    for (int aisle = 0; aisle < 8; aisle++) {
+        float x = (aisle - 3.5f) * 7;
+        BodyId body = spawn(sign, {x, 7, SIGN_ROW}, 9);
+        Vec3f pivot = vec3f::make(x, 10, SIGN_ROW);
         hinge_constraint::create(world, ceiling, body,
                                  {.point_a = pivot,
                                   .point_b = pivot,
@@ -70,26 +168,6 @@ void Store::build() {
         sign_details(aisle);
         attach(body, first);
     }
-    Ref<Shape> fridge = block({2, 3.6f, 1.4f});
-    for (int i = -10; i <= 10; ++i) {
-        size_t first = objects.size();
-        BodyId body = product(fridge, {2.1f * i, 1.8f, -29.4f}, {2, 3.6f, 1.4f}, 0xb9dcfa, FRIDGE, 140);
-        fixtures.push_back({body, first, objects.size(), objects.size(), {1, 1.8f, .7f}});
-    }
-    Ref<Shape> counter = block({2, 1.5f, 5});
-    Ref<Shape> till = block({1, .88f, .7f});
-    for (float x : {-18.f, -12.f, -6.f, 6.f, 12.f, 18.f}) {
-        BodyId body = spawn(counter, {x, .75f, 24}, 125);
-        size_t first = objects.size();
-        checkout_details();
-        attach(body, first);
-        size_t stock = objects.size();
-        BodyId terminal = spawn(till, {x, 1.94f, 25}, 8);
-        register_details();
-        attach(terminal, stock);
-        fixtures.push_back({body, first, stock, stock + 1, {1, .75f, 2.5f}});
-    }
-
     Ref<Shape> board = block({1.2f, 0.09f, 5.7f});
     Ref<Shape> back = block({0.12f, 3.4f, 5.7f});
     constexpr float pitch = 0.73f;
@@ -101,79 +179,86 @@ void Store::build() {
     for (int i = 0; i < 5; ++i)
         parts[i + 1] = {vec3f::make(0, 0.21f + pitch * i, 0), quatf::identity(), board};
     Ref<Shape> rack = compound::create({parts, 8});
-    Ref<Shape> can = cylinder::create({.half_height = 0.23f, .radius = 0.17f, .sides = 8});
-    Ref<Shape> carton = block({0.32f, 0.57f, 0.32f});
-    Ref<Shape> bottle = capsule::create({.half_height_of_cylinder = 0.15f, .radius = 0.14f});
-    Ref<Shape> fruit = sphere::create({.radius = 0.18f});
-    Ref<Shape> cereal = block({0.32f, 0.56f, 0.36f});
-    const uint32_t colors[] = {0xf44b48, 0xffbc35, 0x45bf9e, 0x4694ef, 0xfd7643};
-    for (int aisle = 0; aisle < 6; ++aisle) {
-        float x = (aisle - 2.5f) * 7;
-        for (int section = 0; section < 4; ++section) {
-            float z = (section - 1.5f) * 9;
+    for (int aisle = 0; aisle < 8; aisle++) {
+        float x = (aisle - 3.5f) * 7;
+        for (int section = 0; section < 5; section++) {
+            float z = section < 3 ? -21.f + 7 * section : 6.f + 7 * (section - 3);
             BodyId shelf = spawn(rack, {x, 0, z}, 185, MotionQuality::DISCRETE);
             size_t details = objects.size();
-            rack_details();
+            rack_details(aisle_colors[aisle]);
             attach(shelf, details);
             size_t stock = objects.size();
-            for (int level = 0; level < 5; ++level) {
-                float y = 0.21f + pitch * level;
-                int type = (aisle + level + section) % 5;
+            for (int level = 0; level < 5; level++) {
+                Goods kind = groups[aisle][(section + level) % 2];
+                const auto &item = catalog[kind];
+                int count = int(5.55f / (item.size.z + .034f));
                 for (float side : {-1.f, 1.f}) {
-                    for (int i = 0; i < 14; ++i) {
-                        float a = x + side * 0.53f, b = z + (i - 6.5f) * 0.4f, h = y + 0.046f;
-                        uint32_t color = colors[(section + level + i / 5) % 5];
-                        switch (type) {
-                        case 0:
-                            product(can, {a, h + 0.23f, b}, {0.34f, 0.46f, 0.34f}, color, CAN);
-                            break;
-                        case 1:
-                            product(carton, {a, h + 0.285f, b}, {0.32f, 0.57f, 0.32f}, color, CARTON);
-                            break;
-                        case 2:
-                            product(fruit, {a, h + 0.18f, b}, {0.36f, 0.36f, 0.36f}, 0xf14133, APPLE);
-                            break;
-                        case 3:
-                            product(bottle, {a, h + 0.29f, b}, {0.28f, 0.58f, 0.28f}, color, BOTTLE);
-                            break;
-                        case 4:
-                            product(cereal, {a, h + 0.28f, b}, {0.32f, 0.56f, 0.36f}, color, CEREAL);
-                            break;
-                        }
+                    for (int i = 0; i < count; i++) {
+                        auto color = level % 2 ? aisle_colors[aisle] : colors[(section + level + i / 4) % 5];
+                        if (kind == BALL) color = colors[(level + i) % 5];
+                        put(kind, x + side * .37f, .256f + pitch * level, z + ((i + .5f) / count - .5f) * 5.56f, color);
                     }
                 }
             }
             fixtures.push_back({shelf, details, stock, objects.size(), {.61f, 1.7f, 2.95f}, true});
         }
-    }
-
-    for (int row = 0; row < 10; ++row) {
-        for (int i = 0; i < 18 - row; ++i) {
-            for (int j = 0; j < 3; ++j) {
-                displays[0].push_back(product(can, {(i - (17 - row) * 0.5f) * 0.344f, 0.23f + 0.46f * row, 9 + (j - 1) * 0.344f},
-                                              {0.34f, 0.46f, 0.34f}, colors[row % 2], CAN));
+        for (float end : {-25.f, 17.f}) {
+            stand({x, .19f, end}, {2.44f, .38f, 1.85f}, aisle_colors[aisle], 36);
+            Goods kind = groups[aisle][0];
+            if (aisle == 4) kind = WATER;
+            const auto &item = catalog[kind];
+            int width = int(2.35f / (item.size.x + .024f));
+            for (int row = 0; row < 5; row++) {
+                int n = width - (kind == TIN ? row : row / 3);
+                for (int i = 0; i < n; i++)
+                    for (int j : {-1, 1})
+                        put(kind, x + (i - (n - 1) * .5f) * (item.size.x + .024f), .38f + row * item.size.y, end + j * .39f,
+                            row % 2 ? aisle_colors[aisle] : colors[(i / 3 + aisle) % 5]);
             }
+            stocked();
         }
     }
-    Ref<Shape> crate = block({0.64f, 0.55f, 0.5f});
-    for (int row = 0; row < 8; ++row) {
-        for (int i = 0; i < 9; ++i) {
-            for (int j = 0; j < 2; ++j) {
-                displays[1].push_back(product(crate, {(i - 4) * 0.65f, 0.275f + 0.55f * row, -9 + (j - .5f) * 0.51f},
-                                              {0.64f, 0.55f, 0.5f}, colors[(i / 3 + row / 2) % 5], CEREAL, 3));
-            }
-        }
-    }
+}
 
+void Store::promotions() {
+    for (int row = 0; row < 10; row++) {
+        for (int i = 0; i < 18 - row; i++)
+            for (int j = -1; j <= 1; j++) {
+                put(TIN, (i - (17 - row) * .5f) * .355f, .46f * row, 27 + j * .36f, colors[row % 2]);
+                displays[0].push_back(objects.back().body);
+            }
+    }
+    for (int row = 0; row < 7; row++) {
+        for (int i = 0; i < 6; i++)
+            for (float j : {-.32f, .32f}) {
+                put(WATER, (i - 2.5f) * .85f, .53f * row, j, row % 2 ? 0x32aeeb : 0x2b5aaf);
+                displays[1].push_back(objects.back().body);
+            }
+    }
+    for (float side : {-1.f, 1.f}) {
+        shelving({side * 16.f, 0, -38}, 2.64f, 2.2f, .25f, .8f, 4, 0x258db2);
+        for (int level = 0; level < 4; level++)
+            for (int i = 0; i < 6; i++)
+                for (int j = -2; j <= 2; j++)
+                    put(SODA, side * 16 + (i - 2.5f) * .37f, .33f + level * .8f, -38 + j * .37f, colors[level]);
+        stocked();
+        float x = side * 4.55f;
+        pallet(x, 0, 27);
+        for (int layer = 0; layer < 3; layer++)
+            for (int i = 0; i < 3 - layer; i++)
+                for (int j = 0; j < 3 - layer; j++)
+                    put(MELON, x + (i - 1 + layer * .5f) * .7f, .32f + layer * .481f, 27 + (j - 1 + layer * .5f) * .7f, 0x61b740);
+        stocked();
+    }
+}
+
+void Store::cart(float x, float z) {
     Ref<Shape> basket = block({0.9f, 0.7f, 1.45f});
     Ref<Shape> base = block({0.85f, 0.5f, 1.3f});
-    for (float x : {-14.f, -7.f, 0.f, 7.f, 14.f}) {
-        float z = x == 0 ? -17 : 5;
-        BodyId a = product(base, {x, 0.25f, z}, {0.85f, 0.5f, 1.3f}, 0x222137, CASTERS, 12);
-        BodyId b = product(basket, {x, 0.85f, z}, {0.9f, 0.7f, 1.45f}, 0xaacde0, BASKET, 8);
-        fixed_constraint::create(world, a, b, {.auto_detect_point = true});
-        rigid_body::sleep(world, a);
-    }
+    BodyId a = product(base, {x, 0.25f, z}, {0.85f, 0.5f, 1.3f}, 0x222137, CASTERS, 12);
+    BodyId b = product(basket, {x, 0.85f, z}, {0.9f, 0.7f, 1.45f}, 0xaacde0, BASKET, 8);
+    fixed_constraint::create(world, a, b, {.auto_detect_point = true});
+    rigid_body::sleep(world, a);
 }
 
 void Store::collapse_displays() {

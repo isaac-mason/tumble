@@ -12,7 +12,6 @@ layout(binding=0) uniform camera {
     vec4 right;
     vec4 up;
     vec4 forward;
-    vec4 truck;
 };
 in vec4 point;
 in vec4 normal;
@@ -25,23 +24,29 @@ out vec3 local;
 out vec3 n;
 out vec4 paint;
 out vec4 world;
-out vec2 shadow;
 flat out uint kind;
 vec3 rotate(vec3 v) {
     return v + 2.0 * cross(rotation.xyz, cross(rotation.xyz, v) + rotation.w * v);
 }
 void main() {
     local = point.xyz;
-    vec3 p = rotate(local * extent) + position;
+    vec3 p;
+    if (mesh == 34u) {
+        vec2 axis = rotation.xy;
+        local.xz *= 2.0*(extent.xz + rotation.z);
+        p = position + vec3(local.x*axis + local.z*vec2(-axis.y,axis.x),0.0).xzy;
+        n = vec3(0,1,0);
+        paint = vec4(extent.xz,rotation.zw);
+    } else {
+        p = rotate(local * extent) + position;
+        n = rotate(normal.xyz * sign(extent));
+        paint = vec4(tint.rgb, point.w * 128.0);
+    }
     vec3 v = p - eye.xyz;
     float z = dot(v, forward.xyz);
     gl_Position = vec4(dot(v, right.xyz), dot(v, up.xyz), z - 0.1, z);
     world = vec4(p,z);
-    n = rotate(normal.xyz * sign(extent));
-    paint = vec4(tint.rgb, point.w * 128.0);
     kind = mesh;
-    vec2 d = p.xz - truck.xy;
-    shadow = vec2(dot(d,truck.zw),dot(d,vec2(-truck.w,truck.z)));
 }
 @end
 
@@ -53,7 +58,6 @@ in vec3 local;
 in vec3 n;
 in vec4 paint;
 in vec4 world;
-in vec2 shadow;
 flat in uint kind;
 layout(location=0) out vec4 frag;
 layout(location=1) out vec4 geometry;
@@ -65,14 +69,25 @@ void main() {
     vec3 color = paint.w < 0.5 ? paint.rgb : texel;
     float light = dot(n,normalize(vec3(-0.5,0.85,0.38))) + d*0.23;
     vec3 shade = light > 0.66 ? vec3(1.1,1.05,1.0) : light > 0.05 ? vec3(0.94,0.94,1) : vec3(0.63,0.65,0.82);
-    if (kind == 11u) {
+    if (kind == 11u || kind == 34u) {
         vec2 grid = p.xz * 0.62;
         float tile = mod(floor(grid.x)+floor(grid.y),2.0);
         color = mix(vec3(0.94,0.89,0.79),vec3(0.74,0.84,0.81),tile);
+        if (p.x < -8.0 && p.z > 24.0) color *= vec3(0.77,1.0,0.81);
+        if (p.x > 8.0 && p.z > 25.0) color *= vec3(0.97,0.82,0.87);
+        if (p.z < -34.0 || p.x > 34.0 && p.z < 6.0) color *= vec3(0.74,0.92,1.0);
+        vec2 lane = abs(p.xz+vec2(0.0,4.5))-vec2(30.5,26.0);
+        float loop = length(max(lane+3.5,vec2(0.0)))+min(max(lane.x,lane.y)+3.5,0.0)-3.5;
+        if(abs(loop)<3.28) color *= vec3(0.91,0.96,1.0);
+        if(abs(abs(loop)-3.2)<.086) color=vec3(0.15,0.56,0.59);
         if (min(fract(grid.x),fract(grid.y)) < 0.018) color *= 0.88;
-        float blob = length(max(abs(shadow.xy)-vec2(1.05,2.15),0.0));
-        if (blob < 0.76+d*0.31) color *= vec3(0.52,0.56,0.7);
-        if (blob < 0.45+d*0.22) color *= 0.68;
+        if (kind == 34u) {
+            vec2 q = abs(local.xz) - paint.xy + paint.z;
+            float distance = length(max(q,vec2(0)))+min(max(q.x,q.y),0.0);
+            float coverage = .82*paint.w*(1.0-smoothstep(0.0,2.0*paint.z,distance));
+            if (coverage <= d+.5) discard;
+            color *= vec3(.80,.83,.90);
+        }
     }
     if (kind == 7u || kind == 3u) {
         float y = local.y;
@@ -84,6 +99,18 @@ void main() {
             }
         }
     }
+    if(kind==24u || kind==25u) {
+        float r = length(vec2(min(abs(local.x),abs(local.z)),local.y+.06));
+        if(r<.25) color = r<.17 ? vec3(1.0,.79,.25) : vec3(1.0,.97,.82);
+        if(abs(local.y)>.37) color *= .68;
+    }
+    if(kind==30u && mod(floor((local.z+.5)*12.0),2.0)==0.0) color=vec3(1.0,.93,.72);
+    if(kind==31u) {
+        if(local.y>.24 || local.y<-.32) color=mix(color,vec3(.69,.91,1.0),.71);
+        if(abs(local.y+.04+.1*sin((local.x+local.z)*8.0))<.06) color=vec3(.92,1.0,1.0);
+    }
+    if(kind==32u && cos(atan(local.x,local.z)*9.0)>.33) color*=vec3(.37,.57,.42);
+    if(kind==33u && (abs(local.y)<.09 || abs(local.x)<.07)) color=vec3(1.0,.95,.76);
     if (kind == 1u && paint.w < 0.5 && abs(abs(local.x)-0.24)<0.045) color=vec3(1.0,0.93,0.72);
     if (kind == 0u && (p.y>4.0 || abs(p.z)<17.0 && abs(n.z)>0.99)) shade=vec3(1);
     float fog = clamp((z-13.0)/89.0,0,0.66);

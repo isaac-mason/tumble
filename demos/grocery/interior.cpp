@@ -2,6 +2,8 @@
 #include "font.h"
 #include <cstring>
 
+using namespace tumble;
+
 static constexpr uint32_t navy = 0x203458, cream = 0xfff7d2, red = 0xf43f46, yellow = 0xffca35;
 
 void Store::text(float x, float y, float z, float step, const char *word, uint32_t color) {
@@ -24,12 +26,12 @@ void Store::text(float x, float y, float z, float step, const char *word, uint32
     }
 }
 
-void Store::rack_details() {
+void Store::rack_details(uint32_t color) {
     decorate({0, 1.7f, 0}, {0.12f, 3.4f, 5.7f}, 0x38556d);
     for (int level = 0; level < 5; level++)
         decorate({0, 0.21f + level * 0.73f, 0}, {1.2f, 0.09f, 5.7f}, 0xfdf2c8);
     for (float side : {-1.f, 1.f}) {
-        decorate({0, 1.7f, side * 2.9f}, {1.21f, 3.4f, .1f}, 0x245384);
+        decorate({0, 1.7f, side * 2.9f}, {1.21f, 3.4f, .1f}, color);
         decorate({0, 3.29f, side * 2.96f}, {1.24f, .24f, .06f}, yellow);
         for (int level = 0; level < 5; level++) {
             float y = .21f + .73f * level;
@@ -44,40 +46,66 @@ void Store::rack_details() {
     decorate({0, .37f, 2.96f}, {1.17f, .64f, .03f}, navy);
 }
 
-void Store::interior() {
-    decorate({0, 10.2f, 0}, {50, .4f, 62}, 0x93abc3);
-    for (int i = -5; i <= 5; i++) {
-        decorate({i * 4.5f, 9.91f, 0}, {.10f, .18f, 62}, 0x667896);
-        decorate({0, 9.91f, i * 5.5f}, {50, .18f, .10f}, 0x667896);
-        for (int j = -3; j <= 3; j++) {
-            decorate({i * 4.5f, 9.72f, j * 8.f}, {.82f, .32f, 5.3f}, 0x61758d);
-            decorate({i * 4.5f, 9.52f, j * 8.f}, {.69f, .12f, 5.12f}, 0xfffdeb);
-        }
+void Store::rotate_group(size_t first, Float3 center, Quatf rotation) {
+    for (size_t i = first; i < objects.size(); i++) {
+        auto &item = objects[i].instance;
+        vec3f::store(item.position, vec3f::add(vec3f::load(center), vec3f::transform_quat(vec3f::load(item.position), rotation)));
+        quatf::store(item.rotation, rotation);
     }
+}
+
+void Store::marquee(Float3 center, float width, float yaw, const char *name, uint32_t color) {
+    size_t first = objects.size();
+    decorate({0, 0, 0}, {width, 3, .22f}, color);
     for (float side : {-1.f, 1.f}) {
-        decorate({0, 6, side * 30.45f}, {49, 3.6f, .2f}, navy);
-        decorate({side * 24.45f, 6, 0}, {.2f, 3.6f, 61}, navy);
-        for (float y : {4.22f, 7.78f}) {
-            decorate({0, y, side * 30.29f}, {49, .26f, .18f}, yellow);
-            decorate({side * 24.29f, y, 0}, {.18f, .26f, 61}, yellow);
-        }
-        for (int i = -4; i <= 4; i++) {
-            decorate({side * 24.15f, 2, i * 6.5f}, {.4f, 4, 2.4f}, 0x238e97);
-            decorate({side * 24.3f, 6, i * 6.5f}, {.24f, 1.48f, 3}, red);
+        decorate({0, side * 1.48f, .13f}, {width, .13f, .09f}, yellow);
+        for (int i = 0; i < 3; i++)
+            decorate({side * (width * .5f - .55f - i * .52f), 0, .14f}, {.25f, 1.6f, .08f}, cream);
+    }
+    text(0, 0, .15f, scalar::min(.29f, (width - 4) / (6 * std::strlen(name))), name, cream);
+    rotate_group(first, center, quatf::set_axis_angle(vec3f::axis_y(), yaw));
+}
+
+void Store::interior() {
+    decorate({0, 10.2f, 0}, {94, .4f, 94}, 0x93abc3);
+    for (int i = -8; i <= 8; i++) {
+        decorate({i * 5.5f, 9.91f, 0}, {.1f, .18f, 94}, 0x667896);
+        decorate({0, 9.91f, i * 5.5f}, {94, .18f, .1f}, 0x667896);
+        for (int j = -5; j <= 5; j++) {
+            decorate({i * 5.5f, 9.72f, j * 8.f}, {.82f, .32f, 5.3f}, 0x61758d);
+            decorate({i * 5.5f, 9.52f, j * 8.f}, {.69f, .12f, 5.12f}, 0xfffdeb);
         }
     }
-    text(0, 6, -30.27f, .36f, "TUMBLE MART", cream);
-    text(-18, 6, -30.27f, .21f, "FROZEN", yellow);
-    text(18, 6, -30.27f, .21f, "DAIRY", yellow);
+    for (float s : {-1.f, 1.f}) {
+        decorate({0, 6.5f, s * 46.97f}, {94, 4, .1f}, navy);
+        decorate({s * 46.97f, 6.5f, 0}, {.1f, 4, 94}, navy);
+    }
+    marquee({-35, 6.6f, -46.7f}, 22, 0, "FROZEN", 0x326baf);
+    marquee({-13, 6.6f, -46.7f}, 21, 0, "MILK", 0x1c9aae);
+    marquee({11, 6.6f, -46.7f}, 26, 0, "DAIRY", 0x2258a1);
+    marquee({-46.7f, 6.6f, 30}, 28, 1.5708f, "PRODUCE", 0x258052);
+    marquee({-46.7f, 6.6f, 6}, 19, 1.5708f, "BAKERY", 0xb05225);
+    marquee({-46.7f, 6.6f, -14}, 20, 1.5708f, "DELI", 0xc13a42);
+    marquee({-46.7f, 6.6f, -35}, 20, 1.5708f, "SEAFOOD", 0x1b7fa7);
+    marquee({46.7f, 6.6f, -13}, 37, -1.5708f, "FROZEN FOOD", 0x2258a1);
+    marquee({46.7f, 6.6f, 29}, 29, -1.5708f, "SERVICE", 0xa63e6f);
+    marquee({19, 6.6f, 46.7f}, 32, 3.14159f, "CHECKOUT", 0x218386);
+    marquee({-20, 6.6f, 46.7f}, 36, 3.14159f, "TUMBLE MART", 0xc13a42);
 }
 
 void Store::sign_details(int number) {
-    for (float side : {-.88f, .88f})
-        decorate({side, 1.95f, 0}, {.045f, 2.1f, .045f}, navy);
-    decorate({0, 0, 0}, {2.72f, 1.75f, .18f}, navy);
-    decorate({0, .07f, .09f}, {2.65f, 1.58f, .05f}, yellow);
+    static const char *names[] = {"BREAKFAST", "CANS", "PASTA", "SNACKS", "DRINKS", "CLEANING", "PETS", "PARTY"};
+    for (float side : {-1.3f, 1.3f})
+        decorate({side, 2, 0}, {.055f, 2, .055f}, navy);
+    decorate({0, 0, 0}, {3.6f, 2.15f, .18f}, navy);
     char label[] = {'0', char('1' + number), 0};
-    text(0, .07f, .13f, .164f, label, navy);
+    for (float yaw : {0.f, 3.14159f}) {
+        size_t first = objects.size();
+        decorate({0, .33f, .1f}, {3.48f, 1.37f, .05f}, yellow);
+        text(0, .33f, .14f, .16f, label, navy);
+        text(0, -.72f, .12f, .06f, names[number], cream);
+        rotate_group(first, {}, quatf::set_axis_angle(vec3f::axis_y(), yaw));
+    }
 }
 
 void Store::checkout_details() {

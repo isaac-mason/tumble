@@ -4,7 +4,7 @@
 
 using namespace tumble;
 
-static const Vec3f spawn_position = vec3f::make(0, 1.15f, 21);
+static const Vec3f spawn_position = vec3f::make(0, 1.15f, 37.8f);
 static constexpr float MASS = 2200;
 
 Store::Store(World &world, uint32_t moving, uint32_t fixed)
@@ -37,6 +37,7 @@ void Store::drive(unsigned keys) {
         rigid_body::set_angular_velocity(world, truck, vec3f::zero());
         steer = spin = 0;
     }
+    slide_doors(keys & RESET);
     if (!keys && rigid_body::is_sleeping(world, truck)) return;
     const Vec3f center = rigid_body::get_position(world, truck);
     const Quatf rotation = rigid_body::get_quaternion(world, truck);
@@ -101,6 +102,8 @@ void Store::snapshot(Frame &frame) const {
     for (const Fixture &fixture : fixtures)
         frame.fixtures[frame.fixture_count++] = {frame.count + int(fixture.details), fixture.half_size};
 
+    frame.caster_count = 1;
+    frame.casters[0] = 0;
     BodyId previous = body_id::INVALID_BODY_ID;
     Vec3f position = vec3f::zero();
     Quatf orientation = quatf::identity();
@@ -112,9 +115,10 @@ void Store::snapshot(Frame &frame) const {
             position = rigid_body::get_position(world, object.body);
             orientation = rigid_body::get_quaternion(world, object.body);
             previous = object.body;
+            frame.casters[frame.caster_count++] = frame.count - 1;
         }
         Vec3f local = vec3f::load(item.position);
         vec3f::store(item.position, vec3f::add(position, vec3f::transform_quat(local, orientation)));
-        quatf::store(item.rotation, orientation);
+        quatf::store(item.rotation, quatf::multiply(orientation, quatf::load(item.rotation)));
     }
 }

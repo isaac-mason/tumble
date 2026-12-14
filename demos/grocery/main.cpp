@@ -1,4 +1,5 @@
 #include <algorithm>
+#include <cmath>
 #include <iterator>
 #include <cstdint>
 #include "models.h"
@@ -26,6 +27,7 @@ static sg_pass offscreen;
 static sg_bindings screen;
 static sg_image targets[3];
 static int width;
+static Instance grouped[(sizeof(Frame::instances) / sizeof(Instance)) + (sizeof(Frame::casters) / sizeof(uint16_t))];
 
 static void resize() {
     constexpr int height = 360;
@@ -94,7 +96,7 @@ static void init() {
     mesh.usage.index_buffer = true;
     bindings.index_buffer = sg_make_buffer(mesh);
     sg_buffer_desc stream{};
-    stream.size = sizeof(Frame::instances);
+    stream.size = sizeof(grouped);
     stream.usage.write_transient = true;
     bindings.vertex_buffers[1] = sg_make_buffer(stream);
 
@@ -130,7 +132,7 @@ static camera_t camera(Float3 eye, Float3 target) {
     const Float3 up = vec::cross(right, forward);
     const Float3 x = vec::scale(right, 1.7f * sapp_heightf() / sapp_widthf());
     const Float3 y = vec::scale(up, 1.7f);
-    return {{eye.x, eye.y, eye.z}, {x.x, x.y, x.z}, {y.x, y.y, y.z}, {forward.x, forward.y, forward.z}, {}};
+    return {{eye.x, eye.y, eye.z}, {x.x, x.y, x.z}, {y.x, y.y, y.z}, {forward.x, forward.y, forward.z}};
 }
 
 static bool show_hud = true;
@@ -200,6 +202,28 @@ static float clear_view(const Playback &sample, Float3 focus, Float3 eye) {
     return std::max(.43f, reach);
 }
 
+static bool contact_shadow(Instance &shadow, const Instance &item, Float3 half, Float3 eye) {
+    float dx = item.position.x - eye.x, dz = item.position.z - eye.z;
+    if (dx * dx + dz * dz > 36 * 36 || item.position.y > half.x + half.y + half.z + 1) return false;
+    Float3 x = vec::rotate(item.rotation, {half.x, 0, 0});
+    Float3 y = vec::rotate(item.rotation, {0, half.y, 0});
+    Float3 z = vec::rotate(item.rotation, {0, 0, half.z});
+    float gap = item.position.y - std::abs(x.y) - std::abs(y.y) - std::abs(z.y);
+    if (gap >= 1) return false;
+    auto horizontal = [](Float3 v) { return v.x * v.x + v.z * v.z; };
+    Float3 axis = horizontal(x) > horizontal(z) ? x : z;
+    if (horizontal(y) > horizontal(axis)) axis = y;
+    float scale = 1.f / std::sqrt(horizontal(axis));
+    float u = axis.x * scale, v = axis.z * scale;
+    auto radius = [&](float a, float b) {
+        return std::abs(a * x.x + b * x.z) + std::abs(a * y.x + b * y.z) + std::abs(a * z.x + b * z.z);
+    };
+    float w = radius(u, v), h = radius(-v, u);
+    float blur = .14f + .35f * std::min(w, h);
+    shadow = {{item.position.x, .008f, item.position.z}, {u, v, blur, std::clamp(1 - gap, 0.f, 1.f)}, {w, 1, h}, 0, SHADOW};
+    return true;
+}
+
 static void draw() {
     const Playback sample = playback();
     const Frame &frame = sample.to;
@@ -231,8 +255,8 @@ static void draw() {
     heading = vec::quat_slerp(heading, car.rotation, 1 - expf(-dt * 9));
     const Float3 offset = vec::rotate(heading, {8.5f * sinf(orbit), 0, 8.5f * cosf(orbit)});
     Float3 eye = vec::add(car.position, offset);
-    eye.x = std::clamp(eye.x, -23.5f, 23.5f);
-    eye.z = std::clamp(eye.z, -28.2f, 29.9f);
+    eye.x = std::clamp(eye.x, 1 - WALL, WALL - 1);
+    eye.z = std::clamp(eye.z, 1 - WALL, WALL - 1);
     float distance = vec::length(vec::subtract(eye, car.position));
     eye.y = std::min(9.1f, car.position.y + elevation + 0.65f * (8.5f - distance));
     const float clear = clear_view(sample, vec::add(car.position, {0, .4f, 0}), eye);
@@ -240,29 +264,33 @@ static void draw() {
     eye.x = car.position.x + (eye.x - car.position.x) * reach;
     eye.z = car.position.z + (eye.z - car.position.z) * reach;
     eye.y = std::min(9.1f, eye.y + 2.8f * (1 - reach));
-    const float near_sign = std::clamp((4.f - std::abs(eye.z - 16.5f)) * .35f, 0.f, 1.f);
+    const float near_sign = std::clamp((4.f - std::abs(eye.z - SIGN_ROW)) * .35f, 0.f, 1.f);
     eye.y = std::min(eye.y, 9.1f - 3.3f * near_sign);
     camera_t view = camera(eye, vec::scale_and_add(car.position, offset, -0.32f * reach));
-    Float3 right = vec::rotate(car.rotation, {1, 0, 0});
-    view.truck[0] = car.position.x;
-    view.truck[1] = car.position.z;
-    view.truck[2] = right.x;
-    view.truck[3] = right.z;
-
     resize();
     update_hud(frame, show_hud, width);
-    static Instance grouped[sizeof(Frame::instances) / sizeof(Instance)];
     int counts[MESH_COUNT]{};
     int starts[MESH_COUNT]{};
     for (int i = 0; i < frame.count; i++)
         ++counts[frame.instances[i].mesh];
     for (int i = 1; i < MESH_COUNT; i++)
         starts[i] = starts[i - 1] + counts[i - 1];
+    int fixture = 0, caster = 0;
     for (int i = 0; i < frame.count; i++) {
-        grouped[starts[frame.instances[i].mesh]++] = sample.pose(i);
+        Instance &item = grouped[starts[frame.instances[i].mesh]++];
+        item = sample.pose(i);
+        bool structure = fixture < frame.fixture_count && frame.fixtures[fixture].instance == i;
+        bool body = caster < frame.caster_count && frame.casters[caster] == i;
+        if (!structure && !body) continue;
+        if (body) ++caster;
+        Float3 half = structure ? frame.fixtures[fixture++].half_size : vec::scale(item.size, .5f);
+        if (contact_shadow(grouped[starts[SHADOW]], item, half, eye)) {
+            ++starts[SHADOW];
+            ++counts[SHADOW];
+        }
     }
     sg_write_buffer_desc upload{};
-    upload.src.data = {grouped, frame.count * sizeof(Instance)};
+    upload.src.data = {grouped, starts[SHADOW] * sizeof(Instance)};
     upload.dst.buffer = bindings.vertex_buffers[1];
     sg_write_buffer_transient(upload);
     sg_begin_pass(offscreen);
