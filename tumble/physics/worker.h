@@ -42,6 +42,8 @@ struct FinishOutput {
     };
     collections::Array<Move> escaped;
     collections::Array<CCD::Body> ccd_bodies;
+    collections::Array<CCD::Turn> turns;
+    uint32_t downgraded = 0;
     uint32_t num_sleepy = 0;
 };
 

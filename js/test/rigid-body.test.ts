@@ -9,6 +9,7 @@ import {
     createDefaultCastRaySettings,
     Dof,
     type Mat4,
+    MotionQuality,
     MotionType,
     pointConstraint,
     type Quat,
@@ -21,6 +22,37 @@ import {
 import { makeScene, releaseScene, steps } from './helpers';
 
 describe('rigid bodies', () => {
+    test('swept cast clips the rotation of a blade above the floor', async () => {
+        expect([MotionQuality.DISCRETE, MotionQuality.LINEAR_CAST, MotionQuality.SWEPT_CAST]).toEqual([0, 1, 2]);
+        const scene = await makeScene((settings) => {
+            settings.gravity = [0, 0, 0];
+        });
+        const { world } = scene;
+        const blade = box.create({ halfExtents: [2, 0.025, 0.025] });
+        const ids = [undefined, MotionQuality.DISCRETE, MotionQuality.LINEAR_CAST, MotionQuality.SWEPT_CAST].map((quality, z) => {
+            const id = rigidBody.create(world, {
+                shape: blade,
+                objectLayer: scene.moving,
+                motionType: MotionType.DYNAMIC,
+                motionQuality: quality,
+                position: [0, 0.6, z],
+                angularDamping: 0,
+            });
+            rigidBody.setAngularVelocity(world, id, [0, 0, 30]);
+            return id;
+        });
+        steps(world, 1);
+        ids.forEach((id, i) => {
+            const q: Quat = [0, 0, 0, 1];
+            rigidBody.getTransform([0, 0, 0], q, world, id);
+            const height = 0.6 - 4 * q[2] * q[3] - 0.025 * (1 - 2 * q[2] * q[2]);
+            if (i === 3) expect(Math.abs(height - 0.005)).toBeLessThan(0.00126);
+            else expect(height).toBeLessThan(-0.3);
+        });
+        releaseScene(scene);
+        releaseShape(blade);
+    });
+
     test('settings reach the body: user data, layer, motion type, mass', async () => {
         const scene = await makeScene();
         const { world } = scene;

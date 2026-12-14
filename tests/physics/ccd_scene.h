@@ -219,6 +219,53 @@ inline void unblocked(TestCtx &ctx, Hash &hash, const WorldSettings::Tasks &task
     release_world_scene(scene);
 }
 
+inline BodyId blade(WorldScene &scene, Shape *shape, Float3 position, MotionQuality quality = MotionQuality::SWEPT_CAST,
+                    Quatf rotation = quatf::identity(), Vec3f spin = vec3f::make(0, 0, 30)) {
+    RigidBodySettings settings = body_settings(shape, scene.moving, MotionType::DYNAMIC, position);
+    settings.motion_quality = quality;
+    settings.quaternion = rotation;
+    settings.angular_damping = settings.linear_damping = settings.gravity_factor = 0;
+    settings.observes_contacts = true;
+    const BodyId id = rigid_body::create(*scene.world, settings);
+    rigid_body::set_angular_velocity(*scene.world, id, spin);
+    return id;
+}
+
+inline Shape *rod() {
+    return box::create({.half_extents = vec3f::make(2, 0.025f, 0.025f)});
+}
+
+inline void spinning_blades(TestCtx &ctx, Hash &hash, const WorldSettings::Tasks &tasks, Policy policy) {
+    WorldScene scene = make_scene(tasks);
+    World &world = *scene.world;
+    ContactListener listener = {};
+    if (policy == SENSOR) listener.on_contact_added = [](ContactListener &, const ContactEvent &, ContactSettings &s) { s.is_sensor = true; };
+    if (policy == REJECT_MANIFOLD) listener.on_contact_validate = [](ContactListener &, const ContactEvent &) { return false; };
+    if (policy == REJECT_PAIR) listener.on_body_pair_validate = [](ContactListener &, const PairEvent &) { return false; };
+    if (policy != NONE) world::set_contact_listener(world, &listener);
+    BodyId blades[32];
+    for (uint32_t i = 0; i < 32; i++) {
+        const float z = 2.0f * (float)i;
+        blades[i] = blade(scene, rod(), {0, 0.6f, z});
+        add_body(scene, box::create({.half_extents = vec3f::make(0.15f, 0.5f, 0.2f)}), MotionType::STATIC, {-1.8f, -0.5f, z});
+    }
+    step_world(world);
+    const bool blocked = policy == NONE || policy == PASS;
+    CHECK(ctx, world::contact_begin_events(world).length == (blocked || policy == SENSOR ? 32u : 0u));
+    CHECK(ctx, world.ccd.paths.length == 32);
+    for (uint32_t i = 0; i < world.ccd.paths.length; i++) {
+        const auto &cast = world.ccd.ccd_bodies[i];
+        CHECK(ctx, world.ccd.results[i].tests == 1 && world.ccd.results[i].failed == 0);
+        CHECK(ctx, (cast.fraction_plus_slop < 1.0f) == blocked);
+        CHECK(ctx, (cast.fraction < 1.0f) == (blocked || policy == SENSOR));
+        trace(hash, world, blades[i]);
+        hash.real(cast.fraction);
+        hash.quat(rigid_body::get_quaternion(world, blades[i]));
+        hash.vec3(rigid_body::get_angular_velocity(world, blades[i]));
+    }
+    release_world_scene(scene);
+}
+
 inline uint32_t run(TestCtx &ctx, const WorldSettings::Tasks &tasks) {
     dispatch::init();
     Hash hash;
@@ -227,6 +274,7 @@ inline uint32_t run(TestCtx &ctx, const WorldSettings::Tasks &tasks) {
     late_impact(ctx, hash, tasks);
     const Policy policies[] = {NONE, PASS, REJECT_PAIR, REJECT_MANIFOLD, SENSOR};
     for (Policy policy : policies) {
+        spinning_blades(ctx, hash, tasks, policy);
         obstacles(ctx, hash, tasks, policy, false, false);
         obstacles(ctx, hash, tasks, policy, true, false);
         if (policy != NONE && policy != PASS) unblocked(ctx, hash, tasks, policy);

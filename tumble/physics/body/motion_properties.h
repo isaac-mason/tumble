@@ -14,6 +14,7 @@ enum class MotionQuality : uint32_t {
     DISCRETE = 0,
     /** cast along the velocity so a fast body cannot tunnel; dearer than discrete */
     LINEAR_CAST = 1,
+    SWEPT_CAST = 2,
 };
 
 /** what the step reads of a body in any set but its velocities, which only an awake body has, in its BodyState */

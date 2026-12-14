@@ -5,6 +5,7 @@
 #include "tumble/config.h"
 #include "tumble/math/types.h"
 #include "tumble/physics/body/bodies.h"
+#include "tumble/physics/collision/time_of_impact.h"
 #include "tumble/physics/constraints/contact_settings.h"
 #include "tumble/util/collections.h"
 #include "tumble/util/temp_allocator.h"
@@ -31,7 +32,34 @@ struct CCD {
         ContactSettings contact_settings;
     };
 
+    struct Turn {
+        uint32_t index;
+        Quatf end;
+        float radius;
+        float reach;
+    };
+
+    struct Path {
+        toi::Sweep sweep;
+        AABox bounds;
+        bool swept;
+    };
+
+    struct Result {
+        uint32_t tests;
+        uint32_t distances;
+        uint32_t roots;
+        uint32_t initial;
+        uint32_t failed;
+        uint32_t fallback;
+        uint32_t missing_handler;
+        bool linear;
+    };
+
     collections::Span<Body> ccd_bodies;
+    collections::Span<Path> paths;
+    collections::Span<Result> results;
+    uint32_t downgraded;
 };
 
 namespace ccd {

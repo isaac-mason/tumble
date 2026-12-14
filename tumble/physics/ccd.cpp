@@ -11,6 +11,7 @@
 #include "tumble/physics/body/sleep.h"
 #include "tumble/physics/collision/cast_utils.h"
 #include "tumble/physics/collision/narrowphase.h"
+#include "tumble/physics/collision/swept_cast.h"
 #include "tumble/physics/constraints/constraint_part/contact_constraint_part.h"
 #include "tumble/physics/filter.h"
 #include "tumble/physics/manifold/manifold.h"
@@ -42,6 +43,12 @@ void clear(CCD &ccd, Bodies &bodies, TempAllocator &temp) {
         const RigidBody &body = *bodies.pool[ccd.ccd_bodies[i].body_index];
         if (body.set_index != solver_set::NONE) bodies::sim(bodies, body).ccd_body_index = -1;
     }
+    if (ccd.paths.length) {
+        temp_allocator::free_span(temp, ccd.results);
+        temp_allocator::free_span(temp, ccd.paths);
+        ccd.results = {};
+        ccd.paths = {};
+    }
     temp_allocator::free_span(temp, ccd.ccd_bodies);
     ccd.ccd_bodies = {};
 }
@@ -55,6 +62,8 @@ struct CCDSweep {
     Vec3f target_displacement;
     CastShapeSettings cast_settings;
     CastShapeHit hit;
+    CCD::Result *result;
+    uint32_t ordinal;
 };
 
 static void collect_hit(WorkerContext &worker, CCDSweep &sweep, uint32_t index) {
@@ -108,20 +117,43 @@ static bool validate_hit(CastShapeCollector &collector, CCDSweep &sweep, const C
     return listener->on_contact_validate(*listener, event);
 }
 
-static bool precedes_hit(const CCDSweep &sweep, const CastShapeHit &hit, float fraction_plus_slop) {
+static bool precedes_hit(const CCDSweep &sweep, const CastShapeHit &hit, float fraction_plus_slop, uint32_t ordinal) {
     const CCD::Body &cast = *sweep.cast;
     if (fraction_plus_slop != cast.fraction_plus_slop) return fraction_plus_slop < cast.fraction_plus_slop;
     if (cast.hit_body_index == ~0u) return false;
     const BodyId previous = sweep.world->bodies.pool[cast.hit_body_index]->id;
     if (sweep.body_b->id != previous) return sweep.body_b->id < previous;
     if (hit.sub_shape_id_a != sweep.hit.sub_shape_id_a) return hit.sub_shape_id_a < sweep.hit.sub_shape_id_a;
-    return hit.sub_shape_id_b < sweep.hit.sub_shape_id_b;
+    if (hit.sub_shape_id_b != sweep.hit.sub_shape_id_b) return hit.sub_shape_id_b < sweep.hit.sub_shape_id_b;
+    return ordinal < sweep.ordinal;
 }
 
 static float exclusive_fraction_limit(float fraction) {
     return __builtin_bit_cast(float, __builtin_bit_cast(uint32_t, fraction) + 1u);
 }
 
+template <bool MIXED>
+static bool store_hit(CastShapeCollector &collector, CCDSweep &sweep, const CastShapeHit &hit, Vec3f normal,
+                      float adjusted, uint32_t ordinal, bool linear) {
+    if (!precedes_hit(sweep, hit, adjusted, ordinal) || !validate_hit(collector, sweep, hit, normal)) return false;
+    CCD::Body &cast = *sweep.cast;
+    cast.hit_body_index = sweep.body_b->index;
+    cast.fraction = hit.fraction;
+    cast.fraction_plus_slop = adjusted;
+    cast.contact_normal = normal;
+    sweep.ordinal = ordinal;
+    if constexpr (MIXED) sweep.result->linear = linear;
+    collector.early_out_fraction = exclusive_fraction_limit(adjusted);
+    cast_shape::copy_hit(sweep.hit, hit);
+    return true;
+}
+
+void add_toi_hit(CastShapeCollector &collector, const CastShapeHit &hit, uint32_t ordinal) {
+    auto &sweep = *static_cast<CCDSweep *>(collector.context);
+    store_hit<true>(collector, sweep, hit, hit.penetration_axis, hit.fraction, ordinal, false);
+}
+
+template <bool MIXED>
 static void ccd_add_hit(CastShapeCollector &collector, const CastShapeHit &hit) {
     CCDSweep &sweep = *static_cast<CCDSweep *>(collector.context);
     CCD::Body &cast = *sweep.cast;
@@ -131,14 +163,7 @@ static void ccd_add_hit(CastShapeCollector &collector, const CastShapeHit &hit) 
     const float denominator = vec3f::dot(normal, cast.displacement);
     if (denominator <= cast.max_penetration) return;
     const float fraction_plus_slop = fraction + cast.max_penetration / denominator;
-    if (!precedes_hit(sweep, hit, fraction_plus_slop) || !validate_hit(collector, sweep, hit, normal)) return;
-
-    cast.hit_body_index = sweep.body_b->index;
-    cast.fraction = fraction;
-    cast.fraction_plus_slop = fraction_plus_slop;
-    cast.contact_normal = normal;
-    collector.early_out_fraction = exclusive_fraction_limit(fraction_plus_slop);
-    cast_shape::copy_hit(sweep.hit, hit);
+    if (!store_hit<MIXED>(collector, sweep, hit, normal, fraction_plus_slop, 0, true)) return;
     const Vec3f body_b_motion = vec3f::scale(sweep.target_displacement, fraction);
     if (vec3f::squared_length(body_b_motion) > 1.0e-12f) {
         sweep.hit.point_a = vec3f::add(sweep.hit.point_a, body_b_motion);
@@ -154,6 +179,45 @@ static Vec3f body_motion(const World &world, const RigidBody &body, const BodySi
     return vec3f::zero();
 }
 
+static Transform post_turn(const Shape *shape, const toi::Sweep &path) {
+    return transform::make(vec3f::subtract(path.center, vec3f::transform_quat(shape->center_of_mass, path.end)), path.end);
+}
+
+template <bool MIXED>
+static CastShapeCollector make_collector(CCDSweep &sweep, const RigidBody *body_b) {
+    sweep.body_b = body_b;
+    sweep.pair_validated = false;
+    CastShapeCollector collector = cast_shape::create_collector(CollectorKind::CUSTOM);
+    collector.body_id_b = body_b->id;
+    collector.custom_add_hit = ccd_add_hit<MIXED>;
+    collector.context = &sweep;
+    collector.early_out_fraction = scalar::min(1.0f, exclusive_fraction_limit(sweep.cast->fraction_plus_slop));
+    return collector;
+}
+
+static void visit_swept_pair(CCDSweep &sweep, const RigidBody &body_b, const BodySim &sim_b, const CCD::Path &a) {
+    const World &world = *sweep.world;
+    const RigidBody &body_a = *sweep.body_a;
+    const CCD::Path fixed{{sim_b.center_of_mass_position, {}, sim_b.quaternion, sim_b.quaternion}, sim_b.aabb, false};
+    const auto &b = sim_b.ccd_body_index < 0 ? fixed : world.ccd.paths[(uint32_t)sim_b.ccd_body_index];
+    if (!aabox::intersects(a.bounds, b.bounds)) return;
+    CastShapeCollector collector = make_collector<true>(sweep, &body_b);
+    if (swept_cast::visit_pair(collector, *sweep.result, sweep.cast_settings, world.settings.ccd.manifold_tolerance,
+                               body_a.shape, a, body_b.shape, b)) return;
+    sweep.result->fallback++;
+    if (!shapes::cast_fn(body_a.shape->type, body_b.shape->type)) {
+        sweep.result->missing_handler++;
+        return;
+    }
+    sweep.target_displacement = b.sweep.displacement;
+    const Vec3f direction = vec3f::subtract(a.sweep.displacement, sweep.target_displacement);
+    if (vec3f::squared_length(direction) < sweep.cast->threshold_sq) return;
+    sweep.cast_settings.active_edge_movement_direction = direction;
+    narrowphase::cast_shape_vs_shape(collector, sweep.cast_settings, body_a.shape, sub_shape::builder(), post_turn(body_a.shape, a.sweep),
+                                     direction, body_b.shape, sub_shape::builder(), post_turn(body_b.shape, b.sweep));
+}
+
+template <bool MIXED>
 static void visit_ccd_body(BodyVisitor *visitor, const RigidBody *body_b) {
     CCDSweep &sweep = *static_cast<CCDSweep *>(visitor->context);
     const World &world = *sweep.world;
@@ -166,6 +230,14 @@ static void visit_ccd_body(BodyVisitor *visitor, const RigidBody *body_b) {
     if (!filter::should_pair_collide(body_a.collision_groups, body_a.collision_mask, body_b->collision_groups, body_b->collision_mask)) return;
     if (!constraints::should_bodies_collide(world.constraints, body_a, *body_b) || body_b->sensor) return;
 
+    if constexpr (MIXED) {
+        const auto &a = world.ccd.paths[(uint32_t)bodies::sim(world.bodies, body_a).ccd_body_index];
+        if (a.swept || (sim_b.ccd_body_index >= 0 && world.ccd.paths[(uint32_t)sim_b.ccd_body_index].swept)) {
+            visit_swept_pair(sweep, *body_b, sim_b, a);
+            return;
+        }
+    }
+
     sweep.target_displacement = body_motion(world, *body_b, sim_b);
     const Vec3f direction = vec3f::subtract(sweep.cast->displacement, sweep.target_displacement);
     if (vec3f::squared_length(direction) < sweep.cast->threshold_sq) return;
@@ -175,20 +247,13 @@ static void visit_ccd_body(BodyVisitor *visitor, const RigidBody *body_b) {
     const Rayf ray = {aabox::center(sim_a.aabb), direction, 1.0f};
     if (cast_utils::ray_distance_to_box3(ray, expanded) > sweep.cast->fraction_plus_slop) return;
 
-    sweep.body_b = body_b;
-    sweep.pair_validated = false;
-    CastShapeCollector collector = cast_shape::create_collector(CollectorKind::CUSTOM);
-    collector.body_id_b = body_b->id;
-    collector.custom_add_hit = ccd_add_hit;
-    collector.context = &sweep;
-    collector.early_out_fraction = scalar::min(1.0f, exclusive_fraction_limit(sweep.cast->fraction_plus_slop));
-
+    CastShapeCollector collector = make_collector<MIXED>(sweep, body_b);
     sweep.cast_settings.active_edge_movement_direction = direction;
 
     narrowphase::cast_shape_vs_shape(collector, sweep.cast_settings, body_a.shape, sub_shape::builder(), transform::make(sim_a.position, sim_a.quaternion),
                                      direction, body_b->shape, sub_shape::builder(), transform::make(sim_b.position, sim_b.quaternion));
 
-    if (body_b->motion_type == MotionType::STATIC && !cast_shape::should_early_out(collector)) {
+    if (!MIXED && body_b->motion_type == MotionType::STATIC && !cast_shape::should_early_out(collector)) {
         visitor->early_out_fraction = collector.early_out_fraction;
     }
 }
@@ -232,6 +297,7 @@ static void report_hit(World &world, const CCDHit &hit) {
 
 static constexpr uint32_t CCD_MIN_RANGE = 4;
 
+template <bool MIXED>
 static void find_ccd_range(HitRange &range, World &world, uint32_t begin, uint32_t end, uint32_t worker_index) {
     WorkerContext &worker = world.workers[worker_index];
     range.worker = worker_index;
@@ -255,22 +321,28 @@ static void find_ccd_range(HitRange &range, World &world, uint32_t begin, uint32
         sweep.cast = &ccd_body;
         sweep.body_a = &body_a;
 
-        BodyVisitor visitor = body_visitor::create(visit_ccd_body, &sweep);
+        BodyVisitor visitor = body_visitor::create(visit_ccd_body<MIXED>, &sweep);
         visitor.early_out_fraction = 1.0f;
         visitor.cast_fat_leaves = true;
 
         filter::set_from_layer(body_filter, world.settings.layers, body_a.object_layer, body_a.collision_groups, body_a.collision_mask);
-        broadphase::cast_aabb(world.broadphase, world.bodies, bounds, ccd_body.displacement, body_filter, visitor);
+        if constexpr (MIXED) sweep.result = &world.ccd.results[i];
+        if (MIXED && world.ccd.paths[i].swept) {
+            broadphase::intersect_aabb(world.broadphase, world.bodies, world.ccd.paths[i].bounds, body_filter, visitor);
+        } else {
+            broadphase::cast_aabb(world.broadphase, world.bodies, bounds, ccd_body.displacement, body_filter, visitor);
+        }
         if (ccd_body.hit_body_index != ~0u) collect_hit(worker, sweep, i);
     }
     range.end = worker.ccd_hits.length;
 }
 
-[[gnu::noinline]] void find_contacts(World &world) {
+template <bool MIXED>
+static void find_all(World &world) {
     const uint32_t count = world.ccd.ccd_bodies.length;
     if (!count) return;
     const auto ranges = parallel_for_outputs(world.ccd_outputs, world, count, CCD_MIN_RANGE,
-        [&](HitRange &range, uint32_t begin, uint32_t end, uint32_t worker) { find_ccd_range(range, world, begin, end, worker); });
+        [&](HitRange &range, uint32_t begin, uint32_t end, uint32_t worker) { find_ccd_range<MIXED>(range, world, begin, end, worker); });
     for (uint32_t r = 0; r < ranges.length; r++) {
         const HitRange &range = ranges[r];
         const auto &hits = world.workers[range.worker].ccd_hits;
@@ -279,9 +351,14 @@ static void find_ccd_range(HitRange &range, World &world, uint32_t begin, uint32
     for (uint32_t w = 0; w < world.workers.length; w++) world.workers[w].ccd_hits.length = 0;
 }
 
+[[gnu::noinline]] void find_contacts(World &world) {
+    if (world.ccd.paths.length) find_all<true>(world);
+    else find_all<false>(world);
+}
+
 /** the world inverse inertia of a dynamic body at its rotation, scaled by a contact's inverse inertia scale */
-static Mat4f scaled_inverse_inertia(const BodySim &sim, float scale) {
-    const Mat4f inverse_inertia = motion_properties::get_inverse_inertia_for_rotation(sim.motion, mat4f::from_quat(sim.quaternion));
+static Mat4f scaled_inverse_inertia(const BodySim &sim, Quatf rotation, float scale) {
+    const Mat4f inverse_inertia = motion_properties::get_inverse_inertia_for_rotation(sim.motion, mat4f::from_quat(rotation));
     return scale == 1.0f ? inverse_inertia : mat4f::multiply_scalar(inverse_inertia, scale);
 }
 
@@ -289,7 +366,7 @@ static Mat4f scaled_inverse_inertia(const BodySim &sim, float scale) {
  * the impulse of a ccd contact on its dynamic body a: one velocity iteration of a normal part and, within the friction
  * cone, a friction part
  */
-template <MotionType TYPE_B>
+template <MotionType TYPE_B, bool MIXED>
 static void resolve_ccd_contact(World &world, const CCD::Body &ccd_body, RigidBody &body_a, RigidBody &body_b) {
     constexpr MotionType TYPE_A = MotionType::DYNAMIC;
     Bodies &bodies = world.bodies;
@@ -299,8 +376,21 @@ static void resolve_ccd_contact(World &world, const CCD::Body &ccd_body, RigidBo
     const Vec3f contact_point = ccd_body.contact_point;
     const Vec3f contact_normal = ccd_body.contact_normal;
     const Vec3f center_a = vec3f::scale_and_add(sim_a.center_of_mass_position, ccd_body.displacement, ccd_body.fraction);
+    Vec3f center_b = sim_b.center_of_mass_position;
+    Quatf rotation_a = sim_a.quaternion, rotation_b = sim_b.quaternion;
+    if constexpr (MIXED) {
+        const uint32_t index = (uint32_t)sim_a.ccd_body_index;
+        const bool linear = world.ccd.results[index].linear;
+        const auto &a = world.ccd.paths[index];
+        if (a.swept) rotation_a = linear ? a.sweep.end : toi::rotation_at(a.sweep, ccd_body.fraction);
+        if (sim_b.ccd_body_index >= 0) {
+            const auto &b = world.ccd.paths[(uint32_t)sim_b.ccd_body_index];
+            if (!linear || a.swept || b.swept) center_b = vec3f::scale_and_add(b.sweep.center, b.sweep.displacement, ccd_body.fraction);
+            if (b.swept) rotation_b = linear ? b.sweep.end : toi::rotation_at(b.sweep, ccd_body.fraction);
+        }
+    }
     const Vec3f r1_plus_u = vec3f::subtract(contact_point, center_a);
-    const Vec3f r2 = vec3f::subtract(contact_point, sim_b.center_of_mass_position);
+    const Vec3f r2 = vec3f::subtract(contact_point, center_b);
 
     const Vec3f v1 = bodies::get_velocity_at_point_com(bodies, body_a, r1_plus_u);
     const Vec3f v2 = TYPE_B != MotionType::STATIC ? bodies::get_velocity_at_point_com(bodies, body_b, r2) : vec3f::zero();
@@ -315,12 +405,12 @@ static void resolve_ccd_contact(World &world, const CCD::Body &ccd_body, RigidBo
     }
 
     const float inv_mass_a = settings.inv_mass_scale_1 * sim_a.motion.inv_mass;
-    const Mat4f inv_inertia_a = scaled_inverse_inertia(sim_a, settings.inv_inertia_scale_1);
+    const Mat4f inv_inertia_a = scaled_inverse_inertia(sim_a, rotation_a, settings.inv_inertia_scale_1);
     float inv_mass_b = 0.0f;
     Mat4f inv_inertia_b = mat4f::zero();
     if constexpr (TYPE_B == MotionType::DYNAMIC) {
         inv_mass_b = settings.inv_mass_scale_2 * sim_b.motion.inv_mass;
-        inv_inertia_b = scaled_inverse_inertia(sim_b, settings.inv_inertia_scale_2);
+        inv_inertia_b = scaled_inverse_inertia(sim_b, rotation_b, settings.inv_inertia_scale_2);
     }
 
     BodyState &state_a = bodies::state(bodies, body_a);
@@ -370,15 +460,16 @@ static void resolve_ccd_contact(World &world, const CCD::Body &ccd_body, RigidBo
     }
 }
 
+template <bool MIXED>
 static void apply_ccd(World &world, const CCD::Body &ccd_body, RigidBody &body_a, RigidBody &body_b) {
     if (body_b.motion_type == MotionType::DYNAMIC) {
         sleep::wake(world, &body_b);
         world.islands.list[body_b.island.island].awake_stamp = world.islands.stamp;
     }
     switch (body_b.motion_type) {
-        case MotionType::STATIC: resolve_ccd_contact<MotionType::STATIC>(world, ccd_body, body_a, body_b); break;
-        case MotionType::KINEMATIC: resolve_ccd_contact<MotionType::KINEMATIC>(world, ccd_body, body_a, body_b); break;
-        case MotionType::DYNAMIC: resolve_ccd_contact<MotionType::DYNAMIC>(world, ccd_body, body_a, body_b); break;
+        case MotionType::STATIC: resolve_ccd_contact<MotionType::STATIC, MIXED>(world, ccd_body, body_a, body_b); break;
+        case MotionType::KINEMATIC: resolve_ccd_contact<MotionType::KINEMATIC, MIXED>(world, ccd_body, body_a, body_b); break;
+        case MotionType::DYNAMIC: resolve_ccd_contact<MotionType::DYNAMIC, MIXED>(world, ccd_body, body_a, body_b); break;
     }
 }
 
@@ -387,7 +478,8 @@ struct CastReference {
     CCD::Body *cast;
 };
 
-[[gnu::noinline]] void resolve_contacts(World &world) {
+template <bool MIXED>
+static void resolve_all(World &world) {
     const auto casts = world.ccd.ccd_bodies;
     if (!casts.length) return;
     TempAllocator &temp = world.temp_allocator;
@@ -409,13 +501,29 @@ struct CastReference {
             if (other && other->fraction > cast.fraction) {
                 other->hit_body_index = ~0u;
                 other->fraction_plus_slop = cast.fraction;
+                if constexpr (MIXED) world.ccd.results[(uint32_t)index].linear = world.ccd.results[(uint32_t)bodies::sim(world.bodies, a).ccd_body_index].linear;
             }
-            if (!other || other->fraction >= cast.fraction) apply_ccd(world, cast, a, b);
+            if (!other || other->fraction >= cast.fraction) apply_ccd<MIXED>(world, cast, a, b);
         }
-        rigid_body_step::add_position_step(bodies::sim(world.bodies, a), vec3f::scale(cast.displacement, cast.fraction_plus_slop));
+        BodySim &sim = bodies::sim(world.bodies, a);
+        rigid_body_step::add_position_step(sim, vec3f::scale(cast.displacement, cast.fraction_plus_slop));
+        if constexpr (MIXED) {
+            const uint32_t index = (uint32_t)sim.ccd_body_index;
+            const auto &path = world.ccd.paths[index];
+            if (path.swept) {
+                sim.quaternion = world.ccd.results[index].linear ? path.sweep.end : toi::rotation_at(path.sweep, cast.fraction_plus_slop);
+                bodies::refresh_world_inverse_inertia(a, sim);
+                if (cast.fraction_plus_slop < 1.0f) world.islands.list[a.island.island].awake_stamp = world.islands.stamp;
+            }
+        }
     }
     temp_allocator::free_span(temp, scratch);
     temp_allocator::free_span(temp, order);
+}
+
+[[gnu::noinline]] void resolve_contacts(World &world) {
+    if (world.ccd.paths.length) resolve_all<true>(world);
+    else resolve_all<false>(world);
 }
 
 }  // namespace ccd

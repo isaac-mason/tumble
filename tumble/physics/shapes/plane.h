@@ -38,6 +38,7 @@ namespace plane {
 Shape *create(const PlaneShapeSettings &settings);
 /** bounds and volume after the fields changed */
 void update(Shape *shape);
+Plane world_plane(const Shape *shape, const Transform &transform);
 
 /** no mass: a plane is static */
 void compute_mass_properties(MassProperties &out, const Shape *shape);

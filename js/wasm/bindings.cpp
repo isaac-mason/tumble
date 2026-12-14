@@ -229,7 +229,8 @@ TUMBLE_BINDINGS {
     bind::enumeration<uint32_t>(b, "MotionQuality")
         .value("DISCRETE", MotionQuality::DISCRETE, "fast, but can tunnel through thin geometry at high speed.")
         .value("LINEAR_CAST", MotionQuality::LINEAR_CAST,
-               "cast along the velocity so a fast body cannot tunnel; dearer than discrete.");
+               "cast along the velocity so a fast body cannot tunnel; dearer than discrete.")
+        .value("SWEPT_CAST", MotionQuality::SWEPT_CAST, "experimental cast along the translation and shortest rotation arc.");
     bind::enumeration<uint32_t>(b, "MaterialCombineMode")
         .doc("how two bodies' friction or restitution combine; when the modes differ the more restrictive wins.")
         .value("AVERAGE", MaterialCombineMode::AVERAGE)

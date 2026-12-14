@@ -1,3 +1,4 @@
+#include "tumble/physics/shapes/plane.h"
 #include "physics/ccd_scene.h"
 #include "tumble/physics/ccd.h"
 #include "tumble/physics/shapes/compound.h"
@@ -793,4 +794,111 @@ void test_ccd_separating_impact_point_still_solves_the_normal_constraint(TestCtx
     CHECK(ctx, vec3f::x(rigid_body::get_linear_velocity(world, id)) > 48.0f);
     CHECK(ctx, vec3f::z(rigid_body::get_angular_velocity(world, id)) < 36.0f);
     release_world_scene(scene);
+}
+
+void test_ccd_swept_pure_spin_plane(TestCtx &ctx) {
+    for (int swept = 0; swept < 2; swept++) {
+        WorldScene scene = make_world_scene(ctx);
+        World &world = *scene.world;
+        add_body(scene, plane::create({}), MotionType::STATIC, {});
+        const auto quality = swept ? MotionQuality::SWEPT_CAST : MotionQuality::LINEAR_CAST;
+        const BodyId id = ccd_scene::blade(scene, ccd_scene::rod(), {0, 0.6f, 0}, quality);
+        step_world(world);
+        const BodySim &sim = bodies::sim(world.bodies, *bodies::get(world.bodies, id));
+        const float tip = 0.6f + vec3f::y(vec3f::transform_quat(vec3f::make(-2, -0.025f, 0), sim.quaternion));
+        CHECK(ctx, world.ccd.paths.length == (uint32_t)swept);
+        CHECK(ctx, world::contact_begin_events(world).length == (uint32_t)swept);
+        CHECK(ctx, near3(sim.center_of_mass_position, 0, 0.6f, 0, 1e-6f));
+        if (swept && world.ccd.paths.length) {
+            CHECK_NEAR(ctx, tip, 0.005f, toi::TOLERANCE);
+            const auto &cast = world.ccd.ccd_bodies[0];
+            CHECK(ctx, cast.fraction > 0 && cast.fraction < 1 && cast.fraction == cast.fraction_plus_slop);
+            CHECK(ctx, vec3f::z(rigid_body::get_angular_velocity(world, id)) < 30);
+            const auto inertia = motion_properties::get_inverse_inertia_for_rotation(sim.motion, mat4f::from_quat(sim.quaternion));
+            for (int i = 0; i < 3; i++) CHECK(ctx, v4f::all_true(v4f::eq(inertia.c[i], sim.motion.world_inverse_inertia.c[i])));
+            step_world(world, 0.0f);
+            CHECK(ctx, world.ccd.paths.length == 1);
+        } else CHECK(ctx, tip < -0.3f);
+        release_world_scene(scene);
+    }
+}
+
+void test_ccd_swept_clearance_and_axial_spin(TestCtx &ctx) {
+    for (int capsule = 0; capsule < 2; capsule++) {
+        WorldScene scene = make_world_scene(ctx);
+        World &world = *scene.world;
+        add_body(scene, plane::create({}), MotionType::STATIC, {});
+        Shape *shape = capsule ? capsule::create({.half_height_of_cylinder = 2, .radius = 0.025f}) : ccd_scene::rod();
+        const BodyId id = ccd_scene::blade(scene, shape, {0, capsule ? 2.1f : 0.1f, 0}, MotionQuality::SWEPT_CAST,
+                                           quatf::identity(), capsule ? vec3f::make(0, 30, 0) : vec3f::make(30, 0, 0));
+        const BodyId control = ccd_scene::blade(scene, shape, {10, 10, 0}, MotionQuality::DISCRETE,
+                                                quatf::identity(), rigid_body::get_angular_velocity(world, id));
+        step_world(world);
+        CHECK(ctx, world.ccd.paths.length == 1 && world.ccd.ccd_bodies[0].fraction_plus_slop == 1);
+        CHECK(ctx, world::contact_begin_events(world).length == 0);
+        CHECK(ctx, vec3f::exact_equals(rigid_body::get_angular_velocity(world, id), rigid_body::get_angular_velocity(world, control)));
+        CHECK(ctx, v4f::all_true(v4f::eq(rigid_body::get_quaternion(world, id).v, rigid_body::get_quaternion(world, control).v)));
+        release_world_scene(scene);
+    }
+}
+
+void test_ccd_swept_moving_pair_either_owner(TestCtx &ctx) {
+    for (int mode = 0; mode < 3; mode++) {
+        WorldScene scene = make_world_scene(ctx);
+        World &world = *scene.world;
+        BodyId bodies[2];
+        for (int i = 0; i < 2; i++) {
+            const auto quality = mode == i ? MotionQuality::LINEAR_CAST : MotionQuality::SWEPT_CAST;
+            bodies[i] = ccd_scene::blade(scene, sphere::create({.radius = 0.25f}), {i ? 1.0f : -1.0f, 0, 0}, quality);
+            rigid_body::set_linear_velocity(world, bodies[i], vec3f::make(i ? -120.0f : 120.0f, 0, 0));
+        }
+        step_world(world);
+        CHECK(ctx, world.ccd.paths.length == 2 && world.ccd.results[0].tests == 1 && world.ccd.results[1].tests == 0);
+        CHECK(ctx, world::contact_begin_events(world).length == 1);
+        for (int i = 0; i < 2; i++) {
+            CHECK_NEAR(ctx, world.ccd.ccd_bodies[i].fraction_plus_slop, 0.375f, 1e-5f);
+            CHECK_NEAR(ctx, vec3f::x(rigid_body::get_position(world, bodies[i])), i ? 0.25f : -0.25f, 1e-5f);
+            CHECK_NEAR(ctx, quatf::z(rigid_body::get_quaternion(world, bodies[i])), mode == i ? 0.2471f : 0.093f, 0.001f);
+        }
+        release_world_scene(scene);
+    }
+}
+
+void test_ccd_swept_wakes_sleeping_target(TestCtx &ctx) {
+    WorldScene scene = make_world_scene(ctx, [](WorldSettings &settings) { settings.gravity_enabled = false; });
+    World &world = *scene.world;
+    const BodyId target = add_body(scene, sphere::create({.radius = 0.12f}), MotionType::DYNAMIC, {-1.8f, 0, 0});
+    for (int i = 0; i < 35; i++) step_world(world);
+    CHECK(ctx, rigid_body::is_sleeping(world, target));
+    ccd_scene::blade(scene, ccd_scene::rod(), {0, 0.6f, 0});
+    step_world(world);
+    CHECK(ctx, !rigid_body::is_sleeping(world, target));
+    CHECK(ctx, vec3f::y(rigid_body::get_linear_velocity(world, target)) < 0);
+    CHECK(ctx, world.ccd.paths.length == 1 && world.ccd.results[0].failed == 0);
+    release_world_scene(scene);
+}
+
+void test_ccd_swept_arc_only_post_and_clearance(TestCtx &ctx) {
+    for (int clear = 0; clear < 2; clear++) {
+        WorldScene scene = make_world_scene(ctx);
+        World &world = *scene.world;
+        const float post = clear ? 2.06f : 1.985f;
+        add_body(scene, sphere::create({.radius = 0.02f}), MotionType::STATIC, {post, 0, 0});
+        const BodyId id = ccd_scene::blade(scene, ccd_scene::rod(), {}, MotionQuality::SWEPT_CAST,
+                                           quatf::set_axis_angle(vec3f::axis_z(), -0.25f));
+        const auto &sim = bodies::sim(world.bodies, *bodies::get(world.bodies, id));
+        CHECK(ctx, vec3f::x(sim.aabb.max) < post - 0.02f);
+        step_world(world);
+        CHECK(ctx, world.ccd.paths.length == 1 && (clear || world.ccd.results[0].tests == 1) && world.ccd.results[0].failed == 0);
+        if (!world.ccd.paths.length) { release_world_scene(scene); continue; }
+        const auto &path = world.ccd.paths[0].sweep;
+        CHECK(ctx, vec3f::x(vec3f::transform_quat(vec3f::make(2, -0.025f, 0), path.end)) < post - 0.02f);
+        const auto &cast = world.ccd.ccd_bodies[0];
+        CHECK(ctx, (cast.hit_body_index == ~0u) == (clear != 0));
+        if (!clear) {
+            const Quatf q = rigid_body::get_quaternion(world, id);
+            CHECK_NEAR(ctx, -2 * post * quatf::z(q) * quatf::w(q) - 0.025f, 0.02f, toi::TOLERANCE);
+        }
+        release_world_scene(scene);
+    }
 }

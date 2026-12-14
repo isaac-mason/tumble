@@ -170,7 +170,7 @@ float get_inner_radius(const Shape *) {
 }
 
 /** the plane in world space: scaled, then moved by the transform's rotation and translation */
-static Plane world_plane(const Shape *shape, const Transform &transform) {
+Plane world_plane(const Shape *shape, const Transform &transform) {
     const Plane scaled_plane = scale_plane(shapes::as<PlaneShape>(shape).plane, transform.scale);
     const Mat4f rotation_translation = mat4f::from_rotation_translation(transform.quaternion, transform.position);
     return transform_plane(scaled_plane, rotation_translation);

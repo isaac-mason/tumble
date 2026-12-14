@@ -8,6 +8,7 @@
 #include "tumble/physics/body/rigid_body_step.h"
 #include "tumble/physics/body/sleep.h"
 #include "tumble/physics/collision/narrowphase.h"
+#include "tumble/physics/collision/swept_cast.h"
 #include "tumble/physics/constraints/contact_solver.h"
 #include "tumble/physics/parallel_for.h"
 #include "tumble/physics/stage_runner.h"
@@ -563,24 +564,43 @@ static void finish_range(FinishOutput &out, World &world, const BodyState *state
         BodySim &sim = sims[i];
         RigidBody *body = world.bodies.pool[sim.body_index];
         const Vec3f displacement = states[i].position;
-        sim.quaternion = quatf::normalize(quatf::multiply(states[i].rotation, sim.quaternion));
-        bodies::refresh_world_inverse_inertia(*body, sim);
-
-        if (sim.motion.motion_quality == MotionQuality::LINEAR_CAST && body->motion_type == MotionType::DYNAMIC && !body->sensor) {
+        const Quatf end = quatf::normalize(quatf::multiply(states[i].rotation, sim.quaternion));
+        if (sim.motion.motion_quality != MotionQuality::DISCRETE && body->motion_type == MotionType::DYNAMIC && !body->sensor) {
             const float radius = shapes::get_shape_inner_radius(body->shape);
             const float threshold = world.settings.ccd.linear_cast_threshold * radius;
-            if (vec3f::squared_length(displacement) > threshold * threshold) {
-                rigid_body_step::derive_transform(*body, sim);
+            Vec3f travel = displacement;
+            bool swept = false;
+            bool linear = true;
+            if (sim.motion.motion_quality == MotionQuality::SWEPT_CAST) {
+                if (swept_cast::supports_mover(body->shape)) {
+                    linear = false;
+                    travel = motion_properties::apply_translation_dof_constraint(displacement, sim.motion.allowed_degrees_of_freedom);
+                    const float extent = vec3f::length(sim.max_extent);
+                    const float reach = swept_cast::angular_reach(extent, sim.quaternion, end);
+                    swept = !aabox::is_empty(sim.aabb) && vec3f::length(travel) + reach > threshold;
+                    if (swept) out.turns.push({out.ccd_bodies.length, end, extent, reach});
+                } else {
+                    out.downgraded++;
+                }
+            }
+            if (swept || (linear && vec3f::squared_length(travel) > threshold * threshold)) {
+                if (!swept) {
+                    sim.quaternion = end;
+                    bodies::refresh_world_inverse_inertia(*body, sim);
+                    rigid_body_step::derive_transform(*body, sim);
+                }
                 CCD::Body cast;
                 ccd::reset_ccd_body(cast);
                 cast.body_index = body->index;
-                cast.displacement = displacement;
+                cast.displacement = travel;
                 cast.threshold_sq = threshold * threshold;
                 cast.max_penetration = scalar::min(world.settings.ccd.max_penetration, world.settings.ccd.linear_cast_max_penetration * radius);
                 out.ccd_bodies.push(cast);
                 continue;
             }
         }
+        sim.quaternion = end;
+        bodies::refresh_world_inverse_inertia(*body, sim);
         rigid_body_step::add_position_step(sim, displacement);
         finish_body(out, world, body, sim);
     }
@@ -600,9 +620,20 @@ static void apply_finish(World &world, FinishOutput &out) {
     auto outputs = parallel_for_outputs(world.finish_outputs, world, bodies::awake_count(world.bodies), FINISH_MIN_RANGE,
         [&](FinishOutput &out, uint32_t begin, uint32_t end, uint32_t) { finish_range(out, world, states, begin, end); });
     uint32_t count = 0;
-    for (uint32_t b = 0; b < outputs.length; b++) count += outputs[b].ccd_bodies.length;
+    uint32_t turns = 0;
+    world.ccd.downgraded = 0;
+    for (uint32_t b = 0; b < outputs.length; b++) {
+        count += outputs[b].ccd_bodies.length;
+        turns += outputs[b].turns.length;
+        world.ccd.downgraded += outputs[b].downgraded;
+        outputs[b].downgraded = 0;
+    }
     auto &casts = world.ccd.ccd_bodies;
     casts = temp_allocator::allocate_span<CCD::Body>(world.temp_allocator, count);
+    if (turns) {
+        world.ccd.paths = temp_allocator::allocate_span<CCD::Path>(world.temp_allocator, count);
+        world.ccd.results = temp_allocator::allocate_span<CCD::Result>(world.temp_allocator, count);
+    }
     uint32_t offset = 0;
     for (uint32_t b = 0; b < outputs.length; b++) {
         auto &out = outputs[b];
@@ -611,6 +642,26 @@ static void apply_finish(World &world, FinishOutput &out) {
             for (uint32_t i = 0; i < out.ccd_bodies.length; i++) {
                 RigidBody &body = *world.bodies.pool[out.ccd_bodies[i].body_index];
                 bodies::sim(world.bodies, body).ccd_body_index = (int32_t)(offset + i);
+            }
+            if (turns) {
+                uint32_t next = 0;
+                for (uint32_t i = 0; i < out.ccd_bodies.length; i++) {
+                    const auto &cast = casts[offset + i];
+                    const auto &sim = bodies::sim(world.bodies, *world.bodies.pool[cast.body_index]);
+                    const bool swept = next < out.turns.length && out.turns[next].index == i;
+                    auto &path = world.ccd.paths[offset + i];
+                    path.sweep = {sim.center_of_mass_position, cast.displacement, sim.quaternion, sim.quaternion};
+                    path.swept = swept;
+                    if (swept) {
+                        const auto &turn = out.turns[next++];
+                        path.sweep.end = turn.end;
+                        path.bounds = swept_cast::sweep_bounds(path.sweep, sim.aabb, turn.radius, turn.reach);
+                    } else {
+                        path.bounds = swept_cast::translated_bounds(sim.aabb, cast.displacement, toi::PADDING);
+                    }
+                    world.ccd.results[offset + i] = {};
+                }
+                out.turns.length = 0;
             }
             offset += out.ccd_bodies.length;
             out.ccd_bodies.length = 0;
