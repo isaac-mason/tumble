@@ -1,6 +1,7 @@
 #include "tumble/physics/collision/time_of_impact.h"
 
 #include "tumble/math/plane3f.h"
+#include "tumble/physics/collision/toi_distance.h"
 
 TUMBLE_NAMESPACE_BEGIN
 
@@ -36,13 +37,45 @@ Vec3f point_motion(const Sweep &s, Vec3f point, float t) {
     return vec3f::add(s.displacement, vec3f::cross(spin, vec3f::subtract(point, center)));
 }
 
+static Vec3f rotate(Quatf q, Vec3f v) {
+    const Vec3f axis = quatf::xyz(q);
+    const Vec3f t = vec3f::scale_and_add(vec3f::cross(axis, v), v, quatf::w(q));
+    return vec3f::scale_and_add(v, vec3f::cross(axis, t), 2);
+}
+
+struct Pose {
+    Vec3f position;
+    Quatf rotation;
+
+    Vec3f vector(Vec3f v) const { return rotate(rotation, v); }
+    Vec3f inverse_vector(Vec3f v) const { return rotate(quatf::conjugate(rotation), v); }
+    Vec3f point(Vec3f v) const { return vec3f::add(position, vector(v)); }
+
+    Mat4f relative(const Pose &b) const {
+        const Vec3f u = quatf::xyz(rotation), v = quatf::xyz(b.rotation);
+        const Vec3f t = vec3f::scale_and_add(vec3f::cross(v, u), v, quatf::w(rotation));
+        const Vec3f axis = vec3f::scale_and_add(t, u, -quatf::w(b.rotation));
+        const float x = vec3f::x(axis), y = vec3f::y(axis), z = vec3f::z(axis);
+        const float w = quatf::w(rotation) * quatf::w(b.rotation) + vec3f::dot(u, v);
+        const Vec3f d = inverse_vector(vec3f::subtract(b.position, position));
+        return {{v4f::make(1 - 2 * (y * y + z * z), 2 * (x * y + z * w), 2 * (x * z - y * w), 0),
+                 v4f::make(2 * (x * y - z * w), 1 - 2 * (x * x + z * z), 2 * (y * z + x * w), 0),
+                 v4f::make(2 * (x * z + y * w), 2 * (y * z - x * w), 1 - 2 * (x * x + y * y), 0),
+                 v4f::set_lane<3>(d.v, 1.0f)}};
+    }
+};
+
 struct Operand {
     Sweep sweep;
     const ToiProxy &proxy;
 
-    Mat4f at(float t) const {
-        const Transform pose = pose_at(sweep, proxy.local, t);
-        return mat4f::from_rotation_translation(pose.quaternion, pose.position);
+    Pose at(float t) const {
+        Quatf q = interpolate(hemisphere(sweep), sweep.end, t);
+        const float w = quatf::w(q);
+        q = quatf::scale(q, 1.0f / scalar::sqrt(vec3f::squared_length(quatf::xyz(q)) + w * w));
+        const Vec3f end = vec3f::add(sweep.center, sweep.displacement);
+        const Vec3f center = vec3f::scale_and_add(vec3f::scale(sweep.center, 1.0f - t), end, t);
+        return {vec3f::add(center, rotate(q, proxy.local.position)), quatf::multiply(q, proxy.local.quaternion)};
     }
 };
 
@@ -58,38 +91,6 @@ struct Features {
     }
 };
 
-static Vec3f vertex(const Support &core, uint32_t i) {
-    if (core.get_support == support::triangle_support) return core.triangle.vertices[i];
-    const float *v = core.hull.soa_points + i;
-    const uint32_t stride = core.hull.point_stride;
-    return vec3f::scale(vec3f::make(*v, v[stride], v[stride * 2]), core.hull.output_scale);
-}
-
-static bool local_vertex(Vec3f &out, const ToiProxy &proxy, Vec3f p) {
-    Support &core = proxy.core;
-    if (core.get_support == support::sphere_support) out = vec3f::zero();
-    else if (core.get_support == support::point_support) out = core.point;
-    else if (core.get_support == support::box_support || core.get_support == support::capsule_support)
-        out = support::evaluate(core, p);
-    else {
-        float best = scalar::FLOAT_MAX;
-        bool unique = false;
-        for (uint32_t i = 0; i < proxy.count; i++) {
-            const Vec3f v = vertex(core, i);
-            const float d = vec3f::squared_distance(p, v);
-            if (d < best) {
-                best = d;
-                out = v;
-                unique = true;
-            } else if (d == best) {
-                unique = false;
-            }
-        }
-        return unique;
-    }
-    return true;
-}
-
 enum class Kind { FIXED, EDGES, FACE_A, FACE_B };
 
 struct Separation {
@@ -97,30 +98,25 @@ struct Separation {
     Vec3f first;
     Vec3f second;
 
-    Vec3f axis(const Mat4f &a, const Mat4f &b) const {
+    Vec3f axis(const Pose &a, const Pose &b) const {
         if (kind == Kind::FIXED) return first;
-        if (kind == Kind::FACE_A) return mat4f::multiply3x3_vec(a, first);
-        if (kind == Kind::FACE_B) return mat4f::multiply3x3_vec(b, first);
-        return vec3f::normalize(vec3f::cross(mat4f::multiply3x3_vec(a, first), mat4f::multiply3x3_vec(b, second)));
+        if (kind == Kind::FACE_A) return a.vector(first);
+        if (kind == Kind::FACE_B) return b.vector(first);
+        return vec3f::normalize(vec3f::cross(a.vector(first), b.vector(second)));
     }
 };
 
-static Vec3f difference(const Mat4f &a, Vec3f pa, const Mat4f &b, Vec3f pb) {
-    return vec3f::add(vec3f::subtract(mat4f::multiply3x3_vec(b, pb), mat4f::multiply3x3_vec(a, pa)),
-                      vec3f::subtract(mat4f::get_translation(b), mat4f::get_translation(a)));
+static Vec3f difference(const Pose &a, Vec3f pa, const Pose &b, Vec3f pb) {
+    return vec3f::add(vec3f::subtract(b.vector(pb), a.vector(pa)),
+                      vec3f::subtract(b.position, a.position));
 }
 
-static Separation make_separation(GjkCache &cache, const Operand &a, const Mat4f &ma, const Operand &b, const Mat4f &mb, Vec3f normal) {
+static Separation make_separation(const DistanceCache &cache, const Operand &a, const Pose &ma, const Operand &b, const Pose &mb, Vec3f normal) {
     const Separation fixed{Kind::FIXED, normal, {}};
     Features fa, fb;
     for (uint32_t i = 0; i < cache.size; i++) {
-        Vec3f pa, pb;
-        if (!local_vertex(pa, a.proxy, vec3f::load(cache.points_a[i])) ||
-            !local_vertex(pb, b.proxy, vec3f::load(cache.points_b[i]))) return fixed;
-        vec3f::store(cache.points_a[i], pa);
-        vec3f::store(cache.points_b[i], pb);
-        fa.add(pa);
-        fb.add(pb);
+        fa.add(cache.pairs[i].a);
+        fb.add(cache.pairs[i].b);
     }
     if (fa.count == 3 || fb.count == 3) {
         const bool face_a = fa.count == 3;
@@ -129,13 +125,13 @@ static Separation make_separation(GjkCache &cache, const Operand &a, const Mat4f
         if (!(vec3f::squared_length(axis) > 0.0f)) return fixed;
         const Vec3f center = vec3f::scale(vec3f::add(vec3f::add(p[0], p[1]), p[2]), 1.0f / 3.0f);
         const Vec3f delta = difference(ma, face_a ? center : fa.points[0], mb, face_a ? fb.points[0] : center);
-        if (vec3f::dot(delta, mat4f::multiply3x3_vec(face_a ? ma : mb, axis)) < 0.0f) axis = vec3f::negate(axis);
+        if (vec3f::dot(delta, (face_a ? ma : mb).vector(axis)) < 0.0f) axis = vec3f::negate(axis);
         return {face_a ? Kind::FACE_A : Kind::FACE_B, axis, center};
     }
     if (fa.count != 2 || fb.count != 2) return fixed;
     const Vec3f ea = vec3f::normalize(vec3f::subtract(fa.points[1], fa.points[0]));
     Vec3f eb = vec3f::normalize(vec3f::subtract(fb.points[1], fb.points[0]));
-    Vec3f axis = vec3f::cross(mat4f::multiply3x3_vec(ma, ea), mat4f::multiply3x3_vec(mb, eb));
+    Vec3f axis = vec3f::cross(ma.vector(ea), mb.vector(eb));
     const float tolerance = cache.size == 2 ? 0.05f : 0.005f;
     if (vec3f::squared_length(axis) < tolerance * tolerance) return fixed;
     if (vec3f::dot(axis, difference(ma, fa.points[0], mb, fb.points[0])) < 0.0f) {
@@ -143,7 +139,7 @@ static Separation make_separation(GjkCache &cache, const Operand &a, const Mat4f
         eb = vec3f::negate(eb);
     }
     const Separation edges{Kind::EDGES, ea, eb};
-    if (vec3f::dot(axis, edges.axis(a.at(1), b.at(1))) <= 0.0f) return {Kind::FIXED, vec3f::normalize(axis), {}};
+    if (vec3f::dot(axis, edges.axis(a.at(1), b.at(1))) < 0.0f) return {Kind::FIXED, vec3f::normalize(axis), {}};
     return edges;
 }
 
@@ -153,19 +149,21 @@ struct Witnesses {
 };
 
 static float find_min_separation(Witnesses &points, const Separation &s, const Operand &a, const Operand &b, float t) {
-    const Mat4f ma = a.at(t), mb = b.at(t);
+    const Pose ma = a.at(t), mb = b.at(t);
     const Vec3f n = s.axis(ma, mb);
     if (!(vec3f::squared_length(n) > 0.0f)) return scalar::INF;
-    points.a = s.kind == Kind::FACE_A ? s.second : support::evaluate(a.proxy.core, mat4f::multiply3x3_transposed_vec(ma, n));
-    points.b = s.kind == Kind::FACE_B ? s.second : support::evaluate(b.proxy.core, mat4f::multiply3x3_transposed_vec(mb, vec3f::negate(n)));
+    points.a = s.kind == Kind::FACE_A ? s.second : extremum(a.proxy, ma.inverse_vector(n));
+    points.b = s.kind == Kind::FACE_B ? s.second : extremum(b.proxy, mb.inverse_vector(vec3f::negate(n)));
+    if (s.kind == Kind::FACE_A || s.kind == Kind::FACE_B)
+        return vec3f::dot(n, vec3f::subtract(mb.point(points.b), ma.point(points.a)));
     return vec3f::dot(n, difference(ma, points.a, mb, points.b));
 }
 
 static float evaluate_separation(const Witnesses &points, const Separation &s, const Operand &a, const Operand &b, float t) {
-    const Mat4f ma = a.at(t), mb = b.at(t);
+    const Pose ma = a.at(t), mb = b.at(t);
     const Vec3f n = s.axis(ma, mb);
     if (!(vec3f::squared_length(n) > 0.0f)) return scalar::INF;
-    return vec3f::dot(n, vec3f::subtract(mat4f::multiply_vec3(mb, points.b), mat4f::multiply_vec3(ma, points.a)));
+    return vec3f::dot(n, vec3f::subtract(mb.point(points.b), ma.point(points.a)));
 }
 
 static bool advance(ToiResult &out, Separation s, const Operand &a, const Operand &b, float target) {
@@ -181,7 +179,6 @@ static bool advance(ToiResult &out, Separation s, const Operand &a, const Operan
             return false;
         }
         if (s2 >= target - TOLERANCE) {
-            if (!(upper > lower)) return false;
             out.fraction = upper;
             return true;
         }
@@ -196,7 +193,6 @@ static bool advance(ToiResult &out, Separation s, const Operand &a, const Operan
         uint32_t roots = 0;
         for (;;) {
             const float t = (roots & 1) ? lo + (target - s1) * (hi - lo) / (s2 - s1) : 0.5f * (lo + hi);
-            if (!(lo < t && t < hi)) return false;
             roots++;
             out.roots++;
             const float value = evaluate_separation(points, s, a, b, t);
@@ -205,7 +201,7 @@ static bool advance(ToiResult &out, Separation s, const Operand &a, const Operan
                 upper = t;
                 break;
             }
-            if (roots == MAX_ROOTS) return false;
+            if (roots == MAX_ROOTS) break;
             if (value > target) {
                 lo = t;
                 s1 = value;
@@ -220,14 +216,15 @@ static bool advance(ToiResult &out, Separation s, const Operand &a, const Operan
         }
         out.push_backs++;
     }
-    return false;
+    return true;
 }
 
 static bool finished(ToiResult &out, float target) {
     out.distances++;
     if (!__builtin_isfinite(out.distance)) return true;
     if (out.distance <= 0.0f) {
-        if (out.fraction == 0.0f) out.state = State::OVERLAPPED;
+        out.state = State::OVERLAPPED;
+        out.fraction = 0;
         return true;
     }
     if (!(vec3f::squared_length(out.normal) > 0.0f) ||
@@ -245,28 +242,19 @@ ToiResult time_of_impact(const Sweep &sa, const ToiProxy &pa, const Sweep &sb, c
     a.sweep.center = vec3f::zero();
     b.sweep.center = vec3f::subtract(sb.center, origin);
     const float target = scalar::max(convex_manifold::LINEAR_SLOP, pa.core.radius + pb.core.radius);
-    GjkCache cache = {};
+    DistanceCache cache = {};
     ToiResult out = {};
     pa.core.has_transform = false;
+    pb.core.has_transform = false;
     pa.core.add_radius = pb.core.add_radius = 0.0f;
     do {
-        const Mat4f ma = a.at(out.fraction), mb = b.at(out.fraction);
-        pb.core.transform = mat4f::multiply(mat4f::invert_rotation_translation(ma), mb);
-        pb.core.has_transform = true;
-        Simplex start;
-        gjk::restore_cache(start, cache, pb.core.transform);
-        Vec3f direction = mat4f::get_translation(pb.core.transform);
-        if (vec3f::squared_length(direction) == 0.0f) direction = vec3f::axis_x();
-        GjkClosestPoints closest;
-        const bool converged = gjk::closest_points_for_toi(closest, pa.core, pb.core, direction, start);
-        pb.core.has_transform = false;
-        if (!converged || !(closest.squared_distance < scalar::FLOAT_MAX)) break;
-        out.distance = scalar::sqrt(closest.squared_distance);
-        out.normal = mat4f::multiply3x3_vec(ma, vec3f::normalize(closest.penetration_axis));
-        out.point_a = vec3f::add(origin, mat4f::multiply_vec3(ma, closest.point_a));
-        out.point_b = vec3f::add(origin, mat4f::multiply_vec3(ma, closest.point_b));
+        const Pose ma = a.at(out.fraction), mb = b.at(out.fraction);
+        const Distance closest = distance_between(cache, pa, pb, ma.relative(mb));
+        out.distance = closest.distance;
+        out.normal = ma.vector(closest.normal);
+        out.point_a = vec3f::add(origin, ma.point(closest.point_a));
+        out.point_b = vec3f::add(origin, ma.point(closest.point_b));
         if (finished(out, target)) break;
-        gjk::store_cache(cache, closest.simplex, pb.core.transform);
         if (!advance(out, make_separation(cache, a, ma, b, mb, out.normal), a, b, target)) break;
     } while (true);
     return out;
@@ -287,7 +275,7 @@ ToiResult cast_plane(const Sweep &sa, const ToiProxy &pa, Plane plane) {
     do {
         Witnesses points;
         out.distance = find_min_separation(points, axis, a, b, out.fraction);
-        out.point_a = vec3f::add(origin, mat4f::multiply_vec3(a.at(out.fraction), points.a));
+        out.point_a = vec3f::add(origin, a.at(out.fraction).point(points.a));
         out.point_b = vec3f::scale_and_add(out.point_a, out.normal, out.distance);
         if (finished(out, target)) break;
     } while (advance(out, axis, a, b, target));

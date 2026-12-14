@@ -97,3 +97,42 @@ void test_toi_transient_crossing_with_separated_end_axis(TestCtx &ctx) {
     const auto result = toi::cast_plane(spin, {sphere, 1, tip}, wall);
     CHECK(ctx, result.state == toi::State::SEPARATED && result.distances == 1);
 }
+
+void test_toi_long_hull_near_triangle_edge(TestCtx &ctx) {
+    const Vec3f points[] = {
+        vec3f::make(0.37499994f, 0.25f, -0.649519086f), vec3f::make(0.75f, 0.25f, 0),
+        vec3f::make(0.37499997f, 0.25f, 0.649519086f), vec3f::make(-0.37500006f, 0.25f, 0.649519026f),
+        vec3f::make(-0.75f, 0.25f, -6.55670789e-08f), vec3f::make(-0.37499994f, 0.25f, -0.649519086f),
+        vec3f::make(-0.255421162f, 54.0385666f, -2.23296279e-08f), vec3f::make(-0.127710596f, 54.0385666f, 0.221201211f),
+        vec3f::make(0.127710566f, 54.0385666f, 0.221201226f), vec3f::make(0.255421162f, 54.0385666f, 0),
+        vec3f::make(0.127710551f, 54.0385666f, -0.221201226f), vec3f::make(-0.127710551f, 54.0385666f, -0.221201226f),
+        vec3f::make(-0.37499994f, 3.25f, -0.649519086f), vec3f::make(0.37499994f, 3.25f, -0.649519086f),
+        vec3f::make(-0.37500006f, 3.25f, 0.649519026f), vec3f::make(-0.75f, 3.25f, -6.55670789e-08f),
+        vec3f::make(0.37499997f, 3.25f, 0.649519086f), vec3f::make(0.75f, 3.25f, 0),
+    };
+    Support hull, triangle;
+    support::set_polygon_support(hull, points, 18);
+    const Transform local = transform::make(vec3f::make(-1.72037284e-09f, -18.8567944f, -3.87083876e-09f), quatf::identity());
+    {
+        const toi::Sweep sweep{vec3f::make(-25.7328358f, 3.95561075f, 65.157608f), vec3f::make(-0.184992671f, -0.269036055f, 0.00151547405f),
+                               quatf::make(0.153510898f, -0.198196948f, 0.613979638f, 0.748452723f),
+                               quatf::make(0.154586539f, -0.196607679f, 0.619724631f, 0.743901789f)};
+        support::set_triangle_support(triangle, vec3f::make(-11, 0.23511374f, 65),
+                                      vec3f::make(-11, 0.2322191f, 64.5f), vec3f::make(-11.5f, 0.319622457f, 64.5f));
+        const auto hit = toi::time_of_impact(stationary(), {triangle, 3}, sweep, {hull, 18, local});
+        CHECK(ctx, hit.state == toi::State::FAILED && hit.distances == 25);
+        CHECK_NEAR(ctx, hit.fraction, 0.734098017f, 1e-6f);
+        CHECK(ctx, vec3f::squared_length(hit.normal) > 0);
+    }
+    {
+        const toi::Sweep sweep{vec3f::make(28.1143894f, 1.13471878f, 73.7663498f), vec3f::make(0.162791312f, -0.273583025f, -0.00222965563f),
+                               quatf::make(-0.240731165f, -0.251876801f, -0.663306177f, 0.662292659f),
+                               quatf::make(-0.248514563f, -0.255032271f, -0.66716665f, 0.654284179f)};
+        support::set_triangle_support(triangle, vec3f::make(51, 0.209488839f, 73.5f),
+                                      vec3f::make(51, 0.22360757f, 74), vec3f::make(51.5f, 0.307769924f, 74));
+        const auto hit = toi::time_of_impact(stationary(), {triangle, 3}, sweep, {hull, 18, local});
+        CHECK(ctx, hit.state == toi::State::HIT && hit.distances == 6);
+        CHECK_NEAR(ctx, hit.fraction, 0.821024418f, 1e-6f);
+        CHECK(ctx, vec3f::squared_length(hit.normal) > 0);
+    }
+}

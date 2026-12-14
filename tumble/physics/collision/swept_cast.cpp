@@ -222,7 +222,8 @@ struct Query {
         result.roots += hit.roots;
         if (hit.state == toi::State::FAILED) result.failed++;
         else if (hit.fraction == 0.0f) result.initial++;
-        return hit.state == toi::State::HIT && hit.fraction > 0.0f && hit.fraction < 1.0f;
+        return (hit.state == toi::State::HIT || hit.state == toi::State::FAILED) && hit.fraction > 0.0f && hit.fraction < 1.0f &&
+               vec3f::squared_length(hit.normal) > 0 && __builtin_isfinite(hit.distance);
     }
 
     void make_hit(const Leaf &a, const Leaf &b, const toi::ToiResult &contact, uint32_t ordinal, const Surface *surface = nullptr) {
@@ -262,7 +263,7 @@ struct Query {
             hit = toi::time_of_impact(a.path.sweep, proxy_a, b.path.sweep, {core_b, vertex_count(b.shape), b.local});
         }
         if (accept(hit)) make_hit(a, b, hit, 0);
-        return hit.state != toi::State::FAILED;
+        return true;
     }
 
     void cast_triangle(const Leaf &a, const Leaf &b, Surface &surface, uint32_t ordinal) {
@@ -270,8 +271,25 @@ struct Query {
         const Vec3f normal = vec3f::cross(vec3f::subtract(v[1], v[0]), vec3f::subtract(v[2], v[0]));
         if (!(vec3f::squared_length(normal) > 0)) return;
         support::set_triangle_support(core_b, v[0], v[1], v[2]);
-        auto hit = toi::time_of_impact(a.path.sweep, {core_a, vertex_count(a.shape), a.local}, b.path.sweep, {core_b, 3, b.local});
-        if (!accept(hit)) return;
+        const toi::ToiProxy triangle{core_b, 3, b.local};
+        auto hit = toi::time_of_impact(b.path.sweep, triangle, a.path.sweep, {core_a, vertex_count(a.shape), a.local});
+        float radius = core_a.radius;
+        if (!accept(hit)) {
+            if (hit.fraction != 0) return;
+            const Vec3f scale = vec3f::abs(a.local.scale);
+            const float min_scale = scalar::min(vec3f::x(scale), scalar::min(vec3f::y(scale), vec3f::z(scale)));
+            const float slop = convex_manifold::LINEAR_SLOP;
+            radius = scalar::max(0.5f * min_scale * shapes::get_shape_inner_radius(a.shape), slop) + slop;
+            Support centroid;
+            support::set_point_support(centroid, vec3f::multiply(a.shape->center_of_mass, a.local.scale));
+            centroid.radius = radius;
+            hit = toi::time_of_impact(b.path.sweep, triangle, a.path.sweep, {centroid, 1, a.local});
+            if (!accept(hit)) return;
+        }
+        const Vec3f on_triangle = hit.point_a;
+        hit.point_a = hit.point_b;
+        hit.point_b = on_triangle;
+        hit.normal = vec3f::negate(hit.normal);
         const Transform pose = b.at(hit.fraction);
         const Quatf inverse = quatf::conjugate(pose.quaternion);
         const Vec3f motion = vec3f::subtract(toi::point_motion(a.path.sweep, hit.point_a, hit.fraction),
@@ -284,7 +302,10 @@ struct Query {
             const Vec3f fixed = active_edges::fix_normal(v[0], v[1], v[2], vec3f::negate(normal), surface.edges, point, axis, direction);
             hit.normal = vec3f::normalize(vec3f::transform_quat(fixed, pose.quaternion));
         }
+        const float saved = core_a.radius;
+        core_a.radius = radius;
         make_hit(a, b, hit, ordinal, &surface);
+        core_a.radius = saved;
     }
 
     void visit_targets(const Leaf &a, const Leaf &b, const AABox &bounds_a) {

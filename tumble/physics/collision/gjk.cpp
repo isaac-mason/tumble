@@ -591,8 +591,7 @@ void cast_shape(GjkCastShapeResult &out, const Mat4f &transform_a_to_b, Support 
     if (lambda > 0.0f && vec3f::dot(out.separating_axis, displacement) <= 0.0f) out.separating_axis = advance_axis;
 }
 
-template <uint32_t LIMIT>
-static bool closest_points_bounded(GjkClosestPoints &out, Support &support_a, Support &support_b, float tolerance,
+void closest_points(GjkClosestPoints &out, Support &support_a, Support &support_b, float tolerance,
                     Vec3f direction, float max_distance_squared, const Simplex *start) {
     const float squared_tolerance = tolerance * tolerance;
 
@@ -616,14 +615,14 @@ static bool closest_points_bounded(GjkClosestPoints &out, Support &support_a, Su
         if (closest_point_to_simplex.point_set == 0xf || closest_point_to_simplex.squared_distance <= squared_tolerance) {
             closest_point_to_simplex.point = vec3f::zero();
             closest_point_to_simplex.squared_distance = 0.0f;
-            iterations = LIMIT;
+            iterations = GJK_MAX_ITERATIONS;
         } else {
             previous_squared_distance = closest_point_to_simplex.squared_distance;
             closest_point_to_simplex.point = vec3f::negate(closest_point_to_simplex.point);
         }
     }
 
-    while (iterations++ < LIMIT) {
+    while (iterations++ < GJK_MAX_ITERATIONS) {
         // get support points for shape a and b in the direction of v
         const Vec3f p = support::evaluate(support_a, closest_point_to_simplex.point);
         const Vec3f q = support::evaluate(support_b, vec3f::negate(closest_point_to_simplex.point));
@@ -638,7 +637,7 @@ static bool closest_points_bounded(GjkClosestPoints &out, Support &support_a, Su
             out.squared_distance = scalar::FLOAT_MAX;
             out.penetration_axis = closest_point_to_simplex.point;
             simplex::copy(out.simplex, simplex);
-            return false;
+            return;
         }
 
         simplex.y[simplex.size] = w;
@@ -685,7 +684,7 @@ static bool closest_points_bounded(GjkClosestPoints &out, Support &support_a, Su
     if (simplex.size == 0) {
         out.squared_distance = scalar::FLOAT_MAX;
         out.penetration_axis = vec3f::zero();
-        return false;
+        return;
     }
 
     if (simplex.size < 4) witnesses(out.point_a, out.point_b, simplex, true);
@@ -693,16 +692,6 @@ static bool closest_points_bounded(GjkClosestPoints &out, Support &support_a, Su
     // store the separating axis / penetration axis
     out.penetration_axis = closest_point_to_simplex.point;
     out.squared_distance = closest_point_to_simplex.squared_distance;
-    return iterations > LIMIT && out.squared_distance > 0.0f;
-}
-
-void closest_points(GjkClosestPoints &out, Support &support_a, Support &support_b, float tolerance,
-                    Vec3f direction, float max_distance_squared, const Simplex *start) {
-    closest_points_bounded<GJK_MAX_ITERATIONS>(out, support_a, support_b, tolerance, direction, max_distance_squared, start);
-}
-
-bool closest_points_for_toi(GjkClosestPoints &out, Support &support_a, Support &support_b, Vec3f direction, const Simplex &start) {
-    return !closest_points_bounded<32>(out, support_a, support_b, 1e-4f, direction, scalar::FLOAT_MAX, &start);
 }
 
 static float simplex_metric(const Simplex &simplex) {
