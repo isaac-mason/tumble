@@ -15,10 +15,16 @@ static Quatf interpolate(Quatf start, Quatf end, float t) {
     return {v4f::add(quatf::scale(start, 1.0f - t).v, quatf::scale(end, t).v)};
 }
 
+static Quatf normalized_rotation(const Sweep &s, float t) {
+    const Quatf q = interpolate(hemisphere(s), s.end, t);
+    const float w = quatf::w(q);
+    return quatf::scale(q, 1.0f / scalar::sqrt(vec3f::squared_length(quatf::xyz(q)) + w * w));
+}
+
 Quatf rotation_at(const Sweep &s, float t) {
     if (t == 0.0f) return s.start;
     if (t == 1.0f) return s.end;
-    return quatf::normalize(interpolate(hemisphere(s), s.end, t));
+    return normalized_rotation(s, t);
 }
 
 Transform pose_at(const Sweep &s, const Transform &local, float t) {
@@ -70,9 +76,7 @@ struct Operand {
     const ToiProxy &proxy;
 
     Pose at(float t) const {
-        Quatf q = interpolate(hemisphere(sweep), sweep.end, t);
-        const float w = quatf::w(q);
-        q = quatf::scale(q, 1.0f / scalar::sqrt(vec3f::squared_length(quatf::xyz(q)) + w * w));
+        const Quatf q = normalized_rotation(sweep, t);
         const Vec3f end = vec3f::add(sweep.center, sweep.displacement);
         const Vec3f center = vec3f::scale_and_add(vec3f::scale(sweep.center, 1.0f - t), end, t);
         return {vec3f::add(center, rotate(q, proxy.local.position)), quatf::multiply(q, proxy.local.quaternion)};

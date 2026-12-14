@@ -257,20 +257,21 @@ struct Query {
                vec3f::squared_length(hit.normal) > 0 && __builtin_isfinite(hit.distance);
     }
 
-    void make_hit(const Leaf &a, const Leaf &b, const toi::ToiResult &contact, uint32_t ordinal, const Surface *surface = nullptr) {
+    void make_hit(const Leaf &a, const Leaf &b, const toi::ToiResult &contact, float radius, uint32_t ordinal,
+                  const Surface *surface = nullptr, bool centroid = false) {
         CastShapeHit hit = cast_shape::create_hit();
         hit.body_id_b = collector.body_id_b;
         hit.status = CastShapeStatus::COLLIDING;
         hit.fraction = contact.fraction;
         hit.penetration_axis = contact.normal;
         hit.normal = vec3f::negate(contact.normal);
-        hit.point_a = vec3f::scale_and_add(contact.point_a, contact.normal, core_a.radius);
+        hit.point_a = vec3f::scale_and_add(contact.point_a, contact.normal, radius);
         hit.point_b = vec3f::scale_and_add(contact.point_b, contact.normal, -core_b.radius);
-        const float gap = contact.distance - (core_a.radius + core_b.radius);
+        const float gap = contact.distance - (radius + core_b.radius);
         hit.penetration_depth = scalar::max(0.0f, -gap);
         hit.sub_shape_id_a = a.id.value;
         hit.sub_shape_id_b = b.id.value;
-        if (gap <= tolerance) {
+        if (!centroid && gap <= tolerance) {
             a.face_at(hit.face_a, hit.fraction, hit.normal);
             if (surface) {
                 const Transform pose = b.at(hit.fraction);
@@ -283,7 +284,7 @@ struct Query {
         ccd::add_toi_hit(collector, hit, ordinal);
     }
 
-    bool cast_leaf(const Leaf &a, const Leaf &b) {
+    void cast_leaf(const Leaf &a, const Leaf &b) {
         const toi::ToiProxy proxy_a{core_a, vertex_count(a.shape), a.local};
         toi::ToiResult hit;
         if (b.shape->type == ShapeType::PLANE) {
@@ -293,8 +294,7 @@ struct Query {
             shapes::set_shape_support(core_b, b.shape, b.local.scale);
             hit = toi::time_of_impact(a.path.sweep, proxy_a, b.path.sweep, {core_b, vertex_count(b.shape), b.local});
         }
-        if (accept(hit)) make_hit(a, b, hit, 0);
-        return true;
+        if (accept(hit)) make_hit(a, b, hit, core_a.radius, 0);
     }
 
     void cast_triangle(const Leaf &a, const Leaf &b, Surface &surface, uint32_t ordinal, const SurfaceBounds &bounds) {
@@ -307,7 +307,8 @@ struct Query {
         const float limit = collector.early_out_fraction;
         auto hit = toi::time_of_impact(b.path.sweep, triangle, a.path.sweep, {core_a, vertex_count(a.shape), a.local}, limit);
         float radius = core_a.radius;
-        if (!accept(hit)) {
+        const bool retry = !accept(hit);
+        if (retry) {
             if (hit.fraction != 0) return;
             const Vec3f scale = vec3f::abs(a.local.scale);
             const float min_scale = scalar::min(vec3f::x(scale), scalar::min(vec3f::y(scale), vec3f::z(scale)));
@@ -335,10 +336,7 @@ struct Query {
             const Vec3f fixed = active_edges::fix_normal(v[0], v[1], v[2], vec3f::negate(normal), surface.edges, point, axis, direction);
             hit.normal = vec3f::normalize(vec3f::transform_quat(fixed, pose.quaternion));
         }
-        const float saved = core_a.radius;
-        core_a.radius = radius;
-        make_hit(a, b, hit, ordinal, &surface);
-        core_a.radius = saved;
+        make_hit(a, b, hit, radius, ordinal, &surface, retry);
     }
 
     void visit_targets(const Leaf &a, const Leaf &b, const AABox &bounds_a) {
@@ -424,7 +422,8 @@ bool visit_pair(CastShapeCollector &collector, CCD::Result &result, const CastSh
     Query query{collector, result, settings, tolerance, {}, {}};
     if (vertex_count(first.shape) && vertex_count(second.shape)) {
         shapes::set_shape_support(query.core_a, first.shape, first.local.scale);
-        return query.cast_leaf(first, second);
+        query.cast_leaf(first, second);
+        return true;
     }
     if (!query.visit_leaves<true>(first, second, a.bounds)) return false;
     query.visit_leaves<false>(first, second, a.bounds);
