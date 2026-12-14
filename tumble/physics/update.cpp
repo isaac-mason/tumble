@@ -8,7 +8,7 @@
 #include "tumble/physics/body/rigid_body_step.h"
 #include "tumble/physics/body/sleep.h"
 #include "tumble/physics/collision/narrowphase.h"
-#include "tumble/physics/collision/swept_cast.h"
+#include "tumble/physics/collision/linear_angular_cast.h"
 #include "tumble/physics/constraints/contact_solver.h"
 #include "tumble/physics/parallel_for.h"
 #include "tumble/physics/stage_runner.h"
@@ -571,17 +571,17 @@ static void finish_range(FinishOutput &out, World &world, const BodyState *state
             Vec3f travel = displacement;
             bool swept = false;
             bool linear = true;
-            if (sim.motion.motion_quality == MotionQuality::SWEPT_CAST) {
-                if (swept_cast::supports_mover(body->shape)) {
+            if (sim.motion.motion_quality == MotionQuality::LINEAR_ANGULAR_CAST) {
+                if (linear_angular_cast::supports_mover(body->shape)) {
                     linear = false;
                     travel = motion_properties::apply_translation_dof_constraint(displacement, sim.motion.allowed_degrees_of_freedom);
                     const auto &sleeping = world.settings.sleeping;
                     const float sleep_speed = sleeping.allow_sleeping && sim.motion.allow_sleeping ? sleeping.point_velocity_sleep_threshold : 0.0f;
-                    if (!aabox::is_empty(sim.aabb) && swept_cast::fast_body(sim, states[i], travel, world.delta_time, radius, sleep_speed)) {
-                        swept = swept_cast::fast_shape(body->shape, {sim.center_of_mass_position, travel, sim.quaternion, end});
+                    if (!aabox::is_empty(sim.aabb) && linear_angular_cast::fast_body(sim, states[i], travel, world.delta_time, radius, sleep_speed)) {
+                        swept = linear_angular_cast::fast_shape(body->shape, {sim.center_of_mass_position, travel, sim.quaternion, end});
                         if (swept) {
                             const float extent = vec3f::length(sim.max_extent);
-                            out.turns.push({out.ccd_bodies.length, end, extent, swept_cast::angular_reach(extent, sim.quaternion, end)});
+                            out.turns.push({out.ccd_bodies.length, end, extent, linear_angular_cast::angular_reach(extent, sim.quaternion, end)});
                         }
                     }
                 } else {
@@ -660,9 +660,9 @@ static void apply_finish(World &world, FinishOutput &out) {
                     if (swept) {
                         const auto &turn = out.turns[next++];
                         path.sweep.end = turn.end;
-                        path.bounds = swept_cast::sweep_bounds(path.sweep, sim.aabb, turn.radius, turn.reach);
+                        path.bounds = linear_angular_cast::sweep_bounds(path.sweep, sim.aabb, turn.radius, turn.reach);
                     } else {
-                        path.bounds = swept_cast::translated_bounds(sim.aabb, cast.displacement, toi::PADDING);
+                        path.bounds = linear_angular_cast::translated_bounds(sim.aabb, cast.displacement, toi::PADDING);
                     }
                     world.ccd.results[offset + i] = {};
                 }

@@ -11,7 +11,7 @@
 #include "tumble/physics/body/sleep.h"
 #include "tumble/physics/collision/cast_utils.h"
 #include "tumble/physics/collision/narrowphase.h"
-#include "tumble/physics/collision/swept_cast.h"
+#include "tumble/physics/collision/linear_angular_cast.h"
 #include "tumble/physics/constraints/constraint_part/contact_constraint_part.h"
 #include "tumble/physics/contacts.h"
 #include "tumble/physics/filter.h"
@@ -203,7 +203,7 @@ static void visit_swept_pair(CCDSweep &sweep, const RigidBody &body_b, const Bod
     const auto &b = sim_b.ccd_body_index < 0 ? fixed : world.ccd.paths[(uint32_t)sim_b.ccd_body_index];
     if (!aabox::intersects(a.bounds, b.bounds)) return;
     CastShapeCollector collector = make_collector<true>(sweep, &body_b);
-    if (swept_cast::visit_pair(collector, *sweep.result, sweep.cast_settings, world.settings.ccd.manifold_tolerance,
+    if (linear_angular_cast::visit_pair(collector, *sweep.result, sweep.cast_settings, world.settings.ccd.manifold_tolerance,
                                body_a.shape, a, body_b.shape, b)) return;
     sweep.result->fallback++;
     if (!shapes::cast_fn(body_a.shape->type, body_b.shape->type)) {

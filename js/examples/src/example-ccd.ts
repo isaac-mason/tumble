@@ -96,7 +96,7 @@ for (let i = 0; i < 2; i++) {
         objectLayer: moving,
         motionType: MotionType.DYNAMIC,
         position: [-10, 1.5, z],
-        motionQuality: i === 0 ? MotionQuality.LINEAR_CAST : MotionQuality.SWEPT_CAST,
+        motionQuality: i === 0 ? MotionQuality.LINEAR_CAST : MotionQuality.LINEAR_ANGULAR_CAST,
         allowedDegreesOfFreedom: Dof.ROTATION_Y,
         angularDamping: 0,
     });
@@ -108,7 +108,7 @@ const panel = createPanel('continuous collision');
 panel.button('fire another', fire);
 addOverlayControls(overlay, panel);
 const stepTime = addWorldStats(panel, world);
-createInfo('linear cast catches the ball but misses the spinning tip. swept cast stops the other plank at its post');
+createInfo('linear cast catches the ball but misses the spinning tip. linear-angular cast stops the other plank at its post');
 
 loop(
     stepTime,

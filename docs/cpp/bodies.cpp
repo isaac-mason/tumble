@@ -267,7 +267,7 @@ int main() {
             .object_layer = moving,
             .motion_type = MotionType::DYNAMIC,
             .position = vec3f::make(15.0f, 0.6f, 0.0f),
-            .motion_quality = MotionQuality::SWEPT_CAST,
+            .motion_quality = MotionQuality::LINEAR_ANGULAR_CAST,
             .gravity_factor = 0.0f,
         });
         rigid_body::set_angular_velocity(*world, plank, vec3f::make(0.0f, 0.0f, 30.0f));

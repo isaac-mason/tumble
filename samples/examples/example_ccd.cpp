@@ -75,7 +75,7 @@ static void init(App &app) {
             .object_layer = state.layers.moving,
             .motion_type = MotionType::DYNAMIC,
             .position = vec3f::make(-10.0f, 1.5f, z),
-            .motion_quality = i == 0 ? MotionQuality::LINEAR_CAST : MotionQuality::SWEPT_CAST,
+            .motion_quality = i == 0 ? MotionQuality::LINEAR_CAST : MotionQuality::LINEAR_ANGULAR_CAST,
             .allowed_degrees_of_freedom = dof::ROTATION_Y,
             .angular_damping = 0.0f,
         });

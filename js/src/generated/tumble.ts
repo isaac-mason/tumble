@@ -7,7 +7,7 @@
 import type { Instance } from '../module.js';
 
 /** fnv-1a of the description the manifest produced; the wasm carries the same and the loader refuses a mismatch. */
-export const SCHEMA_HASH = 0x9571e592;
+export const SCHEMA_HASH = 0x5b6bc0e7;
 /** bytes of scratch the loader allocates for value params: the most any one call needs. */
 export const SCRATCH_BYTES = 416;
 
@@ -190,8 +190,8 @@ export const MotionQuality = {
     DISCRETE: 0,
     /** cast along the velocity so a fast body cannot tunnel; dearer than discrete. */
     LINEAR_CAST: 1,
-    /** experimental cast along the translation and shortest rotation arc. */
-    SWEPT_CAST: 2,
+    /** cast along the translation and shortest rotation arc. */
+    LINEAR_ANGULAR_CAST: 2,
 } as const;
 export type MotionQuality = (typeof MotionQuality)[keyof typeof MotionQuality];
 

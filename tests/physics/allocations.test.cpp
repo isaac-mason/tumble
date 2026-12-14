@@ -285,6 +285,6 @@ void test_allocations_continuous_collision_steps_without_allocating(TestCtx &ctx
     continuous_allocations(ctx, MotionQuality::LINEAR_CAST);
 }
 
-void test_allocations_swept_cast_steps_without_allocating(TestCtx &ctx) {
-    continuous_allocations(ctx, MotionQuality::SWEPT_CAST);
+void test_allocations_linear_angular_cast_steps_without_allocating(TestCtx &ctx) {
+    continuous_allocations(ctx, MotionQuality::LINEAR_ANGULAR_CAST);
 }

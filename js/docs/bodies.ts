@@ -181,7 +181,7 @@ const plank = rigidBody.create(world, {
     objectLayer: moving,
     motionType: MotionType.DYNAMIC,
     position: [25, 0.6, 0],
-    motionQuality: MotionQuality.SWEPT_CAST,
+    motionQuality: MotionQuality.LINEAR_ANGULAR_CAST,
     gravityFactor: 0,
 });
 rigidBody.setAngularVelocity(world, plank, [0, 0, 30]);

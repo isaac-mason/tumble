@@ -67,8 +67,8 @@
     },
     "example-ccd": {
         "title": "Continuous Collision",
-        "description": "Linear casting catches a ball travelling 60 m per step but misses a plank spinning in place. Swept casting stops a second plank when its tip hits a post.",
-        "tags": ["ccd", "motionQuality", "LINEAR_CAST", "SWEPT_CAST"],
+        "description": "Linear casting catches a ball travelling 60 m per step but misses a plank spinning in place. Linear-angular casting stops a second plank when its tip hits a post.",
+        "tags": ["ccd", "motionQuality", "LINEAR_CAST", "LINEAR_ANGULAR_CAST"],
         "category": "bodies"
     },
     "example-shapes": {

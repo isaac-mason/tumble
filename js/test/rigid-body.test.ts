@@ -22,14 +22,14 @@ import {
 import { makeScene, releaseScene, steps } from './helpers';
 
 describe('rigid bodies', () => {
-    test('swept cast clips the rotation of a blade above the floor', async () => {
-        expect([MotionQuality.DISCRETE, MotionQuality.LINEAR_CAST, MotionQuality.SWEPT_CAST]).toEqual([0, 1, 2]);
+    test('linear-angular cast clips the rotation of a blade above the floor', async () => {
+        expect([MotionQuality.DISCRETE, MotionQuality.LINEAR_CAST, MotionQuality.LINEAR_ANGULAR_CAST]).toEqual([0, 1, 2]);
         const scene = await makeScene((settings) => {
             settings.gravity = [0, 0, 0];
         });
         const { world } = scene;
         const blade = box.create({ halfExtents: [2, 0.025, 0.025] });
-        const ids = [undefined, MotionQuality.DISCRETE, MotionQuality.LINEAR_CAST, MotionQuality.SWEPT_CAST].map((quality, z) => {
+        const ids = [undefined, MotionQuality.DISCRETE, MotionQuality.LINEAR_CAST, MotionQuality.LINEAR_ANGULAR_CAST].map((quality, z) => {
             const id = rigidBody.create(world, {
                 shape: blade,
                 objectLayer: scene.moving,

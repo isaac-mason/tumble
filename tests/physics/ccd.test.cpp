@@ -1,4 +1,4 @@
-#include "tumble/physics/collision/swept_cast.h"
+#include "tumble/physics/collision/linear_angular_cast.h"
 #include "tumble/physics/shapes/plane.h"
 #include "tumble/physics/shapes/offset_center_of_mass.h"
 #include "tumble/physics/shapes/scaled.h"
@@ -805,7 +805,7 @@ void test_ccd_swept_pure_spin_plane(TestCtx &ctx) {
         WorldScene scene = make_world_scene(ctx);
         World &world = *scene.world;
         const BodyId ground = add_body(scene, plane::create({}), MotionType::STATIC, {});
-        const auto quality = swept ? MotionQuality::SWEPT_CAST : MotionQuality::LINEAR_CAST;
+        const auto quality = swept ? MotionQuality::LINEAR_ANGULAR_CAST : MotionQuality::LINEAR_CAST;
         const BodyId id = ccd_scene::blade(scene, ccd_scene::rod(), {0, 0.6f, 0}, quality);
         step_world(world);
         const BodySim &sim = bodies::sim(world.bodies, *bodies::get(world.bodies, id));
@@ -835,7 +835,7 @@ void test_ccd_swept_clearance_and_axial_spin(TestCtx &ctx) {
         World &world = *scene.world;
         add_body(scene, plane::create({}), MotionType::STATIC, {});
         Shape *shape = capsule ? capsule::create({.half_height_of_cylinder = 2, .radius = 0.025f}) : ccd_scene::rod();
-        const BodyId id = ccd_scene::blade(scene, shape, {0, capsule ? 2.1f : 0.1f, 0}, MotionQuality::SWEPT_CAST,
+        const BodyId id = ccd_scene::blade(scene, shape, {0, capsule ? 2.1f : 0.1f, 0}, MotionQuality::LINEAR_ANGULAR_CAST,
                                            quatf::identity(), capsule ? vec3f::make(0, 30, 0) : vec3f::make(30, 0, 0));
         const BodyId control = ccd_scene::blade(scene, shape, {10, 10, 0}, MotionQuality::DISCRETE,
                                                 quatf::identity(), rigid_body::get_angular_velocity(world, id));
@@ -854,7 +854,7 @@ void test_ccd_swept_moving_pair_either_owner(TestCtx &ctx) {
         World &world = *scene.world;
         BodyId bodies[2];
         for (int i = 0; i < 2; i++) {
-            const auto quality = mode == i ? MotionQuality::LINEAR_CAST : MotionQuality::SWEPT_CAST;
+            const auto quality = mode == i ? MotionQuality::LINEAR_CAST : MotionQuality::LINEAR_ANGULAR_CAST;
             bodies[i] = ccd_scene::blade(scene, sphere::create({.radius = 0.25f}), {i ? 1.0f : -1.0f, 0, 0}, quality);
             rigid_body::set_linear_velocity(world, bodies[i], vec3f::make(i ? -120.0f : 120.0f, 0, 0));
         }
@@ -890,7 +890,7 @@ void test_ccd_swept_arc_only_post_and_clearance(TestCtx &ctx) {
         World &world = *scene.world;
         const float post = clear ? 2.06f : 1.985f;
         add_body(scene, sphere::create({.radius = 0.02f}), MotionType::STATIC, {post, 0, 0});
-        const BodyId id = ccd_scene::blade(scene, ccd_scene::rod(), {}, MotionQuality::SWEPT_CAST,
+        const BodyId id = ccd_scene::blade(scene, ccd_scene::rod(), {}, MotionQuality::LINEAR_ANGULAR_CAST,
                                            quatf::set_axis_angle(vec3f::axis_z(), -0.25f));
         const auto &sim = bodies::sim(world.bodies, *bodies::get(world.bodies, id));
         CHECK(ctx, vec3f::x(sim.aabb.max) < post - 0.02f);
@@ -1055,12 +1055,12 @@ void test_ccd_swept_equal_translation_and_locked_pivot(TestCtx &ctx) {
         WorldScene scene = make_world_scene(ctx, gravity_off);
         World &world = *scene.world;
         auto settings = body_settings(ccd_scene::rod(), scene.moving, MotionType::DYNAMIC, {0, 0.6f, 0});
-        settings.motion_quality = MotionQuality::SWEPT_CAST;
+        settings.motion_quality = MotionQuality::LINEAR_ANGULAR_CAST;
         if (locked) settings.allowed_degrees_of_freedom = dof::ROTATION_Z;
         const BodyId id = rigid_body::create(world, settings);
         rigid_body::set_angular_velocity(world, id, vec3f::make(0, 0, 30));
         settings = body_settings(sphere::create({.radius = 0.1f}), scene.moving, MotionType::DYNAMIC, {-1.8f, 0, 0});
-        settings.motion_quality = MotionQuality::SWEPT_CAST;
+        settings.motion_quality = MotionQuality::LINEAR_ANGULAR_CAST;
         const BodyId target = rigid_body::create(world, settings);
         if (!locked) {
             rigid_body::set_linear_velocity(world, id, vec3f::make(5, 0, 0));
@@ -1080,7 +1080,7 @@ void test_ccd_swept_admission_uses_both_motion_estimates(TestCtx &ctx) {
     sim.quaternion = quatf::set_axis_angle(vec3f::axis_z(), 0.5f * scalar::PI);
     sim.max_extent = vec3f::make(20, 0.25f, 0.25f);
     BodyState state = body_state::at_rest();
-    const auto fast = [&]() { return swept_cast::fast_body(sim, state, state.position, 0.125f, 0.25f, 0.03f); };
+    const auto fast = [&]() { return linear_angular_cast::fast_body(sim, state, state.position, 0.125f, 0.25f, 0.03f); };
     state.position = vec3f::make(0.125f, 0, 0);
     CHECK(ctx, !fast());
     state.position = vec3f::make(0.126f, 0, 0);
@@ -1101,7 +1101,7 @@ void test_ccd_swept_admission_uses_both_motion_estimates(TestCtx &ctx) {
 void test_ccd_swept_slow_body_advances_without_a_cast(TestCtx &ctx) {
     WorldScene scene = make_world_scene(ctx, gravity_off);
     World &world = *scene.world;
-    const BodyId id = ccd_scene::blade(scene, sphere::create({.radius = 1}), {}, MotionQuality::SWEPT_CAST, quatf::identity(), {});
+    const BodyId id = ccd_scene::blade(scene, sphere::create({.radius = 1}), {}, MotionQuality::LINEAR_ANGULAR_CAST, quatf::identity(), {});
     rigid_body::set_linear_velocity(world, id, vec3f::make(6, 0, 0));
     step_world(world);
     CHECK(ctx, world.ccd.ccd_bodies.length == 0 && world.ccd.paths.length == 0);

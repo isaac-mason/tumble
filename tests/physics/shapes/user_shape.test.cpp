@@ -351,7 +351,7 @@ void test_user_shape_container_collides_by_its_leaves_and_asks_for_them_only_whe
     CHECK(ctx, plate_leaf_walks < 20);
 }
 
-void test_user_shape_swept_cast_linear_fallback(TestCtx &ctx) {
+void test_user_shape_linear_angular_cast_linear_fallback(TestCtx &ctx) {
     for (int moving = 0; moving < 2; moving++) {
         WorldScene scene = make_world_scene(ctx);
         init_with_ball();
@@ -360,7 +360,7 @@ void test_user_shape_swept_cast_linear_fallback(TestCtx &ctx) {
         Shape *built_in = sphere::create({.radius = 0.2f});
         add_body(scene, moving ? built_in : user, MotionType::STATIC, {});
         auto settings = body_settings(moving ? user : built_in, scene.moving, MotionType::DYNAMIC, {-2, 0, 0});
-        settings.motion_quality = MotionQuality::SWEPT_CAST;
+        settings.motion_quality = MotionQuality::LINEAR_ANGULAR_CAST;
         settings.gravity_factor = settings.angular_damping = settings.linear_damping = 0;
         const BodyId id = rigid_body::create(world, settings);
         rigid_body::set_linear_velocity(world, id, vec3f::make(240, 0, 0));

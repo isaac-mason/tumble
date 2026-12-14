@@ -1,4 +1,4 @@
-#include "tumble/physics/collision/swept_cast.h"
+#include "tumble/physics/collision/linear_angular_cast.h"
 
 #include "tumble/physics/collision/active_edges.h"
 #include "tumble/physics/body/rigid_body.h"
@@ -14,7 +14,7 @@
 
 TUMBLE_NAMESPACE_BEGIN
 
-namespace swept_cast {
+namespace linear_angular_cast {
 
 static Vec3f modified_cross(Vec3f rotation, Vec3f extent) {
     const V128 a = vec3f::abs(rotation).v;

@@ -1285,18 +1285,18 @@ Choose a motion quality when you create a body. Only awake, non-sensor dynamic b
 - `DISCRETE` (default) costs least. It checks contacts at each step and can miss a thin wall between steps.
 - `LINEAR_CAST` applies the full turn, then sweeps along the displacement. Use it for a fast ball. By default it
   casts when the centre travels more than 5% of the shape's inner radius. Spin alone never triggers it.
-- `SWEPT_CAST` sweeps translation and rotation together. It costs more. Use it when a rotor or a thrown plank can
+- `LINEAR_ANGULAR_CAST` sweeps translation and rotation together. It costs more. Use it when a rotor or a thrown plank can
   hit something with its tip even if its centre barely moves. The speed and travel tests include rotation and
   use half the inner radius as the travel threshold.
 
-`SWEPT_CAST` supports spheres, capsules, boxes and convex hulls, including shapes with a scale, a transform or
+`LINEAR_ANGULAR_CAST` supports spheres, capsules, boxes and convex hulls, including shapes with a scale, a transform or
 an offset centre of mass. Compounds of these shapes test fast children individually. Fixed planes and triangle
 meshes can be targets. Unsupported movers fall back to linear casting.
 
 When both bodies cast, only the one with the lower body ID checks the pair. It can miss a moving target if its
 sweep misses the target's starting bounds.
 
-A swept hit stops the turn and translation at impact. A linear hit allows additional travel along the contact
+A linear-angular hit stops the turn and translation at impact. A linear hit allows additional travel along the contact
 normal, limited by `settings.ccd.max_penetration` and a fraction of the inner radius (2 cm and 25% by default).
 
 A listener can reject a candidate during validation to let the cast keep searching. Turning the selected contact into
@@ -1321,7 +1321,7 @@ BodyId plank = rigid_body::create(*world, {
     .object_layer = moving,
     .motion_type = MotionType::DYNAMIC,
     .position = vec3f::make(15.0f, 0.6f, 0.0f),
-    .motion_quality = MotionQuality::SWEPT_CAST,
+    .motion_quality = MotionQuality::LINEAR_ANGULAR_CAST,
     .gravity_factor = 0.0f,
 });
 rigid_body::set_angular_velocity(*world, plank, vec3f::make(0.0f, 0.0f, 30.0f));

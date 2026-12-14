@@ -669,7 +669,7 @@ void test_user_shape_cells_swept_quad_halves_and_diagonal(TestCtx &ctx) {
         add_floor_body(scene, floor.shape);
         auto settings = body_settings(sphere::create({.radius = 0.1f}), scene.moving, MotionType::DYNAMIC,
                                       {1.5f + 0.25f * (float)half, 1, -1.5f});
-        settings.motion_quality = MotionQuality::SWEPT_CAST;
+        settings.motion_quality = MotionQuality::LINEAR_ANGULAR_CAST;
         settings.gravity_factor = settings.linear_damping = 0;
         const BodyId id = rigid_body::create(world, settings);
         rigid_body::set_linear_velocity(world, id, vec3f::make(0, -120, 0));
@@ -697,7 +697,7 @@ void test_user_shape_cells_swept_missing_pair_handler(TestCtx &ctx) {
     World &world = *scene.world;
     add_floor_body(scene, floor.shape);
     auto settings = body_settings(sphere::create({.radius = 0.1f}), scene.moving, MotionType::DYNAMIC, {0, 1, 0});
-    settings.motion_quality = MotionQuality::SWEPT_CAST;
+    settings.motion_quality = MotionQuality::LINEAR_ANGULAR_CAST;
     const BodyId id = rigid_body::create(world, settings);
     rigid_body::set_linear_velocity(world, id, vec3f::make(0, -120, 0));
     step_world(world);

@@ -219,7 +219,7 @@ inline void unblocked(TestCtx &ctx, Hash &hash, const WorldSettings::Tasks &task
     release_world_scene(scene);
 }
 
-inline BodyId blade(WorldScene &scene, Shape *shape, Float3 position, MotionQuality quality = MotionQuality::SWEPT_CAST,
+inline BodyId blade(WorldScene &scene, Shape *shape, Float3 position, MotionQuality quality = MotionQuality::LINEAR_ANGULAR_CAST,
                     Quatf rotation = quatf::identity(), Vec3f spin = vec3f::make(0, 0, 30)) {
     RigidBodySettings settings = body_settings(shape, scene.moving, MotionType::DYNAMIC, position);
     settings.motion_quality = quality;

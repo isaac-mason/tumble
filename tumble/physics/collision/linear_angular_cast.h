@@ -11,7 +11,7 @@ void add_toi_hit(CastShapeCollector &collector, const CastShapeHit &hit, uint32_
 
 }
 
-namespace swept_cast {
+namespace linear_angular_cast {
 
 constexpr float SAFETY_FACTOR = 0.5f;
 
