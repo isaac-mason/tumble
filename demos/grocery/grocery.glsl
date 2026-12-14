@@ -25,7 +25,7 @@ out vec3 local;
 out vec3 n;
 out vec4 paint;
 out vec4 world;
-out vec3 shadow;
+out vec4 shadow;
 flat out uint kind;
 vec3 rotate(vec3 v) {
     return v + 2.0 * cross(rotation.xyz, cross(rotation.xyz, v) + rotation.w * v);
@@ -41,7 +41,7 @@ void main() {
     paint = vec4(tint.rgb, point.w * 128.0);
     kind = mesh;
     vec2 d = p.xz - truck.xy;
-    shadow = vec3(dot(d,truck.zw),dot(d,vec2(-truck.w,truck.z)),length(eye.xyz-vec3(truck.x,1.15,truck.y)));
+    shadow = vec4(dot(d,truck.zw),dot(d,vec2(-truck.w,truck.z)),length(eye.xyz-vec3(truck.x,1.15,truck.y)),dot(v,normalize(right.xyz)));
 }
 @end
 
@@ -53,7 +53,7 @@ in vec3 local;
 in vec3 n;
 in vec4 paint;
 in vec4 world;
-in vec3 shadow;
+in vec4 shadow;
 flat in uint kind;
 layout(location=0) out vec4 frag;
 layout(location=1) out vec4 geometry;
@@ -61,7 +61,7 @@ void main() {
     float d = threshold(gl_FragCoord.xy);
     float z = world.w;
     vec3 p = world.xyz;
-    if (kind != 1u && kind != 2u && kind != 11u && z < shadow.z-3.2 && p.y > 0.04) discard;
+    if (kind != 1u && kind != 2u && kind != 11u && z < shadow.z-3.2 && p.y > 0.04 && (abs(shadow.w)<1.95+d*0.32 || p.y>4.0 || abs(p.x)>23.8 || abs(p.z)>28.8)) discard;
     vec3 texel = texelFetch(sampler2D(colormap,nearest_map),ivec2(int(paint.w+0.5),0),0).rgb;
     vec3 color = paint.w < 0.5 ? paint.rgb : texel;
     float light = dot(n,normalize(vec3(-0.5,0.85,0.38))) + d*0.23;
@@ -111,6 +111,7 @@ void main() {
 @include_block bayer
 layout(binding=0) uniform texture2D source;
 layout(binding=1) uniform texture2D normals;
+layout(binding=2) uniform texture2D hud;
 layout(binding=0) uniform sampler pixels;
 in vec2 uv;
 out vec4 frag;
@@ -129,6 +130,13 @@ void main() {
                                         texture(sampler2D(normals,pixels),uv-vec2(0,pixel.y)).w)));
     c = mix(c,vec3(0.08,0.065,0.17),ink*0.8*(1.0-smoothstep(0.38,0.66,a.w)*0.8));
     c = floor(c*23.0 + 0.5 + 0.48*threshold(uv*size))/23.0;
+    ivec2 at = ivec2(uv*size)-ivec2(8);
+    if(at.y>=328) at.y-=312;
+    else if(at.y>=16) at.y=32;
+    if(at.x>=0 && at.x<512 && at.y>=0 && at.y<32) {
+        vec4 overlay = texelFetch(sampler2D(hud,pixels),at,0);
+        c = mix(c,overlay.rgb,overlay.a);
+    }
     frag = vec4(c,1);
 }
 @end

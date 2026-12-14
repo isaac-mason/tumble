@@ -15,6 +15,7 @@
 #include "grocery.glsl.h"
 #include "samples/app/vec.h"
 #include "simulation.h"
+#include "hud.h"
 
 using tumble::Float3;
 
@@ -118,6 +119,7 @@ static void init() {
     sg_pipeline_desc resolve{};
     resolve.shader = sg_make_shader(post_shader_desc(sg_query_backend()));
     post = sg_make_pipeline(resolve);
+    screen.views[VIEW_hud] = create_hud();
     start_simulation();
 }
 
@@ -130,12 +132,15 @@ static camera_t camera(Float3 eye, Float3 target) {
     return {{eye.x, eye.y, eye.z}, {x.x, x.y, x.z}, {y.x, y.y, y.z}, {forward.x, forward.y, forward.z}, {}};
 }
 
+static bool show_hud = true;
+static bool following = true;
 static float orbit = -0.22f;
 static float elevation = 4.4f;
 
 static void event(const sapp_event *e) {
     if (e->type == SAPP_EVENTTYPE_UNFOCUSED) control(~0u, false);
     if (e->type == SAPP_EVENTTYPE_MOUSE_MOVE && (e->modifiers & SAPP_MODIFIER_LMB)) {
+        following = false;
         orbit -= e->mouse_dx * 0.007f;
         elevation = fminf(11, fmaxf(1, elevation + e->mouse_dy * 0.025f));
     }
@@ -157,10 +162,18 @@ static void event(const sapp_event *e) {
     case SAPP_KEYCODE_SPACE:
         control(BRAKE, down);
         break;
+    case SAPP_KEYCODE_T:
+        if (down) control(THREADS, true);
+        break;
+    case SAPP_KEYCODE_H:
+        if (down) show_hud = !show_hud;
+        break;
+    case SAPP_KEYCODE_B:
     case SAPP_KEYCODE_R:
         if (down) {
-            control(RESET, true);
-            orbit = 0;
+            control(e->key_code == SAPP_KEYCODE_B ? RESTOCK : RESET, true);
+            following = true;
+            orbit = -0.22f;
             elevation = 4.4f;
         }
         break;
@@ -171,11 +184,11 @@ static void event(const sapp_event *e) {
 
 static void draw() {
     const Frame &frame = latest_frame();
-    if (!frame.count) return;
+    if (!frame.count || sapp_width() <= 0 || sapp_height() <= 0) return;
     if (sapp_frame_count() % 15 == 0) {
         char title[80];
-        snprintf(title, sizeof(title), "Tumble | %d workers | %.2f ms | %d/%d awake", frame.workers, frame.milliseconds,
-                 frame.awake, frame.bodies);
+        snprintf(title, sizeof(title), "Tumble | %d worker%s | %.2f ms | %d/%d awake", frame.workers,
+                 frame.workers == 1 ? "" : "s", frame.milliseconds, frame.awake, frame.bodies);
 #ifdef __EMSCRIPTEN__
         emscripten_set_window_title(title);
 #else
@@ -183,8 +196,21 @@ static void draw() {
 #endif
     }
     const Instance &car = frame.instances[0];
-    const Float3 offset = vec::rotate(car.rotation, {8.5f * sinf(orbit), elevation, 8.5f * cosf(orbit)});
-    camera_t view = camera(vec::add(car.position, offset), vec::scale_and_add(car.position, {offset.x, 0, offset.z}, -0.32f));
+    static Float3 previous = car.position;
+    static auto heading = car.rotation;
+    static Float3 target = car.position;
+    const float dt = fminf(float(sapp_frame_duration()), 0.05f);
+    float movement = vec::length(vec::subtract(previous, car.position));
+    previous = car.position;
+    if (movement > 3) {
+        heading = car.rotation;
+        target = car.position;
+    }
+    if (following && movement > 0.01f && movement < 3) orbit *= expf(-dt * 2.1f);
+    heading = vec::quat_slerp(heading, car.rotation, 1 - expf(-dt * 9));
+    target = vec::lerp(target, car.position, 1 - expf(-dt * 21));
+    const Float3 offset = vec::rotate(heading, {8.5f * sinf(orbit), elevation, 8.5f * cosf(orbit)});
+    camera_t view = camera(vec::add(target, offset), vec::scale_and_add(target, {offset.x, 0, offset.z}, -0.32f));
     Float3 right = vec::rotate(car.rotation, {1, 0, 0});
     view.truck[0] = car.position.x;
     view.truck[1] = car.position.z;
@@ -192,6 +218,7 @@ static void draw() {
     view.truck[3] = right.z;
 
     resize();
+    update_hud(frame, show_hud, width);
     static Instance grouped[sizeof(Frame::instances) / sizeof(Instance)];
     int counts[MESH_COUNT]{};
     int starts[MESH_COUNT]{};

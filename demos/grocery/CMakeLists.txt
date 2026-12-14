@@ -5,7 +5,7 @@ FetchContent_Declare(sokol
 FetchContent_MakeAvailable(sokol)
 include(shaders.cmake)
 
-add_executable(grocery main.cpp interior.cpp store.cpp vehicle.cpp simulation.cpp sokol.cpp grocery.glsl.h)
+add_executable(grocery main.cpp hud.cpp interior.cpp store.cpp vehicle.cpp simulation.cpp sokol.cpp grocery.glsl.h)
 target_include_directories(grocery PRIVATE ${sokol_SOURCE_DIR} ${CMAKE_CURRENT_BINARY_DIR})
 target_link_libraries(grocery PRIVATE tumble::thread_pool)
 target_compile_options(grocery PRIVATE -Wall -Wextra -fno-exceptions -fno-rtti)
@@ -22,8 +22,12 @@ if(EMSCRIPTEN)
         -sPTHREAD_POOL_SIZE=4 -sALLOW_BLOCKING_ON_MAIN_THREAD=0
         -sINITIAL_MEMORY=134217728 -sSTACK_SIZE=1048576 -sDEFAULT_PTHREAD_STACK_SIZE=2097152
         -sENVIRONMENT=web,worker -sFILESYSTEM=0)
-    configure_file(index.html index.html COPYONLY)
-    configure_file(coi-serviceworker.js coi-serviceworker.js COPYONLY)
+    set_target_properties(grocery PROPERTIES RUNTIME_OUTPUT_DIRECTORY "${CMAKE_CURRENT_BINARY_DIR}/dist")
+    target_link_options(grocery PRIVATE --js-transform "python3 '${CMAKE_CURRENT_SOURCE_DIR}/browser.py'")
+    set_property(TARGET grocery APPEND PROPERTY LINK_DEPENDS "${CMAKE_CURRENT_SOURCE_DIR}/browser.py")
+    foreach(file index.html coi-serviceworker.js coi-serviceworker.LICENSE)
+        configure_file(${file} dist/${file} COPYONLY)
+    endforeach()
 elseif(APPLE)
     target_compile_definitions(grocery PRIVATE SOKOL_METAL)
     set_source_files_properties(sokol.cpp PROPERTIES COMPILE_OPTIONS "-xobjective-c++;-Wno-deprecated-enum-enum-conversion")

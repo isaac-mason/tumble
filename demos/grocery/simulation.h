@@ -2,7 +2,7 @@
 
 #include "tumble/math/types.h"
 
-enum Control : unsigned { GAS = 1, REVERSE = 2, LEFT = 4, RIGHT = 8, BRAKE = 16, RESET = 32 };
+enum Control : unsigned { GAS = 1, REVERSE = 2, LEFT = 4, RIGHT = 8, BRAKE = 16, RESET = 32, RESTOCK = 64, THREADS = 128 };
 
 enum Mesh { CUBE, TRUCK, WHEEL, CAN, CARTON, BOTTLE, APPLE, CEREAL, FRIDGE, BASKET, CASTERS, FLOOR, MESH_COUNT };
 

@@ -49,7 +49,8 @@ void Store::interior() {
     text(18, 6, -30.27f, .21f, "DAIRY", yellow);
     for (int aisle = 0; aisle < 6; aisle++) {
         float x = (aisle - 2.5f) * 7;
-        for (float z : {-10.5f, 16.5f}) {
+        {
+            float z = 16.5f;
             for (float side : {-.88f, .88f})
                 decorate({x + side, 8, z}, {.045f, 3.8f, .045f}, navy);
             decorate({x, 5.8f, z}, {2.72f, 1.75f, .18f}, navy);

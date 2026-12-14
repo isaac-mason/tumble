@@ -40,24 +40,36 @@ static void simulate() {
     world_settings::enable_collision(settings, moving, moving);
     world_settings::enable_collision(settings, moving, fixed);
     settings.ccd.linear_cast_threshold = 0.65f;
-    World *world = world::create(settings);
-    Store store(*world, moving, fixed);
+
     int back = 1;
     auto next = Clock::now();
     while (running) {
-        Frame &frame = frames[back];
-        const auto start = Clock::now();
-        store.drive(controls.fetch_and(~RESET));
-        world::step(*world, STEP);
-        store.collapse_displays();
-        frame.milliseconds = std::chrono::duration<float, std::milli>(Clock::now() - start).count();
-        frame.workers = world->settings.tasks.worker_count;
-        store.snapshot(frame);
-        back = pending.exchange(back | READY) & ~READY;
-        next = std::max(next + std::chrono::nanoseconds(16666667), Clock::now());
-        std::this_thread::sleep_until(next);
+        World *world = world::create(settings);
+        {
+            Store store(*world, moving, fixed);
+            while (running) {
+                unsigned keys = controls.fetch_and(~(RESET | RESTOCK | THREADS));
+                if (keys & THREADS) {
+                    auto &count = settings.tasks.worker_count;
+                    count = count == 1 ? WORKERS : 1;
+                    world::set_worker_count(*world, count);
+                }
+                if (keys & RESTOCK) break;
+                Frame &frame = frames[back];
+                const auto start = Clock::now();
+                store.drive(keys & ~(THREADS | RESTOCK));
+                world::step(*world, STEP);
+                store.collapse_displays();
+                frame.milliseconds = std::chrono::duration<float, std::milli>(Clock::now() - start).count();
+                frame.workers = world->settings.tasks.worker_count;
+                store.snapshot(frame);
+                back = pending.exchange(back | READY) & ~READY;
+                next = std::max(next + std::chrono::nanoseconds(16666667), Clock::now());
+                std::this_thread::sleep_until(next);
+            }
+        }
+        world::destroy(world);
     }
-    world::destroy(world);
     thread_pool::destroy(pool);
 }
 

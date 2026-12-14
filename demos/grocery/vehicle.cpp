@@ -22,6 +22,7 @@ Store::Store(World &world, uint32_t moving, uint32_t fixed)
                                        .linear_damping = 0.12f,
                                        .angular_damping = 1.3f,
                                        .friction = 0.16f,
+                                       .observes_contacts = true,
                                        .mass = MASS});
     ++bodies;
     rigid_body::sleep(world, truck);
@@ -41,6 +42,7 @@ void Store::drive(unsigned keys) {
     const Quatf rotation = rigid_body::get_quaternion(world, truck);
     const Vec3f forward = vec3f::transform_quat(vec3f::negate(vec3f::axis_z()), rotation);
     const float speed = vec3f::dot(rigid_body::get_linear_velocity(world, truck), forward);
+    approach_speed = std::abs(speed);
     const int turn = !!(keys & LEFT) - !!(keys & RIGHT);
     const int gas = !!(keys & GAS) - !!(keys & REVERSE);
     steer += (turn * 0.63f / (1 + 0.04f * std::abs(speed)) - steer) * 0.2f;

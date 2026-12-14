@@ -69,7 +69,8 @@ void Store::build() {
         float x = (aisle - 2.5f) * 7;
         for (int section = 0; section < 4; ++section) {
             float z = (section - 1.5f) * 9;
-            spawn(rack, {x, 0, z}, 0);
+            BodyId shelf = spawn(rack, {x, 0, z}, 0);
+            size_t begin = objects.size();
             decorate({x, 1.7f, z}, {0.12f, 3.4f, 5.7f}, 0x38556d);
             for (int level = 0; level < 5; ++level) {
                 float y = 0.21f + pitch * level;
@@ -99,6 +100,7 @@ void Store::build() {
                     }
                 }
             }
+            racks.push_back({shelf, begin, objects.size(), x});
         }
     }
 
@@ -132,6 +134,23 @@ void Store::build() {
 }
 
 void Store::collapse_displays() {
+    const auto hits = world::contact_begin_events(world);
+    for (uint32_t i = 0; i < hits.length && approach_speed > 3; i++) {
+        const auto &hit = hits[i];
+        const BodyId other = hit.body_id_a == truck ? hit.body_id_b : hit.body_id_a;
+        for (Rack &rack : racks) {
+            if (rack.body != other) continue;
+            for (size_t j = rack.begin; j < rack.end; j++) {
+                const Object &item = objects[j];
+                if (item.body == body_id::INVALID_BODY_ID || !rigid_body::is_sleeping(world, item.body)) continue;
+                float side = item.instance.position.x < rack.x ? -1 : 1;
+                float kick = scalar::min(approach_speed, 15) * (0.25f + float((item.body * 31) % 17) * 0.018f);
+                rigid_body::add_linear_velocity(world, item.body, vec3f::make(side * kick, 0.55f * kick, 0));
+            }
+            rack.begin = rack.end;
+        }
+    }
+
     for (auto &stack : displays) {
         bool disturbed = false;
         for (BodyId body : stack) {
@@ -141,8 +160,17 @@ void Store::collapse_displays() {
             }
         }
         if (!disturbed) continue;
-        for (BodyId body : stack)
+        Vec3f center = rigid_body::get_position(world, truck);
+        float speed = vec3f::length(rigid_body::get_linear_velocity(world, truck));
+        for (BodyId body : stack) {
             rigid_body::wake(world, body);
+            Vec3f delta = vec3f::subtract(rigid_body::get_position(world, body), center);
+            if (speed < 5 || vec3f::squared_length(delta) > 26) continue;
+            uint32_t seed = body * 2654435761u;
+            float strength = scalar::min(speed, 16) * (0.3f + (seed >> 24) * 0.002f);
+            Vec3f burst = vec3f::make(vec3f::x(delta) * 0.34f, 0.8f, ((seed >> 16) & 255) * 0.005f - 0.4f);
+            rigid_body::add_linear_velocity(world, body, vec3f::scale(burst, strength));
+        }
         stack.clear();
     }
 }

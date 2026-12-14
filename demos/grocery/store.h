@@ -22,6 +22,13 @@ struct Store {
     int bodies = 0;
     std::vector<Object> objects;
 
+    struct Rack {
+        tumble::BodyId body;
+        size_t begin, end;
+        float x;
+    };
+    std::vector<Rack> racks;
+    float approach_speed = 0;
     std::vector<tumble::BodyId> displays[2];
 
     Store(tumble::World &world, uint32_t moving, uint32_t fixed);
