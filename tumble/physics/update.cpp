@@ -890,7 +890,8 @@ static void add_group_stages(BlockPool &pool, SolveContext &solve, const Contact
         return;
     }
 
-    void *split_task = islands::enqueue_split(world);
+    islands::SplitTasks split_tasks;
+    islands::enqueue_split(world, split_tasks);
     JointContext joint_context = {nullptr, bodies::awake_count(world.bodies), substep_time, inv_substep_time,
                                   solver_settings.warm_starting};
 
@@ -967,7 +968,7 @@ static void add_group_stages(BlockPool &pool, SolveContext &solve, const Contact
 
     contact_solver::release(contacts, world.temp_allocator);
     timer.finish(world.profile.restitution_store);
-    task_dispatch::join(world, split_task);
+    islands::finish_split(split_tasks);
     task_dispatch::join(world, tree_task);
     islands::begin_finish(world.islands);
     temp_allocator::free(world.temp_allocator, motions, active_body_count);

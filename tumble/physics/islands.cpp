@@ -347,12 +347,11 @@ static void unite(uint32_t *parents, uint32_t a, uint32_t b) {
     }
 }
 
-static uint32_t find_components(World &world, uint32_t island_id, TempAllocator &temp) {
+static uint32_t find_components(World &world, uint32_t island_id, uint32_t *parents) {
     Bodies &bodies = world.bodies;
     Contacts &contacts = world.contacts;
     const Island &island = world.islands.list[island_id];
     const uint32_t count = island.bodies.count;
-    uint32_t *parents = temp_allocator::allocate<uint32_t>(temp, count);
     for (uint32_t i = 0; i < count; i++) parents[i] = i;
 
     uint32_t local = 0;
@@ -369,7 +368,7 @@ static uint32_t find_components(World &world, uint32_t island_id, TempAllocator 
             unite(parents, node(joint.body_index_a), node(joint.body_index_b));
     }
 
-    uint32_t *component_of_root = temp_allocator::allocate<uint32_t>(temp, count);
+    uint32_t *component_of_root = parents + count;
     for (uint32_t i = 0; i < count; i++) component_of_root[i] = NONE;
     uint32_t component_count = 0;
     for (uint32_t id = island.bodies.head; id != NONE; id = body_links(bodies, id).next) {
@@ -377,8 +376,6 @@ static uint32_t find_components(World &world, uint32_t island_id, TempAllocator 
         if (component_of_root[root] == NONE) component_of_root[root] = component_count++;
         bodies.pool[id]->island_scratch = component_of_root[root];
     }
-    temp_allocator::free(temp, component_of_root, count);
-    temp_allocator::free(temp, parents, count);
     return component_count;
 }
 
@@ -386,7 +383,7 @@ static uint32_t find_components(World &world, uint32_t island_id, TempAllocator 
  * the awake island as one island per connected set of its bodies, each holding the contacts and joints of its bodies in
  * the order the island had them, the islands made in the order of their first bodies
  */
-static void split(World &world, uint32_t island_id, TempAllocator &temp, bool finishing = false) {
+static void relink(World &world, const SplitCandidate &candidate, bool finishing) {
     Bodies &bodies = world.bodies;
     Contacts &contacts = world.contacts;
     Constraints &constraints = world.constraints;
@@ -394,13 +391,14 @@ static void split(World &world, uint32_t island_id, TempAllocator &temp, bool fi
     const auto contact_of = [&](uint32_t i) -> IslandLinks & { return contact_links(contacts, i); };
     const auto joint_of = [&](uint32_t i) -> IslandLinks & { return joint_links(constraints, i); };
 
-    const uint32_t component_count = find_components(world, island_id, temp);
+    const uint32_t island_id = candidate.id;
+    const uint32_t component_count = candidate.components;
     if (component_count == 1) {
         world.islands.list[island_id].constraint_remove_count = 0;
         return;
     }
 
-    uint32_t *island_ids = temp_allocator::allocate<uint32_t>(temp, component_count);
+    uint32_t *island_ids = candidate.scratch;
     for (uint32_t i = 0; i < component_count; i++) island_ids[i] = create_island(world);
 
     Island &base = world.islands.list[island_id];
@@ -437,7 +435,13 @@ static void split(World &world, uint32_t island_id, TempAllocator &temp, bool fi
 
     islands.list[island_id].constraint_remove_count = 0;
     destroy_island(world, island_id);
-    temp_allocator::free(temp, island_ids, component_count);
+}
+
+static void split(World &world, uint32_t island_id, TempAllocator &temp) {
+    const uint32_t size = 2 * world.islands.list[island_id].bodies.count;
+    auto *scratch = temp_allocator::allocate<uint32_t>(temp, size);
+    relink(world, {island_id, find_components(world, island_id, scratch), scratch}, false);
+    temp_allocator::free(temp, scratch, size);
 }
 
 bool sleep_body(World &world, RigidBody &body) {
@@ -492,32 +496,72 @@ static bool collect_candidates(World &world) {
         const auto &motion = bodies::sim(world.bodies, *body).motion;
         if (!motion.allow_sleeping || body->sensor || motion.sleep_test_timer < world.settings.sleeping.time_before_sleep) continue;
         island.constraint_remove_count = 0;
-        if (island.bodies.count > 1) islands.candidates.push(body->island.island);
+        if (island.bodies.count > 1) islands.candidates.push({body->island.island, 0, nullptr});
     }
     return islands.candidates.length != 0;
 }
 
-static void split_candidates(World &world, bool finishing) {
-    temp_allocator::grow(world.split_allocator);
-    const auto &candidates = world.islands.candidates;
-    for (uint32_t i = 0; i < candidates.length; i++) split(world, candidates[i], world.split_allocator, finishing);
-}
-
 static void split_task(void *context) {
-    split_candidates(*static_cast<World *>(context), false);
+    auto &tasks = *static_cast<SplitTasks *>(context);
+    World &world = *tasks.world;
+    auto &candidates = world.islands.candidates;
+    for (;;) {
+        const uint32_t index = __atomic_fetch_add(&tasks.next, 1u, __ATOMIC_RELAXED);
+        if (index >= candidates.length) return;
+        SplitCandidate &candidate = candidates[index];
+        candidate.components = find_components(world, candidate.id, candidate.scratch);
+    }
 }
 
-void *enqueue_split(World &world) {
-    if (!world.settings.sleeping.allow_sleeping || !world.islands.split_pending) return nullptr;
+static void start_tasks(World &world, SplitTasks &tasks, bool finishing) {
+    auto &candidates = world.islands.candidates;
+    temp_allocator::grow(world.split_allocator);
+    uint32_t size = 0;
+    for (uint32_t i = 0; i < candidates.length; i++) size += 2 * world.islands.list[candidates[i].id].bodies.count;
+    tasks.scratch = temp_allocator::allocate_span<uint32_t>(world.split_allocator, size);
+    auto *scratch = tasks.scratch.data;
+    for (uint32_t i = 0; i < candidates.length; i++) {
+        candidates[i].scratch = scratch;
+        scratch += 2 * world.islands.list[candidates[i].id].bodies.count;
+    }
+    tasks.world = &world;
+    tasks.next = 0;
+    const uint32_t workers = task_dispatch::worker_count(world);
+    tasks.count = candidates.length < workers ? candidates.length : workers;
+    for (uint32_t i = finishing ? 1 : 0; i < tasks.count; i++) tasks.handles[i] = task_dispatch::submit(world, split_task, &tasks);
+    if (finishing) {
+        tasks.handles[0] = nullptr;
+        split_task(&tasks);
+    }
+}
+
+static void join_tasks(SplitTasks &tasks, bool finishing) {
+    World &world = *tasks.world;
+    for (uint32_t i = 0; i < tasks.count; i++) task_dispatch::join(world, tasks.handles[i]);
+    const auto &candidates = world.islands.candidates;
+    for (uint32_t i = 0; i < candidates.length; i++) relink(world, candidates[i], finishing);
+    temp_allocator::free_span(world.split_allocator, tasks.scratch);
+}
+
+void enqueue_split(World &world, SplitTasks &tasks) {
+    tasks.count = 0;
+    if (!world.settings.sleeping.allow_sleeping || !world.islands.split_pending) return;
     world.islands.split_pending = false;
-    if (!collect_candidates(world)) return nullptr;
-    return task_dispatch::submit(world, split_task, &world);
+    if (collect_candidates(world)) start_tasks(world, tasks, false);
+}
+
+void finish_split(SplitTasks &tasks) {
+    if (tasks.count) join_tasks(tasks, false);
 }
 
 void sleep_islands(World &world) {
     Islands &islands = world.islands;
     if (!world.settings.sleeping.allow_sleeping || !islands.sleepy.length) return;
-    if (collect_candidates(world)) split_candidates(world, true);
+    if (collect_candidates(world)) {
+        SplitTasks tasks;
+        start_tasks(world, tasks, true);
+        join_tasks(tasks, true);
+    }
 
     for (uint32_t i = world.bodies.sets.sets[solver_set::AWAKE].islands.length; i-- > 0;) {
         const uint32_t id = world.bodies.sets.sets[solver_set::AWAKE].islands[i];

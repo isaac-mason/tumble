@@ -43,6 +43,12 @@ struct Island {
     uint32_t awake_stamp = 0;
 };
 
+struct SplitCandidate {
+    uint32_t id;
+    uint32_t components;
+    uint32_t *scratch;
+};
+
 struct Islands {
     ConstraintGraph graph;
     /** by island id; a free record is kept for the next island to take */
@@ -52,7 +58,7 @@ struct Islands {
     uint32_t stamp;
     /** the dynamic bodies that ended the step ready to sleep */
     collections::Array<BodyId> sleepy;
-    collections::Array<uint32_t> candidates;
+    collections::Array<SplitCandidate> candidates;
     bool split_pending;
 };
 
@@ -88,7 +94,16 @@ bool sleep_body(World &world, RigidBody &body);
 void begin_finish(Islands &islands);
 void finish_body(FinishOutput &out, Islands &islands, RigidBody *body, BodySim &sim, const WorldSettings &settings, float delta_time);
 void merge_finish(Islands &islands, FinishOutput &out);
-void *enqueue_split(World &world);
+struct SplitTasks {
+    World *world;
+    collections::Span<uint32_t> scratch;
+    uint32_t next;
+    uint32_t count;
+    void *handles[MAX_WORKER_COUNT];
+};
+
+void enqueue_split(World &world, SplitTasks &tasks);
+void finish_split(SplitTasks &tasks);
 /** puts to sleep each awake island no body kept awake */
 void sleep_islands(World &world);
 
