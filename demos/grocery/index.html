@@ -1,0 +1,21 @@
+<!doctype html>
+<html lang="en">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Tumble • Grocery</title>
+<style>
+html,body,canvas{margin:0;width:100%;height:100%;display:block;overflow:hidden;background:#19223c;color:#fff;font:18px monospace}
+</style>
+<canvas id="canvas" tabindex="0" oncontextmenu="event.preventDefault()"></canvas>
+<script src="coi-serviceworker.js"></script>
+<script>
+var Module = {canvas:document.getElementById('canvas')};
+if (crossOriginIsolated) {
+    const script = document.createElement('script');
+    script.src = 'grocery.js';
+    document.body.append(script);
+} else {
+    document.body.prepend('Enabling cross-origin isolation. Use HTTPS or localhost.');
+}
+</script>
+</html>

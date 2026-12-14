@@ -37,6 +37,22 @@
             }
         },
         {
+            "name": "demo",
+            "inherits": "release",
+            "cacheVariables": {
+                "TUMBLE_DEMOS": "ON",
+                "TUMBLE_BUILD_TESTS": "OFF",
+                "TUMBLE_BUILD_EXAMPLES": "OFF",
+                "TUMBLE_INSTALL": "OFF"
+            }
+        },
+        {
+            "name": "demo-web",
+            "inherits": "demo",
+            "binaryDir": "${sourceDir}/build/demo/web",
+            "toolchainFile": "$env{EMSDK}/upstream/emscripten/cmake/Modules/Platform/Emscripten.cmake"
+        },
+        {
             "name": "samples",
             "generator": "Ninja",
             "binaryDir": "${sourceDir}/build/samples/native",
@@ -60,6 +76,8 @@
         { "name": "gcc", "configurePreset": "gcc" },
         { "name": "asan", "configurePreset": "asan" },
         { "name": "ubsan", "configurePreset": "ubsan" },
+        { "name": "demo", "configurePreset": "demo" },
+        { "name": "demo-web", "configurePreset": "demo-web" },
         { "name": "samples", "configurePreset": "samples" },
         { "name": "samples-web", "configurePreset": "samples-web" }
     ],
