@@ -17,21 +17,42 @@ static Vec3f first(const ToiProxy &proxy) {
     return support::evaluate(proxy.core, vec3f::splat(-1.0f));
 }
 
+static uint32_t support_index(const Support &core, Vec3f axis) {
+    const auto &hull = core.hull;
+    const uint32_t stride = hull.point_stride;
+    const float *x = hull.soa_points, *y = x + stride, *z = y + stride;
+    const V128 scale = v4f::splat(hull.output_scale);
+    const Vec3f origin = vertex(core, 0);
+    const V128 ox = v4f::splat(vec3f::x(origin)), oy = v4f::splat(vec3f::y(origin)), oz = v4f::splat(vec3f::z(origin));
+    const V128 dx = v4f::splat(vec3f::x(axis)), dy = v4f::splat(vec3f::y(axis)), dz = v4f::splat(vec3f::z(axis));
+    V128 maximum = v4f::zero(), indices = v4f::zero();
+    V128 index = v4f::make(0, 1, 2, 3);
+    for (uint32_t i = 0; i < stride; i += 4) {
+        const V128 px = v4f::sub(v4f::mul(v4f::load4(x + i), scale), ox);
+        const V128 py = v4f::sub(v4f::mul(v4f::load4(y + i), scale), oy);
+        const V128 pz = v4f::sub(v4f::mul(v4f::load4(z + i), scale), oz);
+        const V128 value = v4f::add(v4f::add(v4f::mul(px, dx), v4f::mul(py, dy)), v4f::mul(pz, dz));
+        indices = v4f::select(index, indices, v4f::gt(value, maximum));
+        maximum = v4f::max(maximum, value);
+        index = v4f::add(index, v4f::splat(4));
+    }
+    V128 best = v4f::max(maximum, v4f::shuffle<2, 3, 0, 1>(maximum));
+    best = v4f::max(best, v4f::shuffle<1, 0, 3, 2>(best));
+    V128 winner = v4f::select(indices, v4f::splat((float)support::MAX_HULL_POINTS), v4f::eq(maximum, best));
+    winner = v4f::min(winner, v4f::shuffle<2, 3, 0, 1>(winner));
+    return (uint32_t)v4f::lane<0>(v4f::min(winner, v4f::shuffle<1, 0, 3, 2>(winner)));
+}
+
 Vec3f extremum(const ToiProxy &proxy, Vec3f direction) {
     const auto &core = proxy.core;
-    if (core.get_support != support::hull_support && core.get_support != support::triangle_support) return support::evaluate(proxy.core, direction);
-    const Vec3f origin = vertex(core, 0);
-    Vec3f point = origin;
-    float maximum = 0.0f;
-    for (uint32_t i = 1; i < proxy.count; i++) {
-        const Vec3f v = vertex(core, i);
-        const float value = vec3f::dot(direction, vec3f::subtract(v, origin));
-        if (value > maximum) {
-            maximum = value;
-            point = v;
-        }
+    if (core.get_support == support::hull_support) return vertex(core, support_index(core, direction));
+    if (core.get_support == support::triangle_support) {
+        const Vec3f *v = core.triangle.vertices;
+        const float b = vec3f::dot(direction, vec3f::subtract(v[1], v[0]));
+        const float c = vec3f::dot(direction, vec3f::subtract(v[2], v[0]));
+        return c > b && c > 0 ? v[2] : b > 0 ? v[1] : v[0];
     }
-    return point;
+    return support::evaluate(proxy.core, direction);
 }
 
 struct Vertex {
