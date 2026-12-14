@@ -71,6 +71,28 @@ static void concatenate(IslandList &target, uint32_t target_island, IslandList &
     source = {};
 }
 
+static void add_edge(collections::Array<IslandEdge> &edges, IslandLinks &links, uint32_t id, uint32_t a, uint32_t b) {
+    links.index = edges.length;
+    edges.push({id, a, b});
+}
+
+template <typename LinksOf>
+static void remove_edge(collections::Array<IslandEdge> &edges, IslandLinks &links, LinksOf links_of) {
+    const uint32_t index = links.index;
+    edges.swap_remove(index);
+    if (index < edges.length) links_of(edges[index].id).index = index;
+    links.index = NONE;
+}
+
+template <typename LinksOf>
+static void merge_edges(collections::Array<IslandEdge> &target, const collections::Array<IslandEdge> &source, LinksOf links_of) {
+    target.reserve(target.length + source.length);
+    for (uint32_t i = 0; i < source.length; i++) {
+        const IslandEdge &edge = source[i];
+        add_edge(target, links_of(edge.id), edge.id, edge.a, edge.b);
+    }
+}
+
 static uint32_t create_island(World &world) {
     Islands &islands = world.islands;
     uint32_t id;
@@ -133,6 +155,8 @@ static uint32_t merge(World &world, uint32_t a, uint32_t b) {
     concatenate(big.bodies, big_id, small.bodies, [&](uint32_t i) -> IslandLinks & { return body_links(bodies, i); });
     concatenate(big.contacts, big_id, small.contacts, [&](uint32_t i) -> IslandLinks & { return contact_links(contacts, i); });
     concatenate(big.joints, big_id, small.joints, [&](uint32_t i) -> IslandLinks & { return joint_links(constraints, i); });
+    merge_edges(big.contact_edges, small.contact_edges, [&](uint32_t i) -> IslandLinks & { return contact_links(contacts, i); });
+    merge_edges(big.joint_edges, small.joint_edges, [&](uint32_t i) -> IslandLinks & { return joint_links(constraints, i); });
     big.constraint_remove_count += small.constraint_remove_count;
     big.awake_stamp = big.awake_stamp > small.awake_stamp ? big.awake_stamp : small.awake_stamp;
     small.constraint_remove_count = 0;
@@ -142,6 +166,9 @@ static uint32_t merge(World &world, uint32_t a, uint32_t b) {
 
 void add_body(World &world, RigidBody &body) {
     TUMBLE_ASSERT(body.motion_type == MotionType::DYNAMIC && body.set_index == solver_set::AWAKE && body.island.island == NONE);
+    auto &parents = world.islands.parents;
+    if (parents.length <= body.index) parents.resize(body.index + 1);
+    parents[body.index] = body.index;
     const uint32_t id = create_island(world);
     Bodies &bodies = world.bodies;
     append(world.islands.list[id].bodies, id, body.index, [&](uint32_t i) -> IslandLinks & { return body_links(bodies, i); });
@@ -165,12 +192,14 @@ void link_contact(World &world, int32_t contact_index) {
     if (body_a.motion_type == MotionType::DYNAMIC && bodies::is_sleeping(body_a)) wake_set(world, body_a.set_index);
     if (body_b.motion_type == MotionType::DYNAMIC && bodies::is_sleeping(body_b)) wake_set(world, body_b.set_index);
     contact.touching = true;
-    contact.connects_dynamic_bodies = body_a.island.island != NONE && body_b.island.island != NONE;
     constraint_graph::add_contact(world.islands.graph, world.contacts, world.bodies, contact_index);
     TUMBLE_ASSERT(body_a.island.island != NONE || body_b.island.island != NONE);
 
     const uint32_t id = merge(world, body_a.island.island, body_b.island.island);
     Contacts &contacts = world.contacts;
+    if (body_a.island.island != NONE && body_b.island.island != NONE) {
+        add_edge(world.islands.list[id].contact_edges, contact_links(contacts, contact_index), contact_index, body_a.index, body_b.index);
+    }
     append(world.islands.list[id].contacts, id, (uint32_t)contact_index, [&](uint32_t i) -> IslandLinks & { return contact_links(contacts, i); });
 }
 
@@ -185,8 +214,12 @@ void unlink_contact(Islands &islands, Contacts &contacts, int32_t contact_index)
     const uint32_t island_id = contacts.contact_islands[(uint32_t)contact_index].island;
     if (island_id == NONE) return;
     Island &island = islands.list[island_id];
+    IslandLinks &links = contact_links(contacts, contact_index);
+    if (links.index != NONE) {
+        remove_edge(island.contact_edges, links, [&](uint32_t i) -> IslandLinks & { return contact_links(contacts, i); });
+        mark_removal(islands, island);
+    }
     remove(island.contacts, (uint32_t)contact_index, [&](uint32_t i) -> IslandLinks & { return contact_links(contacts, i); });
-    if (contacts.contacts[contact_index].connects_dynamic_bodies) mark_removal(islands, island);
 }
 
 static void remove_joint_from_set(World &world, ConstraintBase &joint) {
@@ -226,6 +259,9 @@ void link_joint(World &world, ConstraintBase &joint) {
     const uint32_t id = merge(world, body_a.island.island, body_b.island.island);
     Constraints &constraints = world.constraints;
     Island &island = world.islands.list[id];
+    if (body_a.island.island != NONE && body_b.island.island != NONE) {
+        add_edge(island.joint_edges, joint.island, joint.id, body_a.index, body_b.index);
+    }
     append(island.joints, id, joint.id, [&](uint32_t i) -> IslandLinks & { return joint_links(constraints, i); });
     add_joint_to_set(world, joint, island.set_index);
 }
@@ -234,6 +270,9 @@ void unlink_joint(World &world, ConstraintBase &joint) {
     if (joint.island.island == NONE) return;
     Constraints &constraints = world.constraints;
     Island &island = world.islands.list[joint.island.island];
+    if (joint.island.index != NONE) {
+        remove_edge(island.joint_edges, joint.island, [&](uint32_t i) -> IslandLinks & { return joint_links(constraints, i); });
+    }
     remove(island.joints, joint.id, [&](uint32_t i) -> IslandLinks & { return joint_links(constraints, i); });
     mark_removal(world.islands, island);
     remove_joint_from_set(world, joint);
@@ -336,47 +375,36 @@ static uint32_t find_root(uint32_t *parents, uint32_t node) {
     return node;
 }
 
-static void unite(uint32_t *parents, uint32_t a, uint32_t b) {
-    const uint32_t root_a = find_root(parents, a);
-    const uint32_t root_b = find_root(parents, b);
-    if (root_a == root_b) return;
-    if (root_a < root_b) {
-        parents[root_b] = root_a;
-    } else {
-        parents[root_a] = root_b;
+static void unite(uint32_t *parents, const collections::Array<IslandEdge> &edges, uint32_t *changed, uint32_t &count) {
+    for (uint32_t i = 0; i < edges.length; i++) {
+        const uint32_t a = find_root(parents, edges[i].a);
+        const uint32_t b = find_root(parents, edges[i].b);
+        if (a == b) continue;
+        const uint32_t child = a < b ? b : a;
+        parents[child] = a < b ? a : b;
+        changed[count++] = child;
     }
 }
 
-static uint32_t find_components(World &world, uint32_t island_id, uint32_t *parents) {
-    Bodies &bodies = world.bodies;
-    Contacts &contacts = world.contacts;
+static uint32_t find_components(World &world, uint32_t island_id, uint32_t *changed) {
     const Island &island = world.islands.list[island_id];
-    const uint32_t count = island.bodies.count;
-    for (uint32_t i = 0; i < count; i++) parents[i] = i;
-
-    uint32_t local = 0;
-    for (uint32_t id = island.bodies.head; id != NONE; id = body_links(bodies, id).next) bodies.pool[id]->island_scratch = local++;
-    const auto node = [&](uint32_t id) { return bodies.pool[id]->island_scratch; };
-    for (uint32_t id = island.contacts.head; id != NONE; id = contact_links(contacts, id).next) {
-        if (!contacts.contacts[id].connects_dynamic_bodies) continue;
-        const uint64_t pair = contacts.contact_bodies[id];
-        unite(parents, node((uint32_t)pair), node((uint32_t)(pair >> 32)));
+    uint32_t *parents = world.islands.parents.data;
+    uint32_t count = 0;
+    unite(parents, island.contact_edges, changed, count);
+    unite(parents, island.joint_edges, changed, count);
+    const uint32_t components = island.bodies.count - count;
+    if (components > 1) {
+        Bodies &bodies = world.bodies;
+        uint32_t next = 0;
+        for (uint32_t id = island.bodies.head; id != NONE; id = body_links(bodies, id).next) {
+            uint32_t &component = bodies.pool[find_root(parents, id)]->island.index;
+            if (component == NONE) component = next++;
+            bodies.pool[id]->island.index = component;
+        }
+        TUMBLE_ASSERT(next == components);
     }
-    for (uint32_t id = island.joints.head; id != NONE; id = joint_links(world.constraints, id).next) {
-        const ConstraintBase &joint = joint_at(world.constraints, id);
-        if (body_links(bodies, joint.body_index_a).island == island_id && body_links(bodies, joint.body_index_b).island == island_id)
-            unite(parents, node(joint.body_index_a), node(joint.body_index_b));
-    }
-
-    uint32_t *component_of_root = parents + count;
-    for (uint32_t i = 0; i < count; i++) component_of_root[i] = NONE;
-    uint32_t component_count = 0;
-    for (uint32_t id = island.bodies.head; id != NONE; id = body_links(bodies, id).next) {
-        const uint32_t root = find_root(parents, node(id));
-        if (component_of_root[root] == NONE) component_of_root[root] = component_count++;
-        bodies.pool[id]->island_scratch = component_of_root[root];
-    }
-    return component_count;
+    for (uint32_t i = 0; i < count; i++) parents[changed[i]] = changed[i];
+    return components;
 }
 
 /**
@@ -414,7 +442,8 @@ static void relink(World &world, const SplitCandidate &candidate, bool finishing
     for (uint32_t id = base_bodies.head; id != NONE; id = next) {
         RigidBody &body = *bodies.pool[id];
         next = body.island.next;
-        const uint32_t target = island_ids[body.island_scratch];
+        const uint32_t target = island_ids[body.island.index];
+        body.island.index = NONE;
         append(islands.list[target].bodies, target, id, body_of);
         if (finishing && body.keep_awake) islands.list[target].awake_stamp = islands.stamp;
     }
@@ -433,12 +462,20 @@ static void relink(World &world, const SplitCandidate &candidate, bool finishing
         append(islands.list[target].joints, target, id, joint_of);
     }
 
+    for (uint32_t i = 0; i < base.contact_edges.length; i++) {
+        const IslandEdge &edge = base.contact_edges[i];
+        add_edge(islands.list[contact_of(edge.id).island].contact_edges, contact_links(contacts, edge.id), edge.id, edge.a, edge.b);
+    }
+    for (uint32_t i = 0; i < base.joint_edges.length; i++) {
+        const IslandEdge &edge = base.joint_edges[i];
+        add_edge(islands.list[joint_of(edge.id).island].joint_edges, joint_links(constraints, edge.id), edge.id, edge.a, edge.b);
+    }
     islands.list[island_id].constraint_remove_count = 0;
     destroy_island(world, island_id);
 }
 
 static void split(World &world, uint32_t island_id, TempAllocator &temp) {
-    const uint32_t size = 2 * world.islands.list[island_id].bodies.count;
+    const uint32_t size = world.islands.list[island_id].bodies.count;
     auto *scratch = temp_allocator::allocate<uint32_t>(temp, size);
     relink(world, {island_id, find_components(world, island_id, scratch), scratch}, false);
     temp_allocator::free(temp, scratch, size);
@@ -517,12 +554,12 @@ static void start_tasks(World &world, SplitTasks &tasks, bool finishing) {
     auto &candidates = world.islands.candidates;
     temp_allocator::grow(world.split_allocator);
     uint32_t size = 0;
-    for (uint32_t i = 0; i < candidates.length; i++) size += 2 * world.islands.list[candidates[i].id].bodies.count;
+    for (uint32_t i = 0; i < candidates.length; i++) size += world.islands.list[candidates[i].id].bodies.count;
     tasks.scratch = temp_allocator::allocate_span<uint32_t>(world.split_allocator, size);
     auto *scratch = tasks.scratch.data;
     for (uint32_t i = 0; i < candidates.length; i++) {
         candidates[i].scratch = scratch;
-        scratch += 2 * world.islands.list[candidates[i].id].bodies.count;
+        scratch += world.islands.list[candidates[i].id].bodies.count;
     }
     tasks.world = &world;
     tasks.next = 0;

@@ -98,7 +98,6 @@ struct Contacts {
         uint32_t colour;
         uint32_t graph_index;
         bool touching;
-        bool connects_dynamic_bodies;
         bool pair_rejected;
         /** its entry in Contacts::leaf_caches, -1 for none */
         int32_t leaf_cache_index;

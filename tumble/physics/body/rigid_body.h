@@ -186,8 +186,6 @@ struct RigidBody {
 
     /** the island of a dynamic body, in the list of bodies of its island; none for any other */
     IslandLinks island;
-    /** its place in the island being split, while that runs */
-    uint32_t island_scratch;
 
     /** the solver set holding its sim: solver_set::STATIC or AWAKE, or a sleeping set */
     uint32_t set_index;

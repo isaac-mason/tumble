@@ -18,6 +18,8 @@ struct IslandLinks {
     uint32_t island = islands::NONE;
     uint32_t prev = islands::NONE;
     uint32_t next = islands::NONE;
+    /** a dynamic edge's index or a body's component during a split */
+    uint32_t index = islands::NONE;
 };
 
 TUMBLE_NAMESPACE_END

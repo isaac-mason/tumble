@@ -24,6 +24,12 @@ struct IslandList {
     uint32_t count = 0;
 };
 
+struct IslandEdge {
+    uint32_t id;
+    uint32_t a;
+    uint32_t b;
+};
+
 /**
  * the dynamic bodies that touch or are jointed, directly or through each other, with the contacts that make constraints
  * between them and the joints. a contact or joint to a static or kinematic body belongs to the island of its dynamic
@@ -37,6 +43,9 @@ struct Island {
     IslandList bodies;
     IslandList contacts;
     IslandList joints;
+    /** dynamic pairs for union-find, independent of the order in the wake lists */
+    collections::Array<IslandEdge> contact_edges;
+    collections::Array<IslandEdge> joint_edges;
     /** the contacts and joints that left it since it was last split, so it may have come apart */
     uint32_t constraint_remove_count = 0;
     /** Islands::stamp of the last step a body of it stayed awake in */
@@ -54,6 +63,8 @@ struct Islands {
     /** by island id; a free record is kept for the next island to take */
     collections::Array<Island> list;
     collections::Array<uint32_t> free_ids;
+    /** union-find by body index, each dynamic body its own root outside a split */
+    collections::Array<uint32_t> parents;
     /** the step whose end is in progress, which an island's awake_stamp is compared with */
     uint32_t stamp;
     /** the dynamic bodies that ended the step ready to sleep */
