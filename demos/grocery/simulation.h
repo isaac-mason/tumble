@@ -2,20 +2,28 @@
 
 #include "tumble/math/types.h"
 
+enum Control : unsigned { GAS = 1, REVERSE = 2, LEFT = 4, RIGHT = 8, BRAKE = 16, RESET = 32 };
+
+enum Mesh { CUBE, TRUCK, WHEEL, CAN, CARTON, BOTTLE, APPLE, CEREAL, FRIDGE, MESH_COUNT };
+
 struct Instance {
     tumble::Float3 position;
     tumble::Float4 rotation;
     tumble::Float3 size;
     uint32_t color;
+    Mesh mesh;
 };
 
 struct Frame {
     Instance instances[8192];
     int count;
     int workers;
+    int bodies;
+    int awake;
     float milliseconds;
 };
 
 void start_simulation();
 void stop_simulation();
+void control(unsigned key, bool down);
 const Frame &latest_frame();

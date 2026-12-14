@@ -4,7 +4,7 @@
 #include <chrono>
 #include <thread>
 
-#include "tumble/tumble.h"
+#include "store.h"
 #include "tumble_thread_pool/thread_pool.h"
 
 using namespace tumble;
@@ -23,6 +23,13 @@ const Frame &latest_frame() {
     return frames[front];
 }
 
+static std::atomic<unsigned> controls;
+
+void control(unsigned key, bool down) {
+    if (down) controls.fetch_or(key);
+    else controls.fetch_and(~key);
+}
+
 static void simulate() {
     dispatch::init();
     ThreadPool *pool = thread_pool::create(WORKERS);
@@ -32,33 +39,20 @@ static void simulate() {
     const auto fixed = world_settings::add_object_layer(settings, world_settings::add_broadphase_layer(settings));
     world_settings::enable_collision(settings, moving, moving);
     world_settings::enable_collision(settings, moving, fixed);
+    settings.ccd.linear_cast_threshold = 0.65f;
     World *world = world::create(settings);
-    Ref<Shape> ground = box::create({.half_extents = vec3f::make(50, 0.5f, 50)});
-    rigid_body::create(*world, {.shape = ground, .object_layer = fixed, .motion_type = MotionType::STATIC,
-                                .position = vec3f::make(0, -0.5f, 0)});
-    Ref<Shape> cube = box::create({.half_extents = vec3f::splat(0.5f)});
-    BodyId bodies[1000];
-    for (int i = 0; i < 1000; ++i) {
-        bodies[i] = rigid_body::create(*world, {.shape = cube, .object_layer = moving, .motion_type = MotionType::DYNAMIC,
-            .position = vec3f::make(i % 10 * 1.05f - 5, 2 + i / 100 * 1.25f, i / 10 % 10 * 1.05f - 5)});
-    }
-
+    Store store(*world, moving, fixed);
     int back = 1;
     auto next = Clock::now();
     while (running) {
         Frame &frame = frames[back];
         const auto start = Clock::now();
-        world::step(*world, 1.0f / 60);
+        store.drive(controls.fetch_and(~RESET));
+        world::step(*world, STEP);
+        store.collapse_displays();
         frame.milliseconds = std::chrono::duration<float, std::milli>(Clock::now() - start).count();
         frame.workers = world->settings.tasks.worker_count;
-        frame.count = 0;
-        for (BodyId body : bodies) {
-            Instance &item = frame.instances[frame.count++];
-            vec3f::store(item.position, rigid_body::get_position(*world, body));
-            quatf::store(item.rotation, rigid_body::get_quaternion(*world, body));
-            item.size = {1, 1, 1};
-            item.color = 0xff56abff;
-        }
+        store.snapshot(frame);
         back = pending.exchange(back | READY) & ~READY;
         next = std::max(next + std::chrono::nanoseconds(16666667), Clock::now());
         std::this_thread::sleep_until(next);
