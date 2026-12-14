@@ -15,19 +15,19 @@ TUMBLE_NAMESPACE_BEGIN
 
 namespace swept_cast {
 
-static float point_travel(Vec3f rotation, Vec3f extent) {
+static Vec3f modified_cross(Vec3f rotation, Vec3f extent) {
     const V128 a = vec3f::abs(rotation).v;
     const V128 b = extent.v;
-    return vec3f::length({v4f::add(v4f::mul(v4f::shuffle<1, 2, 0, 0>(a), v4f::shuffle<2, 0, 1, 1>(b)),
-                                   v4f::mul(v4f::shuffle<2, 0, 1, 1>(a), v4f::shuffle<1, 2, 0, 0>(b)))});
+    return {v4f::add(v4f::mul(v4f::shuffle<1, 2, 0, 0>(a), v4f::shuffle<2, 0, 1, 1>(b)),
+                     v4f::mul(v4f::shuffle<2, 0, 1, 1>(a), v4f::shuffle<1, 2, 0, 0>(b)))};
 }
 
 bool fast_body(const BodySim &sim, const BodyState &state, Vec3f travel, float dt, float inner_radius, float sleep_speed) {
     const Quatf inverse = quatf::conjugate(sim.quaternion);
     const Vec3f omega = vec3f::transform_quat(state.angular_velocity, inverse);
     const Vec3f delta = vec3f::transform_quat(quatf::xyz(state.rotation), inverse);
-    const float speed = vec3f::length(state.linear_velocity) + point_travel(omega, sim.max_extent);
-    const float distance = vec3f::length(travel) + 2.0f * point_travel(delta, sim.max_extent);
+    const float speed = vec3f::length(state.linear_velocity) + vec3f::length(modified_cross(omega, sim.max_extent));
+    const float distance = vec3f::length(travel) + 2.0f * vec3f::length(modified_cross(delta, sim.max_extent));
     if (scalar::max(speed, 0.5f * (1.0f / dt) * distance) <= sleep_speed) return false;
     return scalar::max(distance, dt * speed) > SAFETY_FACTOR * inner_radius;
 }
@@ -186,6 +186,28 @@ struct Surface {
     uint32_t edges;
 };
 
+static float arc_margin(const toi::Sweep &sweep, float radius) {
+    const Quatf turn = quatf::multiply(sweep.end, quatf::conjugate(sweep.start));
+    const float divisor = 1.0f + scalar::abs(quatf::w(turn));
+    return toi::PADDING + 2.0f * radius * vec3f::squared_length(quatf::xyz(turn)) / (divisor * divisor);
+}
+
+static bool separated_edge(Vec3f edge, Vec3f sum, Vec3f adjacent, Vec3f extent) {
+    const Vec3f projection = vec3f::abs(vec3f::cross(edge, sum));
+    const Vec3f span = vec3f::abs(vec3f::cross(edge, adjacent));
+    const Vec3f radius = vec3f::scale(modified_cross(edge, extent), 2.0f);
+    return (v4f::bitmask(v4f::gt(vec3f::subtract(projection, span).v, radius.v)) & 7u) != 0;
+}
+
+static bool overlaps_triangle(Vec3f extent, Vec3f a, Vec3f b, Vec3f c) {
+    if (!aabox::intersects({vec3f::negate(extent), extent}, aabox::from_triangle(a, b, c))) return false;
+    const Vec3f ab = vec3f::subtract(b, a), bc = vec3f::subtract(c, b), ca = vec3f::subtract(a, c);
+    const Vec3f n = vec3f::cross(ab, bc);
+    if (scalar::abs(vec3f::dot(n, a)) > vec3f::dot(vec3f::abs(n), extent)) return false;
+    return !separated_edge(ab, vec3f::add(a, c), ca, extent) && !separated_edge(bc, vec3f::add(a, b), ab, extent) &&
+           !separated_edge(ca, vec3f::add(b, c), bc, extent);
+}
+
 struct Query {
     CastShapeCollector &collector;
     CCD::Result &result;
@@ -271,13 +293,18 @@ struct Query {
             cast_leaf(a, b);
             return;
         }
-        const AABox query = b.query_bounds(bounds_a);
-        const Transform start = a.at(0), target = b.at(0);
-        const Mat4f inverse = mat4f::invert_rotation_translation(mat4f::from_rotation_translation(start.quaternion, start.position));
+        const Transform start = a.at(0), finish = a.at(1), target = b.at(0);
+        const Mat4f first = mat4f::from_rotation_translation(start.quaternion, start.position);
+        const Mat4f last = mat4f::from_rotation_translation(finish.quaternion, finish.position);
+        const Mat4f inverse = mat4f::invert_rotation_translation(first);
+        const AABox box = aabox::scale(a.shape->aabb, start.scale);
+        const float margin = arc_margin(a.path.sweep, a.radius());
+        const AABox world = aabox::union_(aabox::transform_mat4(box, first), aabox::transform_mat4(box, last));
+        const AABox query = b.query_bounds(translated_bounds(world, {}, margin));
+        const AABox local = aabox::expand_by_margin(aabox::union_(box, aabox::transform_mat4(box, mat4f::multiply(inverse, last))), margin);
+        const Vec3f extent = aabox::extents(local);
         const Mat4f to_a = mat4f::multiply(inverse, mat4f::from_rotation_translation(target.quaternion, target.position));
-        const auto &sweep = a.path.sweep;
-        const float margin = angular_reach(a.radius(), sweep.start, sweep.end) + toi::PADDING;
-        const AABox local = translated_bounds(aabox::scale(a.shape->aabb, start.scale), mat4f::multiply3x3_vec(inverse, sweep.displacement), margin);
+        const Vec3f offset = vec3f::subtract(mat4f::get_translation(to_a), aabox::center(local));
         shapes::for_each_leaf(b.shape, query, [&](const ShapeLeaf &item) {
             if (item.kind == ShapeLeaf::Kind::SHAPE) {
                 const Leaf next = b.child(item);
@@ -293,8 +320,9 @@ struct Query {
                     surface.edges = quad ? container::quad_active_edges(item.active_edges, half) : item.active_edges;
                     Vec3f *v = surface.corners;
                     for (uint32_t i = 0; i < 3; i++) v[i] = vec3f::multiply(vec3f::load(item.corners[indices[i]]), target.scale);
-                    if (!aabox::intersects(local, aabox::from_triangle(mat4f::multiply_vec3(to_a, v[0]), mat4f::multiply_vec3(to_a, v[1]),
-                                                                      mat4f::multiply_vec3(to_a, v[2])))) continue;
+                    if (!overlaps_triangle(extent, vec3f::add(offset, mat4f::multiply3x3_vec(to_a, v[0])),
+                                           vec3f::add(offset, mat4f::multiply3x3_vec(to_a, v[1])),
+                                           vec3f::add(offset, mat4f::multiply3x3_vec(to_a, v[2])))) continue;
                     if (vec3f::is_scale_inside_out(target.scale)) {
                         const Vec3f tmp = v[1];
                         v[1] = v[2];
