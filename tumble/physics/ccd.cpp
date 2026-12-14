@@ -465,6 +465,7 @@ template <bool MIXED>
 static void apply_ccd(World &world, const CCD::Body &ccd_body, RigidBody &body_a, RigidBody &body_b) {
     if (body_b.motion_type == MotionType::DYNAMIC) {
         sleep::wake(world, &body_b);
+        body_b.keep_awake = true;
         world.islands.list[body_b.island.island].awake_stamp = world.islands.stamp;
     }
     switch (body_b.motion_type) {
@@ -515,7 +516,10 @@ static void resolve_all(World &world) {
                 contacts::invalidate_recycling(world.contacts, a);
                 sim.quaternion = world.ccd.results[index].linear ? path.sweep.end : toi::rotation_at(path.sweep, cast.fraction_plus_slop);
                 bodies::refresh_world_inverse_inertia(a, sim);
-                if (cast.fraction_plus_slop < 1.0f) world.islands.list[a.island.island].awake_stamp = world.islands.stamp;
+                if (cast.fraction_plus_slop < 1.0f) {
+                    a.keep_awake = true;
+                    world.islands.list[a.island.island].awake_stamp = world.islands.stamp;
+                }
             }
         }
     }

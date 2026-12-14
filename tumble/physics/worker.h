@@ -3,6 +3,7 @@
 #include <stdint.h>
 
 #include "tumble/config.h"
+#include "tumble/physics/body/body_id.h"
 #include "tumble/physics/body/sub_shape.h"
 #include "tumble/physics/ccd.h"
 #include "tumble/physics/collision/pair_manifold.h"
@@ -44,7 +45,7 @@ struct FinishOutput {
     collections::Array<CCD::Body> ccd_bodies;
     collections::Array<CCD::Turn> turns;
     uint32_t downgraded = 0;
-    uint32_t num_sleepy = 0;
+    collections::Array<BodyId> sleepy;
 };
 
 struct CCDHit {

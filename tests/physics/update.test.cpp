@@ -248,7 +248,7 @@ void test_update_island_goes_to_a_sleeping_set_and_returns_on_wake(TestCtx &ctx)
     release_world_scene(scene);
 }
 
-void test_update_splits_all_dirty_islands_before_testing_sleep(TestCtx &ctx) {
+void test_update_splits_all_dirty_islands_with_a_sleepy_body(TestCtx &ctx) {
     WorldScene scene = make_world_scene(ctx, [](WorldSettings &settings) { settings.gravity = vec3f::make(0.0f, 0.0f, 0.0f); });
     BodyId pairs[3][2];
     for (uint32_t i = 0; i < 3; i++) {
@@ -268,13 +268,16 @@ void test_update_splits_all_dirty_islands_before_testing_sleep(TestCtx &ctx) {
     step_world(world);
     CHECK(ctx, world::get_num_active_bodies(world) == 3);
     for (uint32_t i = 0; i < 3; i++) {
-        CHECK(ctx, island_of(world, pairs[i][0]) != island_of(world, pairs[i][1]));
+        CHECK(ctx, (island_of(world, pairs[i][0]) != island_of(world, pairs[i][1])) == (i > 0));
         for (uint32_t j = 0; j < 2; j++) {
             CHECK(ctx, rigid_body::is_sleeping(world, pairs[i][j]) == (j < i));
-            CHECK(ctx, island_of(world, pairs[i][j])->constraint_remove_count == 0);
+            CHECK(ctx, island_of(world, pairs[i][j])->constraint_remove_count == (i == 0 ? 1u : 0u));
         }
     }
     CHECK(ctx, !world.islands.split_pending);
+    sim_of(world, pairs[0][0]).motion.sleep_test_timer = world.settings.sleeping.time_before_sleep;
+    step_world(world);
+    CHECK(ctx, rigid_body::is_sleeping(world, pairs[0][0]) && rigid_body::is_active(world, pairs[0][1]));
     CHECK(ctx, islands::validate(*scene.world));
     release_world_scene(scene);
 }

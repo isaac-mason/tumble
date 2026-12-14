@@ -27,7 +27,7 @@ struct IslandList {
 /**
  * the dynamic bodies that touch or are jointed, directly or through each other, with the contacts that make constraints
  * between them and the joints. a contact or joint to a static or kinematic body belongs to the island of its dynamic
- * body. an island sleeps and wakes as a whole
+ * body. disconnected parts can stay together until a body is ready to sleep. an island sleeps and wakes as a whole
  */
 struct Island {
     /** the awake set or the sleeping set holding it; solver_set::NONE for a free record */
@@ -51,7 +51,8 @@ struct Islands {
     /** the step whose end is in progress, which an island's awake_stamp is compared with */
     uint32_t stamp;
     /** the dynamic bodies that ended the step ready to sleep */
-    uint32_t num_sleepy;
+    collections::Array<BodyId> sleepy;
+    collections::Array<uint32_t> candidates;
     bool split_pending;
 };
 

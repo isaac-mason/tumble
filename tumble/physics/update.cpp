@@ -563,6 +563,7 @@ static void finish_range(FinishOutput &out, World &world, const BodyState *state
     for (uint32_t i = begin; i < end; i++) {
         BodySim &sim = sims[i];
         RigidBody *body = world.bodies.pool[sim.body_index];
+        body->keep_awake = false;
         const Vec3f displacement = states[i].position;
         const Quatf end = quatf::normalize(quatf::multiply(states[i].rotation, sim.quaternion));
         if (sim.motion.motion_quality != MotionQuality::DISCRETE && body->motion_type == MotionType::DYNAMIC && !body->sensor) {

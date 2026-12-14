@@ -264,6 +264,7 @@ void wake_set(World &world, uint32_t set_index) {
     for (uint32_t id = island.bodies.head; id != NONE; id = next) {
         RigidBody &body = *bodies.pool[id];
         next = body.island.next;
+        body.keep_awake = true;
         sleep::reset_sleep_timer(bodies, body);
         solver_sets::move_body(bodies, body, solver_set::AWAKE);
         sleep::notify_activated(bodies, body);
@@ -385,7 +386,7 @@ static uint32_t find_components(World &world, uint32_t island_id, TempAllocator 
  * the awake island as one island per connected set of its bodies, each holding the contacts and joints of its bodies in
  * the order the island had them, the islands made in the order of their first bodies
  */
-static void split(World &world, uint32_t island_id, TempAllocator &temp) {
+static void split(World &world, uint32_t island_id, TempAllocator &temp, bool finishing = false) {
     Bodies &bodies = world.bodies;
     Contacts &contacts = world.contacts;
     Constraints &constraints = world.constraints;
@@ -417,6 +418,7 @@ static void split(World &world, uint32_t island_id, TempAllocator &temp) {
         next = body.island.next;
         const uint32_t target = island_ids[body.island_scratch];
         append(islands.list[target].bodies, target, id, body_of);
+        if (finishing && body.keep_awake) islands.list[target].awake_stamp = islands.stamp;
     }
     for (uint32_t id = base_contacts.head; id != NONE; id = next) {
         next = contact_of(id).next;
@@ -454,7 +456,7 @@ void begin_finish(Islands &islands) {
         islands.stamp = 1;
         for (uint32_t i = 0; i < islands.list.length; i++) islands.list[i].awake_stamp = 0;
     }
-    islands.num_sleepy = 0;
+    islands.sleepy.clear();
 }
 
 void finish_body(FinishOutput &out, Islands &islands, RigidBody *body, BodySim &sim, const WorldSettings &settings, float delta_time) {
@@ -465,39 +467,57 @@ void finish_body(FinishOutput &out, Islands &islands, RigidBody *body, BodySim &
         const float max_movement = settings.sleeping.point_velocity_sleep_threshold * time_before_sleep;
         const bool sleepy = sleep::update_sleep_state(*body, sim, delta_time, max_movement, time_before_sleep);
         Island &island = islands.list[body->island.island];
-        if (!sleepy) {
+        if (!sleepy || body->keep_awake) {
+            body->keep_awake = true;
             __atomic_store_n(&island.awake_stamp, islands.stamp, __ATOMIC_RELAXED);
             return;
         }
-        out.num_sleepy++;
+        out.sleepy.push(body->id);
     }
 }
 
 void merge_finish(Islands &islands, FinishOutput &out) {
-    islands.num_sleepy += out.num_sleepy;
-    out.num_sleepy = 0;
+    for (uint32_t i = 0; i < out.sleepy.length; i++) islands.sleepy.push(out.sleepy[i]);
+    out.sleepy.clear();
+}
+
+static bool collect_candidates(World &world) {
+    Islands &islands = world.islands;
+    islands.candidates.clear();
+    for (uint32_t i = 0; i < islands.sleepy.length; i++) {
+        const RigidBody *body = bodies::get(world.bodies, islands.sleepy[i]);
+        if (!body || !bodies::is_active(*body) || body->island.island == NONE) continue;
+        Island &island = islands.list[body->island.island];
+        if (island.constraint_remove_count == 0) continue;
+        const auto &motion = bodies::sim(world.bodies, *body).motion;
+        if (!motion.allow_sleeping || body->sensor || motion.sleep_test_timer < world.settings.sleeping.time_before_sleep) continue;
+        island.constraint_remove_count = 0;
+        if (island.bodies.count > 1) islands.candidates.push(body->island.island);
+    }
+    return islands.candidates.length != 0;
+}
+
+static void split_candidates(World &world, bool finishing) {
+    temp_allocator::grow(world.split_allocator);
+    const auto &candidates = world.islands.candidates;
+    for (uint32_t i = 0; i < candidates.length; i++) split(world, candidates[i], world.split_allocator, finishing);
 }
 
 static void split_task(void *context) {
-    World &world = *static_cast<World *>(context);
-    const auto &awake = world.bodies.sets.sets[solver_set::AWAKE].islands;
-    for (uint32_t i = awake.length; i-- > 0;) {
-        const uint32_t id = awake[i];
-        if (world.islands.list[id].constraint_remove_count > 0) split(world, id, world.split_allocator);
-    }
+    split_candidates(*static_cast<World *>(context), false);
 }
 
 void *enqueue_split(World &world) {
     if (!world.settings.sleeping.allow_sleeping || !world.islands.split_pending) return nullptr;
     world.islands.split_pending = false;
-    temp_allocator::grow(world.split_allocator);
+    if (!collect_candidates(world)) return nullptr;
     return task_dispatch::submit(world, split_task, &world);
 }
 
 void sleep_islands(World &world) {
     Islands &islands = world.islands;
-    if (!world.settings.sleeping.allow_sleeping) return;
-    if (islands.num_sleepy == 0) return;
+    if (!world.settings.sleeping.allow_sleeping || !islands.sleepy.length) return;
+    if (collect_candidates(world)) split_candidates(world, true);
 
     for (uint32_t i = world.bodies.sets.sets[solver_set::AWAKE].islands.length; i-- > 0;) {
         const uint32_t id = world.bodies.sets.sets[solver_set::AWAKE].islands[i];

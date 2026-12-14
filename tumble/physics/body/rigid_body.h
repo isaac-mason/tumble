@@ -177,6 +177,8 @@ struct RigidBody {
 
     /** in the broadphase move set, awaiting pair discovery */
     bool in_move_set;
+    /** the sleep test or a continuous collision kept this body awake during finish */
+    bool keep_awake;
 
     /** the head of its list of persistent pairs, a contacts::edge_key; -1 for none */
     int32_t head_pair_key;
