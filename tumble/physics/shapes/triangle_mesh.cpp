@@ -317,7 +317,7 @@ static bool collide_convex_and_triangle(const ConvexTriangleQuery &query, uint32
     Vec3f a, b, c;
     triangle_mesh_data::get_triangle_vertices(a, b, c, data, triangle_index);
     container::OrientedTriangle oriented;
-    if (!container::orient_triangle(oriented, query.frame, query.geometry, query.center_a, *query.settings, a, b, c,
+    if (!container::orient_triangle(oriented, query.frame, query.center_a, *query.settings, a, b, c,
                                     triangle_mesh_data::get_active_edges(data, triangle_index))) {
         return false;
     }

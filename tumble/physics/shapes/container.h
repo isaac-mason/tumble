@@ -7,7 +7,6 @@
 #include "tumble/math/mat4f.h"
 #include "tumble/physics/collision/pair_manifold.h"
 #include "tumble/physics/collision/support.h"
-#include "tumble/physics/shapes/convex.h"
 #include "tumble/physics/shapes/shapes.h"
 
 TUMBLE_NAMESPACE_BEGIN
@@ -52,7 +51,7 @@ struct LeafFrame {
 void make_frame(LeafFrame &frame, const CollideShapeSettings &settings, const Shape *shape, const Transform &shape_transform,
                 const Transform &container_transform);
 
-/** a triangle in the shape's frame, wound as its front faces the shape or, when back faces collide, the way it is seen */
+/** a triangle in the shape's frame, wound toward the shape only when back faces collide */
 struct OrientedTriangle {
     Float3 corners[3];
     /** bit 0 for the edge from corner 0 to 1, bit 1 from 1 to 2, bit 2 from 2 to 0 */
@@ -67,16 +66,9 @@ inline bool corners_in_reach(const LeafFrame &frame, Vec3f &a, Vec3f &b, Vec3f &
     return aabox::intersects(aabox::from_triangle(a, b, c), frame.shape_bounds);
 }
 
-/** the triangle (a, b, c) that `corners_in_reach` accepted, as the convex shape sees it; false when it is behind the shape with no part of the shape reaching round to its front */
-bool orient_reached_triangle(OrientedTriangle &out, const LeafFrame &frame, const ConvexGeometry &geometry, Vec3f center,
-                             const CollideShapeSettings &settings, Vec3f a, Vec3f b, Vec3f c, uint32_t active_edges);
-
-/**
- * the triangle (a, b, c), in the container's unscaled space, as the convex shape sees it; false when it is out of the
- * shape's reach, or behind it with no part of the shape reaching round to its front. `center` is the shape's centre of mass
- */
-bool orient_triangle(OrientedTriangle &out, const LeafFrame &frame, const ConvexGeometry &geometry, Vec3f center,
-                     const CollideShapeSettings &settings, Vec3f a, Vec3f b, Vec3f c, uint32_t active_edges);
+/** transform and orient a triangle in the shape's frame, returning false if its bounds are out of reach */
+bool orient_triangle(OrientedTriangle &out, const LeafFrame &frame, Vec3f center, const CollideShapeSettings &settings,
+                     Vec3f a, Vec3f b, Vec3f c, uint32_t active_edges);
 
 /** a container's child leaf placed in the world, as compound::child_transform places a child */
 void leaf_transform(Transform &out, const Transform &container_transform, const Float3 &position, const Float4 &quaternion);

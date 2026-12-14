@@ -604,6 +604,44 @@ void test_update_box_on_tessellated_mesh_prunes_to_quad(TestCtx &ctx) {
     release_world_scene(scene);
 }
 
+static void check_plank_at_rest(TestCtx &ctx, World &world, BodyId plank, Vec3f normal) {
+    for (uint32_t i = 0; i < 180; i++) step_world(world);
+    CHECK(ctx, rigid_body::is_sleeping(world, plank));
+    const Vec3f position = rigid_body::get_position(world, plank);
+    const Quatf rotation = rigid_body::get_quaternion(world, plank);
+    for (uint32_t i = 0; i < 4; i++) {
+        const Vec3f corner = vec3f::make(i & 1 ? 2.0f : -2.0f, -0.05f, i & 2 ? 0.2f : -0.2f);
+        const float gap = vec3f::dot(normal, vec3f::add(position, vec3f::transform_quat(corner, rotation)));
+        CHECK(ctx, gap >= -0.003f && gap <= 0.008f);
+    }
+}
+
+void test_update_plank_spans_two_mesh_edges(TestCtx &ctx) {
+    WorldScene scene = make_world_scene(ctx);
+    const float positions[] = {-1.5f, 0, -0.75f, -2.5f, 0, 0, -1.5f, 0, 0.75f,
+                                1.5f, 0, -0.75f,  1.5f, 0, 0.75f, 2.5f, 0, 0};
+    const uint32_t indices[] = {0, 1, 2, 3, 4, 5};
+    add_body(scene, make_mesh(positions, 6, indices, 6), MotionType::STATIC, {0, 0, 0});
+    BodyId plank = add_body(scene, box::create({.half_extents = vec3f::make(2.0f, 0.05f, 0.2f)}), MotionType::DYNAMIC, {0, 0.5f, 0});
+    check_plank_at_rest(ctx, *scene.world, plank, vec3f::axis_y());
+    CHECK(ctx, scalar::abs(vec3f::x(rigid_body::get_position(*scene.world, plank))) < 1.5f);
+    release_world_scene(scene);
+}
+
+void test_update_long_hull_rests_on_sloped_mesh(TestCtx &ctx) {
+    WorldScene scene = make_world_scene(ctx);
+    const float positions[] = {-4, -0.4f, -2, 4, 0.4f, -2, 4, 0.4f, 2, -4, -0.4f, 2};
+    const uint32_t indices[] = {0, 2, 1, 0, 3, 2};
+    add_body(scene, make_mesh(positions, 4, indices, 6), MotionType::STATIC, {0, 0, 0});
+    Vec3f points[8];
+    for (uint32_t i = 0; i < 8; i++) {
+        points[i] = vec3f::make(i & 1 ? 2.0f : -2.0f, i & 2 ? 0.05f : -0.05f, i & 4 ? 0.2f : -0.2f);
+    }
+    BodyId plank = add_body(scene, convex_hull::create({.positions = points, .num_positions = 8}), MotionType::DYNAMIC, {0, 0.5f, 0});
+    check_plank_at_rest(ctx, *scene.world, plank, unit(vec3f::make(-0.1f, 1.0f, 0.0f)));
+    release_world_scene(scene);
+}
+
 void test_update_hull_off_its_origin_rests_on_mesh(TestCtx &ctx) {
     WorldScene scene = make_world_scene(ctx);
     static const float FLOOR_POSITIONS[] = {-4.0f, 0.0f, -4.0f, 4.0f, 0.0f, -4.0f, 4.0f, 0.0f, 4.0f, -4.0f, 0.0f, 4.0f};

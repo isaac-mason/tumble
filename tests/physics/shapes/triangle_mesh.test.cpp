@@ -600,6 +600,21 @@ void test_triangle_mesh_sphere_collide_features(TestCtx &ctx) {
     drop(tri);
 }
 
+void test_triangle_mesh_plank_back_face_tolerance(TestCtx &ctx) {
+    dispatch::init();
+    Ref<Shape> tri = mesh(TRIANGLE_POSITIONS, TRIANGLE_INDICES);
+    Ref<Shape> plank = box::create({.half_extents = vec3f::make(2.0f, 0.2f, 0.05f)});
+    const CollideShapeSettings settings = collide_shape::default_settings();
+    CollideShapeCollector collector = collide_shape::create_collector(CollectorKind::ALL);
+    collide(collector, settings, plank, pose({-1.5f, 0.25f, -0.005f}), tri, pose({0, 0, 0}));
+    CHECK(ctx, collector.hits.length == 1);
+    collide_shape::reset(collector);
+    collide(collector, settings, plank, pose({-1.5f, 0.25f, -0.006f}), tri, pose({0, 0, 0}));
+    CHECK(ctx, collector.hits.length == 0);
+    plank = nullptr;
+    drop(tri);
+}
+
 void test_triangle_mesh_convex_collide(TestCtx &ctx) {
     dispatch::init();
     Ref<Shape> tri = mesh(BIG_TRIANGLE_POSITIONS, TRIANGLE_INDICES);

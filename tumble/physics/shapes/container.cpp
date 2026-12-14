@@ -53,28 +53,12 @@ void make_frame(LeafFrame &frame, const CollideShapeSettings &settings, const Sh
     frame.shape_scale = shape_scale;
 }
 
-bool orient_triangle(OrientedTriangle &out, const LeafFrame &frame, const ConvexGeometry &geometry, Vec3f center, const CollideShapeSettings &settings,
-                     Vec3f a, Vec3f b, Vec3f c, uint32_t active_edges) {
-    if (!corners_in_reach(frame, a, b, c)) return false;
-    return orient_reached_triangle(out, frame, geometry, center, settings, a, b, c, active_edges);
-}
-
-bool orient_reached_triangle(OrientedTriangle &out, const LeafFrame &frame, const ConvexGeometry &geometry, Vec3f center,
-                             const CollideShapeSettings &settings, Vec3f a, Vec3f b, Vec3f c, uint32_t active_edges) {
-
-    // the front is the side the shape is on, a back face's taken as the front when back faces collide
-    const Vec3f normal = vec3f::scale(vec3f::cross(vec3f::subtract(b, a), vec3f::subtract(c, a)), frame.scale_sign);
-    bool back_facing = vec3f::dot(normal, vec3f::subtract(a, center)) > 0.0f;
-    if (back_facing && !settings.collide_with_backfaces) {
-        Float3 corners[3], front_normal;
-        vec3f::store(corners[0], a);
-        vec3f::store(corners[1], b);
-        vec3f::store(corners[2], c);
-        vec3f::store(front_normal, vec3f::normalize(normal));
-        if (geometry.kind != ConvexGeometry::Kind::POLYTOPE || !convex_manifold::polytope_reaches_front_from_beside(*geometry.polytope, corners, front_normal)) {
-            return false;
-        }
-        back_facing = false;
+static void orient_reached_triangle(OrientedTriangle &out, const LeafFrame &frame, Vec3f center, const CollideShapeSettings &settings,
+                                    Vec3f a, Vec3f b, Vec3f c, uint32_t active_edges) {
+    bool back_facing = false;
+    if (settings.collide_with_backfaces) {
+        const Vec3f normal = vec3f::scale(vec3f::cross(vec3f::subtract(b, a), vec3f::subtract(c, a)), frame.scale_sign);
+        back_facing = vec3f::dot(normal, vec3f::subtract(a, center)) > 0.0f;
     }
     const bool reversed = (frame.scale_sign < 0.0f) != back_facing;
 
@@ -88,6 +72,12 @@ bool orient_reached_triangle(OrientedTriangle &out, const LeafFrame &frame, cons
         vec3f::store(out.corners[1], b);
         vec3f::store(out.corners[2], c);
     }
+}
+
+bool orient_triangle(OrientedTriangle &out, const LeafFrame &frame, Vec3f center, const CollideShapeSettings &settings,
+                     Vec3f a, Vec3f b, Vec3f c, uint32_t active_edges) {
+    if (!corners_in_reach(frame, a, b, c)) return false;
+    orient_reached_triangle(out, frame, center, settings, a, b, c, active_edges);
     return true;
 }
 
@@ -176,7 +166,7 @@ void collide_reached_triangle(PairWalk &walk, uint32_t index, uint32_t count, Ve
     const LeafFrame &frame = *walk.frame;
 
     OrientedTriangle oriented;
-    if (!orient_reached_triangle(oriented, frame, walk.geometry, walk.other_center, *walk.settings, a, b, c, active_edges)) return;
+    orient_reached_triangle(oriented, frame, walk.other_center, *walk.settings, a, b, c, active_edges);
 
     LocalManifold manifold;
     convex::collide_geometry_and_triangle(manifold, walk.geometry, oriented.corners, oriented.active_edges, walk.settings->max_separation_distance, sat);
@@ -431,7 +421,7 @@ struct HitWalk {
 
 void hit_triangle(HitWalk &walk, Vec3f a, Vec3f b, Vec3f c, uint32_t active_edges, uint32_t primitive, SubShapeId triangle_id) {
     OrientedTriangle oriented;
-    if (!orient_triangle(oriented, *walk.frame, walk.geometry, walk.center, *walk.settings, a, b, c, active_edges)) return;
+    if (!orient_triangle(oriented, *walk.frame, walk.center, *walk.settings, a, b, c, active_edges)) return;
     LocalManifold manifold;
     convex::collide_geometry_and_triangle(manifold, walk.geometry, oriented.corners, oriented.active_edges, walk.settings->max_separation_distance, nullptr);
     if (manifold.count == 0) return;
