@@ -10,6 +10,7 @@
 #include "tumble/physics/shapes/plane.h"
 #include "tumble/physics/shapes/scaled.h"
 #include "tumble/physics/shapes/transformed.h"
+#include "tumble/physics/shapes/utils/triangle_mesh_bvh.h"
 
 TUMBLE_NAMESPACE_BEGIN
 
@@ -283,6 +284,30 @@ struct HullBounds {
     }
 };
 
+template <typename Visit>
+static void visit_terrain(const Shape *shape, const AABox &query, const SurfaceBounds &bounds, Vec3f scale, Visit visit) {
+    if (shape->type != ShapeType::TRIANGLE_MESH) {
+        shapes::for_each_leaf(shape, query, visit);
+        return;
+    }
+    const auto &data = *shapes::as<TriangleMeshShape>(shape).data;
+    const Mat4f linear = mat4f::scale(bounds.start, scale);
+    const Mat4f magnitude = {{v4f::abs(linear.c[0]), v4f::abs(linear.c[1]), v4f::abs(linear.c[2]), v4f::zero()}};
+    auto distance = [&](int32_t node) {
+        const AABox box = bvh::node_get_bounds(data.nodes, node);
+        if (!aabox::intersects(box, query)) return scalar::INF;
+        const Vec3f center = vec3f::add(bounds.offset, mat4f::multiply3x3_vec(linear, aabox::center(box)));
+        const Vec3f extent = vec3f::add(bounds.extent, mat4f::multiply3x3_vec(magnitude, aabox::extents(box)));
+        return (v4f::bitmask(v4f::gt(vec3f::abs(center).v, extent.v)) & 7u) ? scalar::INF : 0.0f;
+    };
+    if (!data.node_count || distance(0) == scalar::INF) return;
+    triangle_mesh_bvh::walk_triangles(data, distance, [] { return scalar::INF; }, [](auto, auto) { return true; }, [&](uint32_t index) {
+        ShapeLeaf leaf;
+        triangle_mesh::get_leaf(leaf, shape, index);
+        return visit(leaf);
+    });
+}
+
 struct Query {
     CastShapeCollector &collector;
     CCD::Result &result;
@@ -403,7 +428,7 @@ struct Query {
         SurfaceBounds bounds{mat4f::multiply(inverse, mesh), mat4f::multiply(mat4f::invert_rotation_translation(last), mesh),
                              box, aabox::transform_mat4(box, mat4f::multiply(inverse, last)), margin, 1, {}, {}};
         bounds.shorten(collector.early_out_fraction);
-        shapes::for_each_leaf(b.shape, query, [&](const ShapeLeaf &item) {
+        visit_terrain(b.shape, query, bounds, target.scale, [&](const ShapeLeaf &item) {
             if (item.kind == ShapeLeaf::Kind::SHAPE) {
                 const Leaf next = b.child(item);
                 if ((!b.path.swept || a.path.swept || fast_leaf(next.shape, b.path.sweep, next.local)) &&
