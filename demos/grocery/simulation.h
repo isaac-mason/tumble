@@ -1,8 +1,6 @@
 #pragma once
 
-#include <chrono>
-
-#include "tumble/math/types.h"
+#include "frame.h"
 
 constexpr float WALL = 47;
 constexpr float ENTRY = 37;
@@ -10,7 +8,7 @@ constexpr float SIGN_ROW = 17.5f;
 
 enum Control : unsigned { GAS = 1, REVERSE = 2, LEFT = 4, RIGHT = 8, BRAKE = 16, RESET = 32, RESTOCK = 64, THREADS = 128 };
 
-enum Mesh {
+enum Mesh : int {
     CUBE,
     TRUCK,
     WHEEL,
@@ -52,14 +50,6 @@ enum Mesh {
     MESH_COUNT
 };
 
-struct Instance {
-    tumble::Float3 position;
-    tumble::Float4 rotation;
-    tumble::Float3 size;
-    uint32_t color;
-    Mesh mesh;
-};
-
 constexpr uint32_t LAMP = 1u << 24, HOUSING = 2u << 24, COLD = 3u << 24, EXIT_LIGHT = 4u << 24, PRICE_RAIL = 6u << 24;
 constexpr int MARK_LIMIT = 1024;
 constexpr int PARTICLE_LIMIT = 128;
@@ -77,15 +67,12 @@ struct Impacts {
     uint32_t total = 0;
 };
 
-struct Frame {
+struct Frame : FrameStats {
     Impacts impacts;
     uint32_t store;
     bool sliding;
 
     Instance instances[24576];
-    std::chrono::steady_clock::time_point time;
-    uint32_t generation;
-    int count;
     struct Obstacle {
         int instance;
         tumble::Float3 half_size;
@@ -94,21 +81,11 @@ struct Frame {
     int fixture_count;
     uint16_t casters[12288];
     int caster_count;
-    int workers;
-    int bodies;
-    int awake;
-    float milliseconds;
 };
 
-void start_simulation();
-void stop_simulation();
-void control(unsigned key, bool down);
-struct Playback {
-    const Frame &from;
-    const Frame &to;
-    float fraction;
-
-    Instance pose(int index) const;
-};
-
-Playback playback();
+constexpr unsigned PRESSED = RESET | RESTOCK | THREADS;
+constexpr unsigned REBUILD = RESTOCK;
+constexpr unsigned CAMERA_CUT = RESET;
+constexpr int MAX_DRAW = sizeof(Frame::instances) / sizeof(Instance) + sizeof(Frame::casters) / sizeof(uint16_t) + MARK_LIMIT + PARTICLE_LIMIT;
+constexpr auto TITLE = "Tumble | Grocery";
+const char *hints(int width);

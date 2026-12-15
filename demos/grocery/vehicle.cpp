@@ -83,7 +83,9 @@ void Store::drive(unsigned keys) {
     }
 }
 
-void Store::snapshot(Frame &frame) const {
+void Store::snapshot(Frame &frame) {
+    record_impacts();
+    frame.store = frame.scene_id;
     frame.impacts = impacts;
     frame.sliding = sliding;
     frame.bodies = bodies;

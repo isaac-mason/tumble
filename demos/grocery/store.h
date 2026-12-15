@@ -84,7 +84,8 @@ struct Store {
     Store(tumble::World &world, uint32_t moving, uint32_t fixed);
     void collapse_displays();
     void drive(unsigned keys);
-    void snapshot(Frame &frame) const;
+    void step(unsigned keys);
+    void snapshot(Frame &frame);
     void build();
     void interior();
     void aisles();
@@ -121,5 +122,3 @@ struct Store {
     tumble::BodyId product(tumble::Shape *shape, tumble::Float3 p, tumble::Float3 size, uint32_t color, Mesh mesh,
                            float mass = 1);
 };
-
-constexpr float STEP = 1.0f / 60;
