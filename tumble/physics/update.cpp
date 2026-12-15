@@ -750,6 +750,7 @@ struct BlockPool {
     stage_runner::Stage stages[STAGE_CAPACITY];
     uint32_t stage_count;
     uint32_t max_blocks;
+    uint32_t max_stage_blocks;
 
     stage_runner::Block *add_block(uint32_t first, uint32_t end, uint32_t joint_first, uint32_t joint_end) {
         stage_runner::Block &block = blocks[count++];
@@ -758,6 +759,7 @@ struct BlockPool {
     }
 
     uint32_t add_stage(uint32_t kind, stage_runner::Block *first_block, uint32_t block_count) {
+        if (block_count > max_stage_blocks) max_stage_blocks = block_count;
         stages[stage_count] = {kind, first_block, block_count};
         return stage_count++;
     }
@@ -958,8 +960,9 @@ static void add_group_stages(BlockPool &pool, SolveContext &solve, const Contact
     }
     TUMBLE_ASSERT(joint_offset == awake_joints.length);
 
+    const uint32_t solver_workers = pool.max_stage_blocks < worker_count ? pool.max_stage_blocks : worker_count;
     stage_runner::Runner runner;
-    stage_runner::init(runner, pool.stages, execute_solve_block, run_solve_stages, &solve_context, worker_count);
+    stage_runner::init(runner, pool.stages, execute_solve_block, run_solve_stages, &solve_context, solver_workers);
     stage_runner::execute(runner, world);
     temp_allocator::free_span(world.temp_allocator, solve_context.joint_refs);
     temp_allocator::free_span(world.temp_allocator, blocks);

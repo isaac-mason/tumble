@@ -42,6 +42,27 @@ void test_solver_workers_seven_workers_run_inline_and_match_one(TestCtx &ctx) { 
 
 void test_solver_workers_sixty_four_workers_run_inline_and_match_one(TestCtx &ctx) { check_same_as_one_worker(ctx, 64); }
 
+void test_solver_workers_one_awake_body_needs_no_helpers(TestCtx &ctx) {
+    dispatch::init();
+    WorldScene scene = {};
+    WorldSettings settings = make_world_test_settings(scene.moving, scene.not_moving);
+    uint32_t submitted = 0;
+    settings.tasks = inline_tasks(7);
+    settings.tasks.user_task_context = &submitted;
+    settings.tasks.enqueue_task = [](Task task, void *context, void *user) -> void * {
+        ++*static_cast<uint32_t *>(user);
+        task(context);
+        return nullptr;
+    };
+    scene.world = world::create(settings);
+    add_body(scene, sphere::create({.radius = 0.5f}), MotionType::DYNAMIC, {});
+    step_world(*scene.world);
+    submitted = 0;
+    step_world(*scene.world);
+    CHECK(ctx, submitted == 0);
+    release_world_scene(scene);
+}
+
 void test_solver_workers_dense_pile_with_a_free_body_slot(TestCtx &ctx) {
     dispatch::init();
     const uint32_t reference = dense_pile_hash(ctx, inline_tasks(1));
