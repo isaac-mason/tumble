@@ -4,10 +4,6 @@
 
 #include "tumble/math/types.h"
 
-constexpr float WALL = 47;
-constexpr float ENTRY = 37;
-constexpr float SIGN_ROW = 17.5f;
-
 enum Control : unsigned { GAS = 1, REVERSE = 2, LEFT = 4, RIGHT = 8, BRAKE = 16, RESET = 32, RESTOCK = 64, THREADS = 128 };
 
 enum Mesh {
@@ -78,11 +74,13 @@ struct Impacts {
 };
 
 struct Frame {
+    static constexpr int truck = 0, rear_wheels = 3;
+    static constexpr int max_instances = 24576, max_casters = 12288;
     Impacts impacts;
     uint32_t store;
     bool sliding;
 
-    Instance instances[24576];
+    Instance instances[max_instances];
     std::chrono::steady_clock::time_point time;
     uint32_t generation;
     int count;
@@ -92,7 +90,7 @@ struct Frame {
     };
     Obstacle fixtures[384];
     int fixture_count;
-    uint16_t casters[12288];
+    uint16_t casters[max_casters];
     int caster_count;
     int workers;
     int bodies;
@@ -100,6 +98,8 @@ struct Frame {
     float milliseconds;
 };
 
+Frame &writable_frame();
+void publish_frame();
 void start_simulation();
 void stop_simulation();
 void control(unsigned key, bool down);

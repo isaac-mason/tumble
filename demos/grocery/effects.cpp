@@ -1,5 +1,5 @@
 #include "effects.h"
-#include "samples/app/vec.h"
+#include "draw_math.h"
 
 #include <algorithm>
 #include <cmath>
@@ -85,7 +85,7 @@ void Effects::update(const Playback &sample, float dt) {
             p.life = 0;
         }
     }
-    const Float3 car = sample.pose(0).position;
+    const Float3 car = sample.pose(Frame::truck).position;
     auto &log = frame.impacts;
     if (log.total - seen > HIT_LIMIT) seen = log.total - HIT_LIMIT;
     const Impact *debris = nullptr;
@@ -105,7 +105,7 @@ void Effects::update(const Playback &sample, float dt) {
         next_debris = debris->mesh == SACK ? .16f : .055f;
     }
     for (int i = 0; i < 2; i++) {
-        Float3 at = sample.pose(3 + i).position;
+        Float3 at = sample.pose(Frame::rear_wheels + i).position;
         float dx = at.x - tires[i].x, dz = at.z - tires[i].z;
         float length = std::sqrt(dx * dx + dz * dz);
         if (tracking && frame.sliding && length < .13f) continue;

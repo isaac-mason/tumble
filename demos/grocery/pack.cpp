@@ -58,11 +58,16 @@ static void vertex(Point p, Point n, int color) {
     indices.push_back(it->second);
 }
 
-static void model(const char *file, int selected = -1, bool tint = false) {
+struct Model {
+    int node = -1;
+    bool tint = false;
+};
+
+static void model(const char *file, Model options = {}) {
     offsets.push_back(indices.size());
-    cgltf_options options{};
+    cgltf_options parser{};
     cgltf_data *data = nullptr;
-    if (cgltf_parse_file(&options, file, &data) || cgltf_load_buffers(&options, data, file) || cgltf_validate(data)) {
+    if (cgltf_parse_file(&parser, file, &data) || cgltf_load_buffers(&parser, data, file) || cgltf_validate(data)) {
         fprintf(stderr, "Invalid GLB %s\n", file);
         exit(1);
     }
@@ -74,14 +79,14 @@ static void model(const char *file, int selected = -1, bool tint = false) {
     Point low{100, 100, 100}, high{-100, -100, -100};
     for (size_t i = 0; i < data->nodes_count; i++) {
         auto &node = data->nodes[i];
-        if (!node.mesh || (selected >= 0 && int(i) != selected)) continue;
+        if (!node.mesh || (options.node >= 0 && int(i) != options.node)) continue;
         float m[16];
         cgltf_node_transform_world(&node, m);
         for (size_t j = 0; j < node.mesh->primitives_count; j++) {
             auto &prim = node.mesh->primitives[j];
             auto positions = cgltf_find_accessor(&prim, cgltf_attribute_type_position, 0);
             auto normals = cgltf_find_accessor(&prim, cgltf_attribute_type_normal, 0);
-            int color = tint ? 0 : paint(*prim.material);
+            int color = options.tint ? 0 : paint(*prim.material);
             for (size_t k = 0; k < prim.indices->count; k++) {
                 size_t index = cgltf_accessor_read_index(prim.indices, k);
                 Point p, n;
@@ -122,10 +127,12 @@ static void face(Point center, Point size, int axis, int sign, int color = 0) {
     }
 }
 
-static void box(Point center, Point size, int color = 0, bool bottom = true) {
+enum class Base { Closed, Open };
+
+static void box(Point center, Point size, int color = 0, Base base = Base::Closed) {
     for (int axis = 0; axis < 3; axis++)
         for (int sign : {-1, 1})
-            if (bottom || axis != 1 || sign > 0) face(center, size, axis, sign, color);
+            if (base == Base::Closed || axis != 1 || sign > 0) face(center, size, axis, sign, color);
 }
 
 static void cart() {
@@ -161,8 +168,8 @@ int main(int argc, char **argv) {
     if (argc != 2) return 1;
     offsets.push_back(0);
     box({}, {1, 1, 1});
-    model("Car/truck.glb", 1);
-    model("Car/truck.glb", 3);
+    model("Car/truck.glb", {.node = 1});
+    model("Car/truck.glb", {.node = 3});
     model("Food/sodaCan.glb");
     model("Food/carton.glb");
     model("Food/sodaBottle.glb");
@@ -175,7 +182,7 @@ int main(int argc, char **argv) {
     face({}, {1, 1, 1}, 1, 1);
     model("Food/orange.glb");
     model("Food/banana.glb");
-    model("Food/avocado.glb", -1, true);
+    model("Food/avocado.glb", {.tint = true});
     model("Food/carrot.glb");
     model("Food/pumpkinBasic.glb");
     model("Food/cabbage.glb");
@@ -183,20 +190,20 @@ int main(int argc, char **argv) {
     model("Food/loafBaguette.glb");
     model("Food/cake.glb");
     model("Food/meatRaw.glb");
-    model("Food/egg.glb", -1, true);
+    model("Food/egg.glb", {.tint = true});
     model("Food/fish.glb");
-    model("Food/bag.glb", -1, true);
-    model("Food/bagFlat.glb", -1, true);
+    model("Food/bag.glb", {.tint = true});
+    model("Food/bagFlat.glb", {.tint = true});
     model("Food/candyBarWrapper.glb");
     model("Food/bottleKetchup.glb");
     model("Furniture/pottedPlant.glb");
     model("Furniture/cardboardBoxClosed.glb");
-    model("Commercial/detail_awningWide.glb", -1, true);
+    model("Commercial/detail_awningWide.glb", {.tint = true});
     offsets.push_back(indices.size());
     box({0, -.05f, 0}, {1, .9f, 1});
     for (float x : {-.33f, 0.f, .33f})
         for (float z : {-.24f, .24f})
-            box({x, .45f, z}, {.18f, .1f, .23f}, material(0xd0f1ff), false);
+            box({x, .45f, z}, {.18f, .1f, .23f}, material(0xd0f1ff), Base::Open);
     sphere();
     sphere();
     offsets.push_back(indices.size());

@@ -5,12 +5,16 @@
 using namespace tumble;
 
 static const Vec3f spawn_position = vec3f::make(0, 1.15f, 37.8f);
-static constexpr float MASS = 2200;
+static constexpr float truck_mass = 2200;
+static constexpr float wheel_radius = .58f;
+static constexpr float suspension_length = 1.42f;
+static constexpr float spring_rest = 1.25f;
+static constexpr float spring_rate = 98.1f;
+static constexpr float damping = 17;
+static constexpr int wheel_count = 4;
+static constexpr float wheelbase_front = -1.64f, wheelbase_rear = 1.44f, half_track = 1.04f;
 
-Store::Store(World &world, uint32_t moving, uint32_t fixed)
-    : world(world), moving(moving), fixed(fixed), road(filter::create(world.settings.layers)),
-      ray(cast_ray::create_collector(CollectorKind::CLOSEST)) {
-    build();
+void Store::create_truck() {
     filter::disable_object_layer(road, world.settings.layers, moving);
     Ref<Shape> chassis = box::create({.half_extents = vec3f::make(1.37f, 0.85f, 2.68f)});
     truck = rigid_body::create(world, {.shape = chassis,
@@ -23,16 +27,12 @@ Store::Store(World &world, uint32_t moving, uint32_t fixed)
                                        .angular_damping = 1.3f,
                                        .friction = 0.16f,
                                        .observes_contacts = true,
-                                       .mass = MASS});
+                                       .mass = truck_mass});
     ++bodies;
     rigid_body::sleep(world, truck);
-    views.resize(world.bodies.pool.length);
-    for (auto it = objects.rbegin(); it != objects.rend(); ++it) {
-        if (it->body != body_id::INVALID_BODY_ID) views[body_id::index(it->body)].mesh = it->instance.mesh;
-    }
 }
 
-static Vec3f mount(int i) { return vec3f::make(i % 2 ? 1.04f : -1.04f, 0, i < 2 ? -1.64f : 1.44f); }
+static Vec3f mount(int i) { return vec3f::make(i % 2 ? half_track : -half_track, 0, i < 2 ? wheelbase_front : wheelbase_rear); }
 
 void Store::drive(unsigned keys) {
     if (keys & RESET) {
@@ -52,43 +52,44 @@ void Store::drive(unsigned keys) {
     approach = rigid_body::get_linear_velocity(world, truck);
     const float speed = vec3f::dot(approach, forward);
     approach_speed = std::abs(speed);
-    const int turn = !!(keys & LEFT) - !!(keys & RIGHT);
-    const int gas = !!(keys & GAS) - !!(keys & REVERSE);
+
+    const int turn = bool(keys & LEFT) - bool(keys & RIGHT);
+    const int gas = bool(keys & GAS) - bool(keys & REVERSE);
     steer += (turn * 0.63f / (1 + 0.04f * std::abs(speed)) - steer) * 0.2f;
-    spin -= speed * STEP / 0.58f;
-    for (int i = 0; i < 4; ++i) {
+    spin -= speed * STEP / wheel_radius;
+    const bool brake = keys & BRAKE;
+    const float drive = brake ? scalar::clamp(-speed * 6, -23, 23) : gas * 16 - speed * (gas ? .56f : .85f);
+
+    const Vec3f down = vec3f::negate(vec3f::axis_y());
+    for (int i = 0; i < wheel_count; ++i) {
+        const bool rear = i >= 2;
         const Vec3f origin = vec3f::add(center, vec3f::transform_quat(mount(i), rotation));
-        const Vec3f down = vec3f::negate(vec3f::axis_y());
         cast_ray::reset(ray);
-        query::cast_ray(world, ray, cast_ray::default_settings(), {origin, down, 1.42f}, road);
+        query::cast_ray(world, ray, cast_ray::default_settings(), {origin, down, suspension_length}, road);
         const CastRayHit *hit = cast_ray::hit(ray);
         if (!hit) {
-            travel[i] = 1.42f;
+            travel[i] = suspension_length;
             continue;
         }
-        travel[i] = 1.42f * hit->fraction;
+        travel[i] = suspension_length * hit->fraction;
         const Vec3f velocity = rigid_body::get_velocity_at_point(world, truck, origin);
-        const float spring = scalar::clamp((1.25f - travel[i]) * 98.1f - vec3f::y(velocity) * 17, 0, 45);
-        const Quatf wheel = quatf::multiply(rotation, quatf::set_axis_angle(vec3f::axis_y(), i < 2 ? steer : 0));
+        const float spring = scalar::clamp((spring_rest - travel[i]) * spring_rate - vec3f::y(velocity) * damping, 0, 45);
+
+        const Quatf wheel = quatf::multiply(rotation, quatf::set_axis_angle(vec3f::axis_y(), rear ? 0 : steer));
         const Vec3f axle = vec3f::transform_quat(vec3f::axis_x(), wheel);
         const Vec3f direction = vec3f::cross(vec3f::axis_y(), axle);
-        const bool brake = keys & BRAKE;
-        if (i >= 2 && ((brake && std::abs(speed) > 1.5f) || std::abs(vec3f::dot(velocity, axle)) > 1.2f)) sliding = true;
-        const float grip = brake && i >= 2 ? 3 : 26;
-        const float lateral = scalar::clamp(-vec3f::dot(velocity, axle) * 14, -grip, grip);
-        const float drive = brake ? scalar::clamp(-speed * 6, -23, 23) : gas * 16 - speed * (gas ? 0.56f : 0.85f);
+        const float sideways = vec3f::dot(velocity, axle);
+        if (rear && ((brake && std::abs(speed) > 1.5f) || std::abs(sideways) > 1.2f)) sliding = true;
+        const float grip = brake && rear ? 3 : 26;
+        const float lateral = scalar::clamp(-sideways * 14, -grip, grip);
+
         Vec3f force = vec3f::scale_and_add(vec3f::scale(axle, lateral), direction, drive);
         force = vec3f::with_y(force, spring);
-        rigid_body::add_impulse_at_position(world, truck, vec3f::scale(force, MASS * STEP / 4), origin);
+        rigid_body::add_impulse_at_position(world, truck, vec3f::scale(force, truck_mass * STEP / wheel_count), origin);
     }
 }
 
-void Store::snapshot(Frame &frame) const {
-    frame.impacts = impacts;
-    frame.sliding = sliding;
-    frame.bodies = bodies;
-    frame.awake = world::get_num_active_bodies(world);
-    frame.count = 0;
+void Store::snapshot_truck(Frame &frame) const {
     const Vec3f center = rigid_body::get_position(world, truck);
     const Quatf rotation = rigid_body::get_quaternion(world, truck);
     Instance &car = frame.instances[frame.count++];
@@ -98,38 +99,15 @@ void Store::snapshot(Frame &frame) const {
     car.size = {2.85f, 2.09f, 5.42f};
     car.color = 0xff2856ff;
     car.mesh = TRUCK;
-    for (int i = 0; i < 4; ++i) {
+    for (int i = 0; i < wheel_count; ++i) {
         Instance &wheel = frame.instances[frame.count++];
-        Vec3f local = vec3f::with_y(mount(i), 0.58f - (travel[i] ? travel[i] : 1.15f));
+        Vec3f local = vec3f::with_y(mount(i), wheel_radius - (travel[i] ? travel[i] : 1.15f));
         vec3f::store(wheel.position, vec3f::add(center, vec3f::transform_quat(local, rotation)));
         Quatf yaw = quatf::set_axis_angle(vec3f::axis_y(), i < 2 ? steer : 0);
         quatf::store(wheel.rotation,
                      quatf::multiply(rotation, quatf::multiply(yaw, quatf::set_axis_angle(vec3f::axis_x(), spin))));
-        wheel.size = {i % 2 ? 0.5f : -0.5f, 1.16f, 1.16f};
+        wheel.size = {i % 2 ? 0.5f : -0.5f, 2 * wheel_radius, 2 * wheel_radius};
         wheel.color = 0xff39271e;
         wheel.mesh = WHEEL;
-    }
-    frame.fixture_count = 0;
-    for (const Fixture &fixture : fixtures)
-        frame.fixtures[frame.fixture_count++] = {frame.count + int(fixture.details), fixture.half_size};
-
-    frame.caster_count = 1;
-    frame.casters[0] = 0;
-    BodyId previous = body_id::INVALID_BODY_ID;
-    Vec3f position = vec3f::zero();
-    Quatf orientation = quatf::identity();
-    for (const Object &object : objects) {
-        Instance &item = frame.instances[frame.count++];
-        item = object.instance;
-        if (object.body == body_id::INVALID_BODY_ID) continue;
-        if (object.body != previous) {
-            position = rigid_body::get_position(world, object.body);
-            orientation = rigid_body::get_quaternion(world, object.body);
-            previous = object.body;
-            frame.casters[frame.caster_count++] = frame.count - 1;
-        }
-        Vec3f local = vec3f::load(item.position);
-        vec3f::store(item.position, vec3f::add(position, vec3f::transform_quat(local, orientation)));
-        quatf::store(item.rotation, quatf::multiply(orientation, quatf::load(item.rotation)));
     }
 }

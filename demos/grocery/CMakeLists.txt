@@ -5,7 +5,10 @@ FetchContent_Declare(sokol
 FetchContent_MakeAvailable(sokol)
 include(shaders.cmake)
 
-add_executable(grocery main.cpp effects.cpp hud.cpp interior.cpp departments.cpp store.cpp vehicle.cpp simulation.cpp sokol.cpp grocery.glsl.h)
+add_executable(grocery
+    main.cpp renderer.cpp sokol.cpp hud.cpp effects.cpp grocery.glsl.h
+    simulation.cpp playback.cpp vehicle.cpp contacts.cpp
+    store.cpp fixtures.cpp aisles.cpp front.cpp departments.cpp interior.cpp)
 target_include_directories(grocery PRIVATE ${sokol_SOURCE_DIR} ${CMAKE_CURRENT_BINARY_DIR})
 target_link_libraries(grocery PRIVATE tumble::thread_pool)
 target_compile_options(grocery PRIVATE -Wall -Wextra -fno-exceptions -fno-rtti)
@@ -43,7 +46,7 @@ FetchContent_MakeAvailable(cgltf)
 find_program(HOST_CXX NAMES c++ clang++ g++ REQUIRED NO_CMAKE_FIND_ROOT_PATH)
 file(GLOB_RECURSE models CONFIGURE_DEPENDS assets/*.glb)
 add_custom_command(OUTPUT models.h
-    COMMAND "${HOST_CXX}" -std=c++17 "-I${cgltf_SOURCE_DIR}" "${CMAKE_CURRENT_SOURCE_DIR}/pack.cpp" -o "${CMAKE_CURRENT_BINARY_DIR}/pack"
+    COMMAND "${HOST_CXX}" -std=c++20 "-I${cgltf_SOURCE_DIR}" "${CMAKE_CURRENT_SOURCE_DIR}/pack.cpp" -o "${CMAKE_CURRENT_BINARY_DIR}/pack"
     COMMAND "${CMAKE_CURRENT_BINARY_DIR}/pack" "${CMAKE_CURRENT_BINARY_DIR}/models.h"
     WORKING_DIRECTORY "${CMAKE_CURRENT_SOURCE_DIR}/assets"
     DEPENDS pack.cpp ${models} "${cgltf_SOURCE_DIR}/cgltf.h" VERBATIM)
