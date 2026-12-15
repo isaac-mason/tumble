@@ -23,7 +23,19 @@ tumble is a 3D physics engine in C++, built for games and simulations. It comes 
 
 **Threads**
 
-A step can spread its work over threads through your task system, or through the optional native pool, with the same results for any thread count. The WebAssembly build steps on one thread: threads there need SharedArrayBuffer, which many game portals do not support. See [Threads](#threads).
+A step can spread its work over threads through your task system, or through the optional native pool, with the same results for any thread count. The tumble.js WebAssembly build steps on one thread: threads there need SharedArrayBuffer, which many game portals do not support. See [Threads](#threads).
+
+**Demos**
+
+Try these multithreaded C++ demos in a browser with WebGPU.
+
+| [Grocery][Grocery] | [Destruction][Destruction] | [Wizard][Wizard] |
+| --- | --- | --- |
+| [![Grocery](./website/public/demos/grocery.jpg)][Grocery] | [![Destruction](./website/public/demos/destruction.jpg)][Destruction] | [![Wizard](./website/public/demos/wizard.jpg)][Wizard] |
+
+[Grocery]: https://isaac-mason.github.io/tumble/demos/grocery/
+[Destruction]: https://isaac-mason.github.io/tumble/demos/destruction/
+[Wizard]: https://isaac-mason.github.io/tumble/demos/wizard/
 
 **Samples**
 

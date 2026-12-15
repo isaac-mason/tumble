@@ -8,6 +8,9 @@ cd "$(dirname "$0")/.."
 cmake --preset samples-web
 cmake --build --preset samples-web
 
+cmake --preset demo-web
+cmake --build --preset demo-web
+
 rm -rf site
 mkdir -p site/examples site/samples
 cp -r website/dist/. site/
@@ -15,4 +18,8 @@ cp -r js/examples/dist/. site/examples/
 samples=build/samples/web/samples
 cp "$samples/tumble_samples.js" "$samples/tumble_samples.wasm" "$samples/tumble_samples.data" site/samples/
 cp "$samples/tumble_samples.html" site/samples/index.html
+for demo in grocery destruction wizard; do
+    mkdir -p "site/demos/$demo"
+    cp -r "build/demo/web/demos/$demo/dist/." "site/demos/$demo/"
+done
 echo "built: ./site"
