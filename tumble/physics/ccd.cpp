@@ -297,6 +297,7 @@ static void report_hit(World &world, const CCDHit &hit) {
 }
 
 static constexpr uint32_t CCD_MIN_RANGE = 4;
+static constexpr uint32_t CCD_BLOCKS_PER_WORKER = 32;
 
 template <bool MIXED>
 static void find_ccd_range(HitRange &range, World &world, uint32_t begin, uint32_t end, uint32_t worker_index) {
@@ -342,7 +343,7 @@ template <bool MIXED>
 static void find_all(World &world) {
     const uint32_t count = world.ccd.ccd_bodies.length;
     if (!count) return;
-    const auto ranges = parallel_for_outputs(world.ccd_outputs, world, count, CCD_MIN_RANGE,
+    const auto ranges = parallel_for_outputs<CCD_BLOCKS_PER_WORKER>(world.ccd_outputs, world, count, CCD_MIN_RANGE,
         [&](HitRange &range, uint32_t begin, uint32_t end, uint32_t worker) { find_ccd_range<MIXED>(range, world, begin, end, worker); });
     for (uint32_t r = 0; r < ranges.length; r++) {
         const HitRange &range = ranges[r];

@@ -268,6 +268,22 @@ void test_parallel_for_outputs_orders_blocks_and_uses_one_serial_output_without_
     }
 }
 
+void test_parallel_for_finer_blocks_keep_the_same_worker_limit(TestCtx &ctx) {
+    Recorder recorder = {};
+    DeferredSystem system = {&recorder, {}};
+    World *world = make_world(3, &system, true);
+    BlockOutputs<Record> buffers;
+    auto outputs = parallel_for_outputs<32>(buffers, *world, 960, 4, [](Record &out, uint32_t begin, uint32_t end, uint32_t worker) {
+        out = {begin, end, worker};
+    });
+    CHECK(ctx, outputs.length == 96);
+    CHECK(ctx, recorder.enqueued == 2 && recorder.finished == 2);
+    for (uint32_t i = 0; i < outputs.length; i++) {
+        CHECK(ctx, outputs[i].begin == i * 10 && outputs[i].end == (i + 1) * 10);
+    }
+    world::destroy(world);
+}
+
 void test_stage_runner_caller_completes_all_stages_before_deferred_helpers_start(TestCtx &ctx) {
     Recorder recorder = {};
     DeferredSystem system = {&recorder, {}};

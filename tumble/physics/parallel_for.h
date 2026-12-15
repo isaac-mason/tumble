@@ -19,8 +19,10 @@ void parallel_for_blocks(World &world, ParallelForCallback callback, uint32_t bl
 
 namespace parallel_for_detail {
 
-inline uint32_t max_blocks(uint32_t workers) {
-    return workers > 1 ? 4 * workers : 1;
+constexpr uint32_t BLOCKS_PER_WORKER = 4;
+
+inline uint32_t max_blocks(uint32_t workers, uint32_t blocks_per_worker = BLOCKS_PER_WORKER) {
+    return workers > 1 ? blocks_per_worker * workers : 1;
 }
 
 inline uint32_t block_size(uint32_t count, uint32_t min_range, uint32_t limit) {
@@ -33,8 +35,8 @@ struct BlockLayout {
     uint32_t count;
 };
 
-inline BlockLayout layout(const World &world, uint32_t count, uint32_t min_range) {
-    const uint32_t size = block_size(count, min_range, max_blocks(task_dispatch::worker_count(world)));
+inline BlockLayout layout(const World &world, uint32_t count, uint32_t min_range, uint32_t blocks_per_worker = BLOCKS_PER_WORKER) {
+    const uint32_t size = block_size(count, min_range, max_blocks(task_dispatch::worker_count(world), blocks_per_worker));
     return {size, count == 0 ? 0 : 1 + (count - 1) / size};
 }
 
@@ -61,9 +63,10 @@ inline void run(World &world, BlockLayout blocks, uint32_t count, Run run) {
 
 }
 
-template <typename Output, typename Run>
+template <uint32_t BLOCKS_PER_WORKER = parallel_for_detail::BLOCKS_PER_WORKER, typename Output, typename Run>
 inline collections::Span<Output> parallel_for_outputs(BlockOutputs<Output> &outputs, World &world, uint32_t count, uint32_t min_range, Run run) {
-    const auto blocks = parallel_for_detail::layout(world, count, min_range);
+    static_assert(BLOCKS_PER_WORKER > 0 && BLOCKS_PER_WORKER <= UINT32_MAX / MAX_WORKER_COUNT);
+    const auto blocks = parallel_for_detail::layout(world, count, min_range, BLOCKS_PER_WORKER);
     if (blocks.count <= 1) {
         run(outputs.serial, 0, count, 0);
         return {&outputs.serial, 1};
