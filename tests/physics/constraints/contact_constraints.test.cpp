@@ -708,6 +708,24 @@ void test_twist_radius_ignores_normal_spread(TestCtx &ctx) {
     release_contact_scene(scene);
 }
 
+void test_contact_twist_unordered_delta_uses_upper_limit(TestCtx &ctx) {
+    ContactScene scene = make_contact_scene();
+    const BodyId ground = add_ground(scene, {.friction = 1.0f});
+    const BodyId ball = add_ball(scene, {.friction = 1.0f});
+    const Float3 points[] = {{-0.375f, 0, 0}, {0.375f, 0, 0}};
+    begin_contact_step(scene);
+    rigid_body::set_linear_velocity(*scene.world, ball, vec3f::make(0, -1, 0));
+    CHECK(ctx, add_contact(scene, ground, ball, touching_manifold(points, 2, {0, 1, 0})));
+    begin_contact_solve(scene);
+    scene.solver.batches[0].twist_velocity = v4f::splat(__builtin_nanf(""));
+    solve_contacts(scene, 1);
+    end_contact_solve(scene);
+    const Manifold &row = contact_constraints::manifold_of(scene.world->contact_constraints, scene.world->contacts, 0);
+    CHECK(ctx, row.twist_impulse > 0.0f);
+    CHECK_NEAR(ctx, row.twist_impulse, 0.375f * sum_normal_lambdas(row), 1e-6f);
+    release_contact_scene(scene);
+}
+
 void test_normal_spread_alone_cannot_brake_spin(TestCtx &ctx) {
     ContactScene scene = make_contact_scene();
     const BodyId ground = add_ground(scene, {.friction = 1.0f});

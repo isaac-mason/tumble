@@ -270,6 +270,19 @@ void test_register_aabox_identity_preserves_endpoints(TestCtx &ctx) {
     CHECK(ctx, vec3f::x(bounds.max) == 16777216.0f);
 }
 
+void test_register_aabox_finite_empty_bounds(TestCtx &ctx) {
+    const AABox bounds = aabox::transform_mat4(aabox::empty(), mat4f::identity());
+    CHECK(ctx, vec3f::x(bounds.min) == scalar::FLOAT_MAX);
+    CHECK(ctx, vec3f::x(bounds.max) == -scalar::FLOAT_MAX);
+
+    const Vec3f point = vec3f::make(scalar::INF, -scalar::INF, 1.0f);
+    const AABox triangle = aabox::from_triangle(point, point, point);
+    CHECK(ctx, vec3f::x(triangle.min) == scalar::FLOAT_MAX);
+    CHECK(ctx, vec3f::x(triangle.max) == scalar::INF);
+    CHECK(ctx, vec3f::y(triangle.min) == -scalar::INF);
+    CHECK(ctx, vec3f::y(triangle.max) == -scalar::FLOAT_MAX);
+}
+
 void test_register_aabox_scale_orders_signed_zeros(TestCtx &ctx) {
     const AABox box = aabox::make(vec3f::splat(-1.0f), vec3f::splat(1.0f));
     const AABox bounds = aabox::scale(box, vec3f::make(-0.0f, 0.0f, 1.0f));

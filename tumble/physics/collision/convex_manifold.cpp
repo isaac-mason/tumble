@@ -1723,7 +1723,7 @@ void collide_capsules(LocalManifold &out, const CapsuleGeometry &a, const Capsul
     const V3 offset = sub(result.point2, result.point1);
     const float distance_squared = length_squared(offset);
     const float min_distance = 0.01f * LINEAR_SLOP;
-    if (distance_squared > max_distance * max_distance || distance_squared < min_distance * min_distance) return;
+    if (!__builtin_isfinite(distance_squared) || distance_squared > max_distance * max_distance || distance_squared < min_distance * min_distance) return;
 
     const V3 segment_a = sub(a2, a1);
     const float length_a = length(segment_a);
@@ -1808,7 +1808,7 @@ void collide_polytope_and_sphere(LocalManifold &out, const Polytope &a, const Sp
         const V3 offset = sub(center, closest);
         const float squared_distance = length_squared(offset);
         const float reach = radius + speculative_distance;
-        if (squared_distance > reach * reach) return;
+        if (!__builtin_isfinite(squared_distance) || squared_distance > reach * reach) return;
         const float minimum_distance = 100.0f * FLT_EPSILON;
         if (squared_distance > minimum_distance * minimum_distance) {
             const float distance = scalar::sqrt(squared_distance);

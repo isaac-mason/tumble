@@ -611,9 +611,9 @@ static inline uint32_t contains4(const QuadTree::Node &node, V128 px, V128 py, V
 /** within radius_sq of the centre, for four boxes given as six lanes of bounds */
 static inline uint32_t sphere4(V128 min_x, V128 min_y, V128 min_z, V128 max_x, V128 max_y, V128 max_z, V128 cx, V128 cy, V128 cz,
                                V128 radius_sq) {
-    const V128 dx = v4f::sub(v4f::min(v4f::max(cx, min_x), max_x), cx);
-    const V128 dy = v4f::sub(v4f::min(v4f::max(cy, min_y), max_y), cy);
-    const V128 dz = v4f::sub(v4f::min(v4f::max(cz, min_z), max_z), cz);
+    const V128 dx = v4f::sub(v4f::clamp(cx, min_x, max_x), cx);
+    const V128 dy = v4f::sub(v4f::clamp(cy, min_y, max_y), cy);
+    const V128 dz = v4f::sub(v4f::clamp(cz, min_z, max_z), cz);
     const V128 distance_sq = v4f::add(v4f::add(v4f::mul(dx, dx), v4f::mul(dy, dy)), v4f::mul(dz, dz));
     return v4f::bitmask(v4f::le(distance_sq, radius_sq));
 }

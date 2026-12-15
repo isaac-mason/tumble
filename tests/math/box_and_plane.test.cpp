@@ -14,7 +14,6 @@ void test_box3f(TestCtx &ctx) {
     Box3f out;
     Float3 v;
 
-    // an empty box is inverted infinities; expanding by a point makes it that point; union and margin
     CHECK(ctx, box3f::is_empty(box3f::create()));
     CHECK(ctx, box3f::is_empty(box3f::empty(box)));
     box3f::expand_by_point(box, box, vec3f::from_values(1.0f, 2.0f, 3.0f));

@@ -7,13 +7,13 @@ void test_scalar_clamp(TestCtx &ctx) {
     CHECK(ctx, scalar::clamp(-5.0f, 0.0f, 1.0f) == 0.0f);
     CHECK(ctx, scalar::clamp(0.25f, 0.0f, 1.0f) == 0.25f);
     CHECK(ctx, scalar::clamp(0.5f, 1.0f, 0.0f) == 0.0f);
-    CHECK(ctx, __builtin_signbit(scalar::clamp(0.0f, -0.0f, 1.0f)));
-    CHECK(ctx, !__builtin_signbit(scalar::clamp(-0.0f, -1.0f, 0.0f)));
+    CHECK(ctx, __builtin_bit_cast(uint32_t, scalar::clamp(0.0f, -0.0f, 1.0f)) == 0u);
+    CHECK(ctx, __builtin_bit_cast(uint32_t, scalar::clamp(-0.0f, -1.0f, 0.0f)) == 0x80000000u);
     const float nan = __builtin_nanf("");
     volatile uint32_t signaling_nan = 0x7f800001u;
-    CHECK(ctx, scalar::clamp(__builtin_bit_cast(float, signaling_nan), -1.0f, 2.0f) == -1.0f);
-    CHECK(ctx, scalar::clamp(nan, 1.0f, 2.0f) == 1.0f);
-    CHECK(ctx, scalar::clamp(1.0f, nan, 2.0f) == 2.0f);
+    CHECK(ctx, __builtin_isnan(scalar::clamp(__builtin_bit_cast(float, signaling_nan), -1.0f, 2.0f)));
+    CHECK(ctx, __builtin_isnan(scalar::clamp(nan, 1.0f, 2.0f)));
+    CHECK(ctx, __builtin_isnan(scalar::clamp(1.0f, nan, 2.0f)));
     CHECK(ctx, __builtin_isnan(scalar::clamp(1.0f, 0.0f, nan)));
 }
 

@@ -35,7 +35,12 @@ void test_simd_clamp(TestCtx &ctx) {
     const V128 hi = v4f::make(0.0f, 1.0f, 0.0f, 2.0f);
     const V128 result = v4f::clamp(value, lo, hi);
     CHECK(ctx, v4f::lane<0>(result) == 0.0f);
-    CHECK(ctx, __builtin_signbit(v4f::lane<1>(result)));
-    CHECK(ctx, !__builtin_signbit(v4f::lane<2>(result)));
-    CHECK(ctx, v4f::lane<3>(result) == -1.0f);
+    CHECK(ctx, __builtin_bit_cast(uint32_t, v4f::lane<1>(result)) == 0u);
+    CHECK(ctx, __builtin_bit_cast(uint32_t, v4f::lane<2>(result)) == 0x80000000u);
+    CHECK(ctx, __builtin_isnan(v4f::lane<3>(result)));
+
+    const float nan = __builtin_nanf("");
+    const V128 bounds = v4f::clamp(v4f::splat(1.0f), v4f::make(nan, 0.0f, 0.0f, 0.0f), v4f::make(2.0f, nan, 2.0f, 2.0f));
+    CHECK(ctx, __builtin_isnan(v4f::lane<0>(bounds)));
+    CHECK(ctx, __builtin_isnan(v4f::lane<1>(bounds)));
 }

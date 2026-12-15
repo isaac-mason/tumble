@@ -105,6 +105,26 @@ void test_convex_manifold_capsule_overlapping_large_box_face(TestCtx &ctx) {
     polytope::destroy(floor);
 }
 
+void test_convex_manifold_box_rejects_unordered_sphere_center(TestCtx &ctx) {
+    Polytope box;
+    polytope::create_box(box, {1.0f, 1.0f, 1.0f});
+    LocalManifold m = {};
+    const SphereGeometry sphere = {{0.0f, 0.0f, 0.0f}, 0.5f};
+    convex_manifold::collide_polytope_and_sphere(m, box, sphere, at(__builtin_nanf(""), 0.0f, 0.0f), SPECULATIVE, nullptr);
+    CHECK(ctx, m.count == 0);
+    polytope::destroy(box);
+}
+
+void test_convex_manifold_capsule_fraction_overflow(TestCtx &ctx) {
+    LocalManifold m = {};
+    const CapsuleGeometry a = {{0.0f, 0.0f, 0.0f}, {1e10f, 0.0f, 0.0f}, 1.0f};
+    const CapsuleGeometry b = {{5e9f, 1.0f, 0.0f}, {5e9f, 1.0f, 1e10f}, 1.0f};
+    convex_manifold::collide_capsules(m, a, b, mat4f::identity(), SPECULATIVE);
+    CHECK(ctx, m.count == 0);
+    CHECK(ctx, __builtin_isfinite(m.normal.x) && __builtin_isfinite(m.normal.y) && __builtin_isfinite(m.normal.z));
+    CHECK(ctx, __builtin_isfinite(m.points[0].separation));
+}
+
 void test_convex_manifold_capsules_and_spheres(TestCtx &ctx) {
     LocalManifold m;
     const CapsuleGeometry capsule = {{-0.5f, 0.0f, 0.0f}, {0.5f, 0.0f, 0.0f}, 0.25f};

@@ -10,16 +10,16 @@ TUMBLE_NAMESPACE_BEGIN
 
 namespace box3f {
 
-constexpr float INF = __builtin_inff();
+constexpr float LIMIT = scalar::FLOAT_MAX;
 
-inline Box3f create() { return {{INF, INF, INF}, {-INF, -INF, -INF}}; }
+inline Box3f create() { return {{LIMIT, LIMIT, LIMIT}, {-LIMIT, -LIMIT, -LIMIT}}; }
 inline Box3f &set(Box3f &out, float min_x, float min_y, float min_z, float max_x, float max_y, float max_z) {
     out.min = {min_x, min_y, min_z};
     out.max = {max_x, max_y, max_z};
     return out;
 }
 
-inline Box3f &empty(Box3f &out) { return set(out, INF, INF, INF, -INF, -INF, -INF); }
+inline Box3f &empty(Box3f &out) { return out = create(); }
 
 /** min above max on any axis. */
 inline bool is_empty(const Box3f &box) { return box.min.x > box.max.x || box.min.y > box.max.y || box.min.z > box.max.z; }

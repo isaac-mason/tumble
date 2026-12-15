@@ -2,6 +2,7 @@
 
 #include "tumble/config.h"
 #include "tumble/math/mat4f.h"
+#include "tumble/math/scalar.h"
 #include "tumble/math/simd.h"
 #include "tumble/math/types.h"
 #include "tumble/math/vec3f.h"
@@ -9,8 +10,6 @@
 TUMBLE_NAMESPACE_BEGIN
 
 namespace aabox {
-
-constexpr float INF = __builtin_inff();
 
 inline AABox load(const Box3f &box) { return {vec3f::load(box.min), vec3f::load(box.max)}; }
 inline Box3f &store(Box3f &out, const AABox &box) {
@@ -20,7 +19,7 @@ inline Box3f &store(Box3f &out, const AABox &box) {
 }
 
 inline AABox make(Vec3f min, Vec3f max) { return {min, max}; }
-inline AABox empty() { return {vec3f::splat(INF), vec3f::splat(-INF)}; }
+inline AABox empty() { return {vec3f::splat(scalar::FLOAT_MAX), vec3f::splat(-scalar::FLOAT_MAX)}; }
 
 /** min above max on any axis. */
 inline bool is_empty(const AABox &box) { return (v4f::bitmask(v4f::gt(box.min.v, box.max.v)) & 7u) != 0u; }
@@ -30,8 +29,8 @@ inline AABox expand_by_point(const AABox &box, Vec3f point) { return {{v4f::min(
 inline AABox from_triangle(Vec3f a, Vec3f b, Vec3f c) {
     AABox box = empty();
     const V128 valid = v4f::eq(a.v, a.v);
-    box.min.v = v4f::select(a.v, box.min.v, valid);
-    box.max.v = v4f::select(a.v, box.max.v, valid);
+    box.min.v = v4f::fmin(box.min.v, v4f::select(a.v, box.min.v, valid));
+    box.max.v = v4f::fmax(box.max.v, v4f::select(a.v, box.max.v, valid));
     box = expand_by_point(box, b);
     return expand_by_point(box, c);
 }
