@@ -66,6 +66,7 @@ struct Prop {
     int first, end;
 };
 
+constexpr float orb_radius = .19f;
 constexpr uint32_t projectile_group = 1;
 constexpr auto NONE = tumble::body_id::INVALID_BODY_ID;
 
@@ -152,6 +153,7 @@ struct Village {
     void create_player();
     void walk(unsigned keys);
     tumble::Float3 eye() const;
+    tumble::Float3 staff_tip() const;
 
     void castle();
     void landmarks();

@@ -8,7 +8,7 @@ void Village::launch(Spell type, Float3 origin, Float3 velocity) {
     Shot &shot = shots[launched++ % MAX_SHOTS];
     if (shot.body != NONE) rigid_body::remove(world, shot.body);
     const bool rock = type == METEORS;
-    Ref<Shape> shape = sphere::create({.radius = rock ? .52f : .19f});
+    Ref<Shape> shape = sphere::create({.radius = rock ? .52f : orb_radius});
     RigidBodySettings settings{};
     settings.shape = shape;
     settings.object_layer = moving;

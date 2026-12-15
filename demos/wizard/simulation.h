@@ -49,6 +49,7 @@ struct Zone {
 };
 
 struct Flight {
+    float age;
     tumble::Float3 position, velocity;
     Spell spell;
 };

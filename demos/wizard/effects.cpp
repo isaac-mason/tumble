@@ -117,6 +117,7 @@ int effects(const Frame &frame, Instance *out) {
         fx.add(flight.position, size, colors[flight.spell], dark ? VORTEX : FLAME);
         for (int j = 1; j < 18; ++j) {
             float t = j / 18.f;
+            if (.22f * t > flight.age) break;
             Float3 p = vec::scale_and_add(flight.position, flight.velocity, -.22f * t);
             p.x += .19f * sinf(j + 12 * time);
             fx.add(p, size * (1 - t), dark ? colors[BLACK_HOLE] : j < 6 ? 0xffec65 : 0xff5526, dark ? STAR : FLAME, 1 - t);

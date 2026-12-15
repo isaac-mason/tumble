@@ -69,7 +69,9 @@ void Village::walk(unsigned keys) {
     const Vec3f before = player->position;
     KCCUpdateSettings update{};
     if (vertical > 0) update.stick_to_floor_step_down = vec3f::zero();
-    kcc::update(world, *player, STEP, world.settings.gravity, update, nullptr, filter);
+    auto movement = filter;
+    movement.collision_mask = ~projectile_group;
+    kcc::update(world, *player, STEP, world.settings.gravity, update, nullptr, movement);
     const Vec3f travel = vec3f::subtract(player->position, before);
     float speed = vec3f::length(vec3f::with_y(travel, 0)) / STEP;
     stride.update(speed, player->ground.state == KCC::GroundState::ON_GROUND, keys & SPRINT);

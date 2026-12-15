@@ -33,12 +33,26 @@ std::vector<BodyId> Village::nearby(Zone area) const {
 void Village::magic(unsigned keys) {
     const bool repeat = spell == FIREBALL && (keys & FIRE) && tick - fired >= COOLDOWN;
     const bool cast = (keys & TRIGGER) || repeat;
-    if (cast) fired = tick;
     telekinesis(keys);
     if (cast && (spell == FIREBALL || spell == BLACK_HOLE)) {
+        Float3 origin = staff_tip();
+        const auto shape = sphere::create({.radius = orb_radius});
+        const auto eye_position = vec3f::load(eye());
+        const auto offset = vec3f::subtract(vec3f::load(origin), eye_position);
+        auto sweep = cast_shape::create_collector(CollectorKind::CLOSEST);
+        const auto pose = transform::make(eye_position, quatf::identity());
+        query::cast_shape(world, sweep, cast_shape::default_settings(), shape, pose, offset, filter);
+        if (const auto *hit = cast_shape::hit(sweep)) {
+            const auto contact = vec3f::scale_and_add(eye_position, offset, hit->fraction);
+            vec3f::store(origin, vec3f::scale_and_add(contact, hit->normal, hit->penetration_depth + .01f));
+        }
         const float speed = spell == FIREBALL ? 43 : 32;
-        launch(spell, eye(), vec::scale(view.direction(), speed));
+        constexpr float reach = 250;
+        const Target hit = target(reach);
+        const Float3 point = hit.body == NONE ? vec::scale_and_add(eye(), view.direction(), reach) : hit.point;
+        launch(spell, origin, vec::scale(vec::normalize(vec::subtract(point, origin)), speed));
     }
+    if (cast) fired = tick;
     freeze(cast && spell == FREEZE);
     levitate(cast && spell == LEVITATE);
     black_hole();

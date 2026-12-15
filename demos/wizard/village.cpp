@@ -74,6 +74,7 @@ void Village::snapshot(Frame &frame) const {
         if (shot.body == NONE) continue;
         ++frame.dynamic;
         Flight &flight = frame.flight[frame.flights++];
+        flight.age = (tick - shot.start + 1) * STEP;
         flight.spell = shot.spell;
         vec3f::store(flight.position, rigid_body::get_position(world, shot.body));
         vec3f::store(flight.velocity, rigid_body::get_linear_velocity(world, shot.body));
