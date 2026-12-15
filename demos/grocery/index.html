@@ -3,7 +3,7 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <link rel="icon" href="data:,">
-<title>Tumble • @title@</title>
+<title>Tumble • Grocery</title>
 <style>
 html,body,canvas{margin:0;width:100%;height:100%;display:block;overflow:hidden;background:#19223c;color:#fff;font:18px monospace}
 html.clean body>:not(canvas){display:none!important}
@@ -18,7 +18,7 @@ if (!navigator.gpu) {
     document.body.prepend('WebGPU is required. Open this page in Chrome on HTTPS or localhost.');
 } else if (crossOriginIsolated) {
     const script = document.createElement('script');
-    script.src = '@name@.js';
+    script.src = 'grocery.js';
     document.body.append(script);
 } else {
     document.body.prepend('Enabling cross-origin isolation. Use HTTPS or localhost.');

@@ -23,3 +23,7 @@ if(NOT SHDC)
         "${SHDC}" EXPECTED_HASH SHA256=${hash} TLS_VERIFY ON)
     file(CHMOD "${SHDC}" PERMISSIONS OWNER_READ OWNER_WRITE OWNER_EXECUTE)
 endif()
+
+add_custom_command(OUTPUT grocery.glsl.h
+    COMMAND "${SHDC}" -i "${CMAKE_CURRENT_SOURCE_DIR}/grocery.glsl" -o grocery.glsl.h -l metal_macos:wgsl
+    DEPENDS grocery.glsl VERBATIM)
