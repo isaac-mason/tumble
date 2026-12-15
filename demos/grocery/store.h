@@ -114,6 +114,7 @@ struct Store {
     void sign_details(int number);
     void attach(tumble::BodyId body, size_t begin);
     void text(float x, float y, float z, float step, const char *word, uint32_t color);
+    void panel(tumble::Float3 p, float width, float height, uint32_t color);
     void decorate(tumble::Float3 p, tumble::Float3 size, uint32_t color, Mesh mesh = CUBE);
     tumble::BodyId spawn(tumble::Shape *shape, tumble::Float3 p, float mass,
                          tumble::MotionQuality quality = tumble::MotionQuality::LINEAR_CAST);

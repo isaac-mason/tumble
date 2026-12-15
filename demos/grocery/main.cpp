@@ -136,12 +136,12 @@ static void init() {
     pipeline.color_count = 2;
     pipeline.colors[0].pixel_format = pipeline.colors[1].pixel_format = SG_PIXELFORMAT_RGBA8;
     pipeline.depth.pixel_format = SG_PIXELFORMAT_DEPTH;
-    pipeline.depth.compare = SG_COMPAREFUNC_LESS_EQUAL;
+    pipeline.depth.compare = SG_COMPAREFUNC_GREATER_EQUAL;
     pipeline.depth.write_enabled = true;
     scene = sg_make_pipeline(pipeline);
     pipeline.depth.write_enabled = false;
-    pipeline.depth.bias = -2;
-    pipeline.depth.bias_slope_scale = -.5f;
+    pipeline.depth.bias = 2;
+    pipeline.depth.bias_slope_scale = .5f;
     ground_marks = sg_make_pipeline(pipeline);
     sg_pipeline_desc resolve{};
     resolve.shader = sg_make_shader(post_shader_desc(sg_query_backend()));
@@ -345,7 +345,7 @@ static void draw() {
         sg_apply_bindings(bindings);
         sg_draw(offsets[i], offsets[i + 1] - offsets[i], counts[i]);
     };
-    offscreen.action.depth.store_action = SG_STOREACTION_STORE;
+    offscreen.action.depth = {SG_LOADACTION_CLEAR, SG_STOREACTION_STORE, 0};
     sg_begin_pass(offscreen);
     apply(scene);
     batch(FLOOR);

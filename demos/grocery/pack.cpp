@@ -109,39 +109,36 @@ static void model(const char *file, int selected = -1, bool tint = false) {
     cgltf_free(data);
 }
 
-static void box(Point center, Point size, int color = 0) {
+static void face(Point center, Point size, int axis, int sign, int color = 0) {
+    Point n{};
+    n[axis] = sign;
+    for (int i : {0, 1, 3, 0, 3, 2}) {
+        Point p = center;
+        int u = (axis + 1) % 3, v = (axis + 2) % 3;
+        p[axis] += size[axis] * sign * .5f;
+        p[u] += size[u] * ((i & 1) ? .5f : -.5f);
+        p[v] += size[v] * sign * ((i & 2) ? .5f : -.5f);
+        vertex(p, n, color);
+    }
+}
+
+static void box(Point center, Point size, int color = 0, bool bottom = true) {
     for (int axis = 0; axis < 3; axis++)
-        for (int sign : {-1, 1}) {
-            Point n{};
-            n[axis] = sign;
-            for (int i : {0, 1, 3, 0, 3, 2}) {
-                Point p = center;
-                int u = (axis + 1) % 3, v = (axis + 2) % 3;
-                p[axis] += size[axis] * sign * 0.5f;
-                p[u] += size[u] * ((i & 1) ? 0.5f : -0.5f);
-                p[v] += size[v] * sign * ((i & 2) ? 0.5f : -0.5f);
-                vertex(p, n, color);
-            }
-        }
+        for (int sign : {-1, 1})
+            if (bottom || axis != 1 || sign > 0) face(center, size, axis, sign, color);
 }
 
 static void cart() {
     offsets.push_back(indices.size());
     box({0, -.45f, 0}, {1, .1f, 1});
-    for (float s : {-.48f, .48f}) {
-        for (float y : {-.25f, 0.f, .25f, .45f}) {
-            box({s, y, 0}, {.04f, .055f, 1});
-            box({0, y, s}, {1, .055f, .04f});
-        }
-        for (int i = -3; i <= 3; i++) {
-            box({s, 0, i * .145f}, {.05f, 1, .034f});
-            box({i * .145f, 0, s}, {.034f, 1, .05f});
-        }
+    for (int sign : {-1, 1}) {
+        face({0, .025f, 0}, {1, .85f, 1}, 0, sign);
+        face({0, .025f, 0}, {1, .85f, 1}, 2, sign);
     }
-    box({0, .51f, .53f}, {1, .12f, .12f}, material(0xff403d));
+    box({0, .51f, .5f}, {1, .12f, .12f}, material(0xff403d));
     offsets.push_back(indices.size());
     for (float s : {-.42f, .42f}) {
-        box({s, .16f, 0}, {.1f, .66f, .94f}, material(0x9daec2));
+        box({s, .25f, 0}, {.1f, .5f, .94f}, material(0x9daec2));
         for (float z : {-.35f, .35f})
             box({s, -.25f, z}, {.15f, .5f, .2f});
     }
@@ -175,7 +172,7 @@ int main(int argc, char **argv) {
     model("Furniture/kitchenFridge.glb");
     cart();
     offsets.push_back(indices.size());
-    box({}, {1, 1, 1});
+    face({}, {1, 1, 1}, 1, 1);
     model("Food/orange.glb");
     model("Food/banana.glb");
     model("Food/avocado.glb", -1, true);
@@ -199,9 +196,12 @@ int main(int argc, char **argv) {
     box({0, -.05f, 0}, {1, .9f, 1});
     for (float x : {-.33f, 0.f, .33f})
         for (float z : {-.24f, .24f})
-            box({x, .45f, z}, {.18f, .1f, .23f}, material(0xd0f1ff));
+            box({x, .45f, z}, {.18f, .1f, .23f}, material(0xd0f1ff), false);
     sphere();
     sphere();
+    offsets.push_back(indices.size());
+    for (int i : {0, 1, 3, 0, 3, 2})
+        vertex({i & 1 ? .5f : -.5f, i & 2 ? .5f : -.5f, 0}, {0, 0, 1}, 0);
     offsets.push_back(indices.size());
     for (int batch = 0; batch < 3; batch++) {
         for (int i : {0, 2, 3, 0, 3, 1})

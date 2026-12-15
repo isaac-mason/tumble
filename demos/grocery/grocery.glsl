@@ -46,25 +46,27 @@ void main() {
     surface = uint(tint.a*255.0+.5);
     local = point.xyz;
     vec3 p;
-    if (mesh == 34u) {
+    if (mesh == 35u) {
         vec2 axis = rotation.xy;
         local.xz *= 2.0*(extent.xz + rotation.z);
         p = position + vec3(local.x*axis + local.z*vec2(-axis.y,axis.x),0.0).xzy;
         n = vec3(0,1,0);
         paint = vec4(extent.xz,rotation.zw);
-    } else if (mesh == 35u) {
+    } else if (mesh == 36u) {
         vec2 axis = rotation.xy;
         vec2 xy = local.xz*extent.xz;
         p = position+vec3(xy.x*axis+xy.y*vec2(-axis.y,axis.x),0.0).xzy;
         n = vec3(0,1,0);
         paint = vec4(tint.rgb,rotation.z);
         local.y = rotation.w;
-    } else if(mesh == 36u) {
+    } else if(mesh == 37u) {
         p = position + normalize(right.xyz)*local.x*extent.x + normalize(up.xyz)*local.z*extent.y;
         n = vec3(0,1,0);
         paint = vec4(tint.rgb,rotation.x);
         local.y = rotation.y;
     } else {
+        if (mesh == 34u) local.xy = sign(local.xy)*.5;
+        if (mesh == 11u) local.y = .5;
         p = rotate(local * extent) + position;
         if (surface==1u || surface==2u) {
             vec2 motion = swing(position.xz,jolt);
@@ -77,7 +79,7 @@ void main() {
     }
     vec3 v = p - eye.xyz;
     float z = dot(v, forward.xyz);
-    gl_Position = vec4(dot(v, right.xyz), dot(v, up.xyz), z - 0.1, z);
+    gl_Position = vec4(dot(v, right.xyz), dot(v, up.xyz), 0.35, z);
     world = vec4(p,z);
     kind = mesh;
 }
@@ -110,7 +112,7 @@ void main() {
     float light = dot(n,normalize(vec3(-0.5,0.85,0.38))) + d*0.23;
     vec3 shade = light > 0.66 ? vec3(1.1,1.05,1.0) : light > 0.05 ? vec3(0.94,0.94,1) : vec3(0.63,0.65,0.82);
     float density=d+.5;
-    if(kind==35u) {
+    if(kind==36u) {
         vec2 uv=local.xz*2.0;
         color=paint.rgb;
         float edge=1.0;
@@ -126,7 +128,7 @@ void main() {
         }
         if(density>=edge)discard;
     }
-    if(kind==36u) {
+    if(kind==37u) {
         float age=local.y;
         vec2 uv=local.xz*2.0;
         float r=length(uv);
@@ -140,7 +142,7 @@ void main() {
         color=paint.rgb*(paint.w<.5?1.0:r<.58?1.08:.88);
         shade=vec3(1);
     }
-    if (kind == 11u || kind == 34u) {
+    if (kind == 11u || kind == 35u) {
         vec2 grid = p.xz * 0.62;
         float tile = mod(floor(grid.x)+floor(grid.y),2.0);
         color = mix(vec3(0.94,0.89,0.79),vec3(0.74,0.84,0.81),tile);
@@ -152,13 +154,19 @@ void main() {
         if(abs(loop)<3.28) color *= vec3(0.91,0.96,1.0);
         if(abs(abs(loop)-3.2)<.086) color=vec3(0.15,0.56,0.59);
         if (min(fract(grid.x),fract(grid.y)) < 0.018) color *= 0.88;
-        if (kind == 34u) {
+        if (kind == 35u) {
             vec2 q = abs(local.xz) - paint.xy + paint.z;
             float distance = length(max(q,vec2(0)))+min(max(q.x,q.y),0.0);
             float coverage = .82*paint.w*(1.0-smoothstep(0.0,2.0*paint.z,distance));
             if (coverage <= d+.5) discard;
             color *= vec3(.80,.83,.90);
         }
+    }
+    if (surface==6u && abs(fract(local.x*3.0+.5)-.5)<.126) color=vec3(1,.79,.21);
+    if (kind==9u && paint.w<.5 && local.y>-.399) {
+        float u=min(abs(local.x),abs(local.z));
+        vec2 wire=abs(fract(vec2(u*7.0,local.y*4.0)+.5)-.5);
+        if(u<.47 && local.y<.399 && wire.x>.12 && wire.y>.105) discard;
     }
     if (kind == 7u || kind == 3u) {
         float y = local.y;
@@ -183,10 +191,10 @@ void main() {
     if(kind==32u && cos(atan(local.x,local.z)*9.0)>.33) color*=vec3(.37,.57,.42);
     if(kind==33u && (abs(local.y)<.09 || abs(local.x)<.07)) color=vec3(1.0,.95,.76);
     if (kind == 1u && paint.w < 0.5 && abs(abs(local.x)-0.24)<0.045) color=vec3(1.0,0.93,0.72);
-    if (kind == 0u && (p.y>4.0 || abs(p.z)<17.0 && abs(n.z)>0.99)) shade=vec3(1);
+    if (kind == 34u || kind == 0u && (p.y>4.0 || abs(p.z)<17.0 && abs(n.z)>0.99)) shade=vec3(1);
     vec3 lit=color*shade;
     bool night=options.x>.5;
-    bool ground=kind==11u||kind==34u||kind==35u;
+    bool ground=kind==11u||kind==35u||kind==36u;
     if(ground){
         vec2 cell=vec2(5.5,8);
         vec2 lamp=round(p.xz/cell)*cell;
@@ -207,7 +215,7 @@ void main() {
         beam*=step(-.15,ahead)*(1.0-smoothstep(1.0,3.8,p.y));
         vec3 blue=lit*vec3(.22,.30,.54)+vec3(.028,.026,.102);
         if(kind==1u || kind==2u)blue=lit*vec3(.8,.62,.79)+vec3(.026,.028,.08);
-        if(kind==36u)blue=lit*vec3(.78,.77,.91);
+        if(kind==37u)blue=lit*vec3(.78,.77,.91);
         if(ground) {
             float back=clamp((-p.z-39.0)*.19,0.0,1.0)*step(p.x,24.0);
             float wall=clamp((p.x-40.0)*.21,0.0,1.0)*step(p.z,5.5)*step(-31.0,p.z);
@@ -224,7 +232,7 @@ void main() {
     float fog = clamp((z-13.0)/89.0,0,0.66);
     fog = floor(fog*10.0+0.5+d)*0.1;
     frag = vec4(mix(lit,night?vec3(.055,.074,.19):vec3(.68,.79,.96),fog),1);
-    geometry = kind == 36u ? vec4(1) : vec4(n*0.5+0.5,log2(1.0+z)/8.0);
+    geometry = kind == 37u ? vec4(1) : vec4(n*0.5+0.5,log2(1.0+z)/8.0);
 }
 @end
 @program scene scene_vs scene_fs

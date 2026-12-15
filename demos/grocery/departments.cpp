@@ -16,29 +16,29 @@ void Store::partition(Float3 p, Float3 size, uint32_t color) {
 }
 
 void Store::entrance() {
-    auto panel = block({4, 6, .17f});
+    auto door_shape = block({4, 6, .17f});
     for (int i = 0; i < 2; i++) {
         float side = i ? 1.f : -1.f;
-        BodyId body = rigid_body::create(world, {.shape = panel,
+        BodyId body = rigid_body::create(world, {.shape = door_shape,
                                                  .object_layer = moving,
                                                  .motion_type = MotionType::KINEMATIC,
                                                  .position = vec3f::make(side * (2 + opening), 3, ENTRY)});
         ++bodies;
         doors[i] = body;
         size_t first = objects.size();
-        decorate({0, 0, 0}, {4, 6, .16f}, glass);
+        decorate({0, 0, 0}, {3.76f, 5.76f, .16f}, glass);
         for (float s : {-1.f, 1.f}) {
             decorate({s * 1.94f, 0, 0}, {.12f, 6, .22f}, navy);
-            decorate({0, s * 2.95f, 0}, {4, .12f, .22f}, navy);
-            decorate({0, -.63f, s * .1f}, {3.9f, .48f, .04f}, yellow);
+            decorate({0, s * 2.94f, 0}, {3.76f, .12f, .22f}, navy);
+            panel({0, -.63f, s * .11f}, 3.76f, .48f, yellow);
         }
-        decorate({0, 1, .1f}, {3.86f, 1.25f, .08f}, navy);
+        panel({0, 1, .11f}, 3.76f, 1.25f, navy);
         text(0, 1, .16f, .093f, i ? "MART" : "TUMBLE", cream);
         attach(body, first);
         fixtures.push_back({body, first, objects.size(), objects.size(), {2, 3, .09f}, false, true});
         partition({side * 6.1f, 3, ENTRY - .3f}, {4.15f, 6, .2f}, 0x387899);
         for (float x : {4.18f, 6.f, 8.1f})
-            decorate({side * x, 3, ENTRY - .18f}, {.15f, 6, .28f}, navy);
+            panel({side * x, 3, ENTRY - .165f}, .15f, 6, navy);
         for (int j = 0; j < 3; j++) {
             float x = side * (4.8f + j * 1.27f);
             stand({x, .53f, 34.9f}, {1.12f, 1.06f, 1.12f}, teal, 13);
@@ -53,7 +53,7 @@ void Store::entrance() {
         }
     }
     decorate({0, 6.43f, ENTRY}, {16.4f, .86f, .64f}, navy);
-    decorate({0, 6.36f, ENTRY + .33f}, {16.3f, .13f, .05f}, yellow);
+    panel({0, 6.36f, ENTRY + .36f}, 16.3f, .13f, yellow);
     for (int i = 0; i < 6; i++)
         for (int j = 0; j < 3; j++)
             cart(-10.f - i * 1.13f, 39 + j * 1.63f);
@@ -91,10 +91,10 @@ void Store::front() {
         decorate({.82f, 1.93f, -1.9f}, {.09f, 2.52f, .09f}, navy);
         decorate({.82f, 3.29f, -1.9f}, {1.1f, 1.18f, .13f}, yellow);
         char lane[] = {char('1' + i), 0};
-        text(.82f, 3.29f, -1.82f, .116f, lane, navy);
+        text(.82f, 3.29f, -1.80f, .116f, lane, navy);
         size_t back = objects.size();
         text(0, 0, 0, .116f, lane, navy);
-        rotate_group(back, {.82f, 3.29f, -1.98f}, quatf::set_axis_angle(vec3f::axis_y(), 2 * quarter));
+        rotate_group(back, {.82f, 3.29f, -2.f}, quatf::set_axis_angle(vec3f::axis_y(), 2 * quarter));
         attach(body, first);
         size_t stock = objects.size();
         BodyId terminal = spawn(block({1, .88f, .7f}), {x, 1.94f, 32}, 8);
@@ -127,8 +127,8 @@ void Store::front() {
     for (int i = -1; i <= 1; i++) {
         float z = 30 + i * 4.2f;
         stand({42, .94f, z}, {2.45f, 1.88f, 4.1f}, 0xad356a, 120);
-        trim({0, 1, 0}, {2.6f, .16f, 4.1f}, cream);
-        trim({0, 0, 0}, {2.51f, .25f, 4.1f}, yellow);
+        trim({0, 1, 0}, {2.6f, .16f, 4.16f}, cream);
+        trim({0, 0, 0}, {2.51f, .25f, 4.f}, yellow);
         if (i == 0) {
             trim({0, 1.55f, 0}, {.39f, 1, 1.45f}, navy);
             trim({-.21f, 1.55f, 0}, {.05f, .84f, 1.26f}, glass);
@@ -142,11 +142,13 @@ void Store::front() {
 
 void Store::pallet(float x, float y, float z) {
     stand({x, y + .16f, z}, {2.55f, .32f, 2.23f}, wood, 18);
+    objects.back().instance.size.y = .26f;
+    objects.back().instance.position.y = -.03f;
     for (int i = -3; i <= 3; i++)
-        trim({i * .36f, .14f, 0}, {.31f, .055f, 2.25f}, pine);
+        trim({i * .36f, .13f, 0}, {.31f, .06f, 2.18f}, pine);
     for (float s : {-1.f, 1.f})
         for (float j : {-.6f, .6f})
-            trim({j, -.015f, 1.12f * s}, {.87f, .14f, .02f}, 0x713e2f);
+            trim({j, -.015f, 1.125f * s}, {.87f, .14f, .05f}, 0x713e2f);
 }
 
 void Store::produce() {
@@ -180,11 +182,11 @@ void Store::produce() {
         size_t top = objects.size();
         decorate({}, {4, .22f, 3}, wood);
         for (float s : {-1.f, 1.f}) {
-            decorate({0, .24f, s * 1.44f}, {4, .55f, .12f}, pine);
-            decorate({s * 1.94f, .24f, 0}, {.12f, .55f, 2.76f}, pine);
+            decorate({0, .3125f, s * 1.44f}, {4, .405f, .12f}, pine);
+            decorate({s * 1.94f, .3125f, 0}, {.12f, .405f, 2.76f}, pine);
         }
-        decorate({0, .24f, 1.515f}, {1.4f, .5f, .05f}, navy);
-        text(0, .24f, 1.55f, .054f, "1.99", cream);
+        panel({0, .25f, 1.53f}, 1.4f, .5f, navy);
+        text(0, .25f, 1.56f, .054f, "1.99", cream);
         rotate_group(top, {0, 1.41f, 0}, tilt);
         attach(body, first);
         size_t stock = objects.size();
@@ -203,7 +205,7 @@ void Store::produce() {
     for (int j = 0; j < 4; j++) {
         float z = 21 + j * 5;
         stand({-45, .91f, z}, {2.4f, 1.82f, 4.9f}, 0x288457, 100);
-        trim({-1.09f, 1.6f, 0}, {.23f, 3.45f, 4.9f}, teal);
+        trim({-1.08f, 2.025f, 0}, {.23f, 2.23f, 4.82f}, teal);
         trim({0, 3.25f, 0}, {2.42f, .22f, 4.9f}, cream);
         for (int k = -2; k <= 2; k++) {
             trim({.5f, 3.08f, k * .95f}, {.21f, .28f, .21f}, glass);
@@ -217,7 +219,7 @@ void Store::produce() {
     }
     stand({-39, .85f, 31}, {1.65f, 1.7f, 1.65f}, wood, 40);
     trim({0, 1, 0}, {1.38f, .34f, 1.38f}, cream);
-    trim({0, 1.7f, -.61f}, {.1f, 1.3f, .14f}, navy);
+    trim({0, 1.525f, -.59f}, {.1f, .71f, .12f}, navy);
     trim({0, 2.24f, -.61f}, {1.38f, .72f, .16f}, navy);
     trim({0, 2.24f, -.51f}, {1.21f, .52f, .08f}, 0x5ae3a4);
     size_t digits = objects.size();
@@ -232,12 +234,12 @@ void Store::shelving(Float3 p, float width, float depth, float bottom, float pit
     auto post = block({.14f, height, .14f});
     std::vector<CompoundShapeSettings::Child> parts;
     size_t first = objects.size();
-    decorate({0, height * .5f, -depth * .5f + .065f}, {.13f, height, .13f}, color);
+    decorate({0, height * .5f, -depth * .5f + .1f}, {.13f, height, .13f}, color);
     for (float a : {-1.f, 1.f})
         for (float b : {-1.f, 1.f}) {
             Float3 pos{a * (width * .5f - .07f), height * .5f, b * (depth * .5f - .07f)};
             parts.push_back({vec3f::load(pos), quatf::identity(), post});
-            decorate(pos, {.14f, height, .14f}, color);
+            decorate(pos, {.2f, height, .2f}, color);
         }
     for (int i = 0; i < levels; i++) {
         Float3 pos{0, bottom + i * pitch, 0};
@@ -265,11 +267,11 @@ void Store::fresh() {
         }
         stand({-44, .75f, z}, {2.6f, 1.5f, 4.3f}, wood, 85);
         trim({0, 3.55f, 0}, {3.45f, 1.05f, 4.27f}, i % 2 ? red : cream, AWNING);
-        trim({-1.15f, 2, 0}, {.21f, 3.9f, 4.3f}, pine);
+        trim({-1.15f, 2.35f, 0}, {.21f, 3.2f, 4.2f}, pine);
         if (i == 2) {
             trim({1.25f, 1.72f, 0}, {.1f, .09f, 4.22f}, ice);
             for (float side : {-1.f, 1.f})
-                trim({1.25f, 1.27f, side * 2.06f}, {.1f, .89f, .1f}, glass);
+                trim({1.25f, 1.2475f, side * 2.06f}, {.1f, .855f, .1f}, glass);
             for (int j = -2; j <= 2; j++)
                 for (int k = 0; k < 2; k++)
                     put(GATEAU, -44.4f + k * .85f, 1.5f, z + j * .82f, red);
@@ -287,11 +289,11 @@ void Store::fresh() {
         float z = -7 - i * 4.62f;
         bool fish = i >= 4;
         stand({-43, .87f, z}, {3.1f, 1.74f, 4.54f}, fish ? teal : red, 130);
-        trim({0, .87f, 0}, {3.15f, .1f, 4.53f}, fish ? ice : cream);
-        trim({0, -.58f, 0}, {3.16f, .21f, 4.55f}, navy);
+        trim({0, .87f, 0}, {3.16f, .1f, 4.60f}, fish ? ice : cream);
+        trim({0, -.58f, 0}, {3.16f, .21f, 4.46f}, navy);
         for (float side : {-1.f, 1.f}) {
-            trim({1.51f, 1.46f, side * 2.19f}, {.09f, 1.24f, .1f}, glass);
-            trim({0, 1.46f, side * 2.19f}, {3, .99f, .06f}, glass);
+            trim({1.51f, 1.5675f, side * 2.19f}, {.09f, .825f, .1f}, glass);
+            trim({-.02f, 1.46f, side * 2.19f}, {2.97f, .99f, .06f}, glass);
         }
         if (fish) {
             for (int j = 0; j < 9; j++)
@@ -299,7 +301,7 @@ void Store::fresh() {
                     trim({-1.25f + .62f * k, .94f, (j - 4) * .47f}, {.59f, .19f, .46f}, (j + k) % 2 ? ice : cream, EGG);
         }
         trim({1.5f, 2.04f, 0}, {.12f, .12f, 4.48f}, ice);
-        trim({1.5f, 1.03f, 0}, {.1f, .25f, 4.48f}, glass);
+        trim({1.51f, 1.0375f, 0}, {.09f, .235f, 4.48f}, glass);
         for (int a = -1; a <= 1; a++)
             for (int k = -2; k <= 2; k++) {
                 if (fish) put(COD, -43 + a * .76f, 1.74f, z + k * .84f, ice);
@@ -313,14 +315,16 @@ void Store::chilled() {
     for (int i = 0; i < 31; i++) {
         float x = -43.5f + i * 2.19f;
         stand({x, 2, -45.64f}, {2.14f, 4, 2.14f}, 0x407799, 145);
-        trim({0, 0, 1.07f}, {1.95f, 3.85f, .07f}, COLD | ice);
-        trim({0, 0, 1.12f}, {1.77f, 3.49f, .06f}, COLD | glass);
+        trim({0, 0, 1.11f}, {1.95f, 3.85f, 1}, COLD | ice, PANEL);
+        trim({0, 0, 1.15f}, {1.77f, 3.49f, 1}, COLD | glass, PANEL);
         for (int level = 0; level < 4; level++)
-            trim({0, -1.69f + level * .82f, 1.18f}, {1.87f, .13f, .1f}, COLD | cream);
-        trim({.8f, -.11f, 1.27f}, {.09f, 1.32f, .18f}, navy);
+            trim({0, -1.66f + level * .82f, 1.19f}, {1.87f, .13f, 1}, COLD | cream, PANEL);
+        trim({.8f, -.11f, 1.27f}, {.09f, 1.32f, .24f}, navy);
         if (i < 9) continue;
         stand({x, .59f, -43.86f}, {2.14f, 1.18f, 1.32f}, teal, 58);
-        trim({0, .45f, 0}, {2.17f, .16f, 1.36f}, COLD | ice);
+        objects.back().instance.size.y = 1.06f;
+        objects.back().instance.position.y = -.06f;
+        trim({0, .53f, 0}, {2.18f, .12f, 1.25f}, COLD | ice);
         Goods kind = i < 19 ? MILK : i < 25 ? CHEDDAR : EGGS;
         int nx = kind == EGGS ? 8 : kind == MILK ? 5 : 4;
         int nz = kind == EGGS ? 4 : kind == MILK ? 3 : 2;
@@ -334,10 +338,10 @@ void Store::chilled() {
     }
     for (int i = 0; i < 14; i++) {
         float z = -29 + i * 2.48f;
-        stand({45.6f, 1.94f, z}, {1.94f, 3.88f, 2.36f}, ice, 142, -quarter);
+        stand({45.6f, 1.94f, z}, {2.36f, 3.88f, 1.94f}, ice, 142, -quarter);
         trim({0, 0, 1}, {2.28f, 3.72f, .14f}, ice, FRIDGE);
-        trim({0, .37f, 1.08f}, {1.99f, 2.26f, .12f}, COLD | glass);
-        trim({.93f, .26f, 1.16f}, {.08f, 1.24f, .1f}, navy);
+        trim({0, .37f, 1.105f}, {1.99f, 2.26f, 1}, COLD | glass, PANEL);
+        trim({.87f, .26f, 1.16f}, {.08f, 1.24f, .11f}, navy);
     }
     for (int k = 0; k < 6; k++) {
         float z = -24 + k * 5;
@@ -353,14 +357,14 @@ void Store::chilled() {
 void Store::receiving() {
     for (float x : {29.5f, 43.5f}) {
         partition({x, 3.5f, -36}, {7, 7, .35f}, 0x77859c);
-        decorate({x, 1, -35.8f}, {7, .26f, .13f}, yellow);
+        panel({x, 1, -35.78f}, 7, .26f, yellow);
     }
-    partition({26, 3.5f, -41.5f}, {.3f, 7, 11}, 0x77859c);
+    partition({26, 3.5f, -41.5875f}, {.3f, 7, 10.825f}, 0x77859c);
     marquee({36.5f, 6.8f, -35.75f}, 20, 0, "STOCKROOM", navy);
     for (float s : {-1.f, 1.f}) {
         stand({36.5f + s * 1.75f, 2.66f, -36}, {3.46f, 5.23f, .21f}, teal, 29);
         trim({0, .85f, 0}, {2.25f, 1.55f, .26f}, navy);
-        trim({0, .85f, 0}, {2.04f, 1.37f, .28f}, glass);
+        trim({0, .85f, 0}, {2.04f, 1.37f, .32f}, glass);
         trim({0, -1.67f, 0}, {3.42f, .64f, .28f}, navy);
         auto door = fixtures.back().body;
         Vec3f pivot = vec3f::make(36.5f + s * 3.5f, 2.66f, -36);

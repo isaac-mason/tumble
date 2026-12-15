@@ -45,6 +45,7 @@ enum Mesh {
     WRAP,
     ROUND_FRUIT,
     TOY,
+    PANEL,
     SHADOW,
     DECAL,
     MOTES,
@@ -59,7 +60,7 @@ struct Instance {
     Mesh mesh;
 };
 
-constexpr uint32_t LAMP = 1u << 24, HOUSING = 2u << 24, COLD = 3u << 24, EXIT_LIGHT = 4u << 24;
+constexpr uint32_t LAMP = 1u << 24, HOUSING = 2u << 24, COLD = 3u << 24, EXIT_LIGHT = 4u << 24, PRICE_RAIL = 6u << 24;
 constexpr int MARK_LIMIT = 1024;
 constexpr int PARTICLE_LIMIT = 128;
 constexpr int HIT_LIMIT = 128;
