@@ -1765,7 +1765,7 @@ void set_tuning(KCC *character, const KCCTuning &t) {
     c.shape_offset = vec3f::load(t.shape_offset);
     c.mass = t.mass;
     c.max_strength = t.max_strength;
-    c.up = vec3f::normalize(vec3f::load(t.up));
+    c.up = vec3f::normalize_or_zero(vec3f::load(t.up));
     c.max_slope_angle = t.max_slope_angle;
     c.cos_max_slope_angle = scalar::cos(t.max_slope_angle);
     c.predictive_contact_distance = t.predictive_contact_distance;

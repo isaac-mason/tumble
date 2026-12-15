@@ -28,7 +28,7 @@ void Village::shockwave(bool cast) {
         if (rigid_body::get_motion_type(world, body) != MotionType::DYNAMIC) continue;
         Vec3f delta = vec3f::subtract(rigid_body::get_position(world, body), vec3f::load(wave.center));
         float speed = 26 * (1 - vec3f::length(delta) / 23);
-        Vec3f out = vec3f::with_y(vec3f::normalize(vec3f::with_y(delta, 0)), .4f);
+        Vec3f out = vec3f::with_y(vec3f::normalize_or_zero(vec3f::with_y(delta, 0)), .4f);
         rigid_body::add_impulse(world, body, vec3f::scale(out, speed * rigid_body::get_mass(world, body)));
     }
     if (wave.radius >= 18) wave = {};

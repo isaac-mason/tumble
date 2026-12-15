@@ -1,6 +1,6 @@
 #include "tumble/physics/body/sleep.h"
 
-#include "tumble/math/quatf.h"
+#include "tumble/math/mat4f.h"
 #include "tumble/math/scalar.h"
 #include "tumble/math/vec3f.h"
 #include "tumble/physics/body/rigid_body.h"
@@ -9,14 +9,6 @@
 TUMBLE_NAMESPACE_BEGIN
 
 namespace sleep {
-
-/** column i of the rotation matrix of q, straight from the quaternion */
-static Vec3f rotation_axis(Quatf q, int i) {
-    const float qx = quatf::x(q), qy = quatf::y(q), qz = quatf::z(q), qw = quatf::w(q);
-    if (i == 0) return vec3f::make(1.0f - 2.0f * (qy * qy + qz * qz), 2.0f * (qx * qy + qw * qz), 2.0f * (qx * qz - qw * qy));
-    if (i == 1) return vec3f::make(2.0f * (qx * qy - qw * qz), 1.0f - 2.0f * (qx * qx + qz * qz), 2.0f * (qy * qz + qw * qx));
-    return vec3f::make(2.0f * (qx * qz + qw * qy), 2.0f * (qy * qz - qw * qx), 1.0f - 2.0f * (qx * qx + qy * qy));
-}
 
 void get_sleep_test_points(Vec3f out_points[3], const RigidBody &body, const BodySim &sim) {
     // center of mass is the first position
@@ -34,8 +26,9 @@ void get_sleep_test_points(Vec3f out_points[3], const RigidBody &body, const Bod
     const int lowest = ex < ey ? (ez < ex ? 2 : 0) : (ez < ey ? 2 : 1);
     const int first = lowest == 0 ? 1 : 0;
     const int second = lowest == 2 ? 1 : 2;
-    out_points[1] = vec3f::scale_and_add(com, rotation_axis(sim.quaternion, first), extents[first]);
-    out_points[2] = vec3f::scale_and_add(com, rotation_axis(sim.quaternion, second), extents[second]);
+    const Mat4f rotation = mat4f::from_quat(sim.quaternion);
+    out_points[1] = vec3f::scale_and_add(com, mat4f::axis(rotation, first), extents[first]);
+    out_points[2] = vec3f::scale_and_add(com, mat4f::axis(rotation, second), extents[second]);
 }
 
 void reset_sleep_test_spheres(MotionProperties &motion_properties, const Vec3f points[3]) {

@@ -35,7 +35,7 @@ static void check_transformed(TestCtx &ctx, Support s, uint32_t &rng) {
     for (uint32_t i = 0; i < 32; i++) {
         const Vec3f d = random_direction(rng);
         s.has_transform = false;
-        const Vec3f expected = vec3f::transform_mat4(get(s, mat4f::multiply3x3_transposed_vec(m, d)), m);
+        const Vec3f expected = mat4f::transform_point3(m, get(s, mat4f::multiply3x3_transposed_vec(m, d)));
         s.has_transform = true;
         s.transform = m;
         CHECK(ctx, near3(get(s, d), expected, 1e-4f));

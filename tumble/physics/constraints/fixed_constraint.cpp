@@ -76,10 +76,10 @@ ConstraintId create(World &world, BodyId body_id_a, BodyId body_id_b,
     constraint.base.body_index_b = body_b->index;
 
     // normalize axes
-    const Vec3f axis_x1 = vec3f::normalize(settings.axis_x_a);
-    const Vec3f axis_y1 = vec3f::normalize(settings.axis_y_a);
-    const Vec3f axis_x2 = vec3f::normalize(settings.axis_x_b);
-    const Vec3f axis_y2 = vec3f::normalize(settings.axis_y_b);
+    const Vec3f axis_x1 = vec3f::normalize_or_zero(settings.axis_x_a);
+    const Vec3f axis_y1 = vec3f::normalize_or_zero(settings.axis_y_a);
+    const Vec3f axis_x2 = vec3f::normalize_or_zero(settings.axis_x_b);
+    const Vec3f axis_y2 = vec3f::normalize_or_zero(settings.axis_y_b);
 
     const Quatf frame1 = rotation_of_axes_xy(axis_x1, axis_y1);
     const Quatf frame2 = rotation_of_axes_xy(axis_x2, axis_y2);

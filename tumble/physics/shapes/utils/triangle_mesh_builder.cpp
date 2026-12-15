@@ -233,7 +233,7 @@ TriangleMeshShape::Data *build(const TriangleMeshShapeSettings &settings) {
         triangle.index_a = ia;
         triangle.index_b = ib;
         triangle.index_c = ic;
-        vec3f::store(triangle.normal, vec3f::normalize(cross_product));
+        vec3f::store(triangle.normal, vec3f::normalize_or_zero(cross_product));
         // all active, updated by compute_active_edges
         triangle.active_edges = 0b111;
         triangle.material_id = settings.material_ids != nullptr ? settings.material_ids[i] : -1;

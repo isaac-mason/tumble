@@ -59,6 +59,13 @@ bool is_better_cull_candidate(float score, float separation, float best_score, f
     return separation < best_separation - separation_tolerance;
 }
 
+Vec3f reduction_search_direction(Vec3f normal) {
+    const float nx = vec3f::x(normal), ny = vec3f::y(normal), nz = vec3f::z(normal);
+    const Vec3f u = scalar::abs(nx) > 0.5f ? vec3f::make(ny, -nx, 0.0f) : vec3f::make(0.0f, nz, -ny);
+    const float squared = vec3f::squared_length(u);
+    return vec3f::scale(u, squared > 0.0f ? 1.0f / scalar::sqrt(squared) : squared);
+}
+
 }  // namespace
 
 void reduce_points(PairPoint *points, uint32_t &count, Vec3f normal, Vec3f plane_normal) {
@@ -68,8 +75,7 @@ void reduce_points(PairPoint *points, uint32_t &count, Vec3f normal, Vec3f plane
     const float tolerance_sq = tolerance * tolerance;
     const float separation_tolerance = convex_manifold::LINEAR_SLOP;
 
-    const float nx = vec3f::x(plane_normal), ny = vec3f::y(plane_normal), nz = vec3f::z(plane_normal);
-    const Vec3f u = scalar::abs(nx) > 0.5f ? vec3f::normalize(vec3f::make(ny, -nx, 0.0f)) : vec3f::normalize(vec3f::make(0.0f, nz, -ny));
+    const Vec3f u = reduction_search_direction(plane_normal);
     const Vec3f v = vec3f::cross(plane_normal, u);
     const Vec3f origin = vec3f::scale(vec3f::add(vec3f::load(points[0].on_a), vec3f::load(points[0].on_b)), 0.5f);
 
@@ -215,7 +221,7 @@ static void push_midpoints(PairScratch &scratch, const PairContext &context, con
 void add_midpoint_manifold(PairContext &context, const LocalManifold &local, const Mat4f &a_in_world, SubShapeId sub_shape_id_a,
                            SubShapeId sub_shape_id_b) {
     PairScratch &scratch = *context.scratch;
-    const Vec3f normal = vec3f::normalize(mat4f::multiply3x3_vec(a_in_world, vec3f::load(local.normal)));
+    const Vec3f normal = vec3f::normalize_or_zero(mat4f::multiply3x3_vec(a_in_world, vec3f::load(local.normal)));
     const uint32_t first = scratch.points.length;
     push_midpoints(scratch, context, local, a_in_world, normal);
     uint32_t count = local.count;
@@ -229,7 +235,7 @@ void add_child_part(PairContext &context, const LocalManifold &local, const Mat4
                     const Transform &surface_transform) {
     PairScratch &scratch = *context.scratch;
     const bool surface_is_a = context.surface == PairSurface::A;
-    const Vec3f normal = vec3f::normalize(mat4f::multiply3x3_vec(a_in_world, vec3f::load(local.normal)));
+    const Vec3f normal = vec3f::normalize_or_zero(mat4f::multiply3x3_vec(a_in_world, vec3f::load(local.normal)));
     const Vec3f from_surface = surface_is_a ? normal : vec3f::negate(normal);
 
     PairPart part = {};
@@ -275,7 +281,7 @@ void add_child_part(PairContext &context, const LocalManifold &local, const Mat4
 PairPart add_surface_part(PairContext &context, const LocalManifold &local, const Mat4f &convex_in_world, bool convex_is_a,
                           uint32_t primitive) {
     PairScratch &scratch = *context.scratch;
-    const Vec3f from_surface = vec3f::normalize(mat4f::multiply3x3_vec(convex_in_world, vec3f::load(local.normal)));
+    const Vec3f from_surface = vec3f::normalize_or_zero(mat4f::multiply3x3_vec(convex_in_world, vec3f::load(local.normal)));
     const Vec3f normal = vec3f::negate(from_surface);
     const Vec3f shift = shift_of(context, convex_in_world);
     PairPart part = {};

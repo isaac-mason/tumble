@@ -39,7 +39,7 @@ void Village::explode(Float3 center, float radius) {
     for (BodyId body : bodies) {
         if (rigid_body::get_motion_type(world, body) != MotionType::DYNAMIC) continue;
         Vec3f p = rigid_body::get_position(world, body);
-        Vec3f away = vec3f::normalize(vec3f::scale_and_add(vec3f::subtract(p, origin), vec3f::axis_y(), 1.6f));
+        Vec3f away = vec3f::normalize_or_zero(vec3f::scale_and_add(vec3f::subtract(p, origin), vec3f::axis_y(), 1.6f));
         float impulse = rigid_body::get_mass(world, body) * 23 * falloff(body);
         rigid_body::add_impulse_at_position(world, body, vec3f::scale(away, impulse), vec3f::scale_and_add(p, vec3f::axis_y(), .18f));
     }

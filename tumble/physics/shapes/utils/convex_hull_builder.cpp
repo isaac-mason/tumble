@@ -873,23 +873,8 @@ ConvexHullBuilder::Result initialize(ConvexHullBuilder &builder, int32_t max_ver
     if (max_dist * max_dist <= COPLANAR_SLOP_FACTOR * COPLANAR_SLOP_FACTOR * coplanar_tolerance_sq) {
         // first project all points in 2d space
 
-        // find perpendicular by setting smallest component to 0 and swapping/negating others
-        Vec3f base1, base2;
-        const float abs_x = scalar::abs(vec3f::x(initial_plane_normal));
-        const float abs_y = scalar::abs(vec3f::y(initial_plane_normal));
-        const float abs_z = scalar::abs(vec3f::z(initial_plane_normal));
-        if (abs_x <= abs_y && abs_x <= abs_z) {
-            // x is smallest
-            base1 = vec3f::make(0.0f, -vec3f::z(initial_plane_normal), vec3f::y(initial_plane_normal));
-        } else if (abs_y <= abs_x && abs_y <= abs_z) {
-            // y is smallest
-            base1 = vec3f::make(-vec3f::z(initial_plane_normal), 0.0f, vec3f::x(initial_plane_normal));
-        } else {
-            // z is smallest
-            base1 = vec3f::make(-vec3f::y(initial_plane_normal), vec3f::x(initial_plane_normal), 0.0f);
-        }
-        base1 = vec3f::normalize(base1);
-        base2 = vec3f::cross(initial_plane_normal, base1);
+        const Vec3f base1 = vec3f::normalized_perpendicular(initial_plane_normal);
+        const Vec3f base2 = vec3f::cross(initial_plane_normal, base1);
 
         // project all points to 2d
         collections::Array<Vec3f> &positions_2d = builder.positions_2d;

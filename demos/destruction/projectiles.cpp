@@ -153,7 +153,7 @@ void City::contacts() {
         vec3f::store(trail.end, rigid_body::get_position(world, rocket.body));
         if (rocket.hit == NONE && tick == rocket.fired) {
             const auto velocity = rigid_body::get_linear_velocity(world, rocket.body);
-            rigid_body::set_linear_velocity(world, rocket.body, vec3f::scale(vec3f::normalize(velocity), types[ROCKET].speed));
+            rigid_body::set_linear_velocity(world, rocket.body, vec3f::scale(vec3f::normalize_or_zero(velocity), types[ROCKET].speed));
         }
         if (rocket.hit == NONE && tick - rocket.fired < 150) continue;
         rigid_body::remove(world, rocket.body);

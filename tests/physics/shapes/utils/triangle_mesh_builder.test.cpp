@@ -72,6 +72,14 @@ void test_triangle_mesh_builder_degenerate_removal(TestCtx &ctx) {
         CHECK(ctx, built_triangle_count(positions, indices) == 1);
     }
 
+    {
+        const float positions[] = {0, 0, 0, 1, 0, 0, 2, 0, 0};
+        const uint32_t indices[] = {0, 1, 2};
+        TriangleMeshShape::Data *data = build_mesh(positions, indices, 0.0f);
+        CHECK(ctx, data->triangle_count == 1 && near3(data->triangles[0].normal, vec3f::zero(), 0.0f));
+        triangle_mesh_data::destroy(data);
+    }
+
     // removes triangle with repeated vertices
     {
         const float positions[] = {0, 0, 0, 1, 0, 0, 0, 1, 0};

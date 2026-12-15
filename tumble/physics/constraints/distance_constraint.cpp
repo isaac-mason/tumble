@@ -117,11 +117,6 @@ static bool is_rigid(const DistanceConstraint &constraint) {
     return constraint.min_distance == constraint.max_distance && !joint_solver::has_spring(constraint.limits_spring_settings);
 }
 
-static Vec3f unit_or(Vec3f v, Vec3f fallback) {
-    const float length_squared = vec3f::squared_length(v);
-    return length_squared > 1000.0f * scalar::FLOAT_MIN_NORMAL ? vec3f::scale(v, 1.0f / scalar::sqrt(length_squared)) : fallback;
-}
-
 static float axial_mass_along(const ConstraintBase &base, Vec3f r_a, Vec3f r_b, Vec3f axis) {
     const Vec3f cr_a = vec3f::cross(r_a, axis);
     const Vec3f cr_b = vec3f::cross(r_b, axis);
@@ -141,7 +136,7 @@ void prepare(DistanceConstraint &constraint, Bodies &bodies, const JointContext 
 
     const Vec3f r_a = constraint.anchor_a;
     const Vec3f r_b = constraint.anchor_b;
-    const Vec3f axis = unit_or(vec3f::add(vec3f::subtract(r_b, r_a), constraint.delta_center), constraint.last_axis);
+    const Vec3f axis = vec3f::normalize_or(vec3f::add(vec3f::subtract(r_b, r_a), constraint.delta_center), constraint.last_axis);
     constraint.last_axis = axis;
     constraint.axial_mass = axial_mass_along(base, r_a, r_b, axis);
 
@@ -179,7 +174,7 @@ void warm_start(DistanceConstraint &constraint, const JointContext &context) {
 
     const Vec3f r_a = joint_solver::rotate(delta_a.rotation, constraint.anchor_a);
     const Vec3f r_b = joint_solver::rotate(delta_b.rotation, constraint.anchor_b);
-    const Vec3f axis = unit_or(current_separation(constraint, delta_a, delta_b, r_a, r_b), constraint.last_axis);
+    const Vec3f axis = vec3f::normalize_or(current_separation(constraint, delta_a, delta_b, r_a, r_b), constraint.last_axis);
 
     apply_axial_impulse(v, base, r_a, r_b, vec3f::scale(axis, get_total_lambda(constraint)));
     joint_solver::store_velocities(context, base.body_a, base.body_b, v);
@@ -200,7 +195,7 @@ void solve(DistanceConstraint &constraint, const JointContext &context, bool use
     const Vec3f r_b = joint_solver::rotate(delta_b.rotation, constraint.anchor_b);
     const Vec3f separation = current_separation(constraint, delta_a, delta_b, r_a, r_b);
     const float length = vec3f::length(separation);
-    const Vec3f axis = unit_or(separation, constraint.last_axis);
+    const Vec3f axis = vec3f::normalize_or(separation, constraint.last_axis);
     constraint.axial_mass = axial_mass_along(base, r_a, r_b, axis);
 
     if (!is_rigid(constraint)) {

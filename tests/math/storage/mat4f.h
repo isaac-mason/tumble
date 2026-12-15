@@ -289,13 +289,11 @@ inline Float4x4 &from_rotation_translation_scale(Float4x4 &out, const Float4 &q,
     return out;
 }
 
-inline Float4x4 &from_quat(Float4x4 &out, const Float4 &q) {
-    const float x2 = q.x + q.x, y2 = q.y + q.y, z2 = q.z + q.z;
-    const float xx = q.x * x2, yx = q.y * x2, yy = q.y * y2;
-    const float zx = q.z * x2, zy = q.z * y2, zz = q.z * z2;
-    const float wx = q.w * x2, wy = q.w * y2, wz = q.w * z2;
-    return set(out, 1.0f - yy - zz, yx + wz, zx - wy, 0, yx - wz, 1.0f - xx - zz, zy + wx, 0, zx + wy, zy - wx,
-               1.0f - xx - yy, 0, 0, 0, 0, 1);
+inline Float4x4 &from_quat(Float4x4 &out, const Float4 &q) { return from_rotation_translation(out, q, {}); }
+
+inline Float4 point4(const Float4x4 &m, const Float3 &v) {
+    const auto row = [&](int i) { return m.m[i] * v.x + m.m[4 + i] * v.y + m.m[8 + i] * v.z + m.m[12 + i]; };
+    return {row(0), row(1), row(2), row(3)};
 }
 
 inline Float4x4 &add(Float4x4 &out, const Float4x4 &a, const Float4x4 &b) {

@@ -321,8 +321,8 @@ static void steer(App &app, float delta_time) {
     KCC &character = *state.character;
     const float forward = app.keys[SAPP_KEYCODE_W] ? 1.0f : (app.keys[SAPP_KEYCODE_S] ? -1.0f : 0.0f);
     const float right = app.keys[SAPP_KEYCODE_D] ? 1.0f : (app.keys[SAPP_KEYCODE_A] ? -1.0f : 0.0f);
-    const Vec3f camera_forward = vec3f::normalize(vec3f::make(app.camera.forward.x, 0, app.camera.forward.z));
-    const Vec3f camera_side = vec3f::normalize(vec3f::make(app.camera.side.x, 0, app.camera.side.z));
+    const Vec3f camera_forward = vec3f::normalize_or_zero(vec3f::make(app.camera.forward.x, 0, app.camera.forward.z));
+    const Vec3f camera_side = vec3f::normalize_or_zero(vec3f::make(app.camera.side.x, 0, app.camera.side.z));
     Vec3f direction = vec3f::add(vec3f::scale(camera_forward, forward), vec3f::scale(camera_side, right));
     const float length = vec3f::length(direction);
     if (length > 1e-6f) direction = vec3f::scale(direction, 1.0f / length);

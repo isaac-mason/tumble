@@ -950,7 +950,7 @@ namespace {
 void one_way_move(World &world, KCC &character, BodyId platform, const Filter &filter) {
     Vec3f position = character.position;
     Vec3f velocity = character.linear_velocity;
-    const Vec3f direction = vec3f::normalize(velocity);
+    const Vec3f direction = vec3f::normalize_or_zero(velocity);
     float time_remaining = DT;
     for (uint32_t iteration = 0; iteration < character.max_collision_iterations && time_remaining >= character.min_time_remaining; iteration++) {
         kcc::collide(world, character, position, direction, filter, nullptr);

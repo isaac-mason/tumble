@@ -73,6 +73,14 @@ void test_quatf(TestCtx &ctx) {
 
     CHECK(ctx, near4(quatf::scale(out, q, 2.0f), 0.0f, 0.0f, 2.0f * h, 2.0f * h));
     CHECK_NEAR(ctx, quatf::dot(q, q), 1.0f, 1e-6f);
+    const Quatf cancellation = quatf::make(1.0e20f, 1.0f, -1.0e20f, 2.0f);
+    CHECK(ctx, quatf::dot(cancellation, quatf::make(1, 1, 1, 1)) == 2.0f);
+    const Quatf zero_quat = quatf::load(zero);
+    CHECK(ctx, __builtin_isnan(quatf::w(quatf::normalize(zero_quat))));
+    CHECK(ctx, quatf::w(quatf::normalize_or(zero_quat, quatf::identity())) == 1.0f);
+    CHECK(ctx, quatf::w(quatf::normalize_or_zero(zero_quat)) == 0.0f);
+    CHECK(ctx, vec4f::w(vec4f::normalize_or_zero(vec4f::make(0, 0, 0, 2))) == 1.0f);
+    CHECK(ctx, vec4f::w(vec4f::normalize_or_zero(vec4f::make(0, 0, 0, scalar::INF))) == 0.0f);
     const Float4 long_w = {0.0f, 0.0f, 0.0f, 2.0f};
     CHECK(ctx, near4(quatf::normalize(out, long_w), 0.0f, 0.0f, 0.0f, 1.0f));
 }

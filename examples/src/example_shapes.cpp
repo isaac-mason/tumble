@@ -99,7 +99,7 @@ static BodyId spawn(App &app, float restitution) {
     const float x = seeded::range(state.random, -SPAWN_AREA, SPAWN_AREA);
     const float z = seeded::range(state.random, -SPAWN_AREA, SPAWN_AREA);
     settings.position = vec3f::make(x, SPAWN_HEIGHT, z);
-    settings.quaternion = quatf::set_axis_angle(vec3f::normalize(vec3f::load(axis)), seeded::next(state.random) * 2.0f * scalar::PI);
+    settings.quaternion = quatf::set_axis_angle(vec3f::normalize_or(vec3f::load(axis), vec3f::axis_x()), seeded::next(state.random) * 2.0f * scalar::PI);
     settings.restitution = restitution;
     settings.friction = 0.5f;
     BodyId body = rigid_body::create(*app.world, settings);

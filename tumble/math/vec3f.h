@@ -71,12 +71,14 @@ inline float squared_distance(Vec3f a, Vec3f b) {
 }
 inline float distance(Vec3f a, Vec3f b) { return scalar::sqrt(squared_distance(a, b)); }
 
-/** the zero vector stays zero */
-inline Vec3f normalize(Vec3f a) {
-    float len = squared_length(a);
-    if (len > 0.0f) len = 1.0f / scalar::sqrt(len);
-    return scale(a, len);
+inline Vec3f normalize(Vec3f a) { return scale(a, 1.0f / length(a)); }
+
+inline Vec3f normalize_or(Vec3f a, Vec3f fallback) {
+    const float inv = 1.0f / length(a);
+    return __builtin_isfinite(inv) && inv > 0.0f ? scale(a, inv) : fallback;
 }
+
+inline Vec3f normalize_or_zero(Vec3f a) { return normalize_or(a, zero()); }
 
 /** lane 3 a copy of z */
 inline V128 cross_lanes(V128 a, V128 b) {
@@ -85,42 +87,15 @@ inline V128 cross_lanes(V128 a, V128 b) {
 }
 inline Vec3f cross(Vec3f a, Vec3f b) { return {cross_lanes(a.v, b.v)}; }
 
-/** a unit vector perpendicular to a; +x for the zero vector, since every direction is */
-inline Vec3f perpendicular(Vec3f a) {
-    const float ax = x(a), ay = y(a), az = z(a);
-    if (scalar::abs(ax) > scalar::abs(ay)) {
-        const float inv_len = 1.0f / scalar::sqrt(ax * ax + az * az);
-        return make(az * inv_len, 0.0f, -ax * inv_len);
-    }
-    const float len = scalar::sqrt(ay * ay + az * az);
-    if (len == 0.0f) return axis_x();
-    const float inv_len = 1.0f / len;
-    return make(0.0f, az * inv_len, -ay * inv_len);
+inline Vec3f normalized_perpendicular(Vec3f n) {
+    const float sign = __builtin_copysignf(1.0f, z(n));
+    const float a = -1.0f / (sign + z(n));
+    return make(x(n) * y(n) * a, sign + y(n) * y(n) * a, -y(n));
 }
 
-/** a unit vector perpendicular to a, which must not be zero */
-inline Vec3f normalized_perpendicular(Vec3f a) {
-    const float ax = x(a), ay = y(a), az = z(a);
-    if (scalar::abs(ax) > scalar::abs(ay)) {
-        const float len = scalar::sqrt(ax * ax + az * az);
-        return make(az / len, 0.0f, -ax / len);
-    }
-    const float len = scalar::sqrt(ay * ay + az * az);
-    return make(0.0f, az / len, -ay / len);
-}
+inline Vec3f perpendicular(Vec3f a) { return normalized_perpendicular(normalize_or_zero(a)); }
 
 inline Vec3f lerp(Vec3f a, Vec3f b, float t) { return {v4f::mul_add(v4f::sub(b.v, a.v), v4f::splat(t), a.v)}; }
-
-/** a as a point through m, with the perspective divide; a zero or nan w divides by one */
-inline Vec3f transform_mat4(Vec3f a, const Mat4f &m) {
-    V128 r = v4f::mul(m.c[0], v4f::splat(x(a)));
-    r = v4f::mul_add(m.c[1], v4f::splat(y(a)), r);
-    r = v4f::mul_add(m.c[2], v4f::splat(z(a)), r);
-    r = v4f::add(r, m.c[3]);
-    float w = v4f::lane<3>(r);
-    if (w == 0.0f || w != w) w = 1.0f;
-    return {fix_w(v4f::div(r, v4f::splat(w)))};
-}
 
 /** a + 2w (q x a) + 2 (q x (q x a)) */
 inline Vec3f transform_quat(Vec3f a, Quatf q) {

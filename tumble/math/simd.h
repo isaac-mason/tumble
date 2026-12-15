@@ -452,10 +452,7 @@ inline void load4x4(const float *p, V128 &x, V128 &y, V128 &z, V128 &w) {
 
 inline float hsum3(V128 v) { return lane<0>(v) + lane<1>(v) + lane<2>(v); }
 
-inline float hsum4(V128 v) {
-    const V128 s = add(v, shuffle<2, 3, 0, 1>(v));
-    return lane<0>(add(s, shuffle<1, 0, 3, 2>(s)));
-}
+inline float hsum4(V128 v) { return hsum3(v) + lane<3>(v); }
 
 inline float dot3(V128 a, V128 b) { return hsum3(mul(a, b)); }
 inline float dot4(V128 a, V128 b) { return hsum4(mul(a, b)); }

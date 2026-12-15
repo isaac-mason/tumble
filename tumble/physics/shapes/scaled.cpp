@@ -63,7 +63,7 @@ void get_surface_normal(SurfaceNormalResult &io, const Shape *shape, SubShapeId 
 
     // transform normal: divide by scale and renormalise, the (M^-1)^T transformation for plane normals
     io.normal = vec3f::divide(io.normal, scale);
-    io.normal = vec3f::normalize(io.normal);
+    io.normal = vec3f::normalize_or_zero(io.normal);
 }
 
 void get_supporting_face(SupportingFaceResult &io, Vec3f direction, const Shape *shape, SubShapeId sub_shape_id) {

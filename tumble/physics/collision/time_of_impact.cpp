@@ -16,9 +16,7 @@ static Quatf interpolate(Quatf start, Quatf end, float t) {
 }
 
 static Quatf normalized_rotation(const Sweep &s, float t) {
-    const Quatf q = interpolate(hemisphere(s), s.end, t);
-    const float w = quatf::w(q);
-    return quatf::scale(q, 1.0f / scalar::sqrt(vec3f::squared_length(quatf::xyz(q)) + w * w));
+    return quatf::normalize(interpolate(hemisphere(s), s.end, t));
 }
 
 Quatf rotation_at(const Sweep &s, float t) {
@@ -61,13 +59,9 @@ struct Pose {
         const Vec3f u = quatf::xyz(rotation), v = quatf::xyz(b.rotation);
         const Vec3f t = vec3f::scale_and_add(vec3f::cross(v, u), v, quatf::w(rotation));
         const Vec3f axis = vec3f::scale_and_add(t, u, -quatf::w(b.rotation));
-        const float x = vec3f::x(axis), y = vec3f::y(axis), z = vec3f::z(axis);
-        const float w = quatf::w(rotation) * quatf::w(b.rotation) + vec3f::dot(u, v);
+        const float w = quatf::dot(rotation, b.rotation);
         const Vec3f d = inverse_vector(vec3f::subtract(b.position, position));
-        return {{v4f::make(1 - 2 * (y * y + z * z), 2 * (x * y + z * w), 2 * (x * z - y * w), 0),
-                 v4f::make(2 * (x * y - z * w), 1 - 2 * (x * x + z * z), 2 * (y * z + x * w), 0),
-                 v4f::make(2 * (x * z + y * w), 2 * (y * z - x * w), 1 - 2 * (x * x + y * y), 0),
-                 v4f::set_lane<3>(d.v, 1.0f)}};
+        return mat4f::from_rotation_translation({v4f::set_lane<3>(axis.v, w)}, d);
     }
 };
 
@@ -106,7 +100,7 @@ struct Separation {
         if (kind == Kind::FIXED) return first;
         if (kind == Kind::FACE_A) return a.vector(first);
         if (kind == Kind::FACE_B) return b.vector(first);
-        return vec3f::normalize(vec3f::cross(a.vector(first), b.vector(second)));
+        return vec3f::normalize_or_zero(vec3f::cross(a.vector(first), b.vector(second)));
     }
 };
 
@@ -125,7 +119,7 @@ static Separation make_separation(const DistanceCache &cache, const Operand &a, 
     if (fa.count == 3 || fb.count == 3) {
         const bool face_a = fa.count == 3;
         const Vec3f *p = face_a ? fa.points : fb.points;
-        Vec3f axis = vec3f::normalize(vec3f::cross(vec3f::subtract(p[1], p[0]), vec3f::subtract(p[2], p[0])));
+        Vec3f axis = vec3f::normalize_or_zero(vec3f::cross(vec3f::subtract(p[1], p[0]), vec3f::subtract(p[2], p[0])));
         if (!(vec3f::squared_length(axis) > 0.0f)) return fixed;
         const Vec3f center = vec3f::scale(vec3f::add(vec3f::add(p[0], p[1]), p[2]), 1.0f / 3.0f);
         const Vec3f delta = difference(ma, face_a ? center : fa.points[0], mb, face_a ? fb.points[0] : center);
@@ -133,8 +127,8 @@ static Separation make_separation(const DistanceCache &cache, const Operand &a, 
         return {face_a ? Kind::FACE_A : Kind::FACE_B, axis, center};
     }
     if (fa.count != 2 || fb.count != 2) return fixed;
-    const Vec3f ea = vec3f::normalize(vec3f::subtract(fa.points[1], fa.points[0]));
-    Vec3f eb = vec3f::normalize(vec3f::subtract(fb.points[1], fb.points[0]));
+    const Vec3f ea = vec3f::normalize_or_zero(vec3f::subtract(fa.points[1], fa.points[0]));
+    Vec3f eb = vec3f::normalize_or_zero(vec3f::subtract(fb.points[1], fb.points[0]));
     Vec3f axis = vec3f::cross(ma.vector(ea), mb.vector(eb));
     const float tolerance = cache.size == 2 ? 0.05f : 0.005f;
     if (vec3f::squared_length(axis) < tolerance * tolerance) return fixed;

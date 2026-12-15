@@ -167,7 +167,8 @@ int main() {
             if (time_remaining < character->min_time_remaining) break;
 
             // the contacts around the character, less the platform's from below
-            kcc::collide(*world, *character, position, vec3f::normalize(velocity), filter, &listener);
+            const Vec3f direction = vec3f::normalize_or_zero(velocity);
+            kcc::collide(*world, *character, position, direction, filter, &listener);
             for (uint32_t i = 0; i < character->contacts.length; i++) {
                 KCC::Contact &contact = character->contacts[i];
                 if (from_below(contact)) contact.was_discarded = true;

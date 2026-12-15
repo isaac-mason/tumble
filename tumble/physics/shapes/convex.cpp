@@ -254,7 +254,7 @@ void add_manifold_hit(CollideShapeCollector &collector, const CollideShapeSettin
     for (uint32_t i = 0; i < count; i++) {
         const ManifoldPoint &point = manifold.points[i];
         const Vec3f local = vec3f::load(point.point);
-        const Vec3f reference = settings.relative_witnesses ? mat4f::multiply3x3_vec(a_in_world, local) : vec3f::transform_mat4(local, a_in_world);
+        const Vec3f reference = settings.relative_witnesses ? mat4f::multiply3x3_vec(a_in_world, local) : mat4f::transform_point3(a_in_world, local);
         const float half = 0.5f * point.separation;
         hit.points_a[i] = vec3f::scale_and_add(reference, normal, -half);
         hit.points_b[i] = vec3f::scale_and_add(reference, normal, half);
@@ -365,7 +365,7 @@ void add_reversed_hit(CollideShapeCollector &collector, const CollideShapeSettin
     for (uint32_t i = 0; i < count; i++) {
         const ManifoldPoint &point = manifold.points[i];
         const Vec3f local = vec3f::load(point.point);
-        const Vec3f reference = settings.relative_witnesses ? mat4f::multiply3x3_vec(a_in_world, local) : vec3f::transform_mat4(local, a_in_world);
+        const Vec3f reference = settings.relative_witnesses ? mat4f::multiply3x3_vec(a_in_world, local) : mat4f::transform_point3(a_in_world, local);
         surface_witnesses(hit.points_a[i], hit.points_b[i], reference, normal, point.separation, manifold.points_on_b);
         hit.features[i] = point.feature_id;
         hit.primitives[i] = primitive;
@@ -394,7 +394,7 @@ void add_triangle_hit(CollideShapeCollector &collector, const CollideShapeSettin
     face.num_vertices = 0;
     if (settings.collect_faces) {
         face.num_vertices = 3;
-        for (uint32_t i = 0; i < 3; i++) face.vertices[i] = vec3f::transform_mat4(vec3f::load(triangle[i]), a_in_world);
+        for (uint32_t i = 0; i < 3; i++) face.vertices[i] = mat4f::transform_point3(a_in_world, vec3f::load(triangle[i]));
     }
     add_reversed_hit(collector, settings, manifold, shape_a, sub_shape_id_a, sub_shape_id_b, a_in_world, scale_a, &face, primitive);
 }
@@ -587,8 +587,8 @@ void cast_convex_vs_convex_local(CastShapeCollector &collector, const CastShapeS
     CastShapeHit hit = cast_shape::create_hit();
 
     // transform contact points from b's local space to world space using target_transform
-    hit.point_a = vec3f::transform_mat4(gjk_result.point_a, target_transform);
-    hit.point_b = vec3f::transform_mat4(gjk_result.point_b, target_transform);
+    hit.point_a = mat4f::transform_point3(target_transform, gjk_result.point_a);
+    hit.point_b = mat4f::transform_point3(target_transform, gjk_result.point_b);
     hit.penetration_depth = vec3f::distance(hit.point_a, hit.point_b);
 
     // reject a starting overlap no deeper than the collector's bound; hits at fraction > 0 past it were already
@@ -602,7 +602,7 @@ void cast_convex_vs_convex_local(CastShapeCollector &collector, const CastShapeS
     hit.penetration_axis = mat4f::multiply3x3_vec(target_transform, gjk_result.separating_axis);
 
     // compute contact normal as -penetration_axis.normalized()
-    hit.normal = vec3f::normalize(hit.penetration_axis);
+    hit.normal = vec3f::normalize_or_zero(hit.penetration_axis);
     hit.normal = vec3f::negate(hit.normal);
 
     // update result object

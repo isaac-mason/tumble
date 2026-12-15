@@ -199,8 +199,14 @@ inline Vec3f multiply3x3_transposed_vec(const Mat4f &mat, Vec3f vec) {
 /** the upper 3x3 of mat times vec. */
 inline Vec3f multiply3x3_vec(const Mat4f &mat, Vec3f vec) { return {vec3f::fix_w(combine3(mat, vec.v))}; }
 
-/** vec as a point through mat, without the perspective divide */
-inline Vec3f multiply_vec3(const Mat4f &mat, Vec3f vec) { return {vec3f::fix_w(v4f::add(combine3(mat, vec.v), mat.c[3]))}; }
+inline V128 point4(const Mat4f &mat, Vec3f vec) { return v4f::add(combine3(mat, vec.v), mat.c[3]); }
+
+inline Vec3f transform_point3(const Mat4f &mat, Vec3f vec) { return {vec3f::fix_w(point4(mat, vec))}; }
+
+inline Vec3f project_point3(const Mat4f &mat, Vec3f vec) {
+    const V128 point = point4(mat, vec);
+    return {vec3f::fix_w(v4f::div(point, v4f::shuffle<3, 3, 3, 3>(point)))};
+}
 
 /** the matrix whose product with u is v x u. */
 inline Mat4f cross_product_matrix(Vec3f v) {
@@ -265,15 +271,7 @@ inline Mat4f from_rotation_translation_scale(Quatf q, Vec3f v, Vec3f s) {
     return out;
 }
 
-inline Mat4f from_quat(Quatf q) {
-    const float qx = v4f::lane<0>(q.v), qy = v4f::lane<1>(q.v), qz = v4f::lane<2>(q.v), qw = v4f::lane<3>(q.v);
-    const float x2 = qx + qx, y2 = qy + qy, z2 = qz + qz;
-    const float xx = qx * x2, yx = qy * x2, yy = qy * y2;
-    const float zx = qz * x2, zy = qz * y2, zz = qz * z2;
-    const float wx = qw * x2, wy = qw * y2, wz = qw * z2;
-    return {{v4f::make(1.0f - yy - zz, yx + wz, zx - wy, 0), v4f::make(yx - wz, 1.0f - xx - zz, zy + wx, 0),
-             v4f::make(zx + wy, zy - wx, 1.0f - xx - yy, 0), v4f::make(0, 0, 0, 1)}};
-}
+inline Mat4f from_quat(Quatf q) { return from_rotation_translation(q, vec3f::zero()); }
 
 inline Mat4f add(const Mat4f &a, const Mat4f &b) {
     return {{v4f::add(a.c[0], b.c[0]), v4f::add(a.c[1], b.c[1]), v4f::add(a.c[2], b.c[2]), v4f::add(a.c[3], b.c[3])}};

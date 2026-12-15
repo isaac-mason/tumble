@@ -280,8 +280,8 @@ static void update_friction(World &world, float delta_time) {
         // the axle and the forward direction in the ground's plane
         const Vec3f normal = wheel.hit_normal_world;
         const Vec3f axle = vec3f::transform_quat(vec3f::axis_x(), wheel.world_quaternion);
-        wheel.axle = vec3f::normalize(vec3f::scale_and_add(axle, normal, -vec3f::dot(axle, normal)));
-        wheel.forward_world = vec3f::normalize(vec3f::cross(normal, wheel.axle));
+        wheel.axle = vec3f::normalize_or_zero(vec3f::scale_and_add(axle, normal, -vec3f::dot(axle, normal)));
+        wheel.forward_world = vec3f::normalize_or_zero(vec3f::cross(normal, wheel.axle));
         wheel.side_impulse = resolve_single_bilateral_constraint(world, state.chassis, wheel.hit_point_world, wheel.ground_body, wheel.hit_point_world, wheel.axle) *
                              wheel.options.side_friction_stiffness;
     }

@@ -415,14 +415,14 @@ static void cast_sphere_vs_triangle_mesh_add_hit(const CastSphereContext &contex
     // transform to world space
     CastShapeHit hit = cast_shape::create_hit();
     Vec3f local_point = vec3f::add(context.start, contact_point_a);
-    hit.point_a = vec3f::transform_mat4(local_point, context.mesh_to_world);
+    hit.point_a = mat4f::transform_point3(context.mesh_to_world, local_point);
     local_point = vec3f::add(context.start, contact_point_b);
-    hit.point_b = vec3f::transform_mat4(local_point, context.mesh_to_world);
+    hit.point_b = mat4f::transform_point3(context.mesh_to_world, local_point);
 
     // the contact normal points from the sphere towards the triangle, a to b: the penetration axis, and the normal its
     // negated unit as every other cast reports
     hit.penetration_axis = mat4f::multiply3x3_vec(context.mesh_to_world, final_contact_normal);
-    hit.normal = vec3f::normalize(hit.penetration_axis);
+    hit.normal = vec3f::normalize_or_zero(hit.penetration_axis);
     hit.normal = vec3f::negate(hit.normal);
 
     SubShapeIdBuilder triangle_sub_shape_id;

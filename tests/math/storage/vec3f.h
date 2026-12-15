@@ -48,41 +48,21 @@ inline float squared_distance(const Float3 &a, const Float3 &b) {
 }
 inline float distance(const Float3 &a, const Float3 &b) { return scalar::sqrt(squared_distance(a, b)); }
 
-/** the zero vector stays zero */
-inline Float3 &normalize(Float3 &out, const Float3 &a) {
-    float len = squared_length(a);
-    if (len > 0.0f) len = 1.0f / scalar::sqrt(len);
-    return scale(out, a, len);
-}
+inline Float3 &normalize(Float3 &out, const Float3 &a) { return scale(out, a, 1.0f / length(a)); }
 
 inline Float3 &cross(Float3 &out, const Float3 &a, const Float3 &b) { return store(out, cross_lanes(v4f::load3(&a.x), v4f::load3(&b.x))); }
 
-/** a unit vector perpendicular to a; +x for the zero vector, since every direction is. */
 inline Float3 &perpendicular(Float3 &out, const Float3 &a) {
-    if (scalar::abs(a.x) > scalar::abs(a.y)) {
-        const float inv_len = 1.0f / scalar::sqrt(a.x * a.x + a.z * a.z);
-        return set(out, a.z * inv_len, 0.0f, -a.x * inv_len);
-    }
-    const float len = scalar::sqrt(a.y * a.y + a.z * a.z);
-    if (len == 0.0f) return set(out, 1.0f, 0.0f, 0.0f);
-    const float inv_len = 1.0f / len;
-    return set(out, 0.0f, a.z * inv_len, -a.y * inv_len);
+    const float inv = 1.0f / length(a);
+    const Float3 n = __builtin_isfinite(inv) && inv > 0.0f ? Float3{a.x * inv, a.y * inv, a.z * inv} : Float3{};
+    const float sign = __builtin_copysignf(1.0f, n.z);
+    const float k = -1.0f / (sign + n.z);
+    return set(out, n.x * n.y * k, sign + n.y * n.y * k, -n.y);
 }
 
 inline Float3 &lerp(Float3 &out, const Float3 &a, const Float3 &b, float t) {
     const V128 va = v4f::load3(&a.x);
     return store(out, v4f::mul_add(v4f::sub(v4f::load3(&b.x), va), v4f::splat(t), va));
-}
-
-/** a as a point through m, with the perspective divide; a zero or nan w divides by one */
-inline Float3 &transform_mat4(Float3 &out, const Float3 &a, const Float4x4 &m) {
-    V128 r = v4f::mul(v4f::load4(&m.m[0]), v4f::splat(a.x));
-    r = v4f::mul_add(v4f::load4(&m.m[4]), v4f::splat(a.y), r);
-    r = v4f::mul_add(v4f::load4(&m.m[8]), v4f::splat(a.z), r);
-    r = v4f::add(r, v4f::load4(&m.m[12]));
-    float w = v4f::lane<3>(r);
-    if (w == 0.0f || w != w) w = 1.0f;
-    return store(out, v4f::div(r, v4f::splat(w)));
 }
 
 /** rotates a by q: a + 2w (q x a) + 2 (q x (q x a)). */

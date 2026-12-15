@@ -188,8 +188,9 @@ void collide_reached_triangle(PairWalk &walk, uint32_t index, uint32_t count, Ve
         info.separation = scalar::min(info.separation, manifold.points[i].separation);
         if (manifold.points[i].separation < manifold.points[deepest].separation) deepest = i;
     }
-    const Vec3f triangle_normal = vec3f::normalize(vec3f::cross(vec3f::subtract(vec3f::load(oriented.corners[1]), vec3f::load(oriented.corners[0])),
-                                                                vec3f::subtract(vec3f::load(oriented.corners[2]), vec3f::load(oriented.corners[0]))));
+    const Vec3f triangle_normal = vec3f::normalize_or_zero(
+        vec3f::cross(vec3f::subtract(vec3f::load(oriented.corners[1]), vec3f::load(oriented.corners[0])),
+                     vec3f::subtract(vec3f::load(oriented.corners[2]), vec3f::load(oriented.corners[0]))));
     info.normal_cos = vec3f::dot(vec3f::load(manifold.normal), triangle_normal);
 
     SubShapeIdBuilder leaf_id;
@@ -471,8 +472,8 @@ void resolve_starting_overlap(GjkCastShapeResult &result, const CastFrame &frame
         static thread_local PolytopeScratch scratch;
         ConvexGeometry geometry;
         if (!convex::get_convex_geometry(geometry, frame.shape, frame.scale, scratch)) return false;
-        Vec3f vertices[3] = {vec3f::transform_mat4(a, frame.container_in_shape), vec3f::transform_mat4(b, frame.container_in_shape),
-                             vec3f::transform_mat4(c, frame.container_in_shape)};
+        Vec3f vertices[3] = {mat4f::transform_point3(frame.container_in_shape, a), mat4f::transform_point3(frame.container_in_shape, b),
+                             mat4f::transform_point3(frame.container_in_shape, c)};
         const Vec3f normal = vec3f::cross(vec3f::subtract(vertices[1], vertices[0]), vec3f::subtract(vertices[2], vertices[0]));
         Float3 triangle[3];
         const bool behind = vec3f::dot(normal, vertices[0]) > 0.0f;
@@ -488,9 +489,9 @@ constexpr float SWEEP_CULL_SLACK = 1e-3f;
 
 bool triangle_sweep_reaches_shape(const CastFrame &frame, float max_fraction, Vec3f a, Vec3f b, Vec3f c) {
     const Vec3f trail = vec3f::scale(frame.displacement_in_shape, -scalar::max(0.0f, max_fraction));
-    const Vec3f a_local = vec3f::transform_mat4(a, frame.container_in_shape);
-    const Vec3f b_local = vec3f::transform_mat4(b, frame.container_in_shape);
-    const Vec3f c_local = vec3f::transform_mat4(c, frame.container_in_shape);
+    const Vec3f a_local = mat4f::transform_point3(frame.container_in_shape, a);
+    const Vec3f b_local = mat4f::transform_point3(frame.container_in_shape, b);
+    const Vec3f c_local = mat4f::transform_point3(frame.container_in_shape, c);
     const Vec3f start_min = vec3f::min(a_local, vec3f::min(b_local, c_local));
     const Vec3f start_max = vec3f::max(a_local, vec3f::max(b_local, c_local));
     const Vec3f swept_min = vec3f::min(start_min, vec3f::add(start_min, trail));
@@ -577,13 +578,13 @@ void cast_triangle(CastShapeCollector &collector, CastFrame &frame, Vec3f a, Vec
 
     CastShapeHit hit = cast_shape::create_hit();
 
-    hit.point_a = vec3f::transform_mat4(gjk_result.point_a, frame.container_in_world);
-    hit.point_b = vec3f::transform_mat4(gjk_result.point_b, frame.container_in_world);
+    hit.point_a = mat4f::transform_point3(frame.container_in_world, gjk_result.point_a);
+    hit.point_b = mat4f::transform_point3(frame.container_in_world, gjk_result.point_b);
     hit.penetration_axis = mat4f::multiply3x3_vec(frame.container_in_world, gjk_result.separating_axis);
 
     hit.status = CastShapeStatus::COLLIDING;
     hit.fraction = gjk_result.lambda;
-    hit.normal = vec3f::negate(vec3f::normalize(hit.penetration_axis));
+    hit.normal = vec3f::negate(vec3f::normalize_or_zero(hit.penetration_axis));
     hit.penetration_depth = penetration_depth;
     hit.sub_shape_id_a = frame.sub_shape_id;
     hit.sub_shape_id_b = triangle_sub_shape_id;

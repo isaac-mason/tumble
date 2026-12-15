@@ -641,8 +641,8 @@ static void step(App &app, float delta_time) {
     const bool *keys = app.keys;
     const float forward = keys[SAPP_KEYCODE_W] ? 1.0f : keys[SAPP_KEYCODE_S] ? -1.0f : 0.0f;
     const float right = keys[SAPP_KEYCODE_D] ? 1.0f : keys[SAPP_KEYCODE_A] ? -1.0f : 0.0f;
-    const Vec3f camera_forward = vec3f::normalize(vec3f::make(app.camera.forward.x, 0.0f, app.camera.forward.z));
-    const Vec3f camera_right = vec3f::normalize(vec3f::make(app.camera.side.x, 0.0f, app.camera.side.z));
+    const Vec3f camera_forward = vec3f::normalize_or_zero(vec3f::make(app.camera.forward.x, 0.0f, app.camera.forward.z));
+    const Vec3f camera_right = vec3f::normalize_or_zero(vec3f::make(app.camera.side.x, 0.0f, app.camera.side.z));
     const Vec3f direction = vec3f::add(vec3f::scale(camera_right, right), vec3f::scale(camera_forward, forward));
     const bool run = keys[SAPP_KEYCODE_LEFT_SHIFT] || keys[SAPP_KEYCODE_RIGHT_SHIFT];
 

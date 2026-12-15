@@ -39,7 +39,7 @@ static void reset_constraint(ConeConstraint &constraint) {
 }
 
 static Quatf rotation_of_axis_z(Vec3f axis) {
-    const Vec3f x = vec3f::perpendicular(axis);
+    const Vec3f x = vec3f::normalized_perpendicular(axis);
     const Vec3f y = vec3f::cross(axis, x);
     return quatf::normalize(quatf::from_mat4(mat4f::make_columns({x.v}, {y.v}, {axis.v}, vec4f::make(0.0f, 0.0f, 0.0f, 1.0f))));
 }
@@ -70,8 +70,8 @@ ConstraintId create(World &world, BodyId body_id_a, BodyId body_id_b,
     constraint.base.body_index_a = body_a->index;
     constraint.base.body_index_b = body_b->index;
 
-    const Vec3f twist_axis1 = vec3f::normalize(settings.twist_axis_a);
-    const Vec3f twist_axis2 = vec3f::normalize(settings.twist_axis_b);
+    const Vec3f twist_axis1 = vec3f::normalize_or_zero(settings.twist_axis_a);
+    const Vec3f twist_axis2 = vec3f::normalize_or_zero(settings.twist_axis_b);
 
     set_half_cone_angle(constraint, settings.half_cone_angle);
 

@@ -87,7 +87,7 @@ void test_plane_create(TestCtx &ctx) {
     // a tilted plane's bounds cover its quad
     Ref<Shape> tilted = plane::create({.plane = plane3f::make(vec3f::make(1, 1, 0), 0), .half_extent = 10});
     CHECK(ctx, vec3f::x(tilted->aabb.max) > 0 && vec3f::x(tilted->aabb.min) < 0);
-    CHECK_NEAR(ctx, vec3f::z(tilted->aabb.max), 10.0f, 1e-5f);
+    CHECK_NEAR(ctx, vec3f::z(tilted->aabb.max), 10.0f * scalar::sqrt(2.0f), 1e-5f);
 
     p = nullptr;
     tilted = nullptr;

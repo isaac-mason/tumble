@@ -91,10 +91,10 @@ ConstraintId create(World &world, BodyId body_id_a, BodyId body_id_b,
     constraint.base.body_index_a = body_a->index;
     constraint.base.body_index_b = body_b->index;
 
-    const Vec3f twist_axis1 = vec3f::normalize(settings.twist_axis_a);
-    const Vec3f twist_axis2 = vec3f::normalize(settings.twist_axis_b);
-    const Vec3f plane_axis1 = vec3f::normalize(settings.plane_axis_a);
-    const Vec3f plane_axis2 = vec3f::normalize(settings.plane_axis_b);
+    const Vec3f twist_axis1 = vec3f::normalize_or_zero(settings.twist_axis_a);
+    const Vec3f twist_axis2 = vec3f::normalize_or_zero(settings.twist_axis_b);
+    const Vec3f plane_axis1 = vec3f::normalize_or_zero(settings.plane_axis_a);
+    const Vec3f plane_axis2 = vec3f::normalize_or_zero(settings.plane_axis_b);
 
     constraint.constraint_to_body1 = constraint_to_body(twist_axis1, plane_axis1);
     constraint.constraint_to_body2 = constraint_to_body(twist_axis2, plane_axis2);

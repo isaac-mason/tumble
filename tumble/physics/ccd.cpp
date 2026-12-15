@@ -160,7 +160,7 @@ static void ccd_add_hit(CastShapeCollector &collector, const CastShapeHit &hit) 
     CCD::Body &cast = *sweep.cast;
     const float fraction = hit.fraction;
     if (fraction > cast.fraction_plus_slop) return;
-    const Vec3f normal = vec3f::normalize(hit.penetration_axis);
+    const Vec3f normal = vec3f::normalize_or_zero(hit.penetration_axis);
     const float denominator = vec3f::dot(normal, cast.displacement);
     if (denominator <= cast.max_penetration) return;
     const float fraction_plus_slop = fraction + cast.max_penetration / denominator;

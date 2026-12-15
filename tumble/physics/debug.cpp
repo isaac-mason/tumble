@@ -148,15 +148,7 @@ static Color body_color(const RigidBody &body, DebugDraw::BodyColorMode mode) {
 
 /** a pair of unit axes perpendicular to `n` */
 static void perpendicular_axes(Vec3f &out_u, Vec3f &out_v, Vec3f n) {
-    // pick an axis not parallel to n
-    if (scalar::abs(vec3f::x(n)) < 0.9f) {
-        out_u = vec3f::make(0.0f, -vec3f::z(n), vec3f::y(n));
-    } else {
-        out_u = vec3f::make(-vec3f::y(n), vec3f::x(n), 0.0f);
-    }
-    const float length = vec3f::length(out_u);
-    out_u = vec3f::scale(out_u, 1.0f / length);
-    // v = n x u
+    out_u = vec3f::normalized_perpendicular(n);
     out_v = vec3f::cross(n, out_u);
 }
 

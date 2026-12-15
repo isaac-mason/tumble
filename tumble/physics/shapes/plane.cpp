@@ -54,23 +54,8 @@ static Plane transform_plane(const Plane &plane, const Mat4f &transform) {
 
 /** an orthogonal basis for a plane normal, for the quad representation */
 static void get_orthogonal_basis(Vec3f normal, Vec3f &out_perp1, Vec3f &out_perp2) {
-    const Vec3f axis_y = vec3f::make(0.0f, 1.0f, 0.0f);
-    out_perp1 = vec3f::cross(normal, axis_y);
-
-    const float len_sq = vec3f::squared_length(out_perp1);
-    if (len_sq < 1e-6f) {
-        // parallel to y, use x instead
-        out_perp1 = vec3f::make(1.0f, 0.0f, 0.0f);
-    } else {
-        out_perp1 = vec3f::scale(out_perp1, 1.0f / scalar::sqrt(len_sq));
-    }
-
+    out_perp1 = vec3f::normalized_perpendicular(normal);
     out_perp2 = vec3f::cross(out_perp1, normal);
-    out_perp2 = vec3f::normalize(out_perp2);
-
-    // recompute perp1 for stability
-    out_perp1 = vec3f::cross(normal, out_perp2);
-    out_perp1 = vec3f::normalize(out_perp1);
 }
 
 /** the four corners of a quad centred on `center` spanned by the two scaled perpendiculars */
@@ -354,7 +339,7 @@ void cast_convex_vs_plane(CastShapeCollector &collector, const CastShapeSettings
     const Vec3f normal_in_convex_space = mat4f::multiply3x3_transposed_vec(a_to_b, normal);
     const Vec3f negated_normal_in_convex_space = vec3f::negate(normal_in_convex_space);
     const Vec3f support_point_local = support.get_support(support, negated_normal_in_convex_space);
-    const Vec3f support_point = vec3f::transform_mat4(support_point_local, a_to_b);
+    const Vec3f support_point = mat4f::transform_point3(a_to_b, support_point_local);
 
     const float signed_distance = plane3f::distance_to_point(plane, support_point);
     const float radius = support.radius + settings.extra_radius;
@@ -379,10 +364,10 @@ void cast_convex_vs_plane(CastShapeCollector &collector, const CastShapeSettings
         com_hit = b_to_world;
 
         Vec3f contact_local = vec3f::scale_and_add(support_point, normal, -radius);
-        point1 = vec3f::transform_mat4(contact_local, com_hit);
+        point1 = mat4f::transform_point3(com_hit, contact_local);
 
         contact_local = vec3f::scale_and_add(support_point, normal, -signed_distance);
-        point2 = vec3f::transform_mat4(contact_local, com_hit);
+        point2 = mat4f::transform_point3(com_hit, contact_local);
     } else if (dot < 0.0f) {
         // moving towards the plane, calculate time of impact
         fraction = penetration_depth / dot;
@@ -395,7 +380,7 @@ void cast_convex_vs_plane(CastShapeCollector &collector, const CastShapeSettings
         com_hit = mat4f::translate(b_to_world, offset);
 
         Vec3f contact_local = vec3f::scale_and_add(support_point, normal, -radius);
-        point1 = vec3f::transform_mat4(contact_local, com_hit);
+        point1 = mat4f::transform_point3(com_hit, contact_local);
         point2 = point1;
     } else {
         // moving away from plane or parallel

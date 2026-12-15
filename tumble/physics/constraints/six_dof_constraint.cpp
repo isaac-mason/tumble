@@ -166,10 +166,10 @@ ConstraintId create(World &world, BodyId body_id_a, BodyId body_id_b,
     constraint.swing_type = settings.swing_type;
     constraint.swing_twist_constraint_part.swing_type = settings.swing_type;
 
-    const Vec3f axis_x1 = vec3f::normalize(settings.axis_x_a);
-    const Vec3f axis_y1 = vec3f::normalize(settings.axis_y_a);
-    const Vec3f axis_x2 = vec3f::normalize(settings.axis_x_b);
-    const Vec3f axis_y2 = vec3f::normalize(settings.axis_y_b);
+    const Vec3f axis_x1 = vec3f::normalize_or_zero(settings.axis_x_a);
+    const Vec3f axis_y1 = vec3f::normalize_or_zero(settings.axis_y_a);
+    const Vec3f axis_x2 = vec3f::normalize_or_zero(settings.axis_x_b);
+    const Vec3f axis_y2 = vec3f::normalize_or_zero(settings.axis_y_b);
     constraint.constraint_to_body1 = constraint_to_body(axis_x1, axis_y1);
     constraint.constraint_to_body2 = constraint_to_body(axis_x2, axis_y2);
 

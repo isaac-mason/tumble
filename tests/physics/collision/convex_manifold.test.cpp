@@ -347,7 +347,7 @@ static SatCache exhaustive_sat(const Polytope &a, const Polytope &b, const Mat4f
     best.separation = -scalar::INF;
     Vec3f pa[polytope::MAX_VERTICES], pb[polytope::MAX_VERTICES];
     for (uint32_t i = 0; i < a.vertex_count; ++i) pa[i] = load(a.points[i]);
-    for (uint32_t j = 0; j < b.vertex_count; ++j) pb[j] = mat4f::multiply_vec3(xf, load(b.points[j]));
+    for (uint32_t j = 0; j < b.vertex_count; ++j) pb[j] = mat4f::transform_point3(xf, load(b.points[j]));
 
     const auto project = [&](Vec3f n, Axis type, uint32_t i, uint32_t j) {
         uint32_t ia = 0, ib = 0;
@@ -413,9 +413,9 @@ void test_convex_manifold_grazing_prisms_match_exhaustive_projections(TestCtx &c
             const LocalManifold face = compare(box, prism, face_pose);
             if (gap >= SPECULATIVE) continue;
             CHECK(ctx, face.count == 4);
-            const Vec3f tip = mat4f::multiply_vec3(face_pose, load(prism.points[0]));
+            const Vec3f tip = mat4f::transform_point3(face_pose, load(prism.points[0]));
             for (uint32_t i = 1; i <= 2; ++i) {
-                const Vec3f corner = mat4f::multiply_vec3(face_pose, load(prism.points[i]));
+                const Vec3f corner = mat4f::transform_point3(face_pose, load(prism.points[i]));
                 const Vec3f clipped = lerp(corner, tip, (1.5f - x(corner)) / (x(tip) - x(corner)));
                 const Vec3f expected[] = {corner, clipped};
                 for (Vec3f point : expected) {

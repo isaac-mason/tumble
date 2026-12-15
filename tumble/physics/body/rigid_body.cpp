@@ -216,7 +216,7 @@ void update_aabb(const RigidBody &body, BodySim &sim) {
     // of the absolute contributions of each source axis
     const Mat4f transform = mat4f::from_rotation_translation(sim.quaternion, sim.position);
     const Mat4f absolute_rotation = {{v4f::abs(transform.c[0]), v4f::abs(transform.c[1]), v4f::abs(transform.c[2]), transform.c[3]}};
-    const Vec3f center = mat4f::multiply_vec3(transform, aabox::center(shape_aabb));
+    const Vec3f center = mat4f::transform_point3(transform, aabox::center(shape_aabb));
     const Vec3f extents = mat4f::multiply3x3_vec(absolute_rotation, aabox::extents(shape_aabb));
     sim.aabb = aabox::make(vec3f::subtract(center, extents), vec3f::add(center, extents));
 }

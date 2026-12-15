@@ -79,10 +79,10 @@ ConstraintId create(World &world, BodyId body_id_a, BodyId body_id_b,
     constraint.base.body_index_a = body_a->index;
     constraint.base.body_index_b = body_b->index;
 
-    const Vec3f hinge_axis1 = vec3f::normalize(settings.hinge_axis_a);
-    const Vec3f hinge_axis2 = vec3f::normalize(settings.hinge_axis_b);
-    const Vec3f normal_axis1 = vec3f::normalize(settings.normal_axis_a);
-    const Vec3f normal_axis2 = vec3f::normalize(settings.normal_axis_b);
+    const Vec3f hinge_axis1 = vec3f::normalize_or_zero(settings.hinge_axis_a);
+    const Vec3f hinge_axis2 = vec3f::normalize_or_zero(settings.hinge_axis_b);
+    const Vec3f normal_axis1 = vec3f::normalize_or_zero(settings.normal_axis_a);
+    const Vec3f normal_axis2 = vec3f::normalize_or_zero(settings.normal_axis_b);
 
     if (settings.space == ConstraintSpace::WORLD) {
         const Quatf inv_quat_a = quatf::conjugate(bodies::sim(world.bodies, *body_a).quaternion);

@@ -213,14 +213,6 @@ static void stabilize(MassProperties (&properties)[PART_COUNT], const RagdollSet
 
 }
 
-static Vec3f tangent(Vec3f axis) {
-    const float x = vec3f::x(axis), y = vec3f::y(axis), z = vec3f::z(axis);
-    const float ax = fabsf(x), ay = fabsf(y), az = fabsf(z);
-    if (ax <= ay && ax <= az) return vec3f::normalize(vec3f::make(0.0f, -z, y));
-    if (ay <= az) return vec3f::normalize(vec3f::make(z, 0.0f, -x));
-    return vec3f::normalize(vec3f::make(-y, x, 0.0f));
-}
-
 static void create_ragdoll(App &app, Ragdoll &out, Shape *const *shapes, Vec3f offset) {
     const RagdollSettings &settings = state.settings;
     MassProperties properties[PART_COUNT];
@@ -247,9 +239,9 @@ static void create_ragdoll(App &app, Ragdoll &out, Shape *const *shapes, Vec3f o
         constraint.point_a = vec3f::load(joint.pivot_a);
         constraint.point_b = vec3f::load(joint.pivot_b);
         constraint.twist_axis_a = vec3f::load(joint.axis_a);
-        constraint.plane_axis_a = tangent(constraint.twist_axis_a);
+        constraint.plane_axis_a = vec3f::perpendicular(constraint.twist_axis_a);
         constraint.twist_axis_b = vec3f::load(joint.axis_b);
-        constraint.plane_axis_b = tangent(constraint.twist_axis_b);
+        constraint.plane_axis_b = vec3f::perpendicular(constraint.twist_axis_b);
         constraint.space = ConstraintSpace::LOCAL;
         constraint.normal_half_cone_angle = joint.angle;
         constraint.plane_half_cone_angle = joint.angle;

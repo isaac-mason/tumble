@@ -372,7 +372,7 @@ Vec3f cone_swing_axis(Vec3f cone_axis, Vec3f twist_axis) {
     const Vec3f axis = vec3f::cross(cone_axis, twist_axis);
     const float squared = vec3f::squared_length(axis);
     if (squared > 1000.0f * scalar::FLOAT_MIN_NORMAL) return vec3f::scale(axis, 1.0f / scalar::sqrt(squared));
-    return vec3f::dot(cone_axis, twist_axis) < 0.0f ? vec3f::perpendicular(cone_axis) : vec3f::zero();
+    return vec3f::dot(cone_axis, twist_axis) < 0.0f ? vec3f::normalized_perpendicular(cone_axis) : vec3f::zero();
 }
 
 Quatf twist_axis_onto_z() { return quatf::make(0.5f, 0.5f, 0.5f, 0.5f); }
@@ -419,11 +419,6 @@ void zero_impulses(SwingTwistRows &rows) {
     }
 }
 
-static Vec3f normalize_or_zero(Vec3f v) {
-    const float squared = vec3f::squared_length(v);
-    return squared > 1000.0f * scalar::FLOAT_MIN_NORMAL ? vec3f::scale(v, 1.0f / scalar::sqrt(squared)) : vec3f::zero();
-}
-
 static bool is_circular_cone(const SwingTwistLimits &limits) { return limits.cone_half_angles[0] == limits.cone_half_angles[1]; }
 
 static float cone_margin(const SwingTwistLimits &limits, Quatf relative) {
@@ -445,7 +440,7 @@ void prepare_rows(SwingTwistRows &rows, const SwingTwistLimits &limits, Quatf fr
         const float w = quatf::w(relative);
         const float twist_squared = z * z + w * w;
         const float tan_half_swing = twist_squared > 0.0f ? scalar::sqrt((x * x + y * y) / twist_squared) : 0.0f;
-        const Vec3f swing_axis = normalize_or_zero(vec3f::cross(cone_axis, twist_axis));
+        const Vec3f swing_axis = vec3f::normalize_or_zero(vec3f::cross(cone_axis, twist_axis));
         const Vec3f perpendicular_axis = vec3f::cross(swing_axis, cone_axis);
         rows.twist_jacobian = vec3f::scale_and_add(cone_axis, perpendicular_axis, tan_half_swing);
         rows.twist_mass = joint_rows::angular_mass(inv_inertia_sum, rows.twist_jacobian);

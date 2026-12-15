@@ -81,10 +81,10 @@ ConstraintId create(World &world, BodyId body_id_a, BodyId body_id_b,
     constraint.base.body_index_b = body_b->index;
 
     // normalize axes
-    const Vec3f slider_axis1 = vec3f::normalize(settings.slider_axis_a);
-    const Vec3f slider_axis2 = vec3f::normalize(settings.slider_axis_b);
-    const Vec3f normal_axis1 = vec3f::normalize(settings.normal_axis_a);
-    const Vec3f normal_axis2 = vec3f::normalize(settings.normal_axis_b);
+    const Vec3f slider_axis1 = vec3f::normalize_or_zero(settings.slider_axis_a);
+    const Vec3f slider_axis2 = vec3f::normalize_or_zero(settings.slider_axis_b);
+    const Vec3f normal_axis1 = vec3f::normalize_or_zero(settings.normal_axis_a);
+    const Vec3f normal_axis2 = vec3f::normalize_or_zero(settings.normal_axis_b);
 
     if (settings.space == ConstraintSpace::WORLD) {
         const Quatf inv_quat_a = quatf::conjugate(bodies::sim(world.bodies, *body_a).quaternion);
@@ -121,8 +121,8 @@ ConstraintId create(World &world, BodyId body_id_a, BodyId body_id_b,
         }
 
         // slider axis and normal to local space
-        constraint.local_space_slider_axis_a = vec3f::normalize(vec3f::transform_quat(slider_axis1, inv_quat_a));
-        constraint.local_space_normal_a = vec3f::normalize(vec3f::transform_quat(normal_axis1, inv_quat_a));
+        constraint.local_space_slider_axis_a = vec3f::normalize_or_zero(vec3f::transform_quat(slider_axis1, inv_quat_a));
+        constraint.local_space_normal_a = vec3f::normalize_or_zero(vec3f::transform_quat(normal_axis1, inv_quat_a));
 
         constraint.local_space_normal_b = vec3f::cross(constraint.local_space_slider_axis_a, constraint.local_space_normal_a);
         constraint.local_space_frame_b =

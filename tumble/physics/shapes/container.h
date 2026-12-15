@@ -60,9 +60,9 @@ struct OrientedTriangle {
 
 /** the corners of a triangle in the container's unscaled space moved into the shape's frame; false when the triangle's bounds are out of the shape's reach */
 inline bool corners_in_reach(const LeafFrame &frame, Vec3f &a, Vec3f &b, Vec3f &c) {
-    a = mat4f::multiply_vec3(frame.container_to_shape, a);
-    b = mat4f::multiply_vec3(frame.container_to_shape, b);
-    c = mat4f::multiply_vec3(frame.container_to_shape, c);
+    a = mat4f::transform_point3(frame.container_to_shape, a);
+    b = mat4f::transform_point3(frame.container_to_shape, b);
+    c = mat4f::transform_point3(frame.container_to_shape, c);
     return aabox::intersects(aabox::from_triangle(a, b, c), frame.shape_bounds);
 }
 

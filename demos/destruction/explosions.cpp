@@ -27,7 +27,7 @@ void City::explode(Float3 center, float radius, Effect effect) {
         Vec3f p = rigid_body::get_position(world, id);
         Vec3f delta = vec3f::subtract(p, vec3f::load(center));
         float strength = std::max(0.f, 1 - vec3f::length(delta) / radius);
-        Vec3f away = vec3f::normalize(vec3f::scale_and_add(delta, vec3f::axis_y(), 2));
+        Vec3f away = vec3f::normalize_or_zero(vec3f::scale_and_add(delta, vec3f::axis_y(), 2));
         float impulse = rigid_body::get_mass(world, id) * 27 * strength;
         rigid_body::add_impulse_at_position(world, id, vec3f::scale(away, impulse),
                                             vec3f::scale_and_add(p, vec3f::axis_y(), .23f));

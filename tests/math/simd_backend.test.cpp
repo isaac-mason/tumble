@@ -108,7 +108,7 @@ uint32_t bitmask(V128 mask) {
 }
 
 float hsum3(V128 v) { return get(v, 0) + get(v, 1) + get(v, 2); }
-float hsum4(V128 v) { return (get(v, 0) + get(v, 2)) + (get(v, 1) + get(v, 3)); }
+float hsum4(V128 v) { return get(v, 0) + get(v, 1) + get(v, 2) + get(v, 3); }
 float dot3(V128 a, V128 b) { return hsum3(mul(a, b)); }
 float dot4(V128 a, V128 b) { return hsum4(mul(a, b)); }
 

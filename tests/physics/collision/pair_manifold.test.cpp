@@ -58,6 +58,19 @@ Shape *make_square() {
 
 }  // namespace
 
+void test_pair_manifold_zero_normal_preserves_midpoint(TestCtx &ctx) {
+    PairRun run = {};
+    start_run(run, false);
+    LocalManifold local = {};
+    local.count = 1;
+    local.points[0].point = {1, 2, 3};
+    local.points[0].separation = 0.25f;
+    pair::add_midpoint_manifold(run.context, local, mat4f::identity(), 0, 0);
+    CHECK(ctx, near3(run.scratch.manifolds[0].normal, vec3f::zero(), 0.0f));
+    CHECK(ctx, near3(run.scratch.points[0].on_a, 1, 2, 3, 0.0f));
+    CHECK(ctx, near3(run.scratch.points[0].on_b, 1, 2, 3, 0.0f));
+}
+
 void test_pair_manifold_reduce_keeps_the_extent_of_the_points(TestCtx &ctx) {
     // the square's corners and edge midpoints: the four corners span the most
     PairPoint points[8] = {};

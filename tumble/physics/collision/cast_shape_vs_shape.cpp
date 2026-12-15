@@ -25,7 +25,7 @@ void inverted_add_hit(CastShapeCollector &c, const CastShapeHit &h) {
     swapped.penetration_depth = h.penetration_depth;
     // negate penetration_axis, normal follows as -normalize(penetration_axis)
     swapped.penetration_axis = vec3f::negate(h.penetration_axis);
-    swapped.normal = vec3f::normalize(swapped.penetration_axis);
+    swapped.normal = vec3f::normalize_or_zero(swapped.penetration_axis);
     swapped.normal = vec3f::negate(swapped.normal);
     swapped.sub_shape_id_a = h.sub_shape_id_b;
     swapped.sub_shape_id_b = h.sub_shape_id_a;

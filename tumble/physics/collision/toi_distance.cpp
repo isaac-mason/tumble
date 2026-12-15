@@ -180,7 +180,7 @@ struct DistanceSimplex {
     }
 
     void append(VertexPair pair, const Mat4f &relative) {
-        vertices[size++] = {pair, vec3f::subtract(mat4f::multiply_vec3(relative, pair.b), pair.a), 0};
+        vertices[size++] = {pair, vec3f::subtract(mat4f::transform_point3(relative, pair.b), pair.a), 0};
     }
 };
 
@@ -214,14 +214,14 @@ Distance distance_between(DistanceCache &cache, const ToiProxy &a, const ToiProx
         simplex.append(pair, relative);
     }
     Distance result = {};
-    result.normal = vec3f::normalize(normal);
+    result.normal = vec3f::normalize_or_zero(normal);
     cache.size = previous.size;
     cache.metric = previous.metric();
     for (uint32_t i = 0; i < previous.size; i++) {
         const auto &v = previous.vertices[i];
         cache.pairs[i] = v.pair;
         result.point_a = vec3f::scale_and_add(result.point_a, v.pair.a, v.weight);
-        result.point_b = vec3f::scale_and_add(result.point_b, mat4f::multiply_vec3(relative, v.pair.b), v.weight);
+        result.point_b = vec3f::scale_and_add(result.point_b, mat4f::transform_point3(relative, v.pair.b), v.weight);
     }
     result.distance = vec3f::distance(result.point_a, result.point_b);
     return result;

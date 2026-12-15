@@ -14,11 +14,13 @@ namespace vec3f {
 
 inline Float3 &transform_quat(Float3 &out, const Float3 &a, const Float4 &q) { return store(out, transform_quat(load(a), quatf::load(q))); }
 
-inline Float3 &transform_mat4(Float3 &out, const Float3 &a, const Float4x4 &m) { return store(out, transform_mat4(load(a), mat4f::load(m))); }
-
 }  // namespace vec3f
 
 namespace mat4f {
+
+inline Float3 &transform_point3(Float3 &out, const Float4x4 &m, const Float3 &a) { return vec3f::store(out, transform_point3(load(m), vec3f::load(a))); }
+
+inline Float3 &project_point3(Float3 &out, const Float4x4 &m, const Float3 &a) { return vec3f::store(out, project_point3(load(m), vec3f::load(a))); }
 
 inline Float4 &decompose(Float4 &out_rotation, Float3 &out_translation, Float3 &out_scale, const Float4x4 &mat) {
     Vec3f translation, scale;

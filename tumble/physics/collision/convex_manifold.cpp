@@ -245,19 +245,6 @@ inline bool is_within_segments(const SegmentDistance &result) {
     return 0.0f <= result.fraction1 && result.fraction1 <= 1.0f && 0.0f <= result.fraction2 && result.fraction2 <= 1.0f;
 }
 
-V3 arbitrary_perpendicular(V3 v) {
-    if (v.x < -0.5f || 0.5f < v.x) {
-        const float a = 0.67f, b = -0.42f;
-        return normalize({a * v.y + b * v.z, -a * v.x, -b * v.x});
-    }
-    if (v.y < -0.5f || 0.5f < v.y) {
-        const float a = 0.67f, c = -0.42f;
-        return normalize({a * v.y, -a * v.x + c * v.z, -c * v.y});
-    }
-    const float a = 0.67f, b = -0.42f;
-    return normalize({a * v.z, b * v.z, -a * v.x - b * v.y});
-}
-
 int point_support(const V3 *points, int count, V3 axis) {
     int best = 0;
     float best_dot = dot(points[0], axis);
@@ -441,6 +428,19 @@ int clip_polygon(ClipVertex *out, const ClipVertex *polygon, int count, PlaneV c
     return out_count;
 }
 
+V3 reduction_search_direction(V3 v) {
+    if (v.x < -0.5f || 0.5f < v.x) {
+        const float a = 0.67f, b = -0.42f;
+        return normalize({a * v.y + b * v.z, -a * v.x, -b * v.x});
+    }
+    if (v.y < -0.5f || 0.5f < v.y) {
+        const float a = 0.67f, c = -0.42f;
+        return normalize({a * v.y, -a * v.x + c * v.z, -c * v.y});
+    }
+    const float a = 0.67f, b = -0.42f;
+    return normalize({a * v.z, b * v.z, -a * v.x - b * v.y});
+}
+
 void reduce_points(LocalManifold &manifold, ClipPoint *points, int count, float speculative_distance) {
     if (count <= 4) {
         for (int i = 0; i < count; ++i) set_point(manifold, (uint32_t)i, points[i].point, points[i].separation, feature_id(points[i].pair));
@@ -455,7 +455,7 @@ void reduce_points(LocalManifold &manifold, ClipPoint *points, int count, float 
 
     int best_index = NULL_INDEX;
     float best_score = -FLT_MAX;
-    const V3 search_direction = arbitrary_perpendicular(normal);
+    const V3 search_direction = reduction_search_direction(normal);
     for (int index = 0; index < count; ++index) {
         const ClipPoint &pt = points[index];
         if (pt.separation > speculative_distance) continue;

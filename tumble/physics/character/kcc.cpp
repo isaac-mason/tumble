@@ -119,7 +119,7 @@ static KCC::TrackedContact *find_tracked_contact(KCC &character, BodyId id, SubS
 KCC *create(const KCCSettings &settings, Vec3f position, Quatf quaternion) {
     KCC *character = util::create<KCC>();
 
-    character->up = vec3f::normalize(settings.up);
+    character->up = vec3f::normalize_or_zero(settings.up);
     const Vec3f up = character->up;
 
     character->position = position;
@@ -416,11 +416,7 @@ static void character_collide_add_hit(CollideShapeCollector &collector, const Co
     KCC::Contact *contact = acquire_contact(contacts);
 
     // penetration_axis points from a to b, the normal from b to a; a zero-length axis yields a zero normal, not NaN
-    Vec3f contact_normal = vec3f::make(0.0f, 0.0f, 0.0f);
-    if (vec3f::squared_length(hit.penetration_axis) > 0.0f) {
-        contact_normal = vec3f::normalize(hit.penetration_axis);
-        contact_normal = vec3f::negate(contact_normal);
-    }
+    const Vec3f contact_normal = vec3f::normalize_or_zero(vec3f::negate(hit.penetration_axis));
 
     // distance is negative penetration (negative = penetrating); a static collision has no sweep fraction
     fill_contact_properties(*contact, context.world->bodies, *context.character, *body, context.listener, hit.point_b, contact_normal, -hit.penetration,
@@ -1129,7 +1125,7 @@ static void update_supporting_contact(KCC &character, World &world, bool skip_co
     KCC::GroundInfo &ground = character.ground;
 
     if (num_avg_normal >= 1) {
-        ground.normal = vec3f::normalize(avg_normal);
+        ground.normal = vec3f::normalize_or_zero(avg_normal);
         ground.velocity = vec3f::scale(avg_velocity, 1.0f / (float)num_avg_normal);
     } else if (best_contact != nullptr) {
         ground.normal = best_contact->surface_normal;

@@ -133,7 +133,9 @@ void test_register_vec3f_matches_storage(TestCtx &ctx) {
         bad += !same3(vec3f::cross(L(a), L(b)), vec3f::cross(o, a, b));
         bad += !same3(vec3f::perpendicular(L(a)), vec3f::perpendicular(o, a));
         bad += !same3(vec3f::lerp(L(a), L(b), s), vec3f::lerp(o, a, b, s));
-        bad += !same3(vec3f::transform_mat4(L(a), L(m)), vec3f::transform_mat4(o, a, m));
+        const Float4 p = mat4f::point4(m, a);
+        bad += !same3(mat4f::transform_point3(L(m), L(a)), {p.x, p.y, p.z});
+        bad += !same3(mat4f::project_point3(L(m), L(a)), {p.x / p.w, p.y / p.w, p.z / p.w});
         bad += !same3(vec3f::transform_quat(L(a), Q(q)), vec3f::transform_quat(o, a, q));
         bad += vec3f::exact_equals(L(a), L(b)) != vec3f::exact_equals(a, b);
         bad += vec3f::exact_equals(L(a), L(a)) != vec3f::exact_equals(a, a);
@@ -171,6 +173,8 @@ void test_register_quatf_matches_storage(TestCtx &ctx) {
         Float4 o;
         bad += !same4(quatf::scale(Q(a), s).v, quatf::scale(o, a, s));
         bad += !same(quatf::dot(Q(a), Q(b)), quatf::dot(a, b));
+        bad += !same(quatf::squared_length(Q(a)), quatf::dot(a, a));
+        bad += !same(quatf::length(Q(a)), scalar::sqrt(quatf::dot(a, a)));
         bad += !same4(quatf::normalize(Q(a)).v, quatf::normalize(o, a));
         bad += !same4(quatf::set_axis_angle(L(u), s).v, quatf::set_axis_angle(o, u, s));
         bad += !same4(quatf::multiply(Q(a), Q(b)).v, quatf::multiply(o, a, b));

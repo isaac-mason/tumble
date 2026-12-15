@@ -31,8 +31,8 @@ void resolve_overlap(GjkCastShapeResult &result, const CastShapeSettings &settin
             surface_witnesses(result.point_a, result.point_b, vec3f::load(point.point), result.separating_axis, point.separation, manifold.points_on_b);
             if (to_target != nullptr) {
                 result.separating_axis = mat4f::multiply3x3_vec(*to_target, result.separating_axis);
-                result.point_a = vec3f::transform_mat4(result.point_a, *to_target);
-                result.point_b = vec3f::transform_mat4(result.point_b, *to_target);
+                result.point_a = mat4f::transform_point3(*to_target, result.point_a);
+                result.point_b = mat4f::transform_point3(*to_target, result.point_b);
             }
             return;
         }

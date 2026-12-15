@@ -27,8 +27,12 @@ inline float w(Quatf q) { return v4f::lane<3>(q.v); }
 inline Vec3f xyz(Quatf q) { return {v4f::shuffle<0, 1, 2, 2>(q.v)}; }
 
 inline Quatf scale(Quatf a, float b) { return {v4f::mul(a.v, v4f::splat(b))}; }
-inline float dot(Quatf a, Quatf b) { return v4f::dot4(a.v, b.v); }
+inline float dot(Quatf a, Quatf b) { return vec4f::dot({a.v}, {b.v}); }
+inline float squared_length(Quatf a) { return dot(a, a); }
+inline float length(Quatf a) { return scalar::sqrt(squared_length(a)); }
 inline Quatf normalize(Quatf a) { return {vec4f::normalize({a.v}).v}; }
+inline Quatf normalize_or(Quatf a, Quatf fallback) { return {vec4f::normalize_or({a.v}, {fallback.v}).v}; }
+inline Quatf normalize_or_zero(Quatf a) { return {vec4f::normalize_or_zero({a.v}).v}; }
 
 /** rotation of rad about the unit axis */
 inline Quatf set_axis_angle(Vec3f axis, float rad) {
@@ -63,7 +67,7 @@ inline Quatf multiply(Quatf a, Quatf b) {
 
 /** zero for the zero quaternion */
 inline Quatf invert(Quatf a) {
-    const float d = dot(a, a);
+    const float d = squared_length(a);
     if (d == 0.0f) return {v4f::zero()};
     const float inv = 1.0f / d;
     return {v4f::mul(v4f::neg_xyz(a.v), v4f::splat(inv))};

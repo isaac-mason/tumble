@@ -231,11 +231,11 @@ struct SurfaceBounds {
 
     bool above(Support &core, Vec3f n, Vec3f origin) const {
         const Vec3f axis = mat4f::multiply3x3_vec(start, n);
-        const float gap = vec3f::dot(axis, vec3f::subtract(support::evaluate(core, vec3f::negate(axis)), mat4f::multiply_vec3(start, origin)));
+        const float gap = vec3f::dot(axis, vec3f::subtract(support::evaluate(core, vec3f::negate(axis)), mat4f::transform_point3(start, origin)));
         const float margin = (padding + core.radius) * vec3f::length(n);
         if (gap <= margin) return false;
         const Vec3f last_axis = mat4f::multiply3x3_vec(end, n);
-        const float last_gap = vec3f::dot(last_axis, vec3f::subtract(support::evaluate(core, vec3f::negate(last_axis)), mat4f::multiply_vec3(end, origin)));
+        const float last_gap = vec3f::dot(last_axis, vec3f::subtract(support::evaluate(core, vec3f::negate(last_axis)), mat4f::transform_point3(end, origin)));
         return gap + limit * (last_gap - gap) > margin;
     }
 };
@@ -265,8 +265,8 @@ struct HullBounds {
         if (!hull) return false;
         Vec3f p[6];
         for (uint32_t i = 0; i < 3; i++) {
-            p[i] = mat4f::multiply_vec3(bounds.start, v[i]);
-            p[i + 3] = vec3f::lerp(p[i], mat4f::multiply_vec3(bounds.end, v[i]), bounds.limit);
+            p[i] = mat4f::transform_point3(bounds.start, v[i]);
+            p[i + 3] = vec3f::lerp(p[i], mat4f::transform_point3(bounds.end, v[i]), bounds.limit);
         }
         const float *n = hull->soa_normals;
         const uint32_t stride = hull->face_stride;
@@ -401,7 +401,7 @@ struct Query {
         if (settings.collide_only_with_active_edges && surface.edges != 7) {
             const Vec3f point = vec3f::transform_quat(vec3f::subtract(hit.point_b, pose.position), inverse);
             const Vec3f fixed = active_edges::fix_normal(v[0], v[1], v[2], vec3f::negate(normal), surface.edges, point, axis, direction);
-            hit.normal = vec3f::normalize(vec3f::transform_quat(fixed, pose.quaternion));
+            hit.normal = vec3f::normalize_or_zero(vec3f::transform_quat(fixed, pose.quaternion));
         }
         make_hit(a, b, hit, radius, ordinal, &surface, retry);
     }

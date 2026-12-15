@@ -712,7 +712,7 @@ void restore_cache(Simplex &out_simplex, const GjkCache &cache, const Mat4f &tra
     out_simplex.size = cache.size;
     for (uint32_t i = 0; i < cache.size; i++) {
         out_simplex.p[i] = vec3f::load(cache.points_a[i]);
-        out_simplex.q[i] = vec3f::transform_mat4(vec3f::load(cache.points_b[i]), transform_b_in_a);
+        out_simplex.q[i] = mat4f::transform_point3(transform_b_in_a, vec3f::load(cache.points_b[i]));
         out_simplex.y[i] = vec3f::subtract(out_simplex.p[i], out_simplex.q[i]);
     }
 
