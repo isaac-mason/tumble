@@ -99,7 +99,7 @@ struct ContactSolver {
     collections::Span<ContactBatch> batches;
     collections::Span<ContactPointBlock> points;
     collections::Span<contact_solver::PrepareSpan> spans;
-    uint32_t batch_capacity;
+    collections::Span<uint32_t> lane_order;
     uint32_t awake_count;
     const uint32_t *awake_indices;
     collections::Span<contact_solver::SolverBody> bodies;

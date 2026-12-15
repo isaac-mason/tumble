@@ -833,29 +833,40 @@ void test_contact_constraints_pack_manifolds_in_descending_count_with_masked_poi
     ContactScene scene = make_contact_scene();
     Ref<Shape> slab = box::create({.half_extents = vec3f::splat(0.5f)});
     const CompoundShapeSettings::Child children[] = {{vec3f::make(-0.5f, 0, 0), quatf::identity(), slab},
-                                                     {vec3f::make(0.5f, 0, 0), quatf::identity(), slab}};
-    const BodyId ground = add_contact_body(scene, compound::create({.children = children, .num_children = 2}), MotionType::STATIC, {0, -0.5f, 0});
+                                                     {vec3f::make(0.5f, 0, 0), quatf::identity(), slab},
+                                                     {vec3f::make(0, 0, 0.5f), quatf::identity(), slab}};
+    const BodyId ground = add_contact_body(scene, compound::create({.children = children, .num_children = 3}), MotionType::STATIC, {0, -0.5f, 0});
     const Float3 points[] = {{0, 0, 0}, {0.1f, 0, 0}, {0.1f, 0, 0.1f}, {0, 0, 0.1f}};
     const uint32_t counts[][2] = {{2, 1}, {4, 1}, {1, 4}};
     begin_contact_step(scene);
     for (uint32_t contact = 0; contact < 13; contact++) {
         const BodyId ball = add_ball(scene);
-        for (uint32_t manifold = 0; manifold < (contact < 11 ? 2u : 1u); manifold++) {
-            const uint32_t count = counts[contact % 3][manifold];
+        const uint32_t manifolds = contact == 0 ? 3 : contact < 11 ? 2 : 1;
+        for (uint32_t manifold = 0; manifold < manifolds; manifold++) {
+            const uint32_t count = manifold == 2 ? 1 : counts[contact % 3][manifold];
             ContactManifold patch = touching_manifold(points, count, {0, 1, 0});
             SubShapeIdBuilder child;
-            sub_shape::push_index(child, sub_shape::builder(), manifold, 2);
+            sub_shape::push_index(child, sub_shape::builder(), manifold, 3);
             patch.sub_shape_id_a = child.value;
             CHECK(ctx, add_contact(scene, ground, ball, patch));
         }
     }
     begin_contact_solve(scene);
-    CHECK(ctx, scene.solver.batches.length == 8);
-    if (scene.solver.batches.length == 8) {
-        for (uint32_t first = 2; first < 8; first += 2) {
-            const auto &a = scene.solver.batches[first];
-            const auto &b = scene.solver.batches[first + 1];
-            const uint32_t lanes = first == 6 ? 3 : 4;
+    const auto bytes = [](const auto &span) { return util::align_up(span.length * sizeof(*span.data), util::MIN_ALIGNMENT); };
+    const auto &solver = scene.solver;
+    CHECK(ctx, solver.lane_order.length == 11);
+    CHECK(ctx, scene.world->temp_allocator.demand ==
+                   bytes(solver.bodies) + bytes(solver.spans) + bytes(solver.lane_order) + bytes(solver.batches) + bytes(solver.points));
+    CHECK(ctx, solver.batches.length == 9);
+    if (solver.batches.length == 9) {
+        const auto &tail = solver.batches[4];
+        CHECK(ctx, tail.bundle_end == 5 && tail.lane_count == 1 && tail.num_points == 1);
+        CHECK(ctx, tail.row_index[0] == solver.batches[2].row_index[0] + 2);
+        const uint32_t starts[] = {2, 5, 7};
+        for (uint32_t first : starts) {
+            const auto &a = solver.batches[first];
+            const auto &b = solver.batches[first + 1];
+            const uint32_t lanes = first == 7 ? 3 : 4;
             CHECK(ctx, a.num_points == 4 && b.num_points == 4);
             if (first == 2) {
                 CHECK(ctx, v4f::lane<0>(scene.solver.points[a.first_point + 2].normal_mass) == 0.0f);
@@ -863,7 +874,8 @@ void test_contact_constraints_pack_manifolds_in_descending_count_with_masked_poi
                 CHECK(ctx, v4f::lane<0>(scene.solver.points[b.first_point + 1].normal_mass) == 0.0f);
             }
             CHECK(ctx, a.lane_count == lanes && b.lane_count == lanes);
-            CHECK(ctx, a.bundle_end == first + 2 && b.bundle_end == first + 2);
+            const uint32_t end = first == 2 ? 5 : first + 2;
+            CHECK(ctx, a.bundle_end == end && b.bundle_end == end);
             const auto &rows = scene.world->contact_constraints.rows;
             for (uint32_t lane = 0; lane < lanes; lane++) {
                 const ContactRow &row_a = rows[a.row_index[lane]];

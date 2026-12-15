@@ -483,13 +483,28 @@ BodyState *reserve_states(Bodies &bodies) {
     return states;
 }
 
+static uint32_t order_multiple(uint32_t *order, uint32_t *starts, uint32_t max_rows, const Contacts &contacts,
+                               const collections::Array<uint32_t> &ids) {
+    for (uint32_t i = 0; i <= max_rows; i++) starts[i] = 0;
+    for (uint32_t i = 0; i < ids.length; i++) starts[contacts.row_ranges[ids[i]].count]++;
+    uint32_t offset = 0;
+    for (uint32_t i = max_rows; i > 0; i--) {
+        const uint32_t n = starts[i];
+        starts[i] = offset;
+        offset += n;
+    }
+    for (uint32_t i = 0; i < ids.length; i++) order[starts[contacts.row_ranges[ids[i]].count]++] = ids[i];
+    uint32_t batch_count = 0;
+    for (uint32_t i = 0; i < ids.length; i += 4) batch_count += contacts.row_ranges[order[i]].count;
+    return batch_count;
+}
+
 [[gnu::noinline]] void prepare(ContactSolver &solver, World &world, float warm_start_ratio, Softness contact_softness, Softness static_softness,
              float speculative_distance) {
     TempAllocator &temp = world.temp_allocator;
     ContactConstraints &contact_constraints = world.contact_constraints;
     Contacts &contacts = world.contacts;
     Bodies &bodies = world.bodies;
-    const uint32_t item_count = contact_constraints.rows.length;
     ContactRow *rows = contact_constraints.rows.data;
 
     solver.awake_count = bodies::awake_count(bodies);
@@ -510,22 +525,23 @@ BodyState *reserve_states(Bodies &bodies) {
 
     const ConstraintGraph &graph = world.islands.graph;
     constexpr uint32_t SINGLE_MASK = (1u << constraint_graph::SINGLE_LISTS) - 1;
-    uint32_t capacity = item_count;
+    uint32_t batch_count = 0;
     uint32_t span_count = 0;
     uint32_t max_rows = 0;
-    uint32_t max_contacts = 0;
+    uint32_t multiple_count = 0;
     for (uint32_t group = 0; group < GRAPH_GROUP_COUNT; group++) {
         const auto &colour = graph.group(group);
         if (!colour.occupied) continue;
         for (uint32_t mask = (colour.occupied >> 1) & SINGLE_MASK; mask; mask &= mask - 1) {
             const auto &ids = colour.singles[bits::count_trailing_zeros(mask)];
-            capacity -= ids.length - (ids.length + 3) / 4;
+            batch_count += (ids.length + 3) / 4;
             span_count++;
         }
+        for (uint32_t i = 0; i < colour.contacts.length; i++) batch_count += contacts.row_ranges[colour.contacts[i]].count;
         bool multiple = colour.contacts.length != 0;
         for (const auto &ids : colour.multiple) {
             multiple |= ids.length != 0;
-            if (ids.length > max_contacts) max_contacts = ids.length;
+            multiple_count += ids.length;
             for (uint32_t i = 0; i < ids.length; i++) {
                 const auto &range = contacts.row_ranges[ids[i]];
                 if (range.count > max_rows) max_rows = range.count;
@@ -534,9 +550,22 @@ BodyState *reserve_states(Bodies &bodies) {
         span_count += multiple;
     }
     solver.spans = temp_allocator::allocate_span<PrepareSpan>(temp, span_count);
-    solver.batches = temp_allocator::allocate_span<ContactBatch>(temp, capacity);
-    auto *order = temp_allocator::allocate<uint32_t>(temp, max_contacts);
-    auto *starts = temp_allocator::allocate<uint32_t>(temp, max_rows + 1);
+    solver.lane_order = temp_allocator::allocate_span<uint32_t>(temp, multiple_count);
+    if (multiple_count) {
+        auto *starts = temp_allocator::allocate<uint32_t>(temp, max_rows + 1);
+        uint32_t *order = solver.lane_order.data;
+        for (uint32_t group = 0; group < GRAPH_GROUP_COUNT; group++) {
+            const auto &colour = graph.group(group);
+            for (const auto &ids : colour.multiple) {
+                if (!ids.length) continue;
+                batch_count += order_multiple(order, starts, max_rows, contacts, ids);
+                order += ids.length;
+            }
+        }
+        temp_allocator::free(temp, starts, max_rows + 1);
+    }
+    solver.batches = temp_allocator::allocate_span<ContactBatch>(temp, batch_count);
+    const uint32_t *order = solver.lane_order.data;
     uint32_t count = 0;
     uint32_t points = 0;
     span_count = 0;
@@ -573,16 +602,8 @@ BodyState *reserve_states(Bodies &bodies) {
         for (uint32_t i = 0; i < colour.contacts.length; i++) bundle(&colour.contacts[i], 1);
         for (const auto &ids : colour.multiple) {
             if (!ids.length) continue;
-            for (uint32_t i = 0; i <= max_rows; i++) starts[i] = 0;
-            for (uint32_t i = 0; i < ids.length; i++) starts[contacts.row_ranges[ids[i]].count]++;
-            uint32_t offset = 0;
-            for (uint32_t i = max_rows; i > 0; i--) {
-                const uint32_t n = starts[i];
-                starts[i] = offset;
-                offset += n;
-            }
-            for (uint32_t i = 0; i < ids.length; i++) order[starts[contacts.row_ranges[ids[i]].count]++] = ids[i];
             for (uint32_t i = 0; i < ids.length; i += 4) bundle(order + i, ids.length - i < 4 ? ids.length - i : 4);
+            order += ids.length;
         }
         const uint32_t first = solver.group_single_end[group];
         if (count > first) {
@@ -590,11 +611,8 @@ BodyState *reserve_states(Bodies &bodies) {
             points += (count - first) * manifold::MAX_CONTACT_POINTS;
         }
     }
-    temp_allocator::free(temp, starts, max_rows + 1);
-    temp_allocator::free(temp, order, max_contacts);
     solver.group_batch_start[GRAPH_GROUP_COUNT] = count;
-    solver.batch_capacity = capacity;
-    solver.batches.length = count;
+    TUMBLE_ASSERT(count == batch_count);
     solver.points = temp_allocator::allocate_span<ContactPointBlock>(temp, points);
 }
 
@@ -881,7 +899,8 @@ void fill_batches(ContactSolver &solver, uint32_t first, uint32_t end) {
 
 void release(ContactSolver &solver, TempAllocator &temp) {
     temp_allocator::free_span(temp, solver.points);
-    temp_allocator::free(temp, solver.batches.data, solver.batch_capacity);
+    temp_allocator::free_span(temp, solver.batches);
+    temp_allocator::free_span(temp, solver.lane_order);
     temp_allocator::free_span(temp, solver.spans);
     temp_allocator::free_span(temp, solver.bodies);
     solver = {};
