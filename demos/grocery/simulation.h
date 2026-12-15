@@ -4,12 +4,15 @@
 
 #include "tumble/math/types.h"
 
-enum Control : unsigned { GAS = 1, REVERSE = 2, LEFT = 4, RIGHT = 8, BRAKE = 16, RESET = 32, RESTOCK = 64, THREADS = 128 };
+enum Control : unsigned {
+    PUSH = 1, BACK = 2, LEFT = 4, RIGHT = 8, RIDE = 16, RESET = 32, RESTOCK = 64, THREADS = 128,
+    SPRINT = 256, RIGHT_SPRINT = 512
+};
 
 enum Mesh {
     CUBE,
-    TRUCK,
-    WHEEL,
+    TROLLEY,
+    CASTER,
     CAN,
     CARTON,
     BOTTLE,
@@ -78,11 +81,12 @@ struct Impacts {
 };
 
 struct Frame {
-    static constexpr int truck = 0, rear_wheels = 3;
+    static constexpr int basket = 0, rear_wheels = 3;
     static constexpr int max_instances = 24576, max_casters = 12288;
     Impacts impacts;
     uint32_t store;
     bool sliding;
+    int groceries;
 
     Instance instances[max_instances];
     std::chrono::steady_clock::time_point time;

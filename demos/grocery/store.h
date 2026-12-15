@@ -4,6 +4,7 @@
 
 #include "layout.h"
 #include "products.h"
+#include "shopper.h"
 
 constexpr int steps_per_second = 60;
 constexpr float STEP = 1.0f / steps_per_second;
@@ -12,6 +13,7 @@ struct Store {
     struct Object {
         tumble::BodyId body;
         Instance instance;
+        bool product = false;
     };
     struct Fixture {
         tumble::BodyId body;
@@ -23,6 +25,7 @@ struct Store {
     struct BodyView {
         Mesh mesh;
         uint32_t next_hit;
+        enum Stock { OTHER, LOOSE, PACKED } stock;
     };
 
     tumble::World &world;
@@ -35,10 +38,9 @@ struct Store {
     tumble::BodyId ceiling, doors[2];
     float opening = layout::door_travel;
 
-    tumble::BodyId truck;
-    tumble::Filter road;
-    tumble::CastRayCollector ray;
-    float steer = 0, spin = 0, travel[4]{};
+    tumble::BodyId trolley;
+    Shopper shopper;
+    std::vector<tumble::ConstraintId> cargo;
     tumble::Vec3f approach{};
     float approach_speed = 0;
     bool sliding = false;
@@ -48,16 +50,17 @@ struct Store {
     uint32_t tick = 0;
 
     Store(tumble::World &world, uint32_t moving, uint32_t fixed);
-    void drive(unsigned keys);
-    void apply_wheel_forces(int index, tumble::Vec3f origin, tumble::Quatf rotation, float drive, bool brake);
+    void push(unsigned keys);
+    void collect_groceries();
+    void reset_trolley();
     void slide_doors(bool reset);
     void collapse_displays();
     void tip_rack(tumble::BodyId body);
     void record_impacts();
     void snapshot(Frame &frame) const;
-    void snapshot_truck(Frame &frame) const;
+    void snapshot_trolley(Frame &frame) const;
 
-    void create_truck();
+    void create_trolley();
     void build_shell();
     void interior();
     void aisles();

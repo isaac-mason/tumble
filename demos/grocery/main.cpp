@@ -57,9 +57,12 @@ static void run_store(Store &store, uint32_t &generation, uint32_t restock) {
         if (keys & RESET) ++generation;
 
         const auto start = Clock::now();
-        store.drive(keys & ~THREADS);
+        store.push(keys & ~THREADS);
+        store.slide_doors(keys & RESET);
         world::step(world, STEP);
         store.collapse_displays();
+        store.record_impacts();
+        store.collect_groceries();
         const auto elapsed = Clock::now() - start;
 
         Frame &frame = writable_frame();
@@ -68,7 +71,6 @@ static void run_store(Store &store, uint32_t &generation, uint32_t restock) {
         frame.store = restock;
         frame.milliseconds = std::chrono::duration<float, std::milli>(elapsed).count();
         frame.workers = world.settings.tasks.worker_count;
-        store.record_impacts();
         store.snapshot(frame);
         publish_frame();
 
@@ -94,14 +96,16 @@ static void event(const sapp_event *event) {
         sapp_keycode key;
         Control control;
     };
-    constexpr Binding driving[] = {
-        {.key = SAPP_KEYCODE_W, .control = GAS},
-        {.key = SAPP_KEYCODE_S, .control = REVERSE},
+    constexpr Binding movement[] = {
+        {.key = SAPP_KEYCODE_W, .control = PUSH},
+        {.key = SAPP_KEYCODE_S, .control = BACK},
         {.key = SAPP_KEYCODE_A, .control = LEFT},
         {.key = SAPP_KEYCODE_D, .control = RIGHT},
-        {.key = SAPP_KEYCODE_SPACE, .control = BRAKE},
+        {.key = SAPP_KEYCODE_SPACE, .control = RIDE},
+        {.key = SAPP_KEYCODE_LEFT_SHIFT, .control = SPRINT},
+        {.key = SAPP_KEYCODE_RIGHT_SHIFT, .control = RIGHT_SPRINT},
     };
-    for (auto binding : driving) {
+    for (auto binding : movement) {
         if (binding.key != event->key_code) continue;
         if (down) controls.fetch_or(binding.control);
         else controls.fetch_and(~binding.control);

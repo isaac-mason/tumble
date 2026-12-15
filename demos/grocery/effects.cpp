@@ -105,16 +105,16 @@ void Effects::update(const Playback &sample, float dt) {
             p.life = 0;
         }
     }
-    react_to_impacts(frame.impacts, sample.pose(Frame::truck).position);
-    tire_marks(sample);
+    react_to_impacts(frame.impacts, sample.pose(Frame::basket).position);
+    scuff_marks(sample);
 }
 
-void Effects::react_to_impacts(const Impacts &log, Float3 car) {
+void Effects::react_to_impacts(const Impacts &log, Float3 basket) {
     if (log.total - seen > HIT_LIMIT) seen = log.total - HIT_LIMIT;
     const Impact *debris = nullptr;
     while (seen != log.total) {
         const Impact &hit = log.data[seen++ % HIT_LIMIT];
-        Float3 delta = vec::subtract(hit.point, car);
+        Float3 delta = vec::subtract(hit.point, basket);
         if (vec::dot(delta, delta) > 24 * 24) continue;
         if (hit.fixture && (ripple.w == 0 || ripple.z > .32f))
             ripple = {hit.point.x, hit.point.z, 0, std::min(1.f, hit.speed * .1f)};
@@ -127,16 +127,16 @@ void Effects::react_to_impacts(const Impacts &log, Float3 car) {
     }
 }
 
-void Effects::tire_marks(const Playback &sample) {
+void Effects::scuff_marks(const Playback &sample) {
     const Frame &frame = sample.to;
     for (int i = 0; i < 2; i++) {
         Float3 at = sample.pose(Frame::rear_wheels + i).position;
-        float dx = at.x - tires[i].x, dz = at.z - tires[i].z;
+        float dx = at.x - wheels[i].x, dz = at.z - wheels[i].z;
         float length = std::sqrt(dx * dx + dz * dz);
         if (tracking && frame.sliding && length < .13f) continue;
         if (tracking && frame.sliding && length < 2.4f)
-            mark(vec::lerp(at, tires[i], .5f), length + .045f, .32f, std::atan2(dz, dx), 0x504757, RUBBER);
-        tires[i] = at;
+            mark(vec::lerp(at, wheels[i], .5f), length + .035f, .11f, std::atan2(dz, dx), 0x504757, RUBBER);
+        wheels[i] = at;
     }
     tracking = frame.sliding;
 }

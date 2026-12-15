@@ -9,7 +9,7 @@ void Store::tip_rack(BodyId body) {
         if (rack.body != body || !rack.tip_on_impact) continue;
         rack.tip_on_impact = false;
         const Vec3f center = rigid_body::get_center_of_mass_position(world, body);
-        const Vec3f away = vec3f::subtract(center, rigid_body::get_position(world, truck));
+        const Vec3f away = vec3f::subtract(center, rigid_body::get_position(world, trolley));
         const Vec3f side = vec3f::transform_quat(vec3f::axis_x(), rigid_body::get_quaternion(world, body));
         const float sign = vec3f::dot(away, side) < 0 ? -1.f : 1.f;
         const float kick = sign * scalar::min(approach_speed * .95f, 8.f) / rigid_body::get_inverse_mass(world, body);
@@ -25,8 +25,8 @@ void Store::collapse_displays() {
     const auto hits = world::contact_begin_events(world);
     for (uint32_t i = 0; i < hits.length && approach_speed > tipping_speed; i++) {
         const auto &hit = hits[i];
-        if (hit.body_id_a != truck && hit.body_id_b != truck) continue;
-        BodyId other = hit.body_id_a == truck ? hit.body_id_b : hit.body_id_a;
+        if (hit.body_id_a != trolley && hit.body_id_b != trolley) continue;
+        BodyId other = hit.body_id_a == trolley ? hit.body_id_b : hit.body_id_a;
         tip_rack(other);
     }
 
@@ -40,8 +40,8 @@ void Store::collapse_displays() {
     for (auto &stack : displays) {
         auto asleep = [&](BodyId body) { return rigid_body::is_sleeping(world, body); };
         if (std::all_of(stack.begin(), stack.end(), asleep)) continue;
-        Vec3f center = rigid_body::get_position(world, truck);
-        float speed = vec3f::length(rigid_body::get_linear_velocity(world, truck));
+        Vec3f center = rigid_body::get_position(world, trolley);
+        float speed = vec3f::length(rigid_body::get_linear_velocity(world, trolley));
         for (BodyId body : stack) {
             rigid_body::wake(world, body);
             Vec3f delta = vec3f::subtract(rigid_body::get_position(world, body), center);
@@ -58,14 +58,14 @@ void Store::collapse_displays() {
 void Store::record_impacts() {
     constexpr unsigned hit_budget = 12;
     constexpr uint32_t cooldown_steps = 45;
-    constexpr float truck_threshold = 9, product_threshold = 13;
+    constexpr float trolley_threshold = 9, product_threshold = 13;
     ++tick;
     const auto hits = world::contact_begin_events(world);
     unsigned direct = 0, indirect = 0;
     for (uint32_t j = 0; j < hits.length; ++j) {
         const auto &hit = hits[j];
-        const bool truck_hit = hit.body_id_a == truck || hit.body_id_b == truck;
-        if (truck_hit ? direct >= hit_budget : indirect >= hit_budget) continue;
+        const bool trolley_hit = hit.body_id_a == trolley || hit.body_id_b == trolley;
+        if (trolley_hit ? direct >= hit_budget : indirect >= hit_budget) continue;
         if (hit.contact_index < 0) continue;
         auto &pair = world.contacts.contacts[hit.contact_index];
         const auto *manifold = contacts::find_manifold(world.contacts, pair, hit.sub_shape_id_a, hit.sub_shape_id_b);
@@ -78,23 +78,23 @@ void Store::record_impacts() {
         }
         float a = rigid_body::get_inverse_mass(world, hit.body_id_a), b = rigid_body::get_inverse_mass(world, hit.body_id_b);
         Vec3f normal = vec3f::load(manifold->normal);
-        if (hit.body_id_a == truck) normal = vec3f::negate(normal);
+        if (hit.body_id_a == trolley) normal = vec3f::negate(normal);
         float speed = impulse * (a + b);
-        if (truck_hit) speed = scalar::max(speed, -vec3f::dot(approach, normal));
-        if (speed < (truck_hit ? truck_threshold : product_threshold)) continue;
+        if (trolley_hit) speed = scalar::max(speed, -vec3f::dot(approach, normal));
+        if (speed < (trolley_hit ? trolley_threshold : product_threshold)) continue;
         Float3 point;
         vec3f::store(point, vec3f::scale_and_add(rigid_body::get_center_of_mass_position(world, hit.body_id_a), offset,
                                                  1.f / manifold->point_count));
         auto record = [&](BodyId id, float inverse_mass) {
-            if (id == truck) return;
+            if (id == trolley) return;
             auto &view = views[body_id::index(id)];
             if (tick < view.next_hit) return;
             const bool fixture = inverse_mass < .04f;
-            if (!truck_hit && (inverse_mass == 0 || (fixture && impulse < 100))) return;
+            if (!trolley_hit && (inverse_mass == 0 || (fixture && impulse < 100))) return;
             view.next_hit = tick + cooldown_steps;
             impacts.data[impacts.total++ % HIT_LIMIT] = {
                 .point = point, .speed = scalar::min(speed, 24), .mesh = view.mesh, .fixture = fixture};
-            if (truck_hit) ++direct;
+            if (trolley_hit) ++direct;
             else ++indirect;
         };
         record(hit.body_id_a, a);

@@ -205,10 +205,9 @@ struct Batches {
 void render(const Playback &sample, const View &settings, float dt) {
     effects.update(sample, dt);
     const auto &frame = sample.to;
-    const Instance car = sample.pose(Frame::truck);
+    const Instance basket = sample.pose(Frame::basket);
     camera_t view = camera(settings.eye, settings.target);
-    Float3 beam = vec::rotate(car.rotation, {0, 0, -1});
-    lighting_t light = {{car.position.x, car.position.z, beam.x, beam.z},
+    lighting_t light = {{basket.position.x, basket.position.z, 0, 0},
                         {effects.ripple.x, effects.ripple.y, effects.ripple.z, effects.ripple.w},
                         {settings.night ? 1.f : 0.f, 0, 0, 0}};
     resize();

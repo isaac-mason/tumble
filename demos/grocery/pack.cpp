@@ -30,12 +30,7 @@ static int material(unsigned rgb) {
 
 static int paint(const cgltf_material &mat) {
     const char *name = mat.name;
-    if (!strcmp(name, "red") || !strcmp(name, "purple") || !strcmp(name, "paintGreen")) return 0;
-    if (!strcmp(name, "window")) return material(0x203957);
-    if (!strcmp(name, "plastic")) return material(0x393550);
-    if (!strcmp(name, "carTire")) return material(0x19182e);
-    if (!strcmp(name, "lightBack")) return material(0xfe1b32);
-    if (!strcmp(name, "metal")) return material(0x448dbc);
+    if (!strcmp(name, "red") || !strcmp(name, "purple")) return 0;
     unsigned color = 0;
     for (int i = 0; i < 3; i++)
         color = color * 256 + std::lround(std::pow(mat.pbr_metallic_roughness.base_color_factor[i], 1.f / 2.2f) * 255);
@@ -59,7 +54,6 @@ static void vertex(Point p, Point n, int color) {
 }
 
 struct Model {
-    int node = -1;
     bool tint = false;
 };
 
@@ -79,7 +73,7 @@ static void model(const char *file, Model options = {}) {
     Point low{100, 100, 100}, high{-100, -100, -100};
     for (size_t i = 0; i < data->nodes_count; i++) {
         auto &node = data->nodes[i];
-        if (!node.mesh || (options.node >= 0 && int(i) != options.node)) continue;
+        if (!node.mesh) continue;
         float m[16];
         cgltf_node_transform_world(&node, m);
         for (size_t j = 0; j < node.mesh->primitives_count; j++) {
@@ -135,6 +129,33 @@ static void box(Point center, Point size, int color = 0, Base base = Base::Close
             if (base == Base::Closed || axis != 1 || sign > 0) face(center, size, axis, sign, color);
 }
 
+static void trolley() {
+    offsets.push_back(indices.size());
+    box({0, -.455f, 0}, {1, .09f, 1});
+    for (int sign : {-1, 1}) {
+        face({0, .045f, 0}, {1, .91f, 1}, 0, sign);
+        face({0, .045f, 0}, {1, .91f, 1}, 2, sign);
+    }
+    offsets.push_back(indices.size());
+    for (int i = 0; i < 10; ++i) {
+        float a = i * .62831853f, b = a + .62831853f;
+        Point n{0, std::cos((a + b) * .5f), std::sin((a + b) * .5f)};
+        for (float side : {-.5f, .5f}) {
+            Point first{side, .5f * std::cos(a), .5f * std::sin(a)};
+            Point last{side, .5f * std::cos(b), .5f * std::sin(b)};
+            Point cap{side * 2, 0, 0};
+            vertex(first, cap, 0);
+            vertex(last, cap, 0);
+            vertex({side, 0, 0}, cap, 0);
+            vertex(first, n, 0);
+            vertex(last, n, 0);
+            const Point opposite = side < 0 ? first : last;
+            vertex({-side, opposite[1], opposite[2]}, n, 0);
+        }
+    }
+    box({}, {1.1f, .37f, .37f}, material(0xb7e5f2));
+}
+
 static void cart() {
     offsets.push_back(indices.size());
     box({0, -.45f, 0}, {1, .1f, 1});
@@ -168,8 +189,7 @@ int main(int argc, char **argv) {
     if (argc != 2) return 1;
     offsets.push_back(0);
     box({}, {1, 1, 1});
-    model("Car/truck.glb", {.node = 1});
-    model("Car/truck.glb", {.node = 3});
+    trolley();
     model("Food/sodaCan.glb");
     model("Food/carton.glb");
     model("Food/sodaBottle.glb");

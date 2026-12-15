@@ -58,7 +58,7 @@ void Store::flowers(float side) {
 }
 
 void Store::slide_doors(bool reset) {
-    Vec3f p = rigid_body::get_position(world, truck);
+    Vec3f p = rigid_body::get_position(world, trolley);
     bool near = std::abs(vec3f::x(p)) < 7 && std::abs(vec3f::z(p) - ENTRY) < 8;
     float target = near ? door_travel : 0;
     if (target == opening) {

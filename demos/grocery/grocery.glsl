@@ -1,7 +1,6 @@
 @block materials
 const uint CUBE = 0u;
-const uint TRUCK = 1u;
-const uint WHEEL = 2u;
+const uint TROLLEY = 1u;
 const uint CAN = 3u;
 const uint CEREAL = 7u;
 const uint BASKET = 9u;
@@ -117,7 +116,7 @@ void main() {
 @include_block bayer
 @include_block lamps
 layout(binding = 1) uniform lighting {
-    vec4 rig;
+    vec4 shopper;
     vec4 pulse;
     vec4 options;
 };
@@ -187,10 +186,10 @@ vec3 floor_color(vec3 p, float density) {
 
 vec3 product_color(vec3 color) {
     if (surface == PRICE_RAIL && abs(fract(local.x * 3.0 + .5) - .5) < .126) color = vec3(1, .79, .21);
-    if (kind == BASKET && paint.w < .5 && local.y > -.399) {
+    if ((kind == BASKET || kind == TROLLEY) && paint.w < .5 && local.y > -.399) {
         float u = min(abs(local.x), abs(local.z));
         vec2 wire = abs(fract(vec2(u * 7.0, local.y * 4.0) + .5) - .5);
-        if (u < .47 && local.y < .399 && wire.x > .12 && wire.y > .105) discard;
+        if (u < .47 && local.y < .455 && wire.x > .12 && wire.y > .105) discard;
     }
     if (kind == CEREAL || kind == CAN) {
         float y = local.y;
@@ -214,33 +213,23 @@ vec3 product_color(vec3 color) {
     }
     if (kind == ROUND_FRUIT && cos(atan(local.x, local.z) * 9.0) > .33) color *= vec3(.37, .57, .42);
     if (kind == TOY && (abs(local.y) < .09 || abs(local.x) < .07)) color = vec3(1.0, .95, .76);
-    if (kind == TRUCK && paint.w < 0.5 && abs(abs(local.x) - 0.24) < 0.045) color = vec3(1.0, 0.93, 0.72);
     return color;
 }
 
 vec3 night_lighting(vec3 lit, vec3 color, vec3 p, bool ground, float density) {
-    vec2 delta = p.xz - rig.xy;
-    float ahead = dot(delta, rig.zw) - 2.45;
-    float side = abs(dot(delta, vec2(-rig.w, rig.z)));
-    float width = 1.0 + .275 * max(0.0, ahead);
-    float reach = 1.0 - smoothstep(8.0, 25.0, ahead);
-    float beam = (1.0 - smoothstep(.48, 1.0, abs(side - .98) / width)) * reach;
-    beam *= step(-.15, ahead) * (1.0 - smoothstep(1.0, 3.8, p.y));
+    vec2 delta = p.xz - shopper.xy;
+    float light = 1.0 - smoothstep(2.5, 8.0, length(delta));
     vec3 blue = lit * vec3(.22, .30, .54) + vec3(.028, .026, .102);
-    if (kind == TRUCK || kind == WHEEL) blue = lit * vec3(.8, .62, .79) + vec3(.026, .028, .08);
     if (kind == MOTES) blue = lit * vec3(.78, .77, .91);
     if (ground) {
         float back = clamp((-p.z - 39.0) * .19, 0.0, 1.0) * step(p.x, 24.0);
         float wall = clamp((p.x - 40.0) * .21, 0.0, 1.0) * step(p.z, 5.5) * step(-31.0, p.z);
         if (max(back, wall) > density) blue += vec3(.02, .15, .22);
     }
-    lit = beam > density ? lit * vec3(1.22, 1.02, .62) + vec3(.08, .05, .01) : blue;
-    if (kind == TRUCK && local.z > .47 && abs(local.x) > .37 && abs(local.y + .035) < .095) lit = vec3(1, .11, .08);
+    lit = mix(blue, lit * vec3(.92, .86, 1.0), light);
     if (surface == LAMP) lit = vec3(.42, .73, 1);
     if (surface == COLD) lit = color * vec3(.83, 1.16, 1.28) + vec3(.02, .13, .2);
     if (surface == EXIT_LIGHT) lit = color * 1.24 + vec3(.05, .22, .08);
-    if (kind == TRUCK && local.z < -.44 && abs(abs(local.x) - .34) < .097 && abs(local.y) < .099)
-        lit = vec3(1, .95, .68);
     return lit;
 }
 

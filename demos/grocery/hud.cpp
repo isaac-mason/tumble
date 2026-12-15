@@ -72,13 +72,13 @@ void update_hud(const Frame &frame, int width) {
         if (sapp_frame_count() % 15 == 0) update_title(frame);
         static float average;
         average += (frame.milliseconds - average) * .12f;
-        char text[80];
-        snprintf(text, sizeof(text), "%d BODIES  %d AWAKE  %.2f MS  %d WORKER%s", frame.bodies, frame.awake, average,
-                 frame.workers, frame.workers == 1 ? "" : "S");
+        char text[96];
+        snprintf(text, sizeof(text), "CART %d  %d BODIES  %d AWAKE  %.2f MS  %d WORKER%s", frame.groceries,
+                 frame.bodies, frame.awake, average, frame.workers, frame.workers == 1 ? "" : "S");
         line(0, text);
-        line(16, width >= 460   ? "WASD DRIVE  SPACE BRAKE  R RESET  B RESTOCK  T THREADS  N NIGHT  H: HIDE UI"
-                 : width >= 268 ? "H: HIDE UI  WASD  SPACE  R  B  T  N NIGHT"
-                                : "H: HIDE UI  N NIGHT");
+        line(16, width >= 510   ? "WASD PUSH  SHIFT SPRINT  SPACE RIDE  R RESET  B RESTOCK  T THREADS  N NIGHT  H HIDE"
+                 : width >= 340 ? "WASD PUSH  SHIFT SPRINT  SPACE RIDE  R  B  T  N  H HIDE"
+                                : "WASD  SHIFT RUN  SPACE RIDE");
     }
     sg_write_image_desc upload{};
     upload.src.data = SG_RANGE(pixels);

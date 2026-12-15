@@ -4,8 +4,7 @@ using namespace tumble;
 using namespace layout;
 
 Store::Store(World &world, uint32_t moving, uint32_t fixed)
-    : world(world), moving(moving), fixed(fixed), road(filter::create(world.settings.layers)),
-      ray(cast_ray::create_collector(CollectorKind::CLOSEST)) {
+    : world(world), moving(moving), fixed(fixed), shopper(world, moving) {
     objects.reserve(20000);
     interior();
     build_shell();
@@ -24,11 +23,12 @@ Store::Store(World &world, uint32_t moving, uint32_t fixed)
     pallet_truck();
     aisles();
     promotions();
-    create_truck();
+    create_trolley();
 
     views.resize(world.bodies.pool.length);
     for (auto it = objects.rbegin(); it != objects.rend(); ++it) {
-        if (it->body != body_id::INVALID_BODY_ID) views[body_id::index(it->body)].mesh = it->instance.mesh;
+        if (it->body != body_id::INVALID_BODY_ID)
+            views[body_id::index(it->body)] = {it->instance.mesh, 0, it->product ? BodyView::LOOSE : BodyView::OTHER};
     }
 }
 
@@ -122,6 +122,7 @@ BodyId Store::put(Product &item, float x, float bottom, float z, uint32_t color)
         }
     }
     BodyId body = prop(shape, {x, bottom + size.y * .5f, z}, size, color, item.mesh, item.kg);
+    objects.back().product = true;
     if (item.mesh == TOY) rigid_body::set_restitution(world, body, .91f);
     return body;
 }
@@ -132,13 +133,13 @@ void Store::snapshot(Frame &frame) const {
     frame.bodies = int(views.size());
     frame.awake = world::get_num_active_bodies(world);
     frame.count = 0;
-    snapshot_truck(frame);
+    frame.groceries = int(cargo.size());
+    frame.caster_count = 0;
+    snapshot_trolley(frame);
     frame.fixture_count = 0;
     for (const Fixture &fixture : fixtures)
         frame.fixtures[frame.fixture_count++] = {frame.count + int(fixture.first), fixture.half_size};
 
-    frame.caster_count = 1;
-    frame.casters[0] = Frame::truck;
     BodyId previous = body_id::INVALID_BODY_ID;
     Vec3f position = vec3f::zero();
     Quatf orientation = quatf::identity();
