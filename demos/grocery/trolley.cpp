@@ -24,8 +24,9 @@ void Store::create_trolley() {
         {vec3f::make(0, 1.05f, Shopper::stance), straight, shopper.character->shape},
     };
     static_assert(std::size(parts) == PART_COUNT);
-    auto shape = compound::create({parts, PART_COUNT});
-    trolley = rigid_body::create(world, {.shape = shape,
+    attached_shape = compound::create({parts, PART_COUNT});
+    empty_shape = compound::create({parts, SHOPPER});
+    trolley = rigid_body::create(world, {.shape = attached_shape,
                                          .object_layer = moving,
                                          .motion_type = MotionType::DYNAMIC,
                                          .position = vec3f::load(Trolley::start),
@@ -38,13 +39,15 @@ void Store::create_trolley() {
                                          .friction = .08f,
                                          .observes_contacts = true,
                                          .mass = Trolley::mass});
+    pushed_mass = rigid_body::get_mass_properties(world, trolley);
     rigid_body::sleep(world, trolley);
 }
 
 void Store::reset_trolley() {
-    for (ConstraintId id : cargo) {
-        views[constraints::get(world.constraints, id)->body_index_b].stock = BodyView::LOOSE;
-        constraints::remove(world, id);
+    if (shopper.activity != Activity::PUSHING) set_rolling(false);
+    for (auto [body, joint] : cargo) {
+        views[body_id::index(body)].stock = BodyView::LOOSE;
+        constraints::remove(world, joint);
     }
     cargo.clear();
     rigid_body::set_transform(world, trolley, vec3f::load(Trolley::start), quatf::identity(), true);
@@ -54,7 +57,7 @@ void Store::reset_trolley() {
 }
 
 void Store::collect_groceries() {
-    if (rigid_body::is_sleeping(world, trolley)) return;
+    if (shopper.activity == Activity::FLYING || rigid_body::is_sleeping(world, trolley)) return;
     const Vec3f origin = rigid_body::get_position(world, trolley);
     const Quatf inverse = quatf::conjugate(rigid_body::get_quaternion(world, trolley));
     const auto hits = world::contact_begin_events(world);
@@ -75,7 +78,7 @@ void Store::collect_groceries() {
         const Vec3f local = vec3f::transform_quat(offset, inverse);
         if (std::abs(vec3f::x(local)) > Trolley::width * .5f - Trolley::wall - .07f ||
             std::abs(vec3f::z(local)) > Trolley::depth * .5f - Trolley::wall - .07f) continue;
-        cargo.push_back(fixed_constraint::create(world, trolley, item, {.auto_detect_point = true}));
+        cargo.push_back({item, fixed_constraint::create(world, trolley, item, {.auto_detect_point = true})});
         view.stock = BodyView::PACKED;
     }
 }

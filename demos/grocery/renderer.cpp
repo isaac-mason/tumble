@@ -205,9 +205,9 @@ struct Batches {
 void render(const Playback &sample, const View &settings, float dt) {
     effects.update(sample, dt);
     const auto &frame = sample.to;
-    const Instance basket = sample.pose(Frame::basket);
+    const Instance focus = sample.pose(frame.detached() ? frame.hip : Frame::basket);
     camera_t view = camera(settings.eye, settings.target);
-    lighting_t light = {{basket.position.x, basket.position.z, 0, 0},
+    lighting_t light = {{focus.position.x, focus.position.z, 0, 0},
                         {effects.ripple.x, effects.ripple.y, effects.ripple.z, effects.ripple.w},
                         {settings.night ? 1.f : 0.f, 0, 0, 0}};
     resize();

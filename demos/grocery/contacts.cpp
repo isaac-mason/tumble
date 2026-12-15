@@ -55,7 +55,8 @@ void Store::collapse_displays() {
     }
 }
 
-void Store::record_impacts() {
+float Store::record_impacts() {
+    float impact = 0;
     constexpr unsigned hit_budget = 12;
     constexpr uint32_t cooldown_steps = 45;
     constexpr float trolley_threshold = 9, product_threshold = 13;
@@ -65,11 +66,18 @@ void Store::record_impacts() {
     for (uint32_t j = 0; j < hits.length; ++j) {
         const auto &hit = hits[j];
         const bool trolley_hit = hit.body_id_a == trolley || hit.body_id_b == trolley;
-        if (trolley_hit ? direct >= hit_budget : indirect >= hit_budget) continue;
+        if (!trolley_hit && indirect >= hit_budget) continue;
         if (hit.contact_index < 0) continue;
         auto &pair = world.contacts.contacts[hit.contact_index];
         const auto *manifold = contacts::find_manifold(world.contacts, pair, hit.sub_shape_id_a, hit.sub_shape_id_b);
-        if (!manifold || !manifold->point_count) continue;
+        if (!manifold || !manifold->point_count) {
+            if (trolley_hit) {
+                const auto after = rigid_body::get_linear_velocity(world, trolley);
+                const auto direction = vec3f::normalize(vec3f::subtract(approach, after));
+                impact = scalar::max(impact, vec3f::dot(approach, direction));
+            }
+            continue;
+        }
         float impulse = 0;
         Vec3f offset = vec3f::zero();
         for (uint32_t i = 0; i < manifold->point_count; i++) {
@@ -80,7 +88,12 @@ void Store::record_impacts() {
         Vec3f normal = vec3f::load(manifold->normal);
         if (hit.body_id_a == trolley) normal = vec3f::negate(normal);
         float speed = impulse * (a + b);
-        if (trolley_hit) speed = scalar::max(speed, -vec3f::dot(approach, normal));
+        if (trolley_hit) {
+            const float closing = -vec3f::dot(approach, normal);
+            impact = scalar::max(impact, closing);
+            if (direct >= hit_budget) continue;
+            speed = scalar::max(speed, closing);
+        }
         if (speed < (trolley_hit ? trolley_threshold : product_threshold)) continue;
         Float3 point;
         vec3f::store(point, vec3f::scale_and_add(rigid_body::get_center_of_mass_position(world, hit.body_id_a), offset,
@@ -100,4 +113,5 @@ void Store::record_impacts() {
         record(hit.body_id_a, a);
         record(hit.body_id_b, b);
     }
+    return impact;
 }

@@ -40,7 +40,13 @@ struct Store {
 
     tumble::BodyId trolley;
     Shopper shopper;
-    std::vector<tumble::ConstraintId> cargo;
+    tumble::Ref<tumble::Shape> attached_shape, empty_shape;
+    tumble::MassProperties pushed_mass;
+    struct Grocery {
+        tumble::BodyId body;
+        tumble::ConstraintId joint;
+    };
+    std::vector<Grocery> cargo;
     tumble::Vec3f approach{};
     float approach_speed = 0;
     bool sliding = false;
@@ -50,13 +56,19 @@ struct Store {
     uint32_t tick = 0;
 
     Store(tumble::World &world, uint32_t moving, uint32_t fixed);
+    void move(unsigned keys);
     void push(unsigned keys);
+    void coast(unsigned keys);
+    void finish_move(float impact);
+    void walk_back(unsigned keys);
+    void set_rolling(bool rolling);
+    void spill_groceries();
     void collect_groceries();
     void reset_trolley();
     void slide_doors(bool reset);
     void collapse_displays();
     void tip_rack(tumble::BodyId body);
-    void record_impacts();
+    float record_impacts();
     void snapshot(Frame &frame) const;
     void snapshot_trolley(Frame &frame) const;
 

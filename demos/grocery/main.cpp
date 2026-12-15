@@ -57,11 +57,12 @@ static void run_store(Store &store, uint32_t &generation, uint32_t restock) {
         if (keys & RESET) ++generation;
 
         const auto start = Clock::now();
-        store.push(keys & ~THREADS);
+        store.move(keys & ~THREADS);
         store.slide_doors(keys & RESET);
         world::step(world, STEP);
         store.collapse_displays();
-        store.record_impacts();
+        const float impact = store.record_impacts();
+        store.finish_move(impact);
         store.collect_groceries();
         const auto elapsed = Clock::now() - start;
 
