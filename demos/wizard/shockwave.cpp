@@ -7,6 +7,7 @@ using namespace tumble;
 void Village::shockwave(bool cast) {
     Zone &wave = lights.wave;
     if (cast) {
+        player->linear_velocity = vec3f::with_y(player->linear_velocity, 20);
         pushed.clear();
         wave = {.center = {eye().x, .1f, eye().z}, .tick = tick};
     }

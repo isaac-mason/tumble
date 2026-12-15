@@ -127,6 +127,7 @@ struct Village {
     tumble::Filter filter;
     tumble::Ref<tumble::KCC> player;
     Stride stride;
+    tumble::Float3 boost{};
     Aim view{};
     Spell spell = FIREBALL;
     std::vector<Instance> instances;
@@ -152,6 +153,7 @@ struct Village {
     void snapshot(Frame &frame) const;
     void create_player();
     void walk(unsigned keys);
+    void knockback(tumble::Float3 center, float radius);
     tumble::Float3 eye() const;
     tumble::Float3 staff_tip() const;
 

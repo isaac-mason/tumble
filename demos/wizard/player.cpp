@@ -54,6 +54,20 @@ Float3 Village::eye() const {
     return vec::add(feet, {stride.x * cosf(view.yaw), 1.68f + stride.y, stride.x * sinf(view.yaw)});
 }
 
+void Village::knockback(Float3 center, float radius) {
+    Float3 body;
+    vec3f::store(body, player->position);
+    body.y += .94f;
+    Float3 delta = vec::subtract(body, center);
+    float falloff = std::max(0.f, 1 - vec::length(delta) / radius);
+    if (!falloff) return;
+    delta.y += stride.grounded ? 1.55f : .35f;
+    Float3 kick = vec::scale(vec::normalize(delta), 24 * falloff);
+    boost.x += kick.x;
+    boost.z += kick.z;
+    player->linear_velocity = vec3f::scale_and_add(player->linear_velocity, vec3f::axis_y(), kick.y);
+}
+
 void Village::walk(unsigned keys) {
     Float3 forward = {sinf(view.yaw), 0, -cosf(view.yaw)};
     Float3 right = {-forward.z, 0, forward.x};
@@ -63,8 +77,10 @@ void Village::walk(unsigned keys) {
     float vertical = vec3f::y(player->linear_velocity);
     const bool planted = stride.grounded && vertical <= 0;
     if (planted) vertical = keys & JUMP ? 6.5f : 0;
+    velocity = vec::add(velocity, boost);
     velocity.y = vertical;
     player->linear_velocity = vec3f::scale_and_add(vec3f::load(velocity), world.settings.gravity, STEP);
+    boost = vec::scale(boost, expf(-(planted ? 9.f : .18f) * STEP));
 
     const Vec3f before = player->position;
     KCCUpdateSettings update{};
@@ -78,5 +94,6 @@ void Village::walk(unsigned keys) {
     if (vec3f::y(player->position) < -10) {
         kcc::set_position(world, *player, vec3f::load(SPAWN));
         player->linear_velocity = vec3f::zero();
+        boost = {};
     }
 }

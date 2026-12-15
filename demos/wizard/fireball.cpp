@@ -24,6 +24,7 @@ void Village::launch(Spell type, Float3 origin, Float3 velocity) {
 }
 
 void Village::explode(Float3 center, float radius) {
+    knockback(center, radius);
     Zone &blast = lights.blasts[blasts++ % MAX_BLASTS];
     blast = {.center = center, .radius = radius, .tick = tick};
     const auto bodies = nearby(blast);
