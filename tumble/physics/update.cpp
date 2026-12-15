@@ -366,27 +366,49 @@ static bool collide_contact(CollideOutput &output, World &world, NarrowphaseScra
 /** `source`'s elements after `destination`'s, leaving `source` empty */
 template <typename T>
 static void concatenate(collections::Array<T> &destination, collections::Array<T> &source) {
+    static_assert(__is_trivially_copyable(T));
+    if (!source.length) return;
     if (destination.length == 0) {
         destination.swap(source);
     } else {
         destination.reserve(destination.length + source.length);
-        for (uint32_t i = 0; i < source.length; i++) destination.push(source[i]);
+        util::copy(destination.data + destination.length, source.data, source.length * sizeof(T));
+        destination.length += source.length;
     }
     source.length = 0;
 }
 
-static void concatenate_outputs(World &world, CollideOutput &output) {
-    const uint32_t offset = world.contact_constraints.rows.length;
-    if (offset != 0) {
-        const auto &rows = output.contacts.rows;
-        for (uint32_t i = 0; i < rows.length;) {
-            auto &range = world.contacts.row_ranges[rows[i].contact_index];
-            range.first += offset;
-            i += range.count;
-        }
+static void merge_rows(World &world, collections::Span<CollideOutput> outputs) {
+    auto &rows = world.contact_constraints.rows;
+    constexpr uint32_t MAX_BLOCKS = parallel_for_detail::BLOCKS_PER_WORKER * MAX_WORKER_COUNT;
+    uint32_t offsets[MAX_BLOCKS];
+    uint32_t total = rows.length;
+    for (uint32_t b = 0; b < outputs.length; b++) {
+        offsets[b] = total;
+        total += outputs[b].contacts.rows.length;
     }
-    concatenate(world.contact_constraints.rows, output.contacts.rows);
-    concatenate(world.events.contact_begins, output.contacts.contact_begins);
+    if (total == rows.length) return;
+    if (outputs.length == 1 && !rows.length) {
+        rows.swap(outputs[0].contacts.rows);
+        return;
+    }
+    rows.reserve(total);
+    rows.length = total;
+    const auto blocks = parallel_for_detail::layout(world, outputs.length, 4);
+    parallel_for_detail::run(world, blocks, outputs.length, [&](uint32_t, uint32_t begin, uint32_t end, uint32_t) {
+        for (uint32_t b = begin; b < end; b++) {
+            auto &source = outputs[b].contacts.rows;
+            if (!source.length) continue;
+            const uint32_t offset = offsets[b];
+            util::copy(rows.data + offset, source.data, source.length * sizeof(ContactRow));
+            for (uint32_t i = 0; i < source.length;) {
+                auto &range = world.contacts.row_ranges[source[i].contact_index];
+                range.first = offset + i;
+                i += range.count;
+            }
+            source.length = 0;
+        }
+    });
 }
 
 /**
@@ -450,9 +472,10 @@ static void collide_pairs(CollideOutput &output, World &world, NarrowphaseScratc
             collide_pairs(out, world, world.workers[worker].narrowphase, begin, end);
         });
     Pairs &pairs = world.pairs;
+    merge_rows(world, outputs);
     for (uint32_t b = 0; b < outputs.length; b++) {
         auto &out = outputs[b];
-        concatenate_outputs(world, out);
+        concatenate(world.events.contact_begins, out.contacts.contact_begins);
         concatenate(pairs.wake_contacts, out.wake_contacts);
         for (uint32_t i = 0; i < out.touch_changes.length; i++) {
             const uint32_t change = (uint32_t)out.touch_changes[i];
@@ -520,7 +543,8 @@ static void add_woken_contacts(World &world, WorkerContext &worker, uint32_t &re
             }
         }
     }
-    concatenate_outputs(world, output);
+    merge_rows(world, {&output, 1});
+    concatenate(world.events.contact_begins, output.contacts.contact_begins);
     concatenate(world.events.contact_ends, output.contact_ends);
 }
 

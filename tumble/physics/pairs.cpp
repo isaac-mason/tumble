@@ -214,10 +214,13 @@ void discover_pairs(World &world, float margin) {
 
     collections::Array<uint64_t> &keys = pairs.new_pair_keys;
     keys.length = 0;
+    uint32_t total = 0;
+    for (uint32_t w = 0; w < workers; w++) total += world.workers[w].pairs.new_keys.length;
+    keys.reserve(total);
     for (uint32_t w = 0; w < workers; w++) {
-        const collections::Array<uint64_t> &made = world.workers[w].pairs.new_keys;
-        keys.reserve(keys.length + made.length);
-        for (uint32_t i = 0; i < made.length; i++) keys.data[keys.length++] = made.data[i];
+        const auto &made = world.workers[w].pairs.new_keys;
+        if (made.length) util::copy(keys.data + keys.length, made.data, made.length * sizeof(uint64_t));
+        keys.length += made.length;
     }
     for (uint32_t i = 0; i < world.broadphase.trees.length; i++) quad_tree::clear_moved(world.broadphase.trees[i]);
 }
@@ -258,9 +261,11 @@ static void gather_awake_words(World &world) {
         if (!bodies::is_active(body)) activate_contacts(contacts, body);
     }
     pairs.changes.resize(contacts.awake_contacts.length);
+    pairs.awake_words.reserve(contacts.awake_contacts.length);
     pairs.awake_words.length = 0;
     for (uint32_t word = 0; word < contacts.awake_contacts.length; word++) {
-        if (contacts.awake_contacts[word] != 0) pairs.awake_words.push(word);
+        pairs.awake_words.data[pairs.awake_words.length] = word;
+        pairs.awake_words.length += contacts.awake_contacts[word] != 0;
     }
 }
 
@@ -352,11 +357,15 @@ void sweep_pairs(World &world, float speculative_contact_distance) {
     gather_awake_words(world);
     auto outputs = parallel_for_outputs(world.sweep_outputs, world, pairs.awake_words.length, 1,
         [&](SweepOutput &out, uint32_t begin, uint32_t end, uint32_t) { sweep_words(out, world, speculative_contact_distance, begin, end); });
-    pairs.colliding_pairs.swap(outputs[0].emitted);
+    auto &pairs_out = pairs.colliding_pairs;
+    pairs_out.swap(outputs[0].emitted);
+    uint32_t total = pairs_out.length;
+    for (uint32_t b = 1; b < outputs.length; b++) total += outputs[b].emitted.length;
+    pairs_out.reserve(total);
     for (uint32_t b = 1; b < outputs.length; b++) {
         const auto &emitted = outputs[b].emitted;
-        pairs.colliding_pairs.reserve(pairs.colliding_pairs.length + emitted.length);
-        for (uint32_t i = 0; i < emitted.length; i++) pairs.colliding_pairs.data[pairs.colliding_pairs.length++] = emitted.data[i];
+        if (emitted.length) util::copy(pairs_out.data + pairs_out.length, emitted.data, emitted.length * sizeof(Pairs::CollidingPair));
+        pairs_out.length += emitted.length;
     }
     for (uint32_t i = 0; i < pairs.moved.length; i++) world.bodies.pool[pairs.moved[i]]->in_move_set = false;
     pairs.moved.length = 0;
