@@ -1,5 +1,5 @@
 {
-    "name": "tumble-samples",
+    "name": "tumble-examples",
     "private": true,
     "type": "module",
     "devDependencies": {

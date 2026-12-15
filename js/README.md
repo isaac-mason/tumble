@@ -27,12 +27,12 @@ WebAssembly, with a TypeScript API.
 
 **Examples**
 
-[All the examples](https://isaac-mason.github.io/tumble/examples/), among them:
+[All the examples](https://isaac-mason.github.io/tumble/next/js/examples/), among them:
 
-- [Falling shapes](https://isaac-mason.github.io/tumble/examples/#example-falling-shapes)
-- [Kinematic character controller](https://isaac-mason.github.io/tumble/examples/#example-kcc)
-- [Ragdoll](https://isaac-mason.github.io/tumble/examples/#example-ragdoll)
-- [Debug drawing](https://isaac-mason.github.io/tumble/examples/#example-debug-drawing)
+- [Falling shapes](https://isaac-mason.github.io/tumble/next/js/examples/#example-falling-shapes)
+- [Kinematic character controller](https://isaac-mason.github.io/tumble/next/js/examples/#example-kcc)
+- [Ragdoll](https://isaac-mason.github.io/tumble/next/js/examples/#example-ragdoll)
+- [Debug drawing](https://isaac-mason.github.io/tumble/next/js/examples/#example-debug-drawing)
 
 **Documentation**
 

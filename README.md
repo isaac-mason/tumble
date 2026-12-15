@@ -40,328 +40,328 @@ Try these multithreaded C++ demos in a browser with WebGPU.
 [Wizard]: https://isaac-mason.github.io/tumble/next/demos/wizard/
 [Racing]: https://isaac-mason.github.io/tumble/next/demos/racing/
 
-**Samples**
+**Examples**
 
-`samples/` is an app of the C++ samples below, each one file in [`samples/examples/`](./samples/examples). Try them in
-your browser at [isaac-mason.github.io/tumble/samples](https://isaac-mason.github.io/tumble/samples/). Each picture
-opens its sample there, and "source" opens its code. The app also builds natively with `samples/native.sh`. The
-[tumble.js examples](https://isaac-mason.github.io/tumble/examples/) show the JavaScript bindings.
+[Try the C++ examples in your browser](https://isaac-mason.github.io/tumble/next/examples/) or run
+`examples/native.sh` to build and launch the app locally. Each picture opens an example, and each source link
+opens its file in [`examples/src/`](./examples/src). The
+[tumble.js examples](https://isaac-mason.github.io/tumble/next/js/examples/) show the JavaScript bindings.
 
 <table>
   <tr>
     <td align="center">
-      <a href="https://isaac-mason.github.io/tumble/samples/?example=example_shapes">
-        <img src="./samples/screenshots/example_shapes.png" width="180" height="120" style="object-fit:cover;"/><br/>
+      <a href="https://isaac-mason.github.io/tumble/next/examples/?example=example_shapes">
+        <img src="./examples/screenshots/example_shapes.png" width="180" height="120" style="object-fit:cover;"/><br/>
         Shapes
       </a><br/>
-      <sub><a href="./samples/examples/example_shapes.cpp">source</a></sub>
+      <sub><a href="./examples/src/example_shapes.cpp">source</a></sub>
     </td>
     <td align="center">
-      <a href="https://isaac-mason.github.io/tumble/samples/?example=example_triangle_mesh">
-        <img src="./samples/screenshots/example_triangle_mesh.png" width="180" height="120" style="object-fit:cover;"/><br/>
+      <a href="https://isaac-mason.github.io/tumble/next/examples/?example=example_triangle_mesh">
+        <img src="./examples/screenshots/example_triangle_mesh.png" width="180" height="120" style="object-fit:cover;"/><br/>
         Triangle Mesh
       </a><br/>
-      <sub><a href="./samples/examples/example_triangle_mesh.cpp">source</a></sub>
+      <sub><a href="./examples/src/example_triangle_mesh.cpp">source</a></sub>
     </td>
     <td align="center">
-      <a href="https://isaac-mason.github.io/tumble/samples/?example=example_raycast_vehicle">
-        <img src="./samples/screenshots/example_raycast_vehicle.png" width="180" height="120" style="object-fit:cover;"/><br/>
+      <a href="https://isaac-mason.github.io/tumble/next/examples/?example=example_raycast_vehicle">
+        <img src="./examples/screenshots/example_raycast_vehicle.png" width="180" height="120" style="object-fit:cover;"/><br/>
         Raycast Vehicle
       </a><br/>
-      <sub><a href="./samples/examples/example_raycast_vehicle.cpp">source</a></sub>
+      <sub><a href="./examples/src/example_raycast_vehicle.cpp">source</a></sub>
     </td>
     <td align="center">
-      <a href="https://isaac-mason.github.io/tumble/samples/?example=example_ragdoll">
-        <img src="./samples/screenshots/example_ragdoll.png" width="180" height="120" style="object-fit:cover;"/><br/>
+      <a href="https://isaac-mason.github.io/tumble/next/examples/?example=example_ragdoll">
+        <img src="./examples/screenshots/example_ragdoll.png" width="180" height="120" style="object-fit:cover;"/><br/>
         Ragdoll
       </a><br/>
-      <sub><a href="./samples/examples/example_ragdoll.cpp">source</a></sub>
+      <sub><a href="./examples/src/example_ragdoll.cpp">source</a></sub>
     </td>
   </tr>
   <tr>
     <td align="center">
-      <a href="https://isaac-mason.github.io/tumble/samples/?example=example_kinematic_character_controller">
-        <img src="./samples/screenshots/example_kinematic_character_controller.png" width="180" height="120" style="object-fit:cover;"/><br/>
+      <a href="https://isaac-mason.github.io/tumble/next/examples/?example=example_kinematic_character_controller">
+        <img src="./examples/screenshots/example_kinematic_character_controller.png" width="180" height="120" style="object-fit:cover;"/><br/>
         Kinematic Character Controller
       </a><br/>
-      <sub><a href="./samples/examples/example_kcc.cpp">source</a></sub>
+      <sub><a href="./examples/src/example_kcc.cpp">source</a></sub>
     </td>
     <td align="center">
-      <a href="https://isaac-mason.github.io/tumble/samples/?example=example_kcc_stress_test">
-        <img src="./samples/screenshots/example_kcc_stress_test.png" width="180" height="120" style="object-fit:cover;"/><br/>
+      <a href="https://isaac-mason.github.io/tumble/next/examples/?example=example_kcc_stress_test">
+        <img src="./examples/screenshots/example_kcc_stress_test.png" width="180" height="120" style="object-fit:cover;"/><br/>
         KCC Stress Test
       </a><br/>
-      <sub><a href="./samples/examples/example_kcc_stress_test.cpp">source</a></sub>
+      <sub><a href="./examples/src/example_kcc_stress_test.cpp">source</a></sub>
     </td>
     <td align="center">
-      <a href="https://isaac-mason.github.io/tumble/samples/?example=example_floating_character_controller">
-        <img src="./samples/screenshots/example_floating_character_controller.png" width="180" height="120" style="object-fit:cover;"/><br/>
+      <a href="https://isaac-mason.github.io/tumble/next/examples/?example=example_floating_character_controller">
+        <img src="./examples/screenshots/example_floating_character_controller.png" width="180" height="120" style="object-fit:cover;"/><br/>
         Floating Character Controller
       </a><br/>
-      <sub><a href="./samples/examples/example_floating_character_controller.cpp">source</a></sub>
+      <sub><a href="./examples/src/example_floating_character_controller.cpp">source</a></sub>
     </td>
     <td align="center">
-      <a href="https://isaac-mason.github.io/tumble/samples/?example=example_pointer_raycast">
-        <img src="./samples/screenshots/example_pointer_raycast.png" width="180" height="120" style="object-fit:cover;"/><br/>
+      <a href="https://isaac-mason.github.io/tumble/next/examples/?example=example_pointer_raycast">
+        <img src="./examples/screenshots/example_pointer_raycast.png" width="180" height="120" style="object-fit:cover;"/><br/>
         Pointer Raycast
       </a><br/>
-      <sub><a href="./samples/examples/example_pointer_ray.cpp">source</a></sub>
+      <sub><a href="./examples/src/example_pointer_ray.cpp">source</a></sub>
     </td>
   </tr>
   <tr>
     <td align="center">
-      <a href="https://isaac-mason.github.io/tumble/samples/?example=example_cluster">
-        <img src="./samples/screenshots/example_cluster.png" width="180" height="120" style="object-fit:cover;"/><br/>
+      <a href="https://isaac-mason.github.io/tumble/next/examples/?example=example_cluster">
+        <img src="./examples/screenshots/example_cluster.png" width="180" height="120" style="object-fit:cover;"/><br/>
         Cluster
       </a><br/>
-      <sub><a href="./samples/examples/example_cluster.cpp">source</a></sub>
+      <sub><a href="./examples/src/example_cluster.cpp">source</a></sub>
     </td>
     <td align="center">
-      <a href="https://isaac-mason.github.io/tumble/samples/?example=example_cube_heap">
-        <img src="./samples/screenshots/example_cube_heap.png" width="180" height="120" style="object-fit:cover;"/><br/>
+      <a href="https://isaac-mason.github.io/tumble/next/examples/?example=example_cube_heap">
+        <img src="./examples/screenshots/example_cube_heap.png" width="180" height="120" style="object-fit:cover;"/><br/>
         Cube Heap
       </a><br/>
-      <sub><a href="./samples/examples/example_cube_heap.cpp">source</a></sub>
+      <sub><a href="./examples/src/example_cube_heap.cpp">source</a></sub>
     </td>
     <td align="center">
-      <a href="https://isaac-mason.github.io/tumble/samples/?example=example_static_compound_shapes">
-        <img src="./samples/screenshots/example_static_compound_shapes.png" width="180" height="120" style="object-fit:cover;"/><br/>
+      <a href="https://isaac-mason.github.io/tumble/next/examples/?example=example_static_compound_shapes">
+        <img src="./examples/screenshots/example_static_compound_shapes.png" width="180" height="120" style="object-fit:cover;"/><br/>
         Static Compound Shapes
       </a><br/>
-      <sub><a href="./samples/examples/example_static_compound.cpp">source</a></sub>
+      <sub><a href="./examples/src/example_static_compound.cpp">source</a></sub>
     </td>
     <td align="center">
-      <a href="https://isaac-mason.github.io/tumble/samples/?example=example_continuous_collision_detection">
-        <img src="./samples/screenshots/example_continuous_collision_detection.png" width="180" height="120" style="object-fit:cover;"/><br/>
+      <a href="https://isaac-mason.github.io/tumble/next/examples/?example=example_continuous_collision_detection">
+        <img src="./examples/screenshots/example_continuous_collision_detection.png" width="180" height="120" style="object-fit:cover;"/><br/>
         Continuous Collision Detection
       </a><br/>
-      <sub><a href="./samples/examples/example_ccd.cpp">source</a></sub>
+      <sub><a href="./examples/src/example_ccd.cpp">source</a></sub>
     </td>
   </tr>
   <tr>
     <td align="center">
-      <a href="https://isaac-mason.github.io/tumble/samples/?example=example_kinematic_body">
-        <img src="./samples/screenshots/example_kinematic_body.png" width="180" height="120" style="object-fit:cover;"/><br/>
+      <a href="https://isaac-mason.github.io/tumble/next/examples/?example=example_kinematic_body">
+        <img src="./examples/screenshots/example_kinematic_body.png" width="180" height="120" style="object-fit:cover;"/><br/>
         Kinematic Body
       </a><br/>
-      <sub><a href="./samples/examples/example_kinematic.cpp">source</a></sub>
+      <sub><a href="./examples/src/example_kinematic.cpp">source</a></sub>
     </td>
     <td align="center">
-      <a href="https://isaac-mason.github.io/tumble/samples/?example=example_constraints">
-        <img src="./samples/screenshots/example_constraints.png" width="180" height="120" style="object-fit:cover;"/><br/>
+      <a href="https://isaac-mason.github.io/tumble/next/examples/?example=example_constraints">
+        <img src="./examples/screenshots/example_constraints.png" width="180" height="120" style="object-fit:cover;"/><br/>
         Constraints
       </a><br/>
-      <sub><a href="./samples/examples/example_constraints.cpp">source</a></sub>
+      <sub><a href="./examples/src/example_constraints.cpp">source</a></sub>
     </td>
     <td align="center">
-      <a href="https://isaac-mason.github.io/tumble/samples/?example=example_constraint_motors">
-        <img src="./samples/screenshots/example_constraint_motors.png" width="180" height="120" style="object-fit:cover;"/><br/>
+      <a href="https://isaac-mason.github.io/tumble/next/examples/?example=example_constraint_motors">
+        <img src="./examples/screenshots/example_constraint_motors.png" width="180" height="120" style="object-fit:cover;"/><br/>
         Constraint Motors
       </a><br/>
-      <sub><a href="./samples/examples/example_constraints_motors.cpp">source</a></sub>
+      <sub><a href="./examples/src/example_constraints_motors.cpp">source</a></sub>
     </td>
     <td align="center">
-      <a href="https://isaac-mason.github.io/tumble/samples/?example=example_hinge_motor">
-        <img src="./samples/screenshots/example_hinge_motor.png" width="180" height="120" style="object-fit:cover;"/><br/>
+      <a href="https://isaac-mason.github.io/tumble/next/examples/?example=example_hinge_motor">
+        <img src="./examples/screenshots/example_hinge_motor.png" width="180" height="120" style="object-fit:cover;"/><br/>
         Hinge Motor
       </a><br/>
-      <sub><a href="./samples/examples/example_hinge_motor.cpp">source</a></sub>
+      <sub><a href="./examples/src/example_hinge_motor.cpp">source</a></sub>
     </td>
   </tr>
   <tr>
     <td align="center">
-      <a href="https://isaac-mason.github.io/tumble/samples/?example=example_voxel_triangle_mesh">
-        <img src="./samples/screenshots/example_voxel_triangle_mesh.png" width="180" height="120" style="object-fit:cover;"/><br/>
+      <a href="https://isaac-mason.github.io/tumble/next/examples/?example=example_voxel_triangle_mesh">
+        <img src="./examples/screenshots/example_voxel_triangle_mesh.png" width="180" height="120" style="object-fit:cover;"/><br/>
         Voxel Triangle Mesh
       </a><br/>
-      <sub><a href="./samples/examples/example_voxel_triangle_mesh.cpp">source</a></sub>
+      <sub><a href="./examples/src/example_voxel_triangle_mesh.cpp">source</a></sub>
     </td>
     <td align="center">
-      <a href="https://isaac-mason.github.io/tumble/samples/?example=example_voxel_custom_shape">
-        <img src="./samples/screenshots/example_voxel_custom_shape.png" width="180" height="120" style="object-fit:cover;"/><br/>
+      <a href="https://isaac-mason.github.io/tumble/next/examples/?example=example_voxel_custom_shape">
+        <img src="./examples/screenshots/example_voxel_custom_shape.png" width="180" height="120" style="object-fit:cover;"/><br/>
         Voxel Custom Shape
       </a><br/>
-      <sub><a href="./samples/examples/example_voxel_custom_shape.cpp">source</a></sub>
+      <sub><a href="./examples/src/example_voxel_custom_shape.cpp">source</a></sub>
     </td>
     <td align="center">
-      <a href="https://isaac-mason.github.io/tumble/samples/?example=example_restitution">
-        <img src="./samples/screenshots/example_restitution.png" width="180" height="120" style="object-fit:cover;"/><br/>
+      <a href="https://isaac-mason.github.io/tumble/next/examples/?example=example_restitution">
+        <img src="./examples/screenshots/example_restitution.png" width="180" height="120" style="object-fit:cover;"/><br/>
         Restitution
       </a><br/>
-      <sub><a href="./samples/examples/example_restitution.cpp">source</a></sub>
+      <sub><a href="./examples/src/example_restitution.cpp">source</a></sub>
     </td>
     <td align="center">
-      <a href="https://isaac-mason.github.io/tumble/samples/?example=example_friction">
-        <img src="./samples/screenshots/example_friction.png" width="180" height="120" style="object-fit:cover;"/><br/>
+      <a href="https://isaac-mason.github.io/tumble/next/examples/?example=example_friction">
+        <img src="./examples/screenshots/example_friction.png" width="180" height="120" style="object-fit:cover;"/><br/>
         Friction
       </a><br/>
-      <sub><a href="./samples/examples/example_friction.cpp">source</a></sub>
+      <sub><a href="./examples/src/example_friction.cpp">source</a></sub>
     </td>
   </tr>
   <tr>
     <td align="center">
-      <a href="https://isaac-mason.github.io/tumble/samples/?example=example_conveyor_belt">
-        <img src="./samples/screenshots/example_conveyor_belt.png" width="180" height="120" style="object-fit:cover;"/><br/>
+      <a href="https://isaac-mason.github.io/tumble/next/examples/?example=example_conveyor_belt">
+        <img src="./examples/screenshots/example_conveyor_belt.png" width="180" height="120" style="object-fit:cover;"/><br/>
         Conveyor Belt
       </a><br/>
-      <sub><a href="./samples/examples/example_conveyor_belt.cpp">source</a></sub>
+      <sub><a href="./examples/src/example_conveyor_belt.cpp">source</a></sub>
     </td>
     <td align="center">
-      <a href="https://isaac-mason.github.io/tumble/samples/?example=example_linear_damping">
-        <img src="./samples/screenshots/example_linear_damping.png" width="180" height="120" style="object-fit:cover;"/><br/>
+      <a href="https://isaac-mason.github.io/tumble/next/examples/?example=example_linear_damping">
+        <img src="./examples/screenshots/example_linear_damping.png" width="180" height="120" style="object-fit:cover;"/><br/>
         Linear Damping
       </a><br/>
-      <sub><a href="./samples/examples/example_linear_damping.cpp">source</a></sub>
+      <sub><a href="./examples/src/example_linear_damping.cpp">source</a></sub>
     </td>
     <td align="center">
-      <a href="https://isaac-mason.github.io/tumble/samples/?example=example_angular_damping">
-        <img src="./samples/screenshots/example_angular_damping.png" width="180" height="120" style="object-fit:cover;"/><br/>
+      <a href="https://isaac-mason.github.io/tumble/next/examples/?example=example_angular_damping">
+        <img src="./examples/screenshots/example_angular_damping.png" width="180" height="120" style="object-fit:cover;"/><br/>
         Angular Damping
       </a><br/>
-      <sub><a href="./samples/examples/example_angular_damping.cpp">source</a></sub>
+      <sub><a href="./examples/src/example_angular_damping.cpp">source</a></sub>
     </td>
     <td align="center">
-      <a href="https://isaac-mason.github.io/tumble/samples/?example=example_gravity_factor">
-        <img src="./samples/screenshots/example_gravity_factor.png" width="180" height="120" style="object-fit:cover;"/><br/>
+      <a href="https://isaac-mason.github.io/tumble/next/examples/?example=example_gravity_factor">
+        <img src="./examples/screenshots/example_gravity_factor.png" width="180" height="120" style="object-fit:cover;"/><br/>
         Gravity Factor
       </a><br/>
-      <sub><a href="./samples/examples/example_gravity_factor.cpp">source</a></sub>
+      <sub><a href="./examples/src/example_gravity_factor.cpp">source</a></sub>
     </td>
   </tr>
   <tr>
     <td align="center">
-      <a href="https://isaac-mason.github.io/tumble/samples/?example=example_mass_properties">
-        <img src="./samples/screenshots/example_mass_properties.png" width="180" height="120" style="object-fit:cover;"/><br/>
+      <a href="https://isaac-mason.github.io/tumble/next/examples/?example=example_mass_properties">
+        <img src="./examples/screenshots/example_mass_properties.png" width="180" height="120" style="object-fit:cover;"/><br/>
         Mass Properties
       </a><br/>
-      <sub><a href="./samples/examples/example_mass_properties.cpp">source</a></sub>
+      <sub><a href="./examples/src/example_mass_properties.cpp">source</a></sub>
     </td>
     <td align="center">
-      <a href="https://isaac-mason.github.io/tumble/samples/?example=example_add_impulse_at_position">
-        <img src="./samples/screenshots/example_add_impulse_at_position.png" width="180" height="120" style="object-fit:cover;"/><br/>
+      <a href="https://isaac-mason.github.io/tumble/next/examples/?example=example_add_impulse_at_position">
+        <img src="./examples/screenshots/example_add_impulse_at_position.png" width="180" height="120" style="object-fit:cover;"/><br/>
         Add Impulse at Position
       </a><br/>
-      <sub><a href="./samples/examples/example_add_impulse_at_position.cpp">source</a></sub>
+      <sub><a href="./examples/src/example_add_impulse_at_position.cpp">source</a></sub>
     </td>
     <td align="center">
-      <a href="https://isaac-mason.github.io/tumble/samples/?example=example_cast_ray">
-        <img src="./samples/screenshots/example_cast_ray.png" width="180" height="120" style="object-fit:cover;"/><br/>
+      <a href="https://isaac-mason.github.io/tumble/next/examples/?example=example_cast_ray">
+        <img src="./examples/screenshots/example_cast_ray.png" width="180" height="120" style="object-fit:cover;"/><br/>
         Cast Ray
       </a><br/>
-      <sub><a href="./samples/examples/example_cast_ray.cpp">source</a></sub>
+      <sub><a href="./examples/src/example_cast_ray.cpp">source</a></sub>
     </td>
     <td align="center">
-      <a href="https://isaac-mason.github.io/tumble/samples/?example=example_cast_shape">
-        <img src="./samples/screenshots/example_cast_shape.png" width="180" height="120" style="object-fit:cover;"/><br/>
+      <a href="https://isaac-mason.github.io/tumble/next/examples/?example=example_cast_shape">
+        <img src="./examples/screenshots/example_cast_shape.png" width="180" height="120" style="object-fit:cover;"/><br/>
         Cast Shape
       </a><br/>
-      <sub><a href="./samples/examples/example_cast_shape.cpp">source</a></sub>
+      <sub><a href="./examples/src/example_cast_shape.cpp">source</a></sub>
     </td>
   </tr>
   <tr>
     <td align="center">
-      <a href="https://isaac-mason.github.io/tumble/samples/?example=example_collide_point">
-        <img src="./samples/screenshots/example_collide_point.png" width="180" height="120" style="object-fit:cover;"/><br/>
+      <a href="https://isaac-mason.github.io/tumble/next/examples/?example=example_collide_point">
+        <img src="./examples/screenshots/example_collide_point.png" width="180" height="120" style="object-fit:cover;"/><br/>
         Collide Point
       </a><br/>
-      <sub><a href="./samples/examples/example_collide_point.cpp">source</a></sub>
+      <sub><a href="./examples/src/example_collide_point.cpp">source</a></sub>
     </td>
     <td align="center">
-      <a href="https://isaac-mason.github.io/tumble/samples/?example=example_collide_shape">
-        <img src="./samples/screenshots/example_collide_shape.png" width="180" height="120" style="object-fit:cover;"/><br/>
+      <a href="https://isaac-mason.github.io/tumble/next/examples/?example=example_collide_shape">
+        <img src="./examples/screenshots/example_collide_shape.png" width="180" height="120" style="object-fit:cover;"/><br/>
         Collide Shape
       </a><br/>
-      <sub><a href="./samples/examples/example_collide_shape.cpp">source</a></sub>
+      <sub><a href="./examples/src/example_collide_shape.cpp">source</a></sub>
     </td>
     <td align="center">
-      <a href="https://isaac-mason.github.io/tumble/samples/?example=example_sensor">
-        <img src="./samples/screenshots/example_sensor.png" width="180" height="120" style="object-fit:cover;"/><br/>
+      <a href="https://isaac-mason.github.io/tumble/next/examples/?example=example_sensor">
+        <img src="./examples/screenshots/example_sensor.png" width="180" height="120" style="object-fit:cover;"/><br/>
         Sensor
       </a><br/>
-      <sub><a href="./samples/examples/example_sensor.cpp">source</a></sub>
+      <sub><a href="./examples/src/example_sensor.cpp">source</a></sub>
     </td>
     <td align="center">
-      <a href="https://isaac-mason.github.io/tumble/samples/?example=example_object_layer_filtering">
-        <img src="./samples/screenshots/example_object_layer_filtering.png" width="180" height="120" style="object-fit:cover;"/><br/>
+      <a href="https://isaac-mason.github.io/tumble/next/examples/?example=example_object_layer_filtering">
+        <img src="./examples/screenshots/example_object_layer_filtering.png" width="180" height="120" style="object-fit:cover;"/><br/>
         Object Layer Filtering
       </a><br/>
-      <sub><a href="./samples/examples/example_object_layer_filtering.cpp">source</a></sub>
+      <sub><a href="./examples/src/example_object_layer_filtering.cpp">source</a></sub>
     </td>
   </tr>
   <tr>
     <td align="center">
-      <a href="https://isaac-mason.github.io/tumble/samples/?example=example_collision_filtering">
-        <img src="./samples/screenshots/example_collision_filtering.png" width="180" height="120" style="object-fit:cover;"/><br/>
+      <a href="https://isaac-mason.github.io/tumble/next/examples/?example=example_collision_filtering">
+        <img src="./examples/screenshots/example_collision_filtering.png" width="180" height="120" style="object-fit:cover;"/><br/>
         Collision Filtering
       </a><br/>
-      <sub><a href="./samples/examples/example_collision_filtering.cpp">source</a></sub>
+      <sub><a href="./examples/src/example_collision_filtering.cpp">source</a></sub>
     </td>
     <td align="center">
-      <a href="https://isaac-mason.github.io/tumble/samples/?example=example_collide_shape_vs_shape">
-        <img src="./samples/screenshots/example_collide_shape_vs_shape.png" width="180" height="120" style="object-fit:cover;"/><br/>
+      <a href="https://isaac-mason.github.io/tumble/next/examples/?example=example_collide_shape_vs_shape">
+        <img src="./examples/screenshots/example_collide_shape_vs_shape.png" width="180" height="120" style="object-fit:cover;"/><br/>
         Collide Shape vs Shape
       </a><br/>
-      <sub><a href="./samples/examples/example_collide_shape_vs_shape.cpp">source</a></sub>
+      <sub><a href="./examples/src/example_collide_shape_vs_shape.cpp">source</a></sub>
     </td>
     <td align="center">
-      <a href="https://isaac-mason.github.io/tumble/samples/?example=example_collide_point_vs_shape">
-        <img src="./samples/screenshots/example_collide_point_vs_shape.png" width="180" height="120" style="object-fit:cover;"/><br/>
+      <a href="https://isaac-mason.github.io/tumble/next/examples/?example=example_collide_point_vs_shape">
+        <img src="./examples/screenshots/example_collide_point_vs_shape.png" width="180" height="120" style="object-fit:cover;"/><br/>
         Collide Point vs Shape
       </a><br/>
-      <sub><a href="./samples/examples/example_collide_point_vs_shape.cpp">source</a></sub>
+      <sub><a href="./examples/src/example_collide_point_vs_shape.cpp">source</a></sub>
     </td>
     <td align="center">
-      <a href="https://isaac-mason.github.io/tumble/samples/?example=example_cast_ray_vs_shape">
-        <img src="./samples/screenshots/example_cast_ray_vs_shape.png" width="180" height="120" style="object-fit:cover;"/><br/>
+      <a href="https://isaac-mason.github.io/tumble/next/examples/?example=example_cast_ray_vs_shape">
+        <img src="./examples/screenshots/example_cast_ray_vs_shape.png" width="180" height="120" style="object-fit:cover;"/><br/>
         Cast Ray vs Shape
       </a><br/>
-      <sub><a href="./samples/examples/example_cast_ray_vs_shape.cpp">source</a></sub>
+      <sub><a href="./examples/src/example_cast_ray_vs_shape.cpp">source</a></sub>
     </td>
   </tr>
   <tr>
     <td align="center">
-      <a href="https://isaac-mason.github.io/tumble/samples/?example=example_cast_shape_vs_shape">
-        <img src="./samples/screenshots/example_cast_shape_vs_shape.png" width="180" height="120" style="object-fit:cover;"/><br/>
+      <a href="https://isaac-mason.github.io/tumble/next/examples/?example=example_cast_shape_vs_shape">
+        <img src="./examples/screenshots/example_cast_shape_vs_shape.png" width="180" height="120" style="object-fit:cover;"/><br/>
         Cast Shape vs Shape
       </a><br/>
-      <sub><a href="./samples/examples/example_cast_shape_vs_shape.cpp">source</a></sub>
+      <sub><a href="./examples/src/example_cast_shape_vs_shape.cpp">source</a></sub>
     </td>
     <td align="center">
-      <a href="https://isaac-mason.github.io/tumble/samples/?example=example_gjk_collision_detection">
-        <img src="./samples/screenshots/example_gjk_collision_detection.png" width="180" height="120" style="object-fit:cover;"/><br/>
+      <a href="https://isaac-mason.github.io/tumble/next/examples/?example=example_gjk_collision_detection">
+        <img src="./examples/screenshots/example_gjk_collision_detection.png" width="180" height="120" style="object-fit:cover;"/><br/>
         GJK Collision Detection
       </a><br/>
-      <sub><a href="./samples/examples/example_gjk.cpp">source</a></sub>
+      <sub><a href="./examples/src/example_gjk.cpp">source</a></sub>
     </td>
     <td align="center">
-      <a href="https://isaac-mason.github.io/tumble/samples/?example=example_get_supporting_face">
-        <img src="./samples/screenshots/example_get_supporting_face.png" width="180" height="120" style="object-fit:cover;"/><br/>
+      <a href="https://isaac-mason.github.io/tumble/next/examples/?example=example_get_supporting_face">
+        <img src="./examples/screenshots/example_get_supporting_face.png" width="180" height="120" style="object-fit:cover;"/><br/>
         Get Supporting Face
       </a><br/>
-      <sub><a href="./samples/examples/example_get_supporting_face.cpp">source</a></sub>
+      <sub><a href="./examples/src/example_get_supporting_face.cpp">source</a></sub>
     </td>
     <td align="center">
-      <a href="https://isaac-mason.github.io/tumble/samples/?example=example_convex_hull_builder">
-        <img src="./samples/screenshots/example_convex_hull_builder.png" width="180" height="120" style="object-fit:cover;"/><br/>
+      <a href="https://isaac-mason.github.io/tumble/next/examples/?example=example_convex_hull_builder">
+        <img src="./examples/screenshots/example_convex_hull_builder.png" width="180" height="120" style="object-fit:cover;"/><br/>
         Convex Hull Builder
       </a><br/>
-      <sub><a href="./samples/examples/example_convex_hull_builder.cpp">source</a></sub>
+      <sub><a href="./examples/src/example_convex_hull_builder.cpp">source</a></sub>
     </td>
   </tr>
   <tr>
     <td align="center">
-      <a href="https://isaac-mason.github.io/tumble/samples/?example=example_test_scenarios">
-        <img src="./samples/screenshots/example_test_scenarios.png" width="180" height="120" style="object-fit:cover;"/><br/>
+      <a href="https://isaac-mason.github.io/tumble/next/examples/?example=example_test_scenarios">
+        <img src="./examples/screenshots/example_test_scenarios.png" width="180" height="120" style="object-fit:cover;"/><br/>
         Test Scenarios
       </a><br/>
-      <sub><a href="./samples/examples/example_test_scenarios.cpp">source</a></sub>
+      <sub><a href="./examples/src/example_test_scenarios.cpp">source</a></sub>
     </td>
     <td align="center">
-      <a href="https://isaac-mason.github.io/tumble/samples/?example=example_debug_renderer">
-        <img src="./samples/screenshots/example_debug_renderer.png" width="180" height="120" style="object-fit:cover;"/><br/>
+      <a href="https://isaac-mason.github.io/tumble/next/examples/?example=example_debug_renderer">
+        <img src="./examples/screenshots/example_debug_renderer.png" width="180" height="120" style="object-fit:cover;"/><br/>
         Debug Renderer
       </a><br/>
-      <sub><a href="./samples/examples/example_debug.cpp">source</a></sub>
+      <sub><a href="./examples/src/example_debug.cpp">source</a></sub>
     </td>
   </tr>
 </table>
@@ -806,11 +806,11 @@ WorldSettings make_settings(ObjectLayers &out) {
 <table>
   <tr>
     <td align="center">
-      <a href="https://isaac-mason.github.io/tumble/samples/?example=example_object_layer_filtering">
-        <img src="./samples/screenshots/example_object_layer_filtering.png" width="200" height="133" style="object-fit:cover;"/><br/>
+      <a href="https://isaac-mason.github.io/tumble/next/examples/?example=example_object_layer_filtering">
+        <img src="./examples/screenshots/example_object_layer_filtering.png" width="200" height="133" style="object-fit:cover;"/><br/>
         <strong>Object Layer Filtering</strong>
       </a><br/>
-      <sub><a href="./samples/examples/example_object_layer_filtering.cpp">source</a></sub>
+      <sub><a href="./examples/src/example_object_layer_filtering.cpp">source</a></sub>
     </td>
   </tr>
 </table>
@@ -914,7 +914,7 @@ step it again. Copy any event data you need later.
 
 Workers can call the listener concurrently. Calls for one pair stay in order, while calls for different pairs can
 interleave. Make the listener thread-safe and base its decisions on the supplied data so worker count cannot affect
-results or the order of begin and end events. The conveyor belt sample changes its contacts' surface velocities.
+results or the order of begin and end events. The conveyor belt example changes its contacts' surface velocities.
 
 Linear and angular surface velocities affect friction during the discrete contact solve. A continuous collision
 still runs the listener, but its impact impulse ignores both surface velocities. If the bodies remain in contact,
@@ -923,11 +923,11 @@ the next discrete solve can apply the conveyor effect.
 <table>
   <tr>
     <td align="center">
-      <a href="https://isaac-mason.github.io/tumble/samples/?example=example_conveyor_belt">
-        <img src="./samples/screenshots/example_conveyor_belt.png" width="200" height="133" style="object-fit:cover;"/><br/>
+      <a href="https://isaac-mason.github.io/tumble/next/examples/?example=example_conveyor_belt">
+        <img src="./examples/screenshots/example_conveyor_belt.png" width="200" height="133" style="object-fit:cover;"/><br/>
         <strong>Conveyor Belt</strong>
       </a><br/>
-      <sub><a href="./samples/examples/example_conveyor_belt.cpp">source</a></sub>
+      <sub><a href="./examples/src/example_conveyor_belt.cpp">source</a></sub>
     </td>
   </tr>
 </table>
@@ -1156,11 +1156,11 @@ Forces and impulses only move dynamic bodies.
 <table>
   <tr>
     <td align="center">
-      <a href="https://isaac-mason.github.io/tumble/samples/?example=example_add_impulse_at_position">
-        <img src="./samples/screenshots/example_add_impulse_at_position.png" width="200" height="133" style="object-fit:cover;"/><br/>
+      <a href="https://isaac-mason.github.io/tumble/next/examples/?example=example_add_impulse_at_position">
+        <img src="./examples/screenshots/example_add_impulse_at_position.png" width="200" height="133" style="object-fit:cover;"/><br/>
         <strong>Add Impulse at Position</strong>
       </a><br/>
-      <sub><a href="./samples/examples/example_add_impulse_at_position.cpp">source</a></sub>
+      <sub><a href="./examples/src/example_add_impulse_at_position.cpp">source</a></sub>
     </td>
   </tr>
 </table>
@@ -1195,11 +1195,11 @@ A triangle mesh has no volume, so it has no mass. A dynamic body with a mesh sha
 <table>
   <tr>
     <td align="center">
-      <a href="https://isaac-mason.github.io/tumble/samples/?example=example_mass_properties">
-        <img src="./samples/screenshots/example_mass_properties.png" width="200" height="133" style="object-fit:cover;"/><br/>
+      <a href="https://isaac-mason.github.io/tumble/next/examples/?example=example_mass_properties">
+        <img src="./examples/screenshots/example_mass_properties.png" width="200" height="133" style="object-fit:cover;"/><br/>
         <strong>Mass Properties</strong>
       </a><br/>
-      <sub><a href="./samples/examples/example_mass_properties.cpp">source</a></sub>
+      <sub><a href="./examples/src/example_mass_properties.cpp">source</a></sub>
     </td>
   </tr>
 </table>
@@ -1227,25 +1227,25 @@ rigid_body::set_linear_velocity(*world, puck, vec3f::make(30.0f, 0.0f, 5.0f));
 <table>
   <tr>
     <td align="center">
-      <a href="https://isaac-mason.github.io/tumble/samples/?example=example_linear_damping">
-        <img src="./samples/screenshots/example_linear_damping.png" width="200" height="133" style="object-fit:cover;"/><br/>
+      <a href="https://isaac-mason.github.io/tumble/next/examples/?example=example_linear_damping">
+        <img src="./examples/screenshots/example_linear_damping.png" width="200" height="133" style="object-fit:cover;"/><br/>
         <strong>Linear Damping</strong>
       </a><br/>
-      <sub><a href="./samples/examples/example_linear_damping.cpp">source</a></sub>
+      <sub><a href="./examples/src/example_linear_damping.cpp">source</a></sub>
     </td>
     <td align="center">
-      <a href="https://isaac-mason.github.io/tumble/samples/?example=example_angular_damping">
-        <img src="./samples/screenshots/example_angular_damping.png" width="200" height="133" style="object-fit:cover;"/><br/>
+      <a href="https://isaac-mason.github.io/tumble/next/examples/?example=example_angular_damping">
+        <img src="./examples/screenshots/example_angular_damping.png" width="200" height="133" style="object-fit:cover;"/><br/>
         <strong>Angular Damping</strong>
       </a><br/>
-      <sub><a href="./samples/examples/example_angular_damping.cpp">source</a></sub>
+      <sub><a href="./examples/src/example_angular_damping.cpp">source</a></sub>
     </td>
     <td align="center">
-      <a href="https://isaac-mason.github.io/tumble/samples/?example=example_gravity_factor">
-        <img src="./samples/screenshots/example_gravity_factor.png" width="200" height="133" style="object-fit:cover;"/><br/>
+      <a href="https://isaac-mason.github.io/tumble/next/examples/?example=example_gravity_factor">
+        <img src="./examples/screenshots/example_gravity_factor.png" width="200" height="133" style="object-fit:cover;"/><br/>
         <strong>Gravity Factor</strong>
       </a><br/>
-      <sub><a href="./samples/examples/example_gravity_factor.cpp">source</a></sub>
+      <sub><a href="./examples/src/example_gravity_factor.cpp">source</a></sub>
     </td>
   </tr>
 </table>
@@ -1284,11 +1284,11 @@ for (int i = 1; i <= 60; i++) {
 <table>
   <tr>
     <td align="center">
-      <a href="https://isaac-mason.github.io/tumble/samples/?example=example_kinematic_body">
-        <img src="./samples/screenshots/example_kinematic_body.png" width="200" height="133" style="object-fit:cover;"/><br/>
+      <a href="https://isaac-mason.github.io/tumble/next/examples/?example=example_kinematic_body">
+        <img src="./examples/screenshots/example_kinematic_body.png" width="200" height="133" style="object-fit:cover;"/><br/>
         <strong>Kinematic Body</strong>
       </a><br/>
-      <sub><a href="./samples/examples/example_kinematic.cpp">source</a></sub>
+      <sub><a href="./examples/src/example_kinematic.cpp">source</a></sub>
     </td>
   </tr>
 </table>
@@ -1345,11 +1345,11 @@ rigid_body::set_angular_velocity(*world, plank, vec3f::make(0.0f, 0.0f, 30.0f));
 <table>
   <tr>
     <td align="center">
-      <a href="https://isaac-mason.github.io/tumble/samples/?example=example_continuous_collision_detection">
-        <img src="./samples/screenshots/example_continuous_collision_detection.png" width="200" height="133" style="object-fit:cover;"/><br/>
+      <a href="https://isaac-mason.github.io/tumble/next/examples/?example=example_continuous_collision_detection">
+        <img src="./examples/screenshots/example_continuous_collision_detection.png" width="200" height="133" style="object-fit:cover;"/><br/>
         <strong>Continuous Collision Detection</strong>
       </a><br/>
-      <sub><a href="./samples/examples/example_ccd.cpp">source</a></sub>
+      <sub><a href="./examples/src/example_ccd.cpp">source</a></sub>
     </td>
   </tr>
 </table>
@@ -1400,11 +1400,11 @@ BodyId shot = rigid_body::create(*world, {
 <table>
   <tr>
     <td align="center">
-      <a href="https://isaac-mason.github.io/tumble/samples/?example=example_collision_filtering">
-        <img src="./samples/screenshots/example_collision_filtering.png" width="200" height="133" style="object-fit:cover;"/><br/>
+      <a href="https://isaac-mason.github.io/tumble/next/examples/?example=example_collision_filtering">
+        <img src="./examples/screenshots/example_collision_filtering.png" width="200" height="133" style="object-fit:cover;"/><br/>
         <strong>Collision Filtering</strong>
       </a><br/>
-      <sub><a href="./samples/examples/example_collision_filtering.cpp">source</a></sub>
+      <sub><a href="./examples/src/example_collision_filtering.cpp">source</a></sub>
     </td>
   </tr>
 </table>
@@ -1437,18 +1437,18 @@ part's material id.
 <table>
   <tr>
     <td align="center">
-      <a href="https://isaac-mason.github.io/tumble/samples/?example=example_friction">
-        <img src="./samples/screenshots/example_friction.png" width="200" height="133" style="object-fit:cover;"/><br/>
+      <a href="https://isaac-mason.github.io/tumble/next/examples/?example=example_friction">
+        <img src="./examples/screenshots/example_friction.png" width="200" height="133" style="object-fit:cover;"/><br/>
         <strong>Friction</strong>
       </a><br/>
-      <sub><a href="./samples/examples/example_friction.cpp">source</a></sub>
+      <sub><a href="./examples/src/example_friction.cpp">source</a></sub>
     </td>
     <td align="center">
-      <a href="https://isaac-mason.github.io/tumble/samples/?example=example_restitution">
-        <img src="./samples/screenshots/example_restitution.png" width="200" height="133" style="object-fit:cover;"/><br/>
+      <a href="https://isaac-mason.github.io/tumble/next/examples/?example=example_restitution">
+        <img src="./examples/screenshots/example_restitution.png" width="200" height="133" style="object-fit:cover;"/><br/>
         <strong>Restitution</strong>
       </a><br/>
-      <sub><a href="./samples/examples/example_restitution.cpp">source</a></sub>
+      <sub><a href="./examples/src/example_restitution.cpp">source</a></sub>
     </td>
   </tr>
 </table>
@@ -1469,11 +1469,11 @@ BodyId trigger = rigid_body::create(*world, {
 <table>
   <tr>
     <td align="center">
-      <a href="https://isaac-mason.github.io/tumble/samples/?example=example_sensor">
-        <img src="./samples/screenshots/example_sensor.png" width="200" height="133" style="object-fit:cover;"/><br/>
+      <a href="https://isaac-mason.github.io/tumble/next/examples/?example=example_sensor">
+        <img src="./examples/screenshots/example_sensor.png" width="200" height="133" style="object-fit:cover;"/><br/>
         <strong>Sensor</strong>
       </a><br/>
-      <sub><a href="./samples/examples/example_sensor.cpp">source</a></sub>
+      <sub><a href="./examples/src/example_sensor.cpp">source</a></sub>
     </td>
   </tr>
 </table>
@@ -1516,25 +1516,25 @@ A shape's geometry is centred on its origin. The body's pose places it in the wo
 <table>
   <tr>
     <td align="center">
-      <a href="https://isaac-mason.github.io/tumble/samples/?example=example_shapes">
-        <img src="./samples/screenshots/example_shapes.png" width="200" height="133" style="object-fit:cover;"/><br/>
+      <a href="https://isaac-mason.github.io/tumble/next/examples/?example=example_shapes">
+        <img src="./examples/screenshots/example_shapes.png" width="200" height="133" style="object-fit:cover;"/><br/>
         <strong>Shapes</strong>
       </a><br/>
-      <sub><a href="./samples/examples/example_shapes.cpp">source</a></sub>
+      <sub><a href="./examples/src/example_shapes.cpp">source</a></sub>
     </td>
     <td align="center">
-      <a href="https://isaac-mason.github.io/tumble/samples/?example=example_cube_heap">
-        <img src="./samples/screenshots/example_cube_heap.png" width="200" height="133" style="object-fit:cover;"/><br/>
+      <a href="https://isaac-mason.github.io/tumble/next/examples/?example=example_cube_heap">
+        <img src="./examples/screenshots/example_cube_heap.png" width="200" height="133" style="object-fit:cover;"/><br/>
         <strong>Cube Heap</strong>
       </a><br/>
-      <sub><a href="./samples/examples/example_cube_heap.cpp">source</a></sub>
+      <sub><a href="./examples/src/example_cube_heap.cpp">source</a></sub>
     </td>
     <td align="center">
-      <a href="https://isaac-mason.github.io/tumble/samples/?example=example_cluster">
-        <img src="./samples/screenshots/example_cluster.png" width="200" height="133" style="object-fit:cover;"/><br/>
+      <a href="https://isaac-mason.github.io/tumble/next/examples/?example=example_cluster">
+        <img src="./examples/screenshots/example_cluster.png" width="200" height="133" style="object-fit:cover;"/><br/>
         <strong>Cluster</strong>
       </a><br/>
-      <sub><a href="./samples/examples/example_cluster.cpp">source</a></sub>
+      <sub><a href="./examples/src/example_cluster.cpp">source</a></sub>
     </td>
   </tr>
 </table>
@@ -1581,11 +1581,11 @@ Ref<Shape> heavy_pyramid = convex_hull::create({
 <table>
   <tr>
     <td align="center">
-      <a href="https://isaac-mason.github.io/tumble/samples/?example=example_convex_hull_builder">
-        <img src="./samples/screenshots/example_convex_hull_builder.png" width="200" height="133" style="object-fit:cover;"/><br/>
+      <a href="https://isaac-mason.github.io/tumble/next/examples/?example=example_convex_hull_builder">
+        <img src="./examples/screenshots/example_convex_hull_builder.png" width="200" height="133" style="object-fit:cover;"/><br/>
         <strong>Convex Hull Builder</strong>
       </a><br/>
-      <sub><a href="./samples/examples/example_convex_hull_builder.cpp">source</a></sub>
+      <sub><a href="./examples/src/example_convex_hull_builder.cpp">source</a></sub>
     </td>
   </tr>
 </table>
@@ -1634,18 +1634,18 @@ Use meshes for static bodies. A mesh is hollow. It has no volume, no inside and 
 <table>
   <tr>
     <td align="center">
-      <a href="https://isaac-mason.github.io/tumble/samples/?example=example_triangle_mesh">
-        <img src="./samples/screenshots/example_triangle_mesh.png" width="200" height="133" style="object-fit:cover;"/><br/>
+      <a href="https://isaac-mason.github.io/tumble/next/examples/?example=example_triangle_mesh">
+        <img src="./examples/screenshots/example_triangle_mesh.png" width="200" height="133" style="object-fit:cover;"/><br/>
         <strong>Triangle Mesh</strong>
       </a><br/>
-      <sub><a href="./samples/examples/example_triangle_mesh.cpp">source</a></sub>
+      <sub><a href="./examples/src/example_triangle_mesh.cpp">source</a></sub>
     </td>
     <td align="center">
-      <a href="https://isaac-mason.github.io/tumble/samples/?example=example_voxel_triangle_mesh">
-        <img src="./samples/screenshots/example_voxel_triangle_mesh.png" width="200" height="133" style="object-fit:cover;"/><br/>
+      <a href="https://isaac-mason.github.io/tumble/next/examples/?example=example_voxel_triangle_mesh">
+        <img src="./examples/screenshots/example_voxel_triangle_mesh.png" width="200" height="133" style="object-fit:cover;"/><br/>
         <strong>Voxel Triangle Mesh</strong>
       </a><br/>
-      <sub><a href="./samples/examples/example_voxel_triangle_mesh.cpp">source</a></sub>
+      <sub><a href="./examples/src/example_voxel_triangle_mesh.cpp">source</a></sub>
     </td>
   </tr>
 </table>
@@ -1681,11 +1681,11 @@ rigid_body::create(*world, {
 <table>
   <tr>
     <td align="center">
-      <a href="https://isaac-mason.github.io/tumble/samples/?example=example_static_compound_shapes">
-        <img src="./samples/screenshots/example_static_compound_shapes.png" width="200" height="133" style="object-fit:cover;"/><br/>
+      <a href="https://isaac-mason.github.io/tumble/next/examples/?example=example_static_compound_shapes">
+        <img src="./examples/screenshots/example_static_compound_shapes.png" width="200" height="133" style="object-fit:cover;"/><br/>
         <strong>Static Compound Shapes</strong>
       </a><br/>
-      <sub><a href="./samples/examples/example_static_compound.cpp">source</a></sub>
+      <sub><a href="./examples/src/example_static_compound.cpp">source</a></sub>
     </td>
   </tr>
 </table>
@@ -1781,25 +1781,25 @@ printf("%u hits\n", all.hits.length);
 <table>
   <tr>
     <td align="center">
-      <a href="https://isaac-mason.github.io/tumble/samples/?example=example_cast_ray">
-        <img src="./samples/screenshots/example_cast_ray.png" width="200" height="133" style="object-fit:cover;"/><br/>
+      <a href="https://isaac-mason.github.io/tumble/next/examples/?example=example_cast_ray">
+        <img src="./examples/screenshots/example_cast_ray.png" width="200" height="133" style="object-fit:cover;"/><br/>
         <strong>Cast Ray</strong>
       </a><br/>
-      <sub><a href="./samples/examples/example_cast_ray.cpp">source</a></sub>
+      <sub><a href="./examples/src/example_cast_ray.cpp">source</a></sub>
     </td>
     <td align="center">
-      <a href="https://isaac-mason.github.io/tumble/samples/?example=example_pointer_raycast">
-        <img src="./samples/screenshots/example_pointer_raycast.png" width="200" height="133" style="object-fit:cover;"/><br/>
+      <a href="https://isaac-mason.github.io/tumble/next/examples/?example=example_pointer_raycast">
+        <img src="./examples/screenshots/example_pointer_raycast.png" width="200" height="133" style="object-fit:cover;"/><br/>
         <strong>Pointer Raycast</strong>
       </a><br/>
-      <sub><a href="./samples/examples/example_pointer_ray.cpp">source</a></sub>
+      <sub><a href="./examples/src/example_pointer_ray.cpp">source</a></sub>
     </td>
     <td align="center">
-      <a href="https://isaac-mason.github.io/tumble/samples/?example=example_raycast_vehicle">
-        <img src="./samples/screenshots/example_raycast_vehicle.png" width="200" height="133" style="object-fit:cover;"/><br/>
+      <a href="https://isaac-mason.github.io/tumble/next/examples/?example=example_raycast_vehicle">
+        <img src="./examples/screenshots/example_raycast_vehicle.png" width="200" height="133" style="object-fit:cover;"/><br/>
         <strong>Raycast Vehicle</strong>
       </a><br/>
-      <sub><a href="./samples/examples/example_raycast_vehicle.cpp">source</a></sub>
+      <sub><a href="./examples/src/example_raycast_vehicle.cpp">source</a></sub>
     </td>
   </tr>
 </table>
@@ -1816,11 +1816,11 @@ query::collide_point(*world, inside, collide_point::default_settings(), point, f
 <table>
   <tr>
     <td align="center">
-      <a href="https://isaac-mason.github.io/tumble/samples/?example=example_collide_point">
-        <img src="./samples/screenshots/example_collide_point.png" width="200" height="133" style="object-fit:cover;"/><br/>
+      <a href="https://isaac-mason.github.io/tumble/next/examples/?example=example_collide_point">
+        <img src="./examples/screenshots/example_collide_point.png" width="200" height="133" style="object-fit:cover;"/><br/>
         <strong>Collide Point</strong>
       </a><br/>
-      <sub><a href="./samples/examples/example_collide_point.cpp">source</a></sub>
+      <sub><a href="./examples/src/example_collide_point.cpp">source</a></sub>
     </td>
   </tr>
 </table>
@@ -1845,11 +1845,11 @@ for (uint32_t i = 0; i < overlaps.hits.length; i++) {
 <table>
   <tr>
     <td align="center">
-      <a href="https://isaac-mason.github.io/tumble/samples/?example=example_collide_shape">
-        <img src="./samples/screenshots/example_collide_shape.png" width="200" height="133" style="object-fit:cover;"/><br/>
+      <a href="https://isaac-mason.github.io/tumble/next/examples/?example=example_collide_shape">
+        <img src="./examples/screenshots/example_collide_shape.png" width="200" height="133" style="object-fit:cover;"/><br/>
         <strong>Collide Shape</strong>
       </a><br/>
-      <sub><a href="./samples/examples/example_collide_shape.cpp">source</a></sub>
+      <sub><a href="./examples/src/example_collide_shape.cpp">source</a></sub>
     </td>
   </tr>
 </table>
@@ -1875,11 +1875,11 @@ if (const CastShapeHit *hit = cast_shape::hit(sweep)) {
 <table>
   <tr>
     <td align="center">
-      <a href="https://isaac-mason.github.io/tumble/samples/?example=example_cast_shape">
-        <img src="./samples/screenshots/example_cast_shape.png" width="200" height="133" style="object-fit:cover;"/><br/>
+      <a href="https://isaac-mason.github.io/tumble/next/examples/?example=example_cast_shape">
+        <img src="./examples/screenshots/example_cast_shape.png" width="200" height="133" style="object-fit:cover;"/><br/>
         <strong>Cast Shape</strong>
       </a><br/>
-      <sub><a href="./samples/examples/example_cast_shape.cpp">source</a></sub>
+      <sub><a href="./examples/src/example_cast_shape.cpp">source</a></sub>
     </td>
   </tr>
 </table>
@@ -1964,11 +1964,11 @@ The two sides of a constraint are named `_a` and `_b`, like its bodies.
 <table>
   <tr>
     <td align="center">
-      <a href="https://isaac-mason.github.io/tumble/samples/?example=example_constraints">
-        <img src="./samples/screenshots/example_constraints.png" width="200" height="133" style="object-fit:cover;"/><br/>
+      <a href="https://isaac-mason.github.io/tumble/next/examples/?example=example_constraints">
+        <img src="./examples/screenshots/example_constraints.png" width="200" height="133" style="object-fit:cover;"/><br/>
         <strong>Constraints</strong>
       </a><br/>
-      <sub><a href="./samples/examples/example_constraints.cpp">source</a></sub>
+      <sub><a href="./examples/src/example_constraints.cpp">source</a></sub>
     </td>
   </tr>
 </table>
@@ -2148,11 +2148,11 @@ swing_twist_constraint::create(*world, torso, arm, {
 <table>
   <tr>
     <td align="center">
-      <a href="https://isaac-mason.github.io/tumble/samples/?example=example_ragdoll">
-        <img src="./samples/screenshots/example_ragdoll.png" width="200" height="133" style="object-fit:cover;"/><br/>
+      <a href="https://isaac-mason.github.io/tumble/next/examples/?example=example_ragdoll">
+        <img src="./examples/screenshots/example_ragdoll.png" width="200" height="133" style="object-fit:cover;"/><br/>
         <strong>Ragdoll</strong>
       </a><br/>
-      <sub><a href="./samples/examples/example_ragdoll.cpp">source</a></sub>
+      <sub><a href="./examples/src/example_ragdoll.cpp">source</a></sub>
     </td>
   </tr>
 </table>
@@ -2216,18 +2216,18 @@ A spring with `frequency_or_stiffness` above 0 makes a limit or a distance soft.
 <table>
   <tr>
     <td align="center">
-      <a href="https://isaac-mason.github.io/tumble/samples/?example=example_constraint_motors">
-        <img src="./samples/screenshots/example_constraint_motors.png" width="200" height="133" style="object-fit:cover;"/><br/>
+      <a href="https://isaac-mason.github.io/tumble/next/examples/?example=example_constraint_motors">
+        <img src="./examples/screenshots/example_constraint_motors.png" width="200" height="133" style="object-fit:cover;"/><br/>
         <strong>Constraint Motors</strong>
       </a><br/>
-      <sub><a href="./samples/examples/example_constraints_motors.cpp">source</a></sub>
+      <sub><a href="./examples/src/example_constraints_motors.cpp">source</a></sub>
     </td>
     <td align="center">
-      <a href="https://isaac-mason.github.io/tumble/samples/?example=example_hinge_motor">
-        <img src="./samples/screenshots/example_hinge_motor.png" width="200" height="133" style="object-fit:cover;"/><br/>
+      <a href="https://isaac-mason.github.io/tumble/next/examples/?example=example_hinge_motor">
+        <img src="./examples/screenshots/example_hinge_motor.png" width="200" height="133" style="object-fit:cover;"/><br/>
         <strong>Hinge Motor</strong>
       </a><br/>
-      <sub><a href="./samples/examples/example_hinge_motor.cpp">source</a></sub>
+      <sub><a href="./examples/src/example_hinge_motor.cpp">source</a></sub>
     </td>
   </tr>
 </table>
@@ -2385,25 +2385,25 @@ printf("%s\n", on_ground ? "on the ground" : "not on the ground");
 <table>
   <tr>
     <td align="center">
-      <a href="https://isaac-mason.github.io/tumble/samples/?example=example_kinematic_character_controller">
-        <img src="./samples/screenshots/example_kinematic_character_controller.png" width="200" height="133" style="object-fit:cover;"/><br/>
+      <a href="https://isaac-mason.github.io/tumble/next/examples/?example=example_kinematic_character_controller">
+        <img src="./examples/screenshots/example_kinematic_character_controller.png" width="200" height="133" style="object-fit:cover;"/><br/>
         <strong>Kinematic Character Controller</strong>
       </a><br/>
-      <sub><a href="./samples/examples/example_kcc.cpp">source</a></sub>
+      <sub><a href="./examples/src/example_kcc.cpp">source</a></sub>
     </td>
     <td align="center">
-      <a href="https://isaac-mason.github.io/tumble/samples/?example=example_kcc_stress_test">
-        <img src="./samples/screenshots/example_kcc_stress_test.png" width="200" height="133" style="object-fit:cover;"/><br/>
+      <a href="https://isaac-mason.github.io/tumble/next/examples/?example=example_kcc_stress_test">
+        <img src="./examples/screenshots/example_kcc_stress_test.png" width="200" height="133" style="object-fit:cover;"/><br/>
         <strong>KCC Stress Test</strong>
       </a><br/>
-      <sub><a href="./samples/examples/example_kcc_stress_test.cpp">source</a></sub>
+      <sub><a href="./examples/src/example_kcc_stress_test.cpp">source</a></sub>
     </td>
     <td align="center">
-      <a href="https://isaac-mason.github.io/tumble/samples/?example=example_floating_character_controller">
-        <img src="./samples/screenshots/example_floating_character_controller.png" width="200" height="133" style="object-fit:cover;"/><br/>
+      <a href="https://isaac-mason.github.io/tumble/next/examples/?example=example_floating_character_controller">
+        <img src="./examples/screenshots/example_floating_character_controller.png" width="200" height="133" style="object-fit:cover;"/><br/>
         <strong>Floating Character Controller</strong>
       </a><br/>
-      <sub><a href="./samples/examples/example_floating_character_controller.cpp">source</a></sub>
+      <sub><a href="./examples/src/example_floating_character_controller.cpp">source</a></sub>
     </td>
   </tr>
 </table>
@@ -2796,16 +2796,16 @@ for (int i = 0; i < 300; i++) world::step(*world, 1.0f / 60.0f);
 printf("the egg rests at y %.2f\n", vec3f::y(rigid_body::get_position(*world, body)));
 ```
 
-The voxel sample is a custom shape over a grid of cells:
+The voxel example is a custom shape over a grid of cells:
 
 <table>
   <tr>
     <td align="center">
-      <a href="https://isaac-mason.github.io/tumble/samples/?example=example_voxel_custom_shape">
-        <img src="./samples/screenshots/example_voxel_custom_shape.png" width="200" height="133" style="object-fit:cover;"/><br/>
+      <a href="https://isaac-mason.github.io/tumble/next/examples/?example=example_voxel_custom_shape">
+        <img src="./examples/screenshots/example_voxel_custom_shape.png" width="200" height="133" style="object-fit:cover;"/><br/>
         <strong>Voxel Custom Shape</strong>
       </a><br/>
-      <sub><a href="./samples/examples/example_voxel_custom_shape.cpp">source</a></sub>
+      <sub><a href="./examples/src/example_voxel_custom_shape.cpp">source</a></sub>
     </td>
   </tr>
 </table>
@@ -2880,11 +2880,11 @@ void draw_lines(const DebugDraw &buffers) {
 <table>
   <tr>
     <td align="center">
-      <a href="https://isaac-mason.github.io/tumble/samples/?example=example_debug_renderer">
-        <img src="./samples/screenshots/example_debug_renderer.png" width="200" height="133" style="object-fit:cover;"/><br/>
+      <a href="https://isaac-mason.github.io/tumble/next/examples/?example=example_debug_renderer">
+        <img src="./examples/screenshots/example_debug_renderer.png" width="200" height="133" style="object-fit:cover;"/><br/>
         <strong>Debug Renderer</strong>
       </a><br/>
-      <sub><a href="./samples/examples/example_debug.cpp">source</a></sub>
+      <sub><a href="./examples/src/example_debug.cpp">source</a></sub>
     </td>
   </tr>
 </table>

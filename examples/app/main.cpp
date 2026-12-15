@@ -52,7 +52,7 @@ static void save_screenshot() {
 #if defined(__EMSCRIPTEN__)
     // the page holds this frame, and the headless browser takes the picture
     shell::app().paused = true;
-    EM_ASM({ window.samplesScreenshotReady = true; });
+    EM_ASM({ window.examplesScreenshotReady = true; });
     return;
 #else
     const int width = sapp_width();
@@ -165,7 +165,7 @@ sapp_desc sokol_main(int argc, char **argv) {
     desc.height = 800;
     desc.sample_count = 4;
     desc.high_dpi = true;
-    desc.window_title = "tumble samples";
+    desc.window_title = "tumble examples";
     desc.logger.func = slog_func;
     return desc;
 }

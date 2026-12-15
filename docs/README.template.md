@@ -38,12 +38,12 @@ Try these multithreaded C++ demos in a browser with WebGPU.
 [Wizard]: https://isaac-mason.github.io/tumble/next/demos/wizard/
 [Racing]: https://isaac-mason.github.io/tumble/next/demos/racing/
 
-**Samples**
+**Examples**
 
-`samples/` is an app of the C++ samples below, each one file in [`samples/examples/`](./samples/examples). Try them in
-your browser at [isaac-mason.github.io/tumble/samples](https://isaac-mason.github.io/tumble/samples/). Each picture
-opens its sample there, and "source" opens its code. The app also builds natively with `samples/native.sh`. The
-[tumble.js examples](https://isaac-mason.github.io/tumble/examples/) show the JavaScript bindings.
+[Try the C++ examples in your browser](https://isaac-mason.github.io/tumble/next/examples/) or run
+`examples/native.sh` to build and launch the app locally. Each picture opens an example, and each source link
+opens its file in [`examples/src/`](./examples/src). The
+[tumble.js examples](https://isaac-mason.github.io/tumble/next/js/examples/) show the JavaScript bindings.
 
 <Examples />
 
@@ -286,7 +286,7 @@ step it again. Copy any event data you need later.
 
 Workers can call the listener concurrently. Calls for one pair stay in order, while calls for different pairs can
 interleave. Make the listener thread-safe and base its decisions on the supplied data so worker count cannot affect
-results or the order of begin and end events. The conveyor belt sample changes its contacts' surface velocities.
+results or the order of begin and end events. The conveyor belt example changes its contacts' surface velocities.
 
 Linear and angular surface velocities affect friction during the discrete contact solve. A continuous collision
 still runs the listener, but its impact impulse ignores both surface velocities. If the bodies remain in contact,
@@ -775,7 +775,7 @@ or a polytope. With them it collides with every other convex shape, mesh and pla
 
 <Snippet source="./cpp/custom_shapes.cpp" select="use" />
 
-The voxel sample is a custom shape over a grid of cells:
+The voxel example is a custom shape over a grid of cells:
 
 <ExamplesTable ids="example_voxel_custom_shape" />
 

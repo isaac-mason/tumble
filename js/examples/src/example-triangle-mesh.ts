@@ -16,7 +16,7 @@ import {
     triangleMesh,
     updateWorld,
 } from 'tumble.js';
-import jungleUrl from '../../../samples/assets/low_poly_environment_jungle_scene.glb?url';
+import jungleUrl from '../../../examples/assets/low_poly_environment_jungle_scene.glb?url';
 import { addBody, createBodies, drawBodies, readBodies, removeBody } from './common/bodies';
 import { createInfo } from './common/info';
 import { loop } from './common/loop';

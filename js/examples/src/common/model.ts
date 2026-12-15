@@ -2,8 +2,8 @@ import * as g from 'gpucat';
 import { mat4, type Quat, type Vec3, vec3 } from 'math';
 import type { Renderer } from './renderer';
 
-// a glb scene's triangles in world space, with each vertex's material colour, as the c++ samples' model::load gives
-// them. triangles only, from plain accessors: what the samples' models use
+// a glb scene's triangles in world space, with each vertex's material colour, as the c++ examples' model::load gives
+// them. triangles only, from plain accessors: what the examples' models use
 
 export type Model = {
     /** xyz per vertex */

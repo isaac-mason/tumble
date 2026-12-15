@@ -16,7 +16,7 @@ struct Model {
 
 namespace model {
 
-/** a file in samples/assets, by name */
+/** a file in examples/assets, by name */
 Model load(const char *name);
 void release(Model &model);
 /** the first `max_points` vertex positions as points, as a convex hull takes them; the caller releases them */

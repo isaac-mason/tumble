@@ -15,7 +15,7 @@ import {
     sphere,
     updateWorld,
 } from 'tumble.js';
-import maxwellUrl from '../../../samples/assets/maxwell.glb?url';
+import maxwellUrl from '../../../examples/assets/maxwell.glb?url';
 import { addBody, createBodies, drawBodies, readBodies, removeBody, snapBody } from './common/bodies';
 import { createInfo } from './common/info';
 import { loop } from './common/loop';

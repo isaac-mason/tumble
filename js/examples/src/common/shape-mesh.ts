@@ -17,7 +17,7 @@ import {
 } from 'tumble.js';
 
 // a shape's surface as triangles in its own space, read from the shape: what a body of it looks like solid. the same
-// as the c++ samples' shape_mesh
+// as the c++ examples' shape_mesh
 
 const SEGMENTS = 24;
 const RINGS = 12;

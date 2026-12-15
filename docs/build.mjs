@@ -7,8 +7,8 @@
 // lines between `/* HIDE_START */` and `/* HIDE_END */` are left out: the checks a snippet's program makes of itself.
 // a CMake file marks the same with `# SNIPPET_START: name`, `# SNIPPET_END: name`, `# HIDE_START` and `# HIDE_END`.
 // <TOC /> lists the ## and ### headings.
-// <Examples /> is every sample's screenshot, and <ExamplesTable ids="example_cube_heap,example_ragdoll" /> some of them,
-// each linking to the sample on the web and to its source. samples/screenshots.sh takes the screenshots
+// <Examples /> is every example's screenshot, and <ExamplesTable ids="example_cube_heap,example_ragdoll" /> some of them,
+// each linking to the example on the web and to its source. examples/screenshots.sh takes the screenshots
 import fs from 'node:fs';
 import path from 'node:path';
 
@@ -16,7 +16,7 @@ const docs = path.dirname(new URL(import.meta.url).pathname);
 const root = path.join(docs, '..');
 const check = process.argv.includes('--check');
 
-const SAMPLES_URL = 'https://isaac-mason.github.io/tumble/samples/';
+const EXAMPLES_URL = 'https://isaac-mason.github.io/tumble/next/examples/';
 
 // a marker is a line of its own: /* SNIPPET_START: name */ in C++, # SNIPPET_START: name in CMake
 const OPEN = String.raw`(?:\/\*|#)[ \t]*`;
@@ -84,42 +84,42 @@ function toc(markdown) {
     return lines.join('\n');
 }
 
-// the samples in the app's order, each from the file that declares it: `static const Example EXAMPLE_X = {"Title", ...`
-function readSamples() {
-    const order = fs.readFileSync(path.join(root, 'samples/app/examples.cpp'), 'utf-8');
+// the examples in the app's order, each from the file that declares it: `static const Example EXAMPLE_X = {"Title", ...`
+function readExamples() {
+    const order = fs.readFileSync(path.join(root, 'examples/app/examples.cpp'), 'utf-8');
     const titles = [...order.match(/ORDER\[\] = \{([\s\S]*?)\};/)[1].matchAll(/"([^"]+)"/g)].map((match) => match[1]);
     const titleToSource = new Map();
-    for (const file of fs.readdirSync(path.join(root, 'samples/examples'))) {
-        const text = fs.readFileSync(path.join(root, 'samples/examples', file), 'utf-8');
+    for (const file of fs.readdirSync(path.join(root, 'examples/src'))) {
+        const text = fs.readFileSync(path.join(root, 'examples/src', file), 'utf-8');
         const declared = text.match(/static const Example EXAMPLE_\w+ = \{"([^"]+)"/);
-        if (declared === null) fail(`samples/examples/${file} declares no example`);
-        titleToSource.set(declared[1], `samples/examples/${file}`);
+        if (declared === null) fail(`examples/src/${file} declares no example`);
+        titleToSource.set(declared[1], `examples/src/${file}`);
     }
-    const idToSample = new Map();
+    const idToExample = new Map();
     for (const title of titles) {
         const source = titleToSource.get(title);
-        if (source === undefined) fail(`no file in samples/examples declares "${title}"`);
+        if (source === undefined) fail(`no file in examples/src declares "${title}"`);
         // as shell::example_id names it
         const id = `example_${title.toLowerCase().replace(/[^a-z0-9]/g, '_')}`;
-        const screenshot = `samples/screenshots/${id}.png`;
-        if (!fs.existsSync(path.join(root, screenshot))) fail(`no ${screenshot}: run samples/screenshots.sh ${id}`);
-        idToSample.set(id, { title, source, screenshot });
+        const screenshot = `examples/screenshots/${id}.png`;
+        if (!fs.existsSync(path.join(root, screenshot))) fail(`no ${screenshot}: run examples/screenshots.sh ${id}`);
+        idToExample.set(id, { title, source, screenshot });
     }
-    return idToSample;
+    return idToExample;
 }
 
-function sampleCell(id, sample, width, height, strong) {
-    const label = strong ? `<strong>${sample.title}</strong>` : sample.title;
+function exampleCell(id, example, width, height, strong) {
+    const label = strong ? `<strong>${example.title}</strong>` : example.title;
     return `    <td align="center">
-      <a href="${SAMPLES_URL}?example=${id}">
-        <img src="./${sample.screenshot}" width="${width}" height="${height}" style="object-fit:cover;"/><br/>
+      <a href="${EXAMPLES_URL}?example=${id}">
+        <img src="./${example.screenshot}" width="${width}" height="${height}" style="object-fit:cover;"/><br/>
         ${label}
       </a><br/>
-      <sub><a href="./${sample.source}">source</a></sub>
+      <sub><a href="./${example.source}">source</a></sub>
     </td>`;
 }
 
-function sampleRows(cells, columns) {
+function exampleRows(cells, columns) {
     let html = '<table>\n';
     for (let i = 0; i < cells.length; i += columns) html += `  <tr>\n${cells.slice(i, i + columns).join('\n')}\n  </tr>\n`;
     return `${html}</table>`;
@@ -131,21 +131,21 @@ function render(template, width) {
         snippet(template, source, select, width),
     );
     if (/<Examples(Table)?\b/.test(markdown)) {
-        const idToSample = readSamples();
+        const idToExample = readExamples();
         markdown = markdown.replace(/<Examples\s*\/>/g, () =>
-            sampleRows(
-                [...idToSample].map(([id, sample]) => sampleCell(id, sample, 180, 120, false)),
+            exampleRows(
+                [...idToExample].map(([id, example]) => exampleCell(id, example, 180, 120, false)),
                 4,
             ),
         );
         markdown = markdown.replace(/<ExamplesTable\s+ids=["'](.+?)["']\s*\/>/g, (_, ids) => {
             const cells = ids.split(',').map((text) => {
                 const id = text.trim();
-                const sample = idToSample.get(id);
-                if (sample === undefined) fail(`${template}: no sample ${id}`);
-                return sampleCell(id, sample, 200, 133, true);
+                const example = idToExample.get(id);
+                if (example === undefined) fail(`${template}: no example ${id}`);
+                return exampleCell(id, example, 200, 133, true);
             });
-            return sampleRows(cells, 4);
+            return exampleRows(cells, 4);
         });
     }
     markdown = markdown.replace(/<TOC\s*\/>/g, () => toc(markdown));

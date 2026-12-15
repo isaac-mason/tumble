@@ -42,7 +42,7 @@
             "cacheVariables": {
                 "TUMBLE_DEMOS": "ON",
                 "TUMBLE_BUILD_TESTS": "OFF",
-                "TUMBLE_BUILD_EXAMPLES": "OFF",
+                "TUMBLE_BUILD_HELLO_WORLD": "OFF",
                 "TUMBLE_INSTALL": "OFF"
             }
         },
@@ -53,20 +53,20 @@
             "toolchainFile": "$env{EMSDK}/upstream/emscripten/cmake/Modules/Platform/Emscripten.cmake"
         },
         {
-            "name": "samples",
+            "name": "examples",
             "generator": "Ninja",
-            "binaryDir": "${sourceDir}/build/samples/native",
+            "binaryDir": "${sourceDir}/build/examples/native",
             "cacheVariables": {
                 "CMAKE_BUILD_TYPE": "Release",
-                "TUMBLE_BUILD_SAMPLES": "ON",
+                "TUMBLE_BUILD_EXAMPLES": "ON",
                 "TUMBLE_BUILD_TESTS": "OFF",
-                "TUMBLE_BUILD_EXAMPLES": "OFF"
+                "TUMBLE_BUILD_HELLO_WORLD": "OFF"
             }
         },
         {
-            "name": "samples-web",
-            "inherits": "samples",
-            "binaryDir": "${sourceDir}/build/samples/web",
+            "name": "examples-web",
+            "inherits": "examples",
+            "binaryDir": "${sourceDir}/build/examples/web",
             "toolchainFile": "$env{EMSDK}/upstream/emscripten/cmake/Modules/Platform/Emscripten.cmake"
         }
     ],
@@ -78,8 +78,8 @@
         { "name": "ubsan", "configurePreset": "ubsan" },
         { "name": "demo", "configurePreset": "demo" },
         { "name": "demo-web", "configurePreset": "demo-web" },
-        { "name": "samples", "configurePreset": "samples" },
-        { "name": "samples-web", "configurePreset": "samples-web" }
+        { "name": "examples", "configurePreset": "examples" },
+        { "name": "examples-web", "configurePreset": "examples-web" }
     ],
     "testPresets": [
         { "name": "debug", "configurePreset": "debug", "output": { "outputOnFailure": true } },

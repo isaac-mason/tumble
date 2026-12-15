@@ -15,7 +15,7 @@ static const int FRAMES = 120;
 static const int WIDTH = 600;
 static const int HEIGHT = 400;
 static const int SAMPLES = 4;
-static const char *OUT_DIR = "samples/screenshots";
+static const char *OUT_DIR = "examples/screenshots";
 
 struct Target {
     GLuint msaa_framebuffer;

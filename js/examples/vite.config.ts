@@ -10,6 +10,6 @@ for (const file of readdirSync('./')) {
 export default defineConfig({
     base: './',
     build: { outDir: './dist', target: 'esnext', rollupOptions: { input } },
-    // the examples load the c++ samples' models from samples/assets
+    // the js and c++ examples share the models in examples/assets
     server: { fs: { allow: ['../..'] }, open: '/index.html' },
 });
