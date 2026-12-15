@@ -13,12 +13,16 @@ html.clean canvas{position:fixed;inset:0;cursor:none!important}
 <script src="coi-serviceworker.js"></script>
 <script>
 if (new URLSearchParams(location.search).has('clean')) document.documentElement.classList.add('clean');
-var Module = {canvas:document.getElementById('canvas')};
+const version = '?v=@version@';
+var Module = {
+    canvas: document.getElementById('canvas'),
+    locateFile: (file, prefix) => prefix + file + version
+};
 if (!navigator.gpu) {
     document.body.prepend('WebGPU is required. Open this page in Chrome on HTTPS or localhost.');
 } else if (crossOriginIsolated) {
     const script = document.createElement('script');
-    script.src = 'destruction.js';
+    script.src = 'destruction.js' + version;
     document.body.append(script);
 } else {
     document.body.prepend('Enabling cross-origin isolation. Use HTTPS or localhost.');

@@ -21,12 +21,17 @@ if(EMSCRIPTEN)
     target_link_options(destruction PRIVATE
         -O3 -flto -pthread -msimd128 --closure 1
         -sPTHREAD_POOL_SIZE=4 -sALLOW_BLOCKING_ON_MAIN_THREAD=0
-        -sINITIAL_MEMORY=536870912 -sSTACK_SIZE=1048576 -sDEFAULT_PTHREAD_STACK_SIZE=2097152
+        -sINITIAL_MEMORY=64MB -sALLOW_MEMORY_GROWTH=1 -sSTACK_SIZE=1048576 -sDEFAULT_PTHREAD_STACK_SIZE=2097152
         -sENVIRONMENT=web,worker -sFILESYSTEM=0)
     set_target_properties(destruction PROPERTIES RUNTIME_OUTPUT_DIRECTORY "${CMAKE_CURRENT_BINARY_DIR}/dist")
     target_link_options(destruction PRIVATE --js-transform "python3 '${CMAKE_CURRENT_SOURCE_DIR}/browser.py'")
-    set_property(TARGET destruction APPEND PROPERTY LINK_DEPENDS "${CMAKE_CURRENT_SOURCE_DIR}/browser.py")
-    foreach(file index.html coi-serviceworker.js coi-serviceworker.LICENSE)
+    set_property(TARGET destruction APPEND PROPERTY LINK_DEPENDS
+        "${CMAKE_CURRENT_SOURCE_DIR}/browser.py" "${CMAKE_CURRENT_SOURCE_DIR}/index.html" "${CMAKE_CURRENT_SOURCE_DIR}/index.cmake")
+    add_custom_command(TARGET destruction POST_BUILD
+        COMMAND "${CMAKE_COMMAND}" -P "${CMAKE_CURRENT_SOURCE_DIR}/index.cmake"
+        WORKING_DIRECTORY "${CMAKE_CURRENT_BINARY_DIR}/dist"
+        BYPRODUCTS dist/index.html dist/destruction.wasm VERBATIM)
+    foreach(file coi-serviceworker.js coi-serviceworker.LICENSE)
         configure_file(${file} dist/${file} COPYONLY)
     endforeach()
 elseif(APPLE)
