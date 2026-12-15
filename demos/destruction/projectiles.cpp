@@ -64,7 +64,9 @@ void City::shoot() {
     *shot = {};
     shot->body = rigid_body::create(world, settings);
     shot->fired = fired = tick;
-    rigid_body::set_linear_velocity(world, shot->body, vec3f::scale(vec3f::load(direction), type.speed));
+    float speed = type.speed;
+    if (weapon == ROCKET) speed -= vec::dot(vec::subtract(start, origin), direction) / STEP;
+    rigid_body::set_linear_velocity(world, shot->body, vec3f::scale(vec3f::load(direction), speed));
 }
 
 void City::projectiles(unsigned keys) {
@@ -149,6 +151,10 @@ void City::contacts() {
         Trail &trail = trails[i];
         trail.last = tick;
         vec3f::store(trail.end, rigid_body::get_position(world, rocket.body));
+        if (rocket.hit == NONE && tick == rocket.fired) {
+            const auto velocity = rigid_body::get_linear_velocity(world, rocket.body);
+            rigid_body::set_linear_velocity(world, rocket.body, vec3f::scale(vec3f::normalize(velocity), types[ROCKET].speed));
+        }
         if (rocket.hit == NONE && tick - rocket.fired < 150) continue;
         rigid_body::remove(world, rocket.body);
         if (rocket.hit != NONE) explode(trail.end, 7);
