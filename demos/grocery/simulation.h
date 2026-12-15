@@ -100,9 +100,7 @@ struct Frame {
 
 Frame &writable_frame();
 void publish_frame();
-void start_simulation();
-void stop_simulation();
-void control(unsigned key, bool down);
+
 struct Playback {
     const Frame &from;
     const Frame &to;

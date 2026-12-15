@@ -3,10 +3,42 @@
 #include <cstdio>
 #include <cstring>
 
+#include "sokol_app.h"
+#ifdef __EMSCRIPTEN__
+#include <emscripten.h>
+#endif
+
+static bool visible = true;
+
+void toggle_hud() {
+    visible = !visible;
+#ifdef __EMSCRIPTEN__
+    EM_ASM({ document.documentElement.classList.toggle("clean", !$0); }, visible);
+    if (!visible) emscripten_set_window_title(TITLE);
+#else
+    sapp_show_mouse(visible);
+    if (!visible) sapp_set_window_title(TITLE);
+#endif
+}
+
+static void update_title(const Frame &frame) {
+    char title[80];
+    snprintf(title, sizeof(title), "Tumble | %d worker%s | %.2f ms | %d/%d awake", frame.workers,
+             frame.workers == 1 ? "" : "s", frame.milliseconds, frame.awake, frame.bodies);
+#ifdef __EMSCRIPTEN__
+    emscripten_set_window_title(title);
+#else
+    sapp_set_window_title(title);
+#endif
+}
+
 static sg_image image;
 static uint32_t pixels[32][512];
 
 sg_view create_hud() {
+#ifdef __EMSCRIPTEN__
+    if (EM_ASM_INT({ return document.documentElement.classList.contains("clean"); })) toggle_hud();
+#endif
     sg_image_desc desc{};
     desc.width = 512;
     desc.height = 32;
@@ -34,9 +66,10 @@ static void line(int y, const char *text) {
     }
 }
 
-void update_hud(const Frame &frame, bool visible, int width) {
+void update_hud(const Frame &frame, int width) {
     memset(pixels, 0, sizeof(pixels));
     if (visible) {
+        if (sapp_frame_count() % 15 == 0) update_title(frame);
         static float average;
         average += (frame.milliseconds - average) * .12f;
         char text[80];

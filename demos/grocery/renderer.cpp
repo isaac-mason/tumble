@@ -212,7 +212,7 @@ void render(const Playback &sample, const View &settings, float dt) {
                         {effects.ripple.x, effects.ripple.y, effects.ripple.z, effects.ripple.w},
                         {settings.night ? 1.f : 0.f, 0, 0, 0}};
     resize();
-    update_hud(frame, settings.show_hud, width);
+    update_hud(frame, width);
     Batches batches;
     batches.upload(sample, settings.eye);
     auto apply = [&](sg_pipeline pipeline) {

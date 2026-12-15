@@ -1,159 +1,140 @@
+#include "store.h"
 #include "renderer.h"
-#include "layout.h"
-#include "draw_math.h"
+#include "hud.h"
 #include "sokol_app.h"
 #include "sokol_log.h"
-#include "tumble/physics/collision/cast_utils.h"
+#include "tumble_thread_pool/thread_pool.h"
 
 #include <algorithm>
-#include <cstdio>
-#ifdef __EMSCRIPTEN__
-#include <emscripten.h>
-#endif
+#include <atomic>
+#include <thread>
 
-using tumble::Float3;
+using namespace tumble;
+using Clock = std::chrono::steady_clock;
 
+static constexpr int WORKERS = 4;
+static constexpr unsigned actions = RESET | RESTOCK | THREADS;
+static std::atomic<bool> running;
+static std::atomic<unsigned> controls;
+static std::thread simulation;
 static bool night;
-static bool show_hud = true;
 
-static void show_ui(bool visible) {
-    show_hud = visible;
-#ifdef __EMSCRIPTEN__
-    EM_ASM({ document.documentElement.classList.toggle("clean", !$0); }, visible);
-    if (!visible) emscripten_set_window_title("Tumble | Grocery");
-#else
-    sapp_show_mouse(visible);
-    if (!visible) sapp_set_window_title("Tumble | Grocery");
-#endif
+static void run_store(Store &store, uint32_t &generation, uint32_t restock);
+
+static void simulate() {
+    dispatch::init();
+    ThreadPool *pool = thread_pool::create(WORKERS);
+    WorldSettings settings{};
+    thread_pool::use(settings.tasks, *pool);
+    const auto moving = world_settings::add_object_layer(settings, world_settings::add_broadphase_layer(settings));
+    const auto fixed = world_settings::add_object_layer(settings, world_settings::add_broadphase_layer(settings));
+    world_settings::enable_collision(settings, moving, moving);
+    world_settings::enable_collision(settings, moving, fixed);
+    settings.ccd.linear_cast_threshold = 0.65f;
+
+    uint32_t generation = 0, restocks = 0;
+    while (running) {
+        World *world = world::create(settings);
+        {
+            Store store(*world, moving, fixed);
+            ++generation;
+            run_store(store, generation, ++restocks);
+        }
+        settings.tasks.worker_count = world->settings.tasks.worker_count;
+        world::destroy(world);
+    }
+    thread_pool::destroy(pool);
+}
+
+static void run_store(Store &store, uint32_t &generation, uint32_t restock) {
+    World &world = store.world;
+    constexpr auto interval = std::chrono::round<std::chrono::nanoseconds>(std::chrono::duration<double>(1.0 / steps_per_second));
+    auto next = Clock::now();
+    while (running) {
+        unsigned keys = controls.fetch_and(~actions);
+        if (keys & THREADS) world::set_worker_count(world, world.settings.tasks.worker_count == 1 ? WORKERS : 1);
+        if (keys & RESTOCK) return;
+        if (keys & RESET) ++generation;
+
+        const auto start = Clock::now();
+        store.drive(keys & ~THREADS);
+        world::step(world, STEP);
+        store.collapse_displays();
+        const auto elapsed = Clock::now() - start;
+
+        Frame &frame = writable_frame();
+        frame.time = next;
+        frame.generation = generation;
+        frame.store = restock;
+        frame.milliseconds = std::chrono::duration<float, std::milli>(elapsed).count();
+        frame.workers = world.settings.tasks.worker_count;
+        store.record_impacts();
+        store.snapshot(frame);
+        publish_frame();
+
+        next = std::max(next + interval, Clock::now());
+        std::this_thread::sleep_until(next);
+    }
 }
 
 static void init() {
-#ifdef __EMSCRIPTEN__
-    show_ui(!EM_ASM_INT({ return document.documentElement.classList.contains("clean"); }));
-#endif
     init_renderer();
-    start_simulation();
+    running = true;
+    simulation = std::thread(simulate);
 }
 
-static constexpr float chase_distance = 8.5f, max_height = 9.1f;
-static constexpr float default_orbit = -.22f, default_elevation = 4.4f;
-static bool following = true;
-static float orbit = default_orbit;
-static float elevation = default_elevation;
+static void event(const sapp_event *event) {
+    if (event->type == SAPP_EVENTTYPE_UNFOCUSED) controls = 0;
+    if (event->type == SAPP_EVENTTYPE_MOUSE_MOVE && (event->modifiers & SAPP_MODIFIER_LMB))
+        orbit_camera(event->mouse_dx, event->mouse_dy);
 
-static void event(const sapp_event *e) {
-    if (e->type == SAPP_EVENTTYPE_UNFOCUSED) control(~0u, false);
-    if (e->type == SAPP_EVENTTYPE_MOUSE_MOVE && (e->modifiers & SAPP_MODIFIER_LMB)) {
-        following = false;
-        orbit -= e->mouse_dx * 0.007f;
-        elevation = fminf(11, fmaxf(1, elevation + e->mouse_dy * 0.025f));
+    const bool down = event->type == SAPP_EVENTTYPE_KEY_DOWN;
+    if ((!down && event->type != SAPP_EVENTTYPE_KEY_UP) || event->key_repeat) return;
+    struct Binding {
+        sapp_keycode key;
+        Control control;
+    };
+    constexpr Binding driving[] = {
+        {.key = SAPP_KEYCODE_W, .control = GAS},
+        {.key = SAPP_KEYCODE_S, .control = REVERSE},
+        {.key = SAPP_KEYCODE_A, .control = LEFT},
+        {.key = SAPP_KEYCODE_D, .control = RIGHT},
+        {.key = SAPP_KEYCODE_SPACE, .control = BRAKE},
+    };
+    for (auto binding : driving) {
+        if (binding.key != event->key_code) continue;
+        if (down) controls.fetch_or(binding.control);
+        else controls.fetch_and(~binding.control);
+        return;
     }
-    bool down = e->type == SAPP_EVENTTYPE_KEY_DOWN;
-    if ((!down && e->type != SAPP_EVENTTYPE_KEY_UP) || e->key_repeat) return;
-    switch (e->key_code) {
-    case SAPP_KEYCODE_W:
-        control(GAS, down);
-        break;
-    case SAPP_KEYCODE_S:
-        control(REVERSE, down);
-        break;
-    case SAPP_KEYCODE_A:
-        control(LEFT, down);
-        break;
-    case SAPP_KEYCODE_D:
-        control(RIGHT, down);
-        break;
-    case SAPP_KEYCODE_SPACE:
-        control(BRAKE, down);
-        break;
-    case SAPP_KEYCODE_T:
-        if (down) control(THREADS, true);
-        break;
-    case SAPP_KEYCODE_N:
-        if (down) night = !night;
-        break;
-    case SAPP_KEYCODE_H:
-        if (down) show_ui(!show_hud);
-        break;
+    if (!down) return;
+    switch (event->key_code) {
+    case SAPP_KEYCODE_T: controls.fetch_or(THREADS); break;
+    case SAPP_KEYCODE_N: night = !night; break;
+    case SAPP_KEYCODE_H: toggle_hud(); break;
     case SAPP_KEYCODE_B:
     case SAPP_KEYCODE_R:
-        if (down) {
-            control(e->key_code == SAPP_KEYCODE_B ? RESTOCK : RESET, true);
-            following = true;
-            orbit = default_orbit;
-            elevation = default_elevation;
-        }
+        controls.fetch_or(event->key_code == SAPP_KEYCODE_B ? RESTOCK : RESET);
+        reset_camera();
         break;
-    default:
-        break;
+    default: break;
     }
-}
-
-static float clear_view(const Playback &sample, Float3 focus, Float3 eye) {
-    using namespace tumble;
-    float reach = 1;
-    for (int i = 0; i < sample.to.fixture_count; i++) {
-        const auto &bounds = sample.to.fixtures[i];
-        const Instance obj = sample.pose(bounds.instance);
-        const auto q = obj.rotation;
-        const Float4 inverse = {-q.x, -q.y, -q.z, q.w};
-        Float3 origin = vec::rotate(inverse, vec::subtract(focus, obj.position));
-        Float3 delta = vec::rotate(inverse, vec::subtract(eye, focus));
-        Vec3f half = vec3f::add(vec3f::load(bounds.half_size), vec3f::splat(.3f));
-        float hit = cast_utils::ray_distance_to_box3({vec3f::load(origin), vec3f::load(delta), 1}, {vec3f::negate(half), half});
-        reach = std::min(reach, hit);
-    }
-    return std::max(.43f, reach);
 }
 
 static void draw() {
     const Playback sample = playback();
-    const Frame &frame = sample.to;
-    if (!frame.count || sapp_width() <= 0 || sapp_height() <= 0) return;
-    if (show_hud && sapp_frame_count() % 15 == 0) {
-        char title[80];
-        snprintf(title, sizeof(title), "Tumble | %d worker%s | %.2f ms | %d/%d awake", frame.workers,
-                 frame.workers == 1 ? "" : "s", frame.milliseconds, frame.awake, frame.bodies);
-#ifdef __EMSCRIPTEN__
-        emscripten_set_window_title(title);
-#else
-        sapp_set_window_title(title);
-#endif
-    }
-    const Instance car = sample.pose(Frame::truck);
-    static Float3 previous = car.position;
-    static auto heading = car.rotation;
-    static uint32_t generation = frame.generation;
-    static float reach = 1;
-    const float dt = fminf(float(sapp_frame_duration()), 0.05f);
-    float movement = vec::length(vec::subtract(previous, car.position));
-    previous = car.position;
-    if (generation != frame.generation || movement > 3) {
-        heading = car.rotation;
-        generation = frame.generation;
-        reach = 1;
-    }
-    if (following && movement > 0.01f && movement < 3) orbit *= expf(-dt * 2.1f);
-    heading = vec::quat_slerp(heading, car.rotation, 1 - expf(-dt * 9));
-    const Float3 offset = vec::rotate(heading, {chase_distance * sinf(orbit), 0, chase_distance * cosf(orbit)});
-    Float3 eye = vec::add(car.position, offset);
-    eye.x = std::clamp(eye.x, 1 - layout::WALL, layout::WALL - 1);
-    eye.z = std::clamp(eye.z, 1 - layout::WALL, layout::WALL - 1);
-    float distance = vec::length(vec::subtract(eye, car.position));
-    eye.y = std::min(max_height, car.position.y + elevation + 0.65f * (chase_distance - distance));
-    const float clear = clear_view(sample, vec::add(car.position, {0, .4f, 0}), eye);
-    reach += (clear - reach) * (1 - expf(-dt * (clear < reach ? 15 : 4)));
-    eye.x = car.position.x + (eye.x - car.position.x) * reach;
-    eye.z = car.position.z + (eye.z - car.position.z) * reach;
-    eye.y = std::min(max_height, eye.y + 2.8f * (1 - reach));
-    const float near_sign = std::clamp((4.f - std::abs(eye.z - layout::SIGN_ROW)) * .35f, 0.f, 1.f);
-    eye.y = std::min(eye.y, max_height - 3.3f * near_sign);
-    Float3 target = vec::scale_and_add(car.position, offset, -.32f * reach);
-    render(sample, {.eye = eye, .target = target, .night = night, .show_hud = show_hud}, dt);
+    if (!sample.to.count || sapp_width() <= 0 || sapp_height() <= 0) return;
+    const float dt = std::min(float(sapp_frame_duration()), .05f);
+    View view = chase_camera(sample, dt);
+    view.night = night;
+    render(sample, view, dt);
 }
 
 static void cleanup() {
-    stop_simulation();
+    running = false;
+#ifndef __EMSCRIPTEN__
+    simulation.join();
+#endif
     stop_renderer();
 }
 
@@ -165,7 +146,7 @@ sapp_desc sokol_main(int, char **) {
     app.cleanup_cb = cleanup;
     app.width = 1280;
     app.height = 720;
-    app.window_title = "Tumble | Grocery";
+    app.window_title = TITLE;
     app.logger.func = slog_func;
     return app;
 }
