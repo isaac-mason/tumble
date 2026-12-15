@@ -514,6 +514,7 @@ void begin_finish(Islands &islands) {
         for (uint32_t i = 0; i < islands.list.length; i++) islands.list[i].awake_stamp = 0;
     }
     islands.sleepy.clear();
+    islands.finish_split_requested = false;
 }
 
 void finish_body(FinishOutput &out, Islands &islands, RigidBody *body, BodySim &sim, const WorldSettings &settings, float delta_time) {
@@ -530,11 +531,19 @@ void finish_body(FinishOutput &out, Islands &islands, RigidBody *body, BodySim &
             return;
         }
         out.sleepy.push(body->id);
+        out.split_requested |= island.constraint_remove_count != 0;
     }
 }
 
 void merge_finish(Islands &islands, FinishOutput &out) {
-    for (uint32_t i = 0; i < out.sleepy.length; i++) islands.sleepy.push(out.sleepy[i]);
+    islands.finish_split_requested |= out.split_requested;
+    out.split_requested = false;
+    if (out.sleepy.length) {
+        auto &ids = islands.sleepy;
+        ids.reserve(ids.length + out.sleepy.length);
+        util::copy(ids.data + ids.length, out.sleepy.data, out.sleepy.length * sizeof(BodyId));
+        ids.length += out.sleepy.length;
+    }
     out.sleepy.clear();
 }
 
@@ -558,11 +567,16 @@ static void split_task(void *context) {
     auto &tasks = *static_cast<SplitTasks *>(context);
     World &world = *tasks.world;
     auto &candidates = world.islands.candidates;
+    uint32_t completed = 0;
     for (;;) {
         const uint32_t index = __atomic_fetch_add(&tasks.next, 1u, __ATOMIC_RELAXED);
-        if (index >= candidates.length) return;
+        if (index >= candidates.length) break;
         SplitCandidate &candidate = candidates[index];
         candidate.components = find_components(world, candidate.id, candidate.scratch);
+        completed++;
+    }
+    if (completed && __atomic_fetch_sub(&tasks.remaining, completed, __ATOMIC_ACQ_REL) == completed) {
+        for (uint32_t i = 0; i < candidates.length; i++) relink(world, candidates[i], tasks.finishing);
     }
 }
 
@@ -579,6 +593,8 @@ static void start_tasks(World &world, SplitTasks &tasks, bool finishing) {
     }
     tasks.world = &world;
     tasks.next = 0;
+    tasks.remaining = candidates.length;
+    tasks.finishing = finishing;
     const uint32_t workers = task_dispatch::worker_count(world);
     tasks.count = candidates.length < workers ? candidates.length : workers;
     for (uint32_t i = finishing ? 1 : 0; i < tasks.count; i++) tasks.handles[i] = task_dispatch::submit(world, split_task, &tasks);
@@ -588,11 +604,9 @@ static void start_tasks(World &world, SplitTasks &tasks, bool finishing) {
     }
 }
 
-static void join_tasks(SplitTasks &tasks, bool finishing) {
+static void join_tasks(SplitTasks &tasks) {
     World &world = *tasks.world;
     for (uint32_t i = 0; i < tasks.count; i++) task_dispatch::join(world, tasks.handles[i]);
-    const auto &candidates = world.islands.candidates;
-    for (uint32_t i = 0; i < candidates.length; i++) relink(world, candidates[i], finishing);
     temp_allocator::free_span(world.split_allocator, tasks.scratch);
 }
 
@@ -604,16 +618,16 @@ void enqueue_split(World &world, SplitTasks &tasks) {
 }
 
 void finish_split(SplitTasks &tasks) {
-    if (tasks.count) join_tasks(tasks, false);
+    if (tasks.count) join_tasks(tasks);
 }
 
 void sleep_islands(World &world) {
     Islands &islands = world.islands;
     if (!world.settings.sleeping.allow_sleeping || !islands.sleepy.length) return;
-    if (collect_candidates(world)) {
+    if (islands.finish_split_requested && collect_candidates(world)) {
         SplitTasks tasks;
         start_tasks(world, tasks, true);
-        join_tasks(tasks, true);
+        join_tasks(tasks);
     }
 
     for (uint32_t i = world.bodies.sets.sets[solver_set::AWAKE].islands.length; i-- > 0;) {

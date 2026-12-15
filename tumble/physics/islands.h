@@ -71,6 +71,7 @@ struct Islands {
     collections::Array<BodyId> sleepy;
     collections::Array<SplitCandidate> candidates;
     bool split_pending;
+    bool finish_split_requested;
 };
 
 namespace islands {
@@ -109,6 +110,8 @@ struct SplitTasks {
     World *world;
     collections::Span<uint32_t> scratch;
     uint32_t next;
+    uint32_t remaining;
+    bool finishing;
     uint32_t count;
     void *handles[MAX_WORKER_COUNT];
 };

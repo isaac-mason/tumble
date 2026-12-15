@@ -42,6 +42,7 @@ struct FinishOutput {
     collections::Array<CCD::Turn> turns;
     uint32_t downgraded = 0;
     collections::Array<BodyId> sleepy;
+    bool split_requested = false;
 };
 
 struct CCDHit {
