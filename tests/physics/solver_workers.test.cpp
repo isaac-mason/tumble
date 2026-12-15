@@ -42,7 +42,7 @@ void test_solver_workers_seven_workers_run_inline_and_match_one(TestCtx &ctx) { 
 
 void test_solver_workers_sixty_four_workers_run_inline_and_match_one(TestCtx &ctx) { check_same_as_one_worker(ctx, 64); }
 
-void test_solver_workers_one_awake_body_needs_no_helpers(TestCtx &ctx) {
+void test_solver_workers_two_isolated_bodies_need_no_helpers(TestCtx &ctx) {
     dispatch::init();
     WorldScene scene = {};
     WorldSettings settings = make_world_test_settings(scene.moving, scene.not_moving);
@@ -55,7 +55,9 @@ void test_solver_workers_one_awake_body_needs_no_helpers(TestCtx &ctx) {
         return nullptr;
     };
     scene.world = world::create(settings);
-    add_body(scene, sphere::create({.radius = 0.5f}), MotionType::DYNAMIC, {});
+    Shape *ball = sphere::create({.radius = 0.5f});
+    add_body(scene, ball, MotionType::DYNAMIC, {});
+    add_body(scene, ball, MotionType::DYNAMIC, {5, 0, 0});
     step_world(*scene.world);
     submitted = 0;
     step_world(*scene.world);

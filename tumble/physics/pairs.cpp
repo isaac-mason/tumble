@@ -207,7 +207,8 @@ void discover_pairs(World &world, float margin) {
     const uint32_t awake_count = bodies::awake_count(world.bodies);
     pairs.sweep_bodies.reserve(awake_count);
     pairs.sweep_bodies.length = awake_count;
-    const auto blocks = parallel_for_detail::layout(world, awake_count, 1);
+    constexpr uint32_t MIN_BODIES_PER_BLOCK = 16;
+    const auto blocks = parallel_for_detail::layout(world, awake_count, MIN_BODIES_PER_BLOCK);
     DiscoverContext discover = {&world, margin, blocks.size};
     parallel_for_blocks(world, discover_walks, pairs.walks.length + blocks.count, &discover);
 
