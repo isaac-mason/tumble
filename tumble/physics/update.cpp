@@ -432,7 +432,9 @@ static void collide_pairs(CollideOutput &output, World &world, NarrowphaseScratc
         const bool constrained = collide_contact(output, world, scratch, contact_index, body_a, body_b);
         for (uint32_t e = first_end; e < output.contact_ends.length; e++) output.end_slots.push((uint32_t)contact_index);
         if (constrained && wakes_a_body(*body_a, *body_b)) output.wake_contacts.push(contact_index);
-        if (world.contacts.contacts[contact_index].touching != constrained) {
+        const auto &contact = world.contacts.contacts[contact_index];
+        if (contact.touching != constrained ||
+            (constrained && constraint_graph::needs_regroup(world.contacts, contact_index))) {
             output.touch_changes.push((contact_index << 1) | (constrained ? 1 : 0));
         }
     }
@@ -513,6 +515,9 @@ static void add_woken_contacts(World &world, WorkerContext &worker, uint32_t &re
             const bool constrained = collide_contact(output, world, scratch, contact_index, &body_a, &body_b);
             if (constrained) wake_dynamic_bodies(world, body_a, body_b);
             if (contact.touching != constrained) set_touching(world, contact_index, constrained);
+            else if (constrained && constraint_graph::needs_regroup(world.contacts, contact_index)) {
+                constraint_graph::regroup_contact(world.islands.graph, world.contacts, contact_index);
+            }
         }
     }
     concatenate_outputs(world, output);
@@ -855,7 +860,7 @@ static void add_group_stages(BlockPool &pool, SolveContext &solve, const Contact
         const uint32_t batch_size = pool.block_size(batch_count, MIN_BATCHES_PER_BLOCK);
         for (uint32_t first = batch_first; first < batch_end;) {
             uint32_t end = first + batch_size < batch_end ? first + batch_size : batch_end;
-            end = contacts.batches[end - 1].bundle_end;
+            if (end > contacts.group_single_end[group]) end = contacts.batches[end - 1].bundle_end;
             pool.add_block(first, end, 0, 0);
             contact_blocks++;
             first = end;
@@ -871,7 +876,7 @@ static void add_group_stages(BlockPool &pool, SolveContext &solve, const Contact
     solve.warm_start[index] = pool.add_stage(STAGE_WARM_START, first_block, block_count);
     solve.push[index] = pool.add_stage(STAGE_PUSH, first_block, block_count);
     solve.relax[index] = pool.add_stage(STAGE_RELAX, first_block, block_count);
-    if (contacts.group_has_restitution[group]) {
+    if (solve.world->islands.graph.group(group).restitution_count) {
         solve.restitution[solve.restitution_count++] = pool.add_stage(STAGE_RESTITUTION, first_block, contact_blocks);
     }
 }

@@ -36,23 +36,53 @@ static void release(ConstraintGraph &graph, uint32_t colour, uint32_t a, uint32_
     graph.body_colours[b] &= keep;
 }
 
+static void append_contact(ConstraintGraph &graph, Contacts &contacts, uint32_t index) {
+    Contacts::Contact &contact = contacts.contacts[index];
+    contact.graph_list = contact_list(contacts.row_ranges[index], contact.colour);
+    contact.graph_restitution = contacts.row_ranges[index].has_restitution;
+    auto &colour = graph.colours[contact.colour];
+    colour.restitution_count += contact.graph_restitution;
+    colour.occupied |= 1u << contact.graph_list;
+    auto &list = colour.list(contact.graph_list);
+    contact.graph_index = list.length;
+    list.push(index);
+}
+
+static void erase_contact(ConstraintGraph &graph, Contacts &contacts, uint32_t index) {
+    Contacts::Contact &contact = contacts.contacts[index];
+    auto &colour = graph.colours[contact.colour];
+    colour.restitution_count -= contact.graph_restitution;
+    auto &list = colour.list(contact.graph_list);
+    TUMBLE_ASSERT(list[contact.graph_index] == index);
+    list.swap_remove(contact.graph_index);
+    if (!list.length) colour.occupied &= ~(1u << contact.graph_list);
+    if (contact.graph_index < list.length) contacts.contacts[list[contact.graph_index]].graph_index = contact.graph_index;
+}
+
 void add_contact(ConstraintGraph &graph, Contacts &contacts, const Bodies &bodies, uint32_t index) {
     Contacts::Contact &contact = contacts.contacts[index];
     TUMBLE_ASSERT(contact.colour == contacts::NO_COLOUR);
     contact.colour = assign(graph, bodies, contact.body_index[0], contact.body_index[1]);
-    auto &list = graph.colours[contact.colour].contacts;
-    contact.graph_index = list.length;
-    list.push(index);
+    append_contact(graph, contacts, index);
+}
+
+void regroup_contact(ConstraintGraph &graph, Contacts &contacts, uint32_t index) {
+    auto &contact = contacts.contacts[index];
+    const auto &range = contacts.row_ranges[index];
+    if (contact.graph_list != contact_list(range, contact.colour)) {
+        erase_contact(graph, contacts, index);
+        append_contact(graph, contacts, index);
+    } else {
+        graph.colours[contact.colour].restitution_count += (uint32_t)range.has_restitution - contact.graph_restitution;
+        contact.graph_restitution = range.has_restitution;
+    }
 }
 
 void remove_contact(ConstraintGraph &graph, Contacts &contacts, uint32_t index) {
     Contacts::Contact &contact = contacts.contacts[index];
     if (contact.colour == contacts::NO_COLOUR) return;
     release(graph, contact.colour, contact.body_index[0], contact.body_index[1]);
-    auto &list = graph.colours[contact.colour].contacts;
-    TUMBLE_ASSERT(list[contact.graph_index] == index);
-    list.swap_remove(contact.graph_index);
-    if (contact.graph_index < list.length) contacts.contacts[list[contact.graph_index]].graph_index = contact.graph_index;
+    erase_contact(graph, contacts, index);
     contact.colour = contacts::NO_COLOUR;
 }
 

@@ -147,7 +147,11 @@ inline void begin_contact_solve(ContactScene &scene, Softness softness = softnes
         end = first + 1;
         while (end < rows.length && rows[end].contact_index == index) end++;
         contact_constraints::stamp_rows(rows, world.contacts, first, end);
-        if (!world.contacts.contacts[index].touching) islands::link_contact(world, index);
+        const auto &contact = world.contacts.contacts[index];
+        if (!contact.touching) islands::link_contact(world, index);
+        else if (constraint_graph::needs_regroup(world.contacts, index)) {
+            constraint_graph::regroup_contact(world.islands.graph, world.contacts, index);
+        }
     }
     for (uint32_t i = 0; i < world.contacts.contacts.length; i++) {
         if (world.contacts.contacts[i].touching && world.contacts.row_ranges[i].count == 0) islands::unlink_contact(world.islands, world.contacts, i);

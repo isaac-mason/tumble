@@ -35,8 +35,14 @@ inline void read_body(SolverBody &out, const MotionProperties &motion, MotionTyp
     out.translation_locked = (motion.allowed_degrees_of_freedom & 0b111u) != 0b111u;
 }
 
-struct ContactEntry;
-struct TypeBatch;
+struct PrepareSpan {
+    const uint32_t *ids;
+    uint32_t first;
+    uint32_t count;
+    uint32_t end;
+    uint32_t first_point;
+    uint32_t points;
+};
 
 }  // namespace contact_solver
 
@@ -92,8 +98,8 @@ struct ContactPointBlock {
 struct ContactSolver {
     collections::Span<ContactBatch> batches;
     collections::Span<ContactPointBlock> points;
-    collections::Span<contact_solver::ContactEntry> entries;
-    collections::Span<contact_solver::TypeBatch> type_batches;
+    collections::Span<contact_solver::PrepareSpan> spans;
+    uint32_t batch_capacity;
     uint32_t awake_count;
     const uint32_t *awake_indices;
     collections::Span<contact_solver::SolverBody> bodies;
@@ -102,7 +108,7 @@ struct ContactSolver {
     /** the awake set's sims, by the same slots */
     const BodySim *sims;
     uint32_t group_batch_start[contact_solver::GRAPH_GROUP_COUNT + 1];
-    bool group_has_restitution[contact_solver::GRAPH_GROUP_COUNT];
+    uint32_t group_single_end[contact_solver::GRAPH_GROUP_COUNT];
     /** what the fill of the batches reads, set by prepare */
     const ContactRow *rows;
     Contacts *contacts;
@@ -117,7 +123,6 @@ namespace contact_solver {
 BodyState *reserve_states(Bodies &bodies);
 void prepare(ContactSolver &solver, World &world, float warm_start_ratio, Softness contact_softness, Softness static_softness,
              float speculative_distance);
-/** the fill of the batches [first, end) from the rows prepare placed in them: each batch is written alone, so ranges of it may be filled at once */
 void fill_batches(ContactSolver &solver, uint32_t first, uint32_t end);
 /** the passes over the batches [first, end): a group's, or a block of one */
 void warm_start(ContactSolver &solver, uint32_t first, uint32_t end);

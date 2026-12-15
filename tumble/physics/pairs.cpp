@@ -387,7 +387,9 @@ void apply_contact_changes(World &world) {
     for (uint32_t i = 0; i < pairs.awake_words.length; i++) {
         const uint32_t word = pairs.awake_words[i];
         for (uint32_t pending = pairs.changes[word].started; pending != 0; pending &= pending - 1) {
-            islands::link_contact(world, (int32_t)(32 * word + bits::count_trailing_zeros(pending)));
+            const uint32_t slot = 32 * word + bits::count_trailing_zeros(pending);
+            if (contacts.contacts[slot].touching) constraint_graph::regroup_contact(world.islands.graph, contacts, slot);
+            else islands::link_contact(world, (int32_t)slot);
         }
     }
     TUMBLE_ASSERT(read == pairs.stale_ends.length);

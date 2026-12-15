@@ -97,6 +97,8 @@ struct Contacts {
         uint32_t collided_frame;
         uint32_t colour;
         uint32_t graph_index;
+        uint8_t graph_list;
+        bool graph_restitution;
         bool touching;
         bool pair_rejected;
         /** its entry in Contacts::leaf_caches, -1 for none */

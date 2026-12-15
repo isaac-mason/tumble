@@ -829,7 +829,7 @@ void test_passive_contact_reporting_preserves_stack_motion(TestCtx &ctx) {
     }
 }
 
-void test_contact_constraints_pack_matching_manifold_sequences_in_independent_lanes(TestCtx &ctx) {
+void test_contact_constraints_pack_manifolds_in_descending_count_with_masked_points(TestCtx &ctx) {
     ContactScene scene = make_contact_scene();
     Ref<Shape> slab = box::create({.half_extents = vec3f::splat(0.5f)});
     const CompoundShapeSettings::Child children[] = {{vec3f::make(-0.5f, 0, 0), quatf::identity(), slab},
@@ -840,7 +840,7 @@ void test_contact_constraints_pack_matching_manifold_sequences_in_independent_la
     begin_contact_step(scene);
     for (uint32_t contact = 0; contact < 13; contact++) {
         const BodyId ball = add_ball(scene);
-        for (uint32_t manifold = 0; manifold < 2; manifold++) {
+        for (uint32_t manifold = 0; manifold < (contact < 11 ? 2u : 1u); manifold++) {
             const uint32_t count = counts[contact % 3][manifold];
             ContactManifold patch = touching_manifold(points, count, {0, 1, 0});
             SubShapeIdBuilder child;
@@ -852,12 +852,16 @@ void test_contact_constraints_pack_matching_manifold_sequences_in_independent_la
     begin_contact_solve(scene);
     CHECK(ctx, scene.solver.batches.length == 8);
     if (scene.solver.batches.length == 8) {
-        for (uint32_t first = 0; first < 8; first += 2) {
+        for (uint32_t first = 2; first < 8; first += 2) {
             const auto &a = scene.solver.batches[first];
             const auto &b = scene.solver.batches[first + 1];
-            const auto &expected = counts[first == 0 ? 0 : first / 2 - 1];
-            const uint32_t lanes = first == 2 ? 1 : 4;
-            CHECK(ctx, scene.solver.batches[first].num_points == expected[0] && scene.solver.batches[first + 1].num_points == expected[1]);
+            const uint32_t lanes = first == 6 ? 3 : 4;
+            CHECK(ctx, a.num_points == 4 && b.num_points == 4);
+            if (first == 2) {
+                CHECK(ctx, v4f::lane<0>(scene.solver.points[a.first_point + 2].normal_mass) == 0.0f);
+                CHECK(ctx, v4f::lane<1>(scene.solver.points[a.first_point + 2].normal_mass) > 0.0f);
+                CHECK(ctx, v4f::lane<0>(scene.solver.points[b.first_point + 1].normal_mass) == 0.0f);
+            }
             CHECK(ctx, a.lane_count == lanes && b.lane_count == lanes);
             CHECK(ctx, a.bundle_end == first + 2 && b.bundle_end == first + 2);
             const auto &rows = scene.world->contact_constraints.rows;
