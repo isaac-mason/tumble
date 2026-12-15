@@ -263,6 +263,34 @@ void test_register_mat4f_matches_storage(TestCtx &ctx) {
     CHECK(ctx, bad == 0);
 }
 
+void test_register_aabox_identity_preserves_endpoints(TestCtx &ctx) {
+    const AABox box = aabox::make(vec3f::splat(1.0f), vec3f::splat(16777216.0f));
+    const AABox bounds = aabox::transform_mat4(box, mat4f::identity());
+    CHECK(ctx, vec3f::x(bounds.min) == 1.0f);
+    CHECK(ctx, vec3f::x(bounds.max) == 16777216.0f);
+}
+
+void test_register_aabox_scale_orders_signed_zeros(TestCtx &ctx) {
+    const AABox box = aabox::make(vec3f::splat(-1.0f), vec3f::splat(1.0f));
+    const AABox bounds = aabox::scale(box, vec3f::make(-0.0f, 0.0f, 1.0f));
+    CHECK(ctx, float_to_bits(vec3f::x(bounds.min)) == 0x80000000u);
+    CHECK(ctx, float_to_bits(vec3f::x(bounds.max)) == 0u);
+    CHECK(ctx, float_to_bits(vec3f::y(bounds.min)) == 0x80000000u);
+    CHECK(ctx, float_to_bits(vec3f::y(bounds.max)) == 0u);
+}
+
+void test_register_aabox_triangle_skips_nan_coordinates(TestCtx &ctx) {
+    const AABox bounds = aabox::from_triangle(vec3f::splat(3.0f), vec3f::splat(__builtin_nanf("")), vec3f::splat(2.0f));
+    CHECK(ctx, vec3f::x(bounds.min) == 2.0f);
+    CHECK(ctx, vec3f::x(bounds.max) == 3.0f);
+
+    volatile uint32_t signaling_nan = 0x7f800001u;
+    const Vec3f first = vec3f::splat(bits_to_float(signaling_nan));
+    const AABox remaining = aabox::from_triangle(first, vec3f::splat(3.0f), vec3f::splat(2.0f));
+    CHECK(ctx, vec3f::x(remaining.min) == 2.0f);
+    CHECK(ctx, vec3f::x(remaining.max) == 3.0f);
+}
+
 void test_register_aabox_matches_storage(TestCtx &ctx) {
     uint32_t rng = 0x51ed2705u;
     uint32_t bad = 0;

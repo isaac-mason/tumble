@@ -1,20 +1,18 @@
 #pragma once
 
-#include "tumble/math/simd.h"
-#include "tumble/math/types.h"
-#include "math/storage/vec3f.h"
+#include "math/storage/box3f.h"
 
 TUMBLE_NAMESPACE_BEGIN
 
 namespace triangle3f {
 
 inline Box3f &bounds(Box3f &out, const Float3 &a, const Float3 &b, const Float3 &c) {
-    const V128 va = v4f::load3(&a.x);
-    const V128 vb = v4f::load3(&b.x);
-    const V128 vc = v4f::load3(&c.x);
-    vec3f::store(out.min, v4f::min(va, v4f::min(vb, vc)));
-    vec3f::store(out.max, v4f::max(va, v4f::max(vb, vc)));
-    return out;
+    Box3f box = box3f::create();
+    if (a.x == a.x) box.min.x = box.max.x = a.x;
+    if (a.y == a.y) box.min.y = box.max.y = a.y;
+    if (a.z == a.z) box.min.z = box.max.z = a.z;
+    box3f::expand_by_point(box, box, b);
+    return box3f::expand_by_point(out, box, c);
 }
 
 }  // namespace triangle3f

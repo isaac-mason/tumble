@@ -25,11 +25,17 @@ inline AABox empty() { return {vec3f::splat(INF), vec3f::splat(-INF)}; }
 /** min above max on any axis. */
 inline bool is_empty(const AABox &box) { return (v4f::bitmask(v4f::gt(box.min.v, box.max.v)) & 7u) != 0u; }
 
+inline AABox expand_by_point(const AABox &box, Vec3f point) { return {{v4f::min(box.min.v, point.v)}, {v4f::max(box.max.v, point.v)}}; }
+
 inline AABox from_triangle(Vec3f a, Vec3f b, Vec3f c) {
-    return {{v4f::min(a.v, v4f::min(b.v, c.v))}, {v4f::max(a.v, v4f::max(b.v, c.v))}};
+    AABox box = empty();
+    const V128 valid = v4f::eq(a.v, a.v);
+    box.min.v = v4f::select(a.v, box.min.v, valid);
+    box.max.v = v4f::select(a.v, box.max.v, valid);
+    box = expand_by_point(box, b);
+    return expand_by_point(box, c);
 }
 
-inline AABox expand_by_point(const AABox &box, Vec3f point) { return {{v4f::min(box.min.v, point.v)}, {v4f::max(box.max.v, point.v)}}; }
 inline AABox expand_by_extents(const AABox &box, Vec3f extents) { return {vec3f::subtract(box.min, extents), vec3f::add(box.max, extents)}; }
 inline AABox expand_by_margin(const AABox &box, float margin) {
     const Vec3f m = vec3f::splat(margin);
@@ -49,23 +55,25 @@ inline float surface_area(const AABox &box) {
 
 /** scales about the origin; a negative scale swaps the faces back into order. */
 inline AABox scale(const AABox &box, Vec3f s) {
-    const V128 lo = v4f::mul(box.min.v, s.v);
-    const V128 hi = v4f::mul(box.max.v, s.v);
-    return {{v4f::min(lo, hi)}, {v4f::max(lo, hi)}};
+    const Vec3f a = vec3f::multiply(box.min, s);
+    const Vec3f b = vec3f::multiply(box.max, s);
+    return {vec3f::fmin(a, b), vec3f::fmax(a, b)};
 }
 
-/** centre through the matrix, extents through its absolute upper 3x3; empty stays empty */
 inline AABox transform_mat4(const AABox &box, const Mat4f &mat) {
     if (is_empty(box)) return empty();
-    const V128 c = v4f::mul(v4f::add(box.min.v, box.max.v), v4f::splat(0.5f));
-    const V128 e = v4f::mul(v4f::sub(box.max.v, box.min.v), v4f::splat(0.5f));
-    V128 tc = v4f::mul_add(mat.c[0], v4f::splat(v4f::lane<0>(c)), mat.c[3]);
-    tc = v4f::mul_add(mat.c[1], v4f::splat(v4f::lane<1>(c)), tc);
-    tc = v4f::mul_add(mat.c[2], v4f::splat(v4f::lane<2>(c)), tc);
-    V128 te = v4f::mul(v4f::abs(mat.c[0]), v4f::splat(v4f::lane<0>(e)));
-    te = v4f::mul_add(v4f::abs(mat.c[1]), v4f::splat(v4f::lane<1>(e)), te);
-    te = v4f::mul_add(v4f::abs(mat.c[2]), v4f::splat(v4f::lane<2>(e)), te);
-    return {{vec3f::fix_w(v4f::sub(tc, te))}, {vec3f::fix_w(v4f::add(tc, te))}};
+    const Vec3f translation = mat4f::get_translation(mat);
+    AABox bounds = {translation, translation};
+    const auto accumulate = [&](Vec3f column, float lo, float hi) {
+        const Vec3f a = vec3f::scale(column, lo);
+        const Vec3f b = vec3f::scale(column, hi);
+        bounds.min = vec3f::add(bounds.min, vec3f::min(a, b));
+        bounds.max = vec3f::add(bounds.max, vec3f::max(a, b));
+    };
+    accumulate(mat4f::axis(mat, 0), vec3f::x(box.min), vec3f::x(box.max));
+    accumulate(mat4f::axis(mat, 1), vec3f::y(box.min), vec3f::y(box.max));
+    accumulate(mat4f::axis(mat, 2), vec3f::z(box.min), vec3f::z(box.max));
+    return bounds;
 }
 
 inline bool contains_point(const AABox &box, Vec3f point) {

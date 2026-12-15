@@ -75,29 +75,26 @@ inline Box3f &scale(Box3f &out, const Box3f &box, const Float3 &s) {
     const V128 vs = v4f::load3(&s.x);
     const V128 lo = v4f::mul(v4f::load3(&box.min.x), vs);
     const V128 hi = v4f::mul(v4f::load3(&box.max.x), vs);
-    vec3f::store(out.min, v4f::min(lo, hi));
-    vec3f::store(out.max, v4f::max(lo, hi));
+    vec3f::store(out.min, v4f::fmin(lo, hi));
+    vec3f::store(out.max, v4f::fmax(lo, hi));
     return out;
 }
 
-/** the box of the transformed box: centre through the matrix, extents through its absolute upper 3x3. empty stays empty. */
 inline Box3f &transform_mat4(Box3f &out, const Box3f &box, const Float4x4 &mat) {
     if (is_empty(box)) return empty(out);
-    const V128 lo = v4f::load3(&box.min.x);
-    const V128 hi = v4f::load3(&box.max.x);
-    const V128 c = v4f::mul(v4f::add(lo, hi), v4f::splat(0.5f));
-    const V128 e = v4f::mul(v4f::sub(hi, lo), v4f::splat(0.5f));
-    const V128 m0 = mat4f::col(mat, 0);
-    const V128 m1 = mat4f::col(mat, 1);
-    const V128 m2 = mat4f::col(mat, 2);
-    V128 tc = v4f::mul_add(m0, v4f::splat(v4f::lane<0>(c)), mat4f::col(mat, 3));
-    tc = v4f::mul_add(m1, v4f::splat(v4f::lane<1>(c)), tc);
-    tc = v4f::mul_add(m2, v4f::splat(v4f::lane<2>(c)), tc);
-    V128 te = v4f::mul(v4f::abs(m0), v4f::splat(v4f::lane<0>(e)));
-    te = v4f::mul_add(v4f::abs(m1), v4f::splat(v4f::lane<1>(e)), te);
-    te = v4f::mul_add(v4f::abs(m2), v4f::splat(v4f::lane<2>(e)), te);
-    vec3f::store(out.min, v4f::sub(tc, te));
-    vec3f::store(out.max, v4f::add(tc, te));
+    const float lo[] = {box.min.x, box.min.y, box.min.z};
+    const float hi[] = {box.max.x, box.max.y, box.max.z};
+    V128 min = mat4f::col(mat, 3);
+    V128 max = min;
+    for (int c = 0; c < 3; ++c) {
+        const V128 column = mat4f::col(mat, c);
+        const V128 a = v4f::mul(column, v4f::splat(lo[c]));
+        const V128 b = v4f::mul(column, v4f::splat(hi[c]));
+        min = v4f::add(min, v4f::min(a, b));
+        max = v4f::add(max, v4f::max(a, b));
+    }
+    vec3f::store(out.min, min);
+    vec3f::store(out.max, max);
     return out;
 }
 
