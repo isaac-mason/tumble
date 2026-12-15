@@ -190,6 +190,20 @@ void test_capsule_supporting_face(TestCtx &ctx) {
     c = nullptr;
 }
 
+void test_capsule_short_tilted_supporting_face(TestCtx &ctx) {
+    dispatch::init();
+    Ref<Shape> c = capsule::create({.half_height_of_cylinder = 0.005f, .radius = 0.1f});
+    SupportingFaceResult io;
+    io.transform = mat4f::identity();
+    io.scale = vec3f::splat(1.0f);
+    capsule::get_supporting_face(io, vec3f::axis_y(), c, sub_shape::EMPTY_SUB_SHAPE_ID);
+    CHECK(ctx, io.face.num_vertices == 0);
+    capsule::get_supporting_face(io, vec3f::make(0, 4, -3), c, sub_shape::EMPTY_SUB_SHAPE_ID);
+    CHECK(ctx, io.face.num_vertices == 2);
+    CHECK(ctx, near3(io.face.vertices[0], 0, -0.075f, 0.06f, 1e-6f));
+    CHECK(ctx, near3(io.face.vertices[1], 0, -0.085f, 0.06f, 1e-6f));
+}
+
 void test_capsule_set_support(TestCtx &ctx) {
     dispatch::init();
 
@@ -198,24 +212,18 @@ void test_capsule_set_support(TestCtx &ctx) {
     sup.add_radius = 9.0f;
     sup.has_transform = true;
 
-    // include: a rounded segment, scaled by |scale.x|
-    capsule::set_support(sup, c, SupportFunctionMode::INCLUDE_CONVEX_RADIUS, vec3f::make(-3.0f, 3.0f, 3.0f));
+    // the segment, the radius reported, both scaled by |scale.x|
+    capsule::set_support(sup, c, vec3f::make(-3.0f, 3.0f, 3.0f));
     CHECK(ctx, sup.get_support == support::capsule_support);
     CHECK(ctx, sup.capsule.half_height == 3.0f);
-    CHECK(ctx, sup.capsule.radius == 1.5f);
-    CHECK(ctx, sup.convex_radius == 0.0f);
+    CHECK(ctx, sup.radius == 1.5f);
     CHECK(ctx, sup.add_radius == 0.0f);
     CHECK(ctx, !sup.has_transform);
 
-    // exclude: the bare segment, the radius reported
-    capsule::set_support(sup, c, SupportFunctionMode::EXCLUDE_CONVEX_RADIUS, vec3f::make(1.0f, 1.0f, 1.0f));
-    CHECK(ctx, sup.capsule.half_height == 1.0f);
-    CHECK(ctx, sup.capsule.radius == 0.0f);
-    CHECK(ctx, sup.convex_radius == 0.5f);
-
-    // evaluated: the cap's pole up the axis, the wall's radius across it, the segment's end without the radius
+    // evaluated with the radius included: the cap's pole up the axis, the wall's radius across it
     Support evaluated = support::create();
-    capsule::set_support(evaluated, c, SupportFunctionMode::INCLUDE_CONVEX_RADIUS, vec3f::make(1.0f, 1.0f, 1.0f));
+    capsule::set_support(evaluated, c, vec3f::make(1.0f, 1.0f, 1.0f));
+    support::include_radius(evaluated);
     Vec3f point = evaluated.get_support(evaluated, vec3f::make(0.0f, 2.0f, 0.0f));
     CHECK_NEAR(ctx, vec3f::x(point), 0.0f, 1e-6f);
     CHECK_NEAR(ctx, vec3f::y(point), 1.5f, 1e-6f);
@@ -225,16 +233,12 @@ void test_capsule_set_support(TestCtx &ctx) {
     CHECK_NEAR(ctx, vec3f::x(point), 0.0f, 1e-6f);
     CHECK_NEAR(ctx, vec3f::y(point), -1.0f - k, 1e-6f);
     CHECK_NEAR(ctx, vec3f::z(point), -k, 1e-6f);
-    capsule::set_support(evaluated, c, SupportFunctionMode::EXCLUDE_CONVEX_RADIUS, vec3f::make(1.0f, 1.0f, 1.0f));
+    // without it: the segment's end
+    capsule::set_support(evaluated, c, vec3f::make(1.0f, 1.0f, 1.0f));
     point = evaluated.get_support(evaluated, vec3f::make(1.0f, 1.0f, 0.0f));
     CHECK_NEAR(ctx, vec3f::x(point), 0.0f, 1e-6f);
     CHECK_NEAR(ctx, vec3f::y(point), 1.0f, 1e-6f);
     CHECK_NEAR(ctx, vec3f::z(point), 0.0f, 1e-6f);
-
-    // default reads as exclude for a capsule
-    capsule::set_support(sup, c, SupportFunctionMode::DEFAULT, vec3f::make(1.0f, 1.0f, 1.0f));
-    CHECK(ctx, sup.capsule.radius == 0.0f);
-    CHECK(ctx, sup.convex_radius == 0.5f);
 
     c = nullptr;
 }

@@ -20,8 +20,8 @@ const distanceDefaults = defaultsOf(Low.DistanceConstraint.defaultSettings, Low.
 
 /** the distance between a point on each body kept within [min, max]: a rope, a rod, a bungee */
 export function create(world: World, bodyA: BodyId, bodyB: BodyId, settings: DistanceConstraintSettings = {}): ConstraintId {
-    expectCommon(settings);
     const native = over(distanceDefaults(), settings);
+    expectCommon(native);
     if (native.minDistance >= 0 && native.maxDistance >= 0) {
         expect(native.minDistance <= native.maxDistance, 'minDistance is at most maxDistance');
     }

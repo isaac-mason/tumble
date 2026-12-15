@@ -37,19 +37,12 @@ void update(Shape *shape) {
     shape->volume = compute_sphere_volume(shapes::as<SphereShape>(shape).radius);
 }
 
-void set_support(Support &out, const Shape *shape, SupportFunctionMode mode, Vec3f scale) {
+void set_support(Support &out, const Shape *shape, Vec3f scale) {
     const float abs_scale = scalar::abs(vec3f::x(scale));  // uniform scale only
     out.get_support = support::sphere_support;
     out.has_transform = false;
     out.add_radius = 0.0f;
-
-    if (mode == SupportFunctionMode::INCLUDE_CONVEX_RADIUS) {
-        out.sphere.radius = shapes::as<SphereShape>(shape).radius * abs_scale;  // a sphere is a rounded point
-        out.convex_radius = 0.0f;
-    } else {
-        out.sphere.radius = 0.0f;  // core = origin, the radius is reported instead
-        out.convex_radius = shapes::as<SphereShape>(shape).radius * abs_scale;
-    }
+    out.radius = shapes::as<SphereShape>(shape).radius * abs_scale;
 }
 
 void compute_mass_properties(MassProperties &out, const Shape *shape) {
@@ -86,6 +79,7 @@ ShapeDef def() {
     shape_def.type = ShapeType::SPHERE;
     shape_def.destroy = destroy;
     shape_def.set_support = set_support;
+    shape_def.get_convex_geometry = convex::sphere_geometry;
     shape_def.compute_mass_properties = compute_mass_properties;
     shape_def.get_surface_normal = get_surface_normal;
     shape_def.get_supporting_face = get_supporting_face;
@@ -118,53 +112,6 @@ void collide_point_vs_sphere(CollidePointCollector &collector, const CollidePoin
 
 /* collide shape */
 
-void collide_sphere_vs_sphere(CollideShapeCollector &collector, const CollideShapeSettings &settings,
-                              const Shape *shape_a, const SubShapeIdBuilder &sub_shape_id_a, const Transform &transform_a,
-                              const Shape *shape_b, const SubShapeIdBuilder &sub_shape_id_b, const Transform &transform_b) {
-    // optimized case for sphere vs sphere: simpler than gjk, just check distance between centers
-
-    // apply accumulated scale to radii (uniform scale, using x component)
-    const float radius_a = shapes::as<SphereShape>(shape_a).radius * scalar::abs(vec3f::x(transform_a.scale));
-    const float radius_b = shapes::as<SphereShape>(shape_b).radius * scalar::abs(vec3f::x(transform_b.scale));
-
-    // distance between centers
-    const Vec3f delta = vec3f::subtract(transform_b.position, transform_a.position);
-    const float dist_sq = vec3f::squared_length(delta);
-    const float radius_sum = radius_a + radius_b;
-
-    // no collision if the gap is wider than the speculative distance
-    const float reach = radius_sum + settings.max_separation_distance;
-    if (dist_sq >= reach * reach) {
-        return;
-    }
-
-    const float dist = scalar::sqrt(dist_sq);
-    const float penetration = radius_sum - dist;
-
-    if (-penetration >= collector.early_out_fraction) {
-        return;
-    }
-
-    // normal from a to b
-    Vec3f normal;
-    if (dist > 0.0f) {
-        normal = vec3f::scale(delta, 1.0f / dist);
-    } else {
-        // spheres at same position, use arbitrary normal
-        normal = vec3f::make(0.0f, 1.0f, 0.0f);
-    }
-
-    // report hit; a sphere has no supporting face
-    CollideShapeHit hit = collide_shape::create_hit();
-    hit.point_a = vec3f::scale_and_add(transform_a.position, normal, radius_a);
-    hit.point_b = vec3f::scale_and_add(transform_b.position, normal, -radius_b);
-    hit.penetration_axis = normal;
-    hit.penetration = penetration;
-    hit.sub_shape_id_a = sub_shape_id_a.value;
-    hit.sub_shape_id_b = sub_shape_id_b.value;
-    hit.body_id_b = collector.body_id_b;
-    collide_shape::add_hit(collector, hit);
-}
 
 }  // namespace sphere
 

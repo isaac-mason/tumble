@@ -98,29 +98,33 @@ void collide_point_vs_offset_center_of_mass(CollidePointCollector &collector, co
 
 // a transform places a shape's origin (where its geometry is), not its centre of mass, so the dispatch is a pass through
 
-void collide_offset_center_of_mass_vs_shape(CollideShapeCollector &collector, const CollideShapeSettings &settings,
+template <typename Out>
+void collide_offset_center_of_mass_vs_shape(Out &collector, const CollideShapeSettings &settings,
                                             const Shape *shape_a, const SubShapeIdBuilder &sub_shape_id_a,
                                             const Transform &transform_a, const Shape *shape_b,
                                             const SubShapeIdBuilder &sub_shape_id_b, const Transform &transform_b) {
     // dispatch to inner shape vs shape b
     const Shape *inner = shapes::as<OffsetCenterOfMassShape>(shape_a).shape;
-    const CollideShapeVsShapeFn fn = shapes::collide_fn(inner->type, shape_b->type);
+    const auto fn = shapes::Walk<Out>::fn(inner->type, shape_b->type);
     if (fn == nullptr) return;
 
     fn(collector, settings, inner, sub_shape_id_a, transform_a, shape_b, sub_shape_id_b, transform_b);
 }
+TUMBLE_INSTANTIATE_WALK(collide_offset_center_of_mass_vs_shape)
 
-void collide_shape_vs_offset_center_of_mass(CollideShapeCollector &collector, const CollideShapeSettings &settings,
+template <typename Out>
+void collide_shape_vs_offset_center_of_mass(Out &collector, const CollideShapeSettings &settings,
                                             const Shape *shape_a, const SubShapeIdBuilder &sub_shape_id_a,
                                             const Transform &transform_a, const Shape *shape_b,
                                             const SubShapeIdBuilder &sub_shape_id_b, const Transform &transform_b) {
     // dispatch to shape a vs inner shape
     const Shape *inner = shapes::as<OffsetCenterOfMassShape>(shape_b).shape;
-    const CollideShapeVsShapeFn fn = shapes::collide_fn(shape_a->type, inner->type);
+    const auto fn = shapes::Walk<Out>::fn(shape_a->type, inner->type);
     if (fn == nullptr) return;
 
     fn(collector, settings, shape_a, sub_shape_id_a, transform_a, inner, sub_shape_id_b, transform_b);
 }
+TUMBLE_INSTANTIATE_WALK(collide_shape_vs_offset_center_of_mass)
 
 /* cast shape vs shape */
 

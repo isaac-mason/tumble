@@ -4,6 +4,7 @@ import {
     box,
     createWorld,
     createWorldSettings,
+    Dof,
     enableCollision,
     init,
     MotionQuality,
@@ -78,11 +79,36 @@ function fire(): void {
     addBody(bodies, body, palette.light);
 }
 
+// one post halfway through each plank's first turn
+const post = box.create({ halfExtents: [0.15, 1, 0.15] });
+const plank = box.create({ halfExtents: [3, 0.15, 0.12] });
+for (let i = 0; i < 2; i++) {
+    const z = -5 - 8 * i;
+    const obstacle = rigidBody.create(world, {
+        shape: post,
+        objectLayer: notMoving,
+        motionType: MotionType.STATIC,
+        position: [-7.4, 1, z - 0.7],
+    });
+    addBody(bodies, obstacle);
+    const blade = rigidBody.create(world, {
+        shape: plank,
+        objectLayer: moving,
+        motionType: MotionType.DYNAMIC,
+        position: [-10, 1.5, z],
+        motionQuality: i === 0 ? MotionQuality.LINEAR_CAST : MotionQuality.LINEAR_ANGULAR_CAST,
+        allowedDegreesOfFreedom: Dof.ROTATION_Y,
+        angularDamping: 0,
+    });
+    rigidBody.setAngularVelocity(world, blade, [0, 31.46, 0]);
+    addBody(bodies, blade);
+}
+
 const panel = createPanel('continuous collision');
 panel.button('fire another', fire);
 addOverlayControls(overlay, panel);
 const stepTime = addWorldStats(panel, world);
-createInfo('a ball fired at 3.6 km/s hits the walls because its linear cast motion quality sweeps it each step');
+createInfo('linear cast catches the ball but misses the spinning tip. linear-angular cast stops the other plank at its post');
 
 loop(
     stepTime,

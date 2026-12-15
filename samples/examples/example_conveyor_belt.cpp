@@ -48,11 +48,11 @@ static const Belt *belt_of(BodyId id) {
     return nullptr;
 }
 
-static void add_belt(const RigidBody *body, bool angular, Vec3f local_velocity) {
-    state.belts[state.belt_count++] = {body->id, angular, local_velocity};
+static void add_belt(BodyId body, bool angular, Vec3f local_velocity) {
+    state.belts[state.belt_count++] = {body, angular, local_velocity};
 }
 
-static RigidBody *add_body(World &world, Shape *shape, bool moving, Vec3f position, Quatf quaternion, float friction) {
+static BodyId add_body(World &world, Shape *shape, bool moving, Vec3f position, Quatf quaternion, float friction) {
     RigidBodySettings settings;
     settings.shape = shape;
     settings.object_layer = moving ? state.layers.moving : state.layers.not_moving;
@@ -65,49 +65,46 @@ static RigidBody *add_body(World &world, Shape *shape, bool moving, Vec3f positi
 }
 
 /** the surface velocity of b relative to a, from whichever of them is a belt */
-static void move_surfaces(ContactSettings &settings, const RigidBody *a, const RigidBody *b,
+static void move_surfaces(const World &world, ContactSettings &settings, BodyId a, BodyId b,
                           const Belt *belt_a, const Belt *belt_b) {
     const bool linear_a = belt_a != nullptr && !belt_a->angular;
     const bool linear_b = belt_b != nullptr && !belt_b->angular;
     if (linear_a || linear_b) {
-        const Vec3f velocity_a = linear_a ? vec3f::transform_quat(belt_a->local_velocity, a->quaternion) : vec3f::zero();
-        const Vec3f velocity_b = linear_b ? vec3f::transform_quat(belt_b->local_velocity, b->quaternion) : vec3f::zero();
+        const Vec3f velocity_a = linear_a ? vec3f::transform_quat(belt_a->local_velocity, rigid_body::get_quaternion(world, a)) : vec3f::zero();
+        const Vec3f velocity_b = linear_b ? vec3f::transform_quat(belt_b->local_velocity, rigid_body::get_quaternion(world, b)) : vec3f::zero();
         settings.relative_linear_surface_velocity = vec3f::subtract(velocity_b, velocity_a);
     }
     const bool angular_a = belt_a != nullptr && belt_a->angular;
     const bool angular_b = belt_b != nullptr && belt_b->angular;
     if (angular_a || angular_b) {
-        const Vec3f turn_a = angular_a ? vec3f::transform_quat(belt_a->local_velocity, a->quaternion) : vec3f::zero();
-        const Vec3f turn_b = angular_b ? vec3f::transform_quat(belt_b->local_velocity, b->quaternion) : vec3f::zero();
+        const Vec3f turn_a = angular_a ? vec3f::transform_quat(belt_a->local_velocity, rigid_body::get_quaternion(world, a)) : vec3f::zero();
+        const Vec3f turn_b = angular_b ? vec3f::transform_quat(belt_b->local_velocity, rigid_body::get_quaternion(world, b)) : vec3f::zero();
         // the angular velocity is about a's centre of mass: b's turning moves a's centre relative to b's
         settings.relative_linear_surface_velocity =
-            angular_b ? vec3f::cross(turn_b, vec3f::subtract(a->center_of_mass_position, b->center_of_mass_position)) : vec3f::zero();
+            angular_b ? vec3f::cross(turn_b, vec3f::subtract(rigid_body::get_center_of_mass_position(world, a), rigid_body::get_center_of_mass_position(world, b))) : vec3f::zero();
         settings.relative_angular_surface_velocity = vec3f::subtract(turn_b, turn_a);
     }
 }
 
 /** a contact with a belt on either side, given the belt's surface velocity */
-static void move_belt_contact(World &world, ContactEvent &contact) {
+static void move_belt_contact(ContactListener &listener, const ContactEvent &contact, ContactSettings &settings) {
+    const World &world = *static_cast<const World *>(listener.context);
     const Belt *belt_a = belt_of(contact.body_id_a);
     const Belt *belt_b = belt_of(contact.body_id_b);
     if (belt_a == nullptr && belt_b == nullptr) return;
-    const RigidBody *a = rigid_body::get(world, contact.body_id_a);
-    const RigidBody *b = rigid_body::get(world, contact.body_id_b);
-    move_surfaces(events::change_contact(contact), a, b, belt_a, belt_b);
+    move_surfaces(world, settings, contact.body_id_a, contact.body_id_b, belt_a, belt_b);
 }
 
-/** the step's phases, the belts' contacts given their surface velocities between the narrowphase and the solve */
+/** the belts' contacts given their surface velocities as the step finds them */
 static void step_world(App &app, float delta_time) {
     World &world = *app.world;
-    update::step_begin(world, delta_time);
-    do {
-        update::find_pairs(world);
-        update::narrowphase(world);
-    } while (world.events.woken > 0);
-    for (uint32_t i = 0; i < world.events.contacts_added.length; i++) move_belt_contact(world, world.events.contacts_added[i]);
-    for (uint32_t i = 0; i < world.events.contacts_persisted.length; i++) move_belt_contact(world, world.events.contacts_persisted[i]);
-    update::solve(world);
-    update::step_end(world);
+    ContactListener listener = {};
+    listener.on_contact_added = move_belt_contact;
+    listener.on_contact_persisted = move_belt_contact;
+    listener.context = &world;
+    world::set_contact_listener(world, &listener);
+    world::step(world, delta_time);
+    world::set_contact_listener(world, nullptr);
 }
 
 static void init(App &app) {

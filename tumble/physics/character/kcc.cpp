@@ -52,10 +52,10 @@ struct IgnoreSingleBodyChainedBodyFilter {
     void *inner_body_filter_context;
 };
 
-static bool ignore_single_body_chained_body_filter(const RigidBody *body, void *context) {
+static bool ignore_single_body_chained_body_filter(BodyId body_id, void *context) {
     const IgnoreSingleBodyChainedBodyFilter &state = *static_cast<const IgnoreSingleBodyChainedBodyFilter *>(context);
-    if (body->id == state.body_id) return false;
-    if (state.inner_body_filter != nullptr) return state.inner_body_filter(body, state.inner_body_filter_context);
+    if (body_id == state.body_id) return false;
+    if (state.inner_body_filter != nullptr) return state.inner_body_filter(body_id, state.inner_body_filter_context);
     return true;
 }
 
@@ -160,7 +160,6 @@ KCC *create(const KCCSettings &settings, Vec3f position, Quatf quaternion) {
     character->ground.position = vec3f::make(0.0f, 0.0f, 0.0f);
 
     character->user_data = settings.user_data;
-    character->observes_contacts = settings.observes_contacts;
     character->inner_rigid_body_id = body_id::INVALID_BODY_ID;
     character->inner_rigid_body_shape = settings.inner_rigid_body_shape;
     character->inner_rigid_body_object_layer = settings.inner_rigid_body_object_layer;
@@ -184,6 +183,7 @@ static Transform shape_transform_at(const KCC &character, Vec3f position) {
 }
 
 void add(World &world, KCC &character) {
+    TUMBLE_ASSERT(!world::is_stepping(world));
     if (character.inner_rigid_body_id != body_id::INVALID_BODY_ID) return;
 
     if (character.inner_rigid_body_shape == nullptr) return;
@@ -193,23 +193,22 @@ void add(World &world, KCC &character) {
     settings.object_layer = character.inner_rigid_body_object_layer;
     settings.motion_type = MotionType::KINEMATIC;
     settings.user_data = character.user_data;
-    settings.observes_contacts = character.observes_contacts;
     settings.position = get_inner_body_position(character);
     settings.quaternion = character.quaternion;
     // disable sleeping so sensor contacts keep coming
     settings.allow_sleeping = false;
 
-    RigidBody *inner_rigid_body = rigid_body::create(world, settings);
-    if (inner_rigid_body == nullptr) return;
-    character.inner_rigid_body_id = inner_rigid_body->id;
+    const BodyId inner_rigid_body_id = rigid_body::create(world, settings);
+    if (inner_rigid_body_id == body_id::INVALID_BODY_ID) return;
+    character.inner_rigid_body_id = inner_rigid_body_id;
     character.world = &world;
 }
 
 void remove(World &world, KCC &character) {
+    TUMBLE_ASSERT(!world::is_stepping(world));
     if (character.inner_rigid_body_id == body_id::INVALID_BODY_ID) return;
 
-    RigidBody *inner_rigid_body = rigid_body::get(world, character.inner_rigid_body_id);
-    if (inner_rigid_body != nullptr) rigid_body::remove(world, inner_rigid_body);
+    rigid_body::remove(world, character.inner_rigid_body_id);
 
     character.inner_rigid_body_id = body_id::INVALID_BODY_ID;
     character.world = nullptr;
@@ -259,30 +258,30 @@ static Vec3f calculate_character_ground_velocity(const KCC &character, Vec3f bod
 }
 
 /** the body's velocities (zero for static), as the listener adjusts them (a conveyor belt on a static body) */
-static void get_adjusted_body_velocity(const KCC &character, const RigidBody &body, const KCC::Listener *listener, Vec3f &out_linear_velocity,
+static void get_adjusted_body_velocity(const Bodies &pool, const KCC &character, const RigidBody &body, const KCC::Listener *listener, Vec3f &out_linear_velocity,
                                        Vec3f &out_angular_velocity) {
     if (body.motion_type == MotionType::DYNAMIC || body.motion_type == MotionType::KINEMATIC) {
-        out_linear_velocity = body.motion_properties.linear_velocity;
-        out_angular_velocity = body.motion_properties.angular_velocity;
+        out_linear_velocity = bodies::linear_velocity(pool, body);
+        out_angular_velocity = bodies::angular_velocity(pool, body);
     } else {
         out_linear_velocity = vec3f::make(0.0f, 0.0f, 0.0f);
         out_angular_velocity = vec3f::make(0.0f, 0.0f, 0.0f);
     }
 
     if (listener != nullptr && listener->on_adjust_body_velocity != nullptr) {
-        listener->on_adjust_body_velocity(character, body, out_linear_velocity, out_angular_velocity, listener->context);
+        listener->on_adjust_body_velocity(character, body.id, out_linear_velocity, out_angular_velocity, listener->context);
     }
 }
 
 /** a contact's properties from a hit on `body`: position on the body, normals, distance, ids, motion type and point velocity */
-static void fill_contact_properties(KCC::Contact &contact, const KCC &character, const RigidBody &body, const KCC::Listener *listener,
+static void fill_contact_properties(KCC::Contact &contact, const Bodies &pool, const KCC &character, const RigidBody &body, const KCC::Listener *listener,
                                     Vec3f point_b, Vec3f contact_normal, float distance, SubShapeId sub_shape_id) {
     // position is the contact point on shape b (the world body)
     contact.position = point_b;
     contact.contact_normal = contact_normal;
 
-    // the geometric surface normal, more stable than the contact normal from gjk / epa
-    contact.surface_normal = rigid_body::get_world_space_surface_normal(&body, sub_shape_id, contact.position);
+    // the geometric surface normal, more stable than the contact normal from the collision
+    contact.surface_normal = bodies::get_world_space_surface_normal(body, bodies::sim(pool, body), sub_shape_id, contact.position);
 
     // flip surface normal if hitting back face
     if (vec3f::dot(contact.contact_normal, contact.surface_normal) < BACK_FACE_FLIP_THRESHOLD) {
@@ -303,20 +302,20 @@ static void fill_contact_properties(KCC::Contact &contact, const KCC &character,
 
     // point velocity: v_point = v_linear + w x (position - centre of mass)
     Vec3f linear_velocity, angular_velocity;
-    get_adjusted_body_velocity(character, body, listener, linear_velocity, angular_velocity);
-    Vec3f r = vec3f::subtract(contact.position, body.center_of_mass_position);
+    get_adjusted_body_velocity(pool, character, body, listener, linear_velocity, angular_velocity);
+    Vec3f r = vec3f::subtract(contact.position, bodies::sim(pool, body).center_of_mass_position);
     const Vec3f angular_component = vec3f::cross(angular_velocity, r);
     contact.linear_velocity = vec3f::add(linear_velocity, angular_component);
 }
 
 
 /** false when the listener rejects the contact; a removed body's contact is kept */
-static bool validate_contact(World &world, const KCC &character, const KCC::Contact &contact, const KCC::Listener *listener) {
+static bool validate_contact(const World &world, const KCC &character, const KCC::Contact &contact, const KCC::Listener *listener) {
     if (listener == nullptr || listener->on_contact_validate == nullptr) return true;
-    const RigidBody *body = rigid_body::get(world, contact.body_id);
+    const RigidBody *body = bodies::get(world.bodies, contact.body_id);
     if (body == nullptr) return true;
     // the contact normal points toward the character, the callback's into the body
-    return listener->on_contact_validate(character, *body, contact.sub_shape_id, contact.position, vec3f::negate(contact.contact_normal),
+    return listener->on_contact_validate(character, body->id, contact.sub_shape_id, contact.position, vec3f::negate(contact.contact_normal),
                                          listener->context);
 }
 
@@ -328,9 +327,9 @@ static void push_event(KCC &character, KCC::ContactEventKind kind, const KCC::Co
  * the contact met: added, or persisted the first time this frame, its settings the listener's to change; met again this
  * frame, the settings it was first given
  */
-static void contact_added(World &world, KCC &character, const KCC::Contact &contact, const KCC::Listener *listener,
+static void contact_added(const World &world, KCC &character, const KCC::Contact &contact, const KCC::Listener *listener,
                           KCC::ContactSettings &io_settings) {
-    const RigidBody *body = rigid_body::get(world, contact.body_id);
+    const RigidBody *body = bodies::get(world.bodies, contact.body_id);
     const Vec3f normal = vec3f::negate(contact.contact_normal);
 
     KCC::TrackedContact *tracked = find_tracked_contact(character, contact.body_id, contact.sub_shape_id);
@@ -338,7 +337,7 @@ static void contact_added(World &world, KCC &character, const KCC::Contact &cont
         if (++tracked->count == 1) {
             if (body != nullptr) {
                 if (listener != nullptr && listener->on_contact_persisted != nullptr) {
-                    listener->on_contact_persisted(character, *body, contact.sub_shape_id, contact.position, normal, io_settings, listener->context);
+                    listener->on_contact_persisted(character, body->id, contact.sub_shape_id, contact.position, normal, io_settings, listener->context);
                 }
                 push_event(character, KCC::ContactEventKind::PERSISTED, contact);
             }
@@ -349,7 +348,7 @@ static void contact_added(World &world, KCC &character, const KCC::Contact &cont
     } else {
         if (body != nullptr) {
             if (listener != nullptr && listener->on_contact_added != nullptr) {
-                listener->on_contact_added(character, *body, contact.sub_shape_id, contact.position, normal, io_settings, listener->context);
+                listener->on_contact_added(character, body->id, contact.sub_shape_id, contact.position, normal, io_settings, listener->context);
             }
             push_event(character, KCC::ContactEventKind::ADDED, contact);
         }
@@ -364,7 +363,7 @@ static void contact_added(World &world, KCC &character, const KCC::Contact &cont
 // the collide collector: every hit at a position into a contact list
 
 struct CollideCollectorContext {
-    World *world;
+    const World *world;
     const KCC *character;
     const KCC::Listener *listener;
     collections::Array<KCC::Contact> *contacts;
@@ -411,7 +410,7 @@ static void character_collide_add_hit(CollideShapeCollector &collector, const Co
         }
     }
 
-    const RigidBody *body = rigid_body::get(*context.world, hit.body_id_b);
+    const RigidBody *body = bodies::get(context.world->bodies, hit.body_id_b);
     if (body == nullptr) return;
 
     KCC::Contact *contact = acquire_contact(contacts);
@@ -424,7 +423,7 @@ static void character_collide_add_hit(CollideShapeCollector &collector, const Co
     }
 
     // distance is negative penetration (negative = penetrating); a static collision has no sweep fraction
-    fill_contact_properties(*contact, *context.character, *body, context.listener, hit.point_b, contact_normal, -hit.penetration,
+    fill_contact_properties(*contact, context.world->bodies, *context.character, *body, context.listener, hit.point_b, contact_normal, -hit.penetration,
                             hit.sub_shape_id_b);
     contact->fraction = 0.0f;
     contact->had_collision = false;
@@ -444,7 +443,7 @@ static void sort_contacts(collections::Array<KCC::Contact> &contacts) {
  * off their distances. `contacts` is cleared first
  */
 /** as get_contacts_at_position, for a shape the character may not have: set_shape tries one before taking it */
-static void get_contacts_with_shape(KCC &character, const Shape *shape, World &world, Vec3f position, Vec3f movement_direction,
+static void get_contacts_with_shape(KCC &character, const Shape *shape, const World &world, Vec3f position, Vec3f movement_direction,
                                     const Filter &filter, const KCC::Listener *listener,
                                     collections::Array<KCC::Contact> &contacts) {
     contacts.length = 0;
@@ -479,7 +478,7 @@ static void get_contacts_with_shape(KCC &character, const Shape *shape, World &w
     for (uint32_t i = 0; i < contacts.length; i++) contacts[i].distance -= character.character_padding;
 }
 
-static void get_contacts_at_position(KCC &character, World &world, Vec3f position, Vec3f movement_direction,
+static void get_contacts_at_position(KCC &character, const World &world, Vec3f position, Vec3f movement_direction,
                                      const Filter &filter, const KCC::Listener *listener, collections::Array<KCC::Contact> &contacts) {
     get_contacts_with_shape(character, character.shape, world, position, movement_direction, filter, listener, contacts);
 }
@@ -487,15 +486,13 @@ static void get_contacts_at_position(KCC &character, World &world, Vec3f positio
 // the cast collector: the earliest accepted hit along a sweep
 
 struct CastCollectorContext {
-    World *world;
+    const World *world;
     const KCC *character;
     const KCC::Listener *listener;
     const collections::Array<KCC::IgnoredContact> *ignored_contacts;
     Vec3f displacement;
     KCC::Contact *out_contact;
     bool has_hit;
-    /** hits at fraction 0, the contacts the character already penetrates, are left to the collide collector */
-    bool ignore_initial_overlap;
 };
 
 static void character_cast_add_hit(CastShapeCollector &collector, const CastShapeHit &hit) {
@@ -503,11 +500,7 @@ static void character_cast_add_hit(CastShapeCollector &collector, const CastShap
 
     if (hit.status != CastShapeStatus::COLLIDING) return;
 
-    // only accept hits earlier than current best
-    if (hit.fraction >= collector.early_out_fraction) return;
-
-    // ignore collisions at fraction = 0 when asked: the already-penetrating contacts the collide collector handles
-    if (context.ignore_initial_overlap && hit.fraction <= 0.0f) return;
+    if (hit.fraction <= 0.0f || hit.fraction >= collector.early_out_fraction) return;
 
     // ignore penetrations we're moving away from
     if (vec3f::dot(hit.normal, context.displacement) >= 0.0f) return;
@@ -520,7 +513,7 @@ static void character_cast_add_hit(CastShapeCollector &collector, const CastShap
         }
     }
 
-    const RigidBody *body = rigid_body::get(*context.world, hit.body_id_b);
+    const RigidBody *body = bodies::get(context.world->bodies, hit.body_id_b);
     if (body == nullptr) return;
 
     // sensors don't affect character movement, only detection
@@ -528,7 +521,7 @@ static void character_cast_add_hit(CastShapeCollector &collector, const CastShap
 
     KCC::Contact contact;
     reset_contact(contact);
-    fill_contact_properties(contact, *context.character, *body, context.listener, hit.point_b, hit.normal, -hit.penetration_depth,
+    fill_contact_properties(contact, context.world->bodies, *context.character, *body, context.listener, hit.point_b, hit.normal, -hit.penetration_depth,
                             hit.sub_shape_id_b);
     contact.fraction = hit.fraction;
     contact.had_collision = true;
@@ -590,14 +583,15 @@ static bool correct_fraction_for_character_padding(Support &character_support, c
 
     if (!shapes::is_convex(shape)) return false;
 
-    // at the convex level, cast the shape (its convex radius included) against the polygon (its padding added by its
-    // support), so neither has a radius left for the cast to keep apart
-    shapes::set_shape_support(character_support, shape, SupportFunctionMode::INCLUDE_CONVEX_RADIUS, transform.scale);
+    // at the convex level, cast the shape's core, its radius kept apart, against the polygon (its padding added by its
+    // support)
+    shapes::set_shape_support(character_support, shape, transform.scale);
 
     const Mat4f matrix = mat4f::from_rotation_translation(transform.quaternion, transform.position);
 
     GjkCastShapeResult result = gjk::create_gjk_cast_shape_result();
-    gjk::cast_shape(result, matrix, character_support, polygon, displacement, PADDING_CORRECTION_TOLERANCE, 0.0f, 0.0f, io_fraction);
+    gjk::cast_shape(result, matrix, character_support, polygon, displacement, PADDING_CORRECTION_TOLERANCE, character_support.radius, 0.0f,
+                    io_fraction);
 
     if (result.hit) {
         io_fraction = result.lambda;
@@ -611,9 +605,9 @@ static bool correct_fraction_for_character_padding(Support &character_support, c
  * fraction then corrected so the padding touches what it hits; initial overlaps are ignored. true with the earliest
  * accepted contact in `out`, false if the path is clear
  */
-static bool validate_movement(KCC::Contact &out, KCC &character, World &world, Vec3f position, Vec3f displacement,
-                              const Filter &filter, const KCC::Listener *listener,
-                              const collections::Array<KCC::IgnoredContact> *ignored_contacts) {
+static bool get_first_contact_for_sweep(KCC::Contact &out, KCC &character, const World &world, Vec3f position, Vec3f displacement,
+                                        const Filter &filter, const KCC::Listener *listener,
+                                        const collections::Array<KCC::IgnoredContact> *ignored_contacts) {
     const float displacement_len_sq = vec3f::squared_length(displacement);
     if (displacement_len_sq < 1.0e-8f) return false;
 
@@ -628,33 +622,34 @@ static bool validate_movement(KCC::Contact &out, KCC &character, World &world, V
     settings.collide_with_backfaces_triangles = character.back_face_mode == KCC::BackFaceMode::COLLIDE;
     settings.collide_with_backfaces_convex = false;
     settings.collide_only_with_active_edges = true;
-    settings.use_shrunken_shape_and_convex_radius = true;
     settings.return_deepest_point = false;
 
-    CastCollectorContext context = {&world, &character, listener, ignored_contacts, displacement, &out, false, true};
+    CastCollectorContext context = {&world, &character, listener, ignored_contacts, displacement, &out, false};
     CastShapeCollector collector = cast_shape::create_collector(CollectorKind::CUSTOM);
     collector.custom_add_hit = character_cast_add_hit;
     collector.context = &context;
-    // allow the cast beyond 1 for the padding correction
-    collector.early_out_fraction = 1.0f + character_padding_fraction;
+    collector.early_out_fraction = 1.0f;
 
     IgnoreSingleBodyChainedBodyFilter ignore_inner_body;
     const Filter &chained_filter = chain_ignore_single_body(character, filter, ignore_inner_body);
 
-    query::cast_shape(world, collector, settings, character.shape, transform, displacement, chained_filter);
-
+    const float sweep_fraction = 1.0f + character_padding_fraction;
+    query::cast_shape(world, collector, settings, character.shape, transform, vec3f::scale(displacement, sweep_fraction), chained_filter);
     if (!context.has_hit) return false;
+    out.fraction *= sweep_fraction;
 
     // correct the fraction so the padding, not the shape, touches the face hit
     bool corrected = false;
-    const RigidBody *hit_body = rigid_body::get(world, out.body_id);
+    const RigidBody *hit_body = bodies::get(world.bodies, out.body_id);
     if (hit_body != nullptr) {
         // the supporting face against the contact normal, the direction in the body's local space
         Vec3f direction = vec3f::negate(out.contact_normal);
-        Quatf inverse_rotation = quatf::conjugate(hit_body->quaternion);
+        const BodySim &hit_sim = bodies::sim(world.bodies, *hit_body);
+        Quatf inverse_rotation = quatf::conjugate(hit_sim.quaternion);
         direction = vec3f::transform_quat(direction, inverse_rotation);
 
-        const Mat4f hit_body_transform = mat4f::from_rotation_translation(hit_body->quaternion, hit_body->position);
+        const Vec3f relative_position = vec3f::subtract(hit_sim.position, transform.position);
+        const Mat4f hit_body_transform = mat4f::from_rotation_translation(hit_sim.quaternion, relative_position);
 
         SupportingFace hit_face;
         const Vec3f unit_scale = vec3f::make(1.0f, 1.0f, 1.0f);
@@ -664,13 +659,12 @@ static bool validate_movement(KCC::Contact &out, KCC &character, World &world, V
         if (hit_face.num_vertices >= 2) {
             // the face inflated by the character padding
             Support polygon = support::create();
-            support::set_polygon_support(polygon, hit_face.vertices, hit_face.num_vertices, 0.0f);
+            support::set_polygon_support(polygon, hit_face.vertices, hit_face.num_vertices);
             polygon.add_radius = character.character_padding;
 
             Support character_support = support::create();
-            float fraction = out.fraction + character_padding_fraction;
-            corrected = correct_fraction_for_character_padding(character_support, character.shape, transform, displacement, polygon, fraction);
-            if (corrected) out.fraction = fraction;
+            const Transform start = transform::make(vec3f::zero(), transform.quaternion);
+            corrected = correct_fraction_for_character_padding(character_support, character.shape, start, displacement, polygon, out.fraction);
         }
     }
 
@@ -680,40 +674,6 @@ static bool validate_movement(KCC::Contact &out, KCC &character, World &world, V
     out.fraction = scalar::min(out.fraction, 1.0f);
 
     return true;
-}
-
-/**
- * the first contact along the displacement, the shape cast inflated by its padding so what it hits is what the padding
- * touches; initial overlaps count. true with the earliest accepted contact in `out`, false if the path is clear
- */
-static bool get_first_contact_for_sweep(KCC::Contact &out, KCC &character, World &world, Vec3f position, Vec3f displacement,
-                                        const Filter &filter, const KCC::Listener *listener,
-                                        const collections::Array<KCC::IgnoredContact> *ignored_contacts) {
-    reset_contact(out);
-
-    const Transform transform = shape_transform_at(character, position);
-
-    CastShapeSettings settings = cast_shape::default_settings();
-    settings.extra_convex_radius = character.character_padding;
-    settings.collide_with_backfaces_triangles = character.back_face_mode == KCC::BackFaceMode::COLLIDE;
-    settings.collide_with_backfaces_convex = false;
-    settings.collide_only_with_active_edges = true;
-    settings.use_shrunken_shape_and_convex_radius = true;
-    settings.return_deepest_point = false;
-
-    CastCollectorContext context = {&world, &character, listener, ignored_contacts, displacement, &out, false, false};
-    CastShapeCollector collector = cast_shape::create_collector(CollectorKind::CUSTOM);
-    collector.custom_add_hit = character_cast_add_hit;
-    collector.context = &context;
-    // as jolt's 1 + FLT_MIN, which is 1 in floats: a hit must come before the end of the sweep
-    collector.early_out_fraction = 1.0f;
-
-    IgnoreSingleBodyChainedBodyFilter ignore_inner_body;
-    const Filter &chained_filter = chain_ignore_single_body(character, filter, ignore_inner_body);
-
-    query::cast_shape(world, collector, settings, character.shape, transform, displacement, chained_filter);
-
-    return context.has_hit;
 }
 
 /**
@@ -832,10 +792,11 @@ static void apply_impulse_to_body(World &world, const KCC &character, const KCC:
     if (contact.is_sensor) return;
     if (!contact.can_receive_impulses) return;
 
-    RigidBody *body = rigid_body::get(world, contact.body_id);
+    RigidBody *body = bodies::get(world.bodies, contact.body_id);
     if (body == nullptr) return;
 
-    const MotionProperties &mp = body->motion_properties;
+    const BodySim &body_sim = bodies::sim(world.bodies, *body);
+    const MotionProperties &mp = body_sim.motion;
     const float inv_mass = mp.inv_mass;
     if (inv_mass <= 0.0f) return;
 
@@ -853,9 +814,9 @@ static void apply_impulse_to_body(World &world, const KCC &character, const KCC:
     if (delta_velocity < 0.0f) return;
 
     // 1/m_eff = 1/m + (r x n) . I^-1 (r x n)
-    Vec3f r = vec3f::subtract(contact.position, body->center_of_mass_position);
+    Vec3f r = vec3f::subtract(contact.position, body_sim.center_of_mass_position);
     const Vec3f jacobian = vec3f::cross(r, contact.contact_normal);
-    const Vec3f inv_inertia_jacobian = motion_properties::multiply_world_space_inverse_inertia_by_vector(mp, body->quaternion, jacobian);
+    const Vec3f inv_inertia_jacobian = motion_properties::multiply_world_space_inverse_inertia_by_vector(mp, body_sim.quaternion, jacobian);
     const float inv_effective_mass = inv_mass + vec3f::dot(jacobian, inv_inertia_jacobian);
 
     // clamp impulse by max strength (p = f dt)
@@ -867,7 +828,7 @@ static void apply_impulse_to_body(World &world, const KCC &character, const KCC:
     const float impulse_dot_up = vec3f::dot(world_impulse, character.up);
     if (impulse_dot_up < 0.0f) world_impulse = vec3f::scale_and_add(world_impulse, character.up, -impulse_dot_up);
 
-    rigid_body::add_impulse_at_position(world, body, world_impulse, contact.position);
+    rigid_body::add_impulse_at_position(world, body->id, world_impulse, contact.position);
 }
 
 /**
@@ -1044,9 +1005,9 @@ static float solve_constraints(KCC &character, World &world, Vec3f &velocity, fl
         // the listener may change the new velocity
         if (listener != nullptr && listener->on_contact_solve != nullptr) {
             const KCC::Contact &contact = *active_constraint->contact;
-            const RigidBody *body = rigid_body::get(world, contact.body_id);
+            const RigidBody *body = bodies::get(world.bodies, contact.body_id);
             if (body != nullptr) {
-                listener->on_contact_solve(character, *body, contact.sub_shape_id, contact.position, contact.contact_normal, contact.linear_velocity,
+                listener->on_contact_solve(character, body->id, contact.sub_shape_id, contact.position, contact.contact_normal, contact.linear_velocity,
                                            velocity, new_velocity, listener->context);
             }
         }
@@ -1149,11 +1110,11 @@ static void update_supporting_contact(KCC &character, World &world, bool skip_co
             if (contact.motion_type != MotionType::KINEMATIC || !supported) {
                 avg_velocity = vec3f::add(avg_velocity, contact.linear_velocity);
             } else {
-                const RigidBody *body = rigid_body::get(world, contact.body_id);
+                const RigidBody *body = bodies::get(world.bodies, contact.body_id);
                 if (body != nullptr) {
                     Vec3f linear_velocity, angular_velocity;
-                    get_adjusted_body_velocity(character, *body, listener, linear_velocity, angular_velocity);
-                    avg_velocity = vec3f::add(avg_velocity, calculate_character_ground_velocity(character, body->center_of_mass_position,
+                    get_adjusted_body_velocity(world.bodies, character, *body, listener, linear_velocity, angular_velocity);
+                    avg_velocity = vec3f::add(avg_velocity, calculate_character_ground_velocity(character, bodies::sim(world.bodies, *body).center_of_mass_position,
                                                                                                 linear_velocity, angular_velocity, last_delta_time));
                 } else {
                     avg_velocity = vec3f::add(avg_velocity, contact.linear_velocity);
@@ -1309,7 +1270,7 @@ static void move_shape(KCC &character, World &world, Vec3f &position, Vec3f velo
         // a sweep to test if the path is really unobstructed; a hit limits the displacement and the time, and is
         // found by the next iteration's contacts
         KCC::Contact sweep_contact;
-        if (validate_movement(sweep_contact, character, world, position, displacement, filter, listener, &character.ignored_contacts)) {
+        if (get_first_contact_for_sweep(sweep_contact, character, world, position, displacement, filter, listener, &character.ignored_contacts)) {
             displacement = vec3f::scale(displacement, sweep_contact.fraction);
             time_simulated *= sweep_contact.fraction;
         }
@@ -1364,26 +1325,29 @@ void end_contact_tracking(KCC &character, const KCC::Listener *listener) {
 static void update_inner_body_transform(KCC &character, World &world) {
     if (character.inner_rigid_body_id == body_id::INVALID_BODY_ID) return;
 
-    RigidBody *inner_rigid_body = rigid_body::get(world, character.inner_rigid_body_id);
+    RigidBody *inner_rigid_body = bodies::get(world.bodies, character.inner_rigid_body_id);
     if (inner_rigid_body == nullptr) return;
 
-    rigid_body::set_transform(world, inner_rigid_body, get_inner_body_position(character), character.quaternion, false);
+    bodies::set_transform(world, *inner_rigid_body, get_inner_body_position(character), character.quaternion, false);
 }
 
 void set_position(World &world, KCC &character, Vec3f position) {
+    TUMBLE_ASSERT(!world::is_stepping(world));
     character.position = position;
     update_inner_body_transform(character, world);
 }
 
 void set_quaternion(World &world, KCC &character, Quatf quaternion) {
+    TUMBLE_ASSERT(!world::is_stepping(world));
     character.quaternion = quaternion;
     update_inner_body_transform(character, world);
 }
 
-void update_ground_velocity(World &world, KCC &character, const KCC::Listener *listener) {
+void update_ground_velocity(const World &world, KCC &character, const KCC::Listener *listener) {
+    TUMBLE_ASSERT(!world::is_stepping(world));
     if (character.ground.body_id == body_id::INVALID_BODY_ID) return;
 
-    const RigidBody *ground_body = rigid_body::get(world, character.ground.body_id);
+    const RigidBody *ground_body = bodies::get(world.bodies, character.ground.body_id);
     if (ground_body == nullptr) {
         // body was removed - clear ground info
         character.ground.body_id = body_id::INVALID_BODY_ID;
@@ -1392,8 +1356,8 @@ void update_ground_velocity(World &world, KCC &character, const KCC::Listener *l
     }
 
     Vec3f linear_velocity, angular_velocity;
-    get_adjusted_body_velocity(character, *ground_body, listener, linear_velocity, angular_velocity);
-    character.ground.velocity = calculate_character_ground_velocity(character, ground_body->center_of_mass_position, linear_velocity,
+    get_adjusted_body_velocity(world.bodies, character, *ground_body, listener, linear_velocity, angular_velocity);
+    character.ground.velocity = calculate_character_ground_velocity(character, bodies::sim(world.bodies, *ground_body).center_of_mass_position, linear_velocity,
                                                                     angular_velocity, character.last_delta_time);
 }
 
@@ -1406,6 +1370,7 @@ static Vec3f movement_direction_of(Vec3f velocity) {
 }
 
 void refresh_contacts(World &world, KCC &character, const Filter &filter, const KCC::Listener *listener) {
+    TUMBLE_ASSERT(!world::is_stepping(world));
     begin_contact_tracking(character);
 
     get_contacts_at_position(character, world, character.position, movement_direction_of(character.linear_velocity), filter, listener,
@@ -1428,6 +1393,7 @@ bool can_walk_stairs(const KCC &character, Vec3f linear_velocity) { return has_s
 
 bool set_shape(World &world, KCC &character, Shape *new_shape, const Filter &filter, const KCC::Listener *listener,
                float max_penetration_depth) {
+    TUMBLE_ASSERT(!world::is_stepping(world));
     if (character.shape == new_shape) return true;
 
     if (max_penetration_depth < scalar::FLOAT_MAX) {
@@ -1457,9 +1423,9 @@ bool set_shape(World &world, KCC &character, Shape *new_shape, const Filter &fil
     }
 
     if (character.inner_rigid_body_id != body_id::INVALID_BODY_ID) {
-        RigidBody *inner_body = rigid_body::get(world, character.inner_rigid_body_id);
+        RigidBody *inner_body = bodies::get(world.bodies, character.inner_rigid_body_id);
         if (inner_body != nullptr) {
-            rigid_body::set_shape(world, inner_body, new_shape, true);
+            rigid_body::set_shape(world, inner_body->id, new_shape, true);
         }
     }
 
@@ -1467,18 +1433,20 @@ bool set_shape(World &world, KCC &character, Shape *new_shape, const Filter &fil
 }
 
 void apply_weight(World &world, KCC &character, Vec3f gravity, float delta_time) {
+    TUMBLE_ASSERT(!world::is_stepping(world));
     // p = f dt = m g dt, along the normal
     if (character.ground.body_id == body_id::INVALID_BODY_ID || character.mass <= 0.0f) return;
-    RigidBody *ground_body = rigid_body::get(world, character.ground.body_id);
+    RigidBody *ground_body = bodies::get(world.bodies, character.ground.body_id);
     if (ground_body == nullptr || ground_body->motion_type != MotionType::DYNAMIC) return;
     const float normal_dot_gravity = vec3f::dot(character.ground.normal, gravity);
     if (normal_dot_gravity < 0.0f) {
         Vec3f impulse = vec3f::scale(gravity, -(character.mass * normal_dot_gravity / vec3f::length(gravity) * delta_time));
-        rigid_body::add_impulse_at_position(world, ground_body, impulse, character.ground.position);
+        rigid_body::add_impulse_at_position(world, ground_body->id, impulse, character.ground.position);
     }
 }
 
 void move(World &world, KCC &character, float delta_time, Vec3f gravity, const KCC::Listener *listener, const Filter &filter) {
+    TUMBLE_ASSERT(!world::is_stepping(world));
     if (delta_time <= 0.0f) return;
 
     // for the supporting contact velocity check
@@ -1529,6 +1497,7 @@ static void move_to_contact(KCC &character, World &world, Vec3f position, const 
 }
 
 bool stick_to_floor(World &world, KCC &character, Vec3f step_down, const Filter &filter, const KCC::Listener *listener) {
+    TUMBLE_ASSERT(!world::is_stepping(world));
     KCC::Contact contact;
     if (!get_first_contact_for_sweep(contact, character, world, character.position, step_down, filter, listener, nullptr)) return false;
 
@@ -1540,9 +1509,10 @@ bool stick_to_floor(World &world, KCC &character, Vec3f step_down, const Filter 
 
 bool walk_stairs(World &world, KCC &character, float delta_time, Vec3f step_up, Vec3f step_forward, Vec3f step_forward_test,
                  Vec3f step_down_extra, const Filter &filter, const KCC::Listener *listener) {
+    TUMBLE_ASSERT(!world::is_stepping(world));
     Vec3f up = step_up;
     KCC::Contact contact;
-    if (validate_movement(contact, character, world, character.position, up, filter, listener, nullptr)) {
+    if (get_first_contact_for_sweep(contact, character, world, character.position, up, filter, listener, nullptr)) {
         if (contact.fraction < 1e-6f) return false;
         // limit up movement to first contact
         up = vec3f::scale(up, contact.fraction);
@@ -1640,6 +1610,7 @@ bool walk_stairs(World &world, KCC &character, float delta_time, Vec3f step_up, 
 
 void update(World &world, KCC &character, float delta_time, Vec3f gravity, const KCCUpdateSettings &settings, const KCC::Listener *listener,
             const Filter &filter) {
+    TUMBLE_ASSERT(!world::is_stepping(world));
     begin_contact_tracking(character);
 
     // save desired velocity and cancel velocity toward steep slopes
@@ -1718,14 +1689,16 @@ void update(World &world, KCC &character, float delta_time, Vec3f gravity, const
     end_contact_tracking(character, listener);
 }
 
-void collide(World &world, KCC &character, Vec3f position, Vec3f movement_direction, const Filter &filter,
+void collide(const World &world, KCC &character, Vec3f position, Vec3f movement_direction, const Filter &filter,
              const KCC::Listener *listener) {
+    TUMBLE_ASSERT(!world::is_stepping(world));
     get_contacts_at_position(character, world, position, movement_direction, filter, listener, character.contacts);
     remove_conflicting_contacts(character.contacts, character.character_padding, character.ignored_contacts);
 }
 
 float solve(World &world, KCC &character, Vec3f &io_velocity, float delta_time, float time_remaining, const KCC::Listener *listener,
             Vec3f &out_displacement) {
+    TUMBLE_ASSERT(!world::is_stepping(world));
     determine_constraints(character, character.contacts, delta_time, character.constraints);
     const float time_simulated = solve_constraints(character, world, io_velocity, delta_time, time_remaining, listener, true, out_displacement,
                                                    character.ignored_contacts, character.constraints);
@@ -1733,8 +1706,9 @@ float solve(World &world, KCC &character, Vec3f &io_velocity, float delta_time, 
     return time_simulated;
 }
 
-bool cast(KCC::Contact &out, World &world, KCC &character, Vec3f position, Vec3f displacement, const Filter &filter,
+bool cast(KCC::Contact &out, const World &world, KCC &character, Vec3f position, Vec3f displacement, const Filter &filter,
           const KCC::Listener *listener) {
+    TUMBLE_ASSERT(!world::is_stepping(world));
     // the discarded contacts, the caller's as well as the conflicts and the solve's: the same set move's own loop keeps
     collections::Array<KCC::IgnoredContact> &ignored = character.ignored_contacts;
     ignored.length = 0;
@@ -1742,10 +1716,11 @@ bool cast(KCC::Contact &out, World &world, KCC &character, Vec3f position, Vec3f
         const KCC::Contact &contact = character.contacts[i];
         if (contact.was_discarded) ignored.push({contact.body_id, contact.sub_shape_id});
     }
-    return validate_movement(out, character, world, position, displacement, filter, listener, &ignored);
+    return get_first_contact_for_sweep(out, character, world, position, displacement, filter, listener, &ignored);
 }
 
 void update_ground(World &world, KCC &character, float delta_time, bool skip_contact_velocity_check, const KCC::Listener *listener) {
+    TUMBLE_ASSERT(!world::is_stepping(world));
     character.last_delta_time = delta_time;
     update_supporting_contact(character, world, skip_contact_velocity_check, delta_time, listener);
 }

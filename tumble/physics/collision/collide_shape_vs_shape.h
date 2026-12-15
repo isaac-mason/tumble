@@ -16,6 +16,12 @@ TUMBLE_NAMESPACE_BEGIN
 
 struct Shape;
 
+namespace collide_shape {
+
+constexpr uint32_t MAX_HIT_POINTS = 16;
+
+}  // namespace collide_shape
+
 struct CollideShapeHit {
     /** contact on body a, world space */
     Vec3f point_a;
@@ -31,6 +37,15 @@ struct CollideShapeHit {
     SupportingFace face_a;
     SupportingFace face_b;
     BodyId body_id_b;
+    /** the contact points the shapes made, world space, pairs on a and b; none for a hit whose faces are to be clipped */
+    uint32_t num_points;
+    /** Internal relative witness arrays. The representative point and faces stay in world space. */
+    Vec3f points_origin = vec3f::zero();
+    bool has_features = false;
+    uint32_t features[collide_shape::MAX_HIT_POINTS] = {};
+    uint32_t primitives[collide_shape::MAX_HIT_POINTS] = {};
+    Vec3f points_a[collide_shape::MAX_HIT_POINTS];
+    Vec3f points_b[collide_shape::MAX_HIT_POINTS];
 };
 
 namespace collide_shape {
@@ -54,17 +69,26 @@ inline void copy_hit(CollideShapeHit &out, const CollideShapeHit &h) {
     face::copy(out.face_a, h.face_a);
     face::copy(out.face_b, h.face_b);
     out.body_id_b = h.body_id_b;
+    out.num_points = h.num_points;
+    out.points_origin = h.points_origin;
+    out.has_features = h.has_features;
+    for (uint32_t i = 0; i < h.num_points; i++) {
+        if (h.has_features) {
+            out.features[i] = h.features[i];
+            out.primitives[i] = h.primitives[i];
+        }
+        out.points_a[i] = h.points_a[i];
+        out.points_b[i] = h.points_b[i];
+    }
 }
 
 }  // namespace collide_shape
 
 struct CollideShapeSettings {
-    /** contacts are found up to this separation; 0 for touching only. clamped to [0, 1] for epa */
+    /** contacts are found up to this separation; 0 for touching only */
     float max_separation_distance;
     /** closer than this is colliding (gjk), meters */
     float collision_tolerance;
-    /** the penetration depth search stops when the squared distance changes by less than this fraction of the depth squared */
-    float penetration_tolerance;
     /** back facing triangles (triangle meshes) are collided with, otherwise they are ignored */
     bool collide_with_backfaces;
     /** only edges a moving object should bump into count */
@@ -75,6 +99,8 @@ struct CollideShapeSettings {
     bool collect_faces;
     /** max squared distance to consider a vertex to be the same as another vertex, used by the internal edge removal algorithm to determine if two edges are shared (meters squared) */
     float internal_edge_removal_vertex_tolerance_sq;
+    /** hits give their points as relative witnesses with their features, for the narrowphase of bodies */
+    bool relative_witnesses = false;
 };
 
 namespace collide_shape {
@@ -83,7 +109,7 @@ constexpr float DEFAULT_INTERNAL_EDGE_REMOVAL_VERTEX_TOLERANCE_SQ = 1e-8f;
 
 /** back faces off */
 inline CollideShapeSettings default_settings() {
-    return {0.0f, 1e-4f, 1e-4f, false, true, vec3f::zero(), false, DEFAULT_INTERNAL_EDGE_REMOVAL_VERTEX_TOLERANCE_SQ};
+    return {0.0f, 1e-4f, false, true, vec3f::zero(), false, DEFAULT_INTERNAL_EDGE_REMOVAL_VERTEX_TOLERANCE_SQ};
 }
 
 }  // namespace collide_shape

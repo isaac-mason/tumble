@@ -16,22 +16,22 @@ TUMBLE_NAMESPACE_BEGIN
 
 namespace query {
 
-void cast_ray(World &world, CastRayCollector &collector, const CastRaySettings &settings, const Rayf &ray,
+void cast_ray(const World &world, CastRayCollector &collector, const CastRaySettings &settings, const Rayf &ray,
               const Filter &filter);
 
 /** sweeps the shape at the pose along the displacement */
-void cast_shape(World &world, CastShapeCollector &collector, const CastShapeSettings &settings,
+void cast_shape(const World &world, CastShapeCollector &collector, const CastShapeSettings &settings,
                 const Shape *shape, const Transform &transform, Vec3f displacement, const Filter &filter);
 
-void collide_shape(World &world, CollideShapeCollector &collector, const CollideShapeSettings &settings,
+void collide_shape(const World &world, CollideShapeCollector &collector, const CollideShapeSettings &settings,
                    const Shape *shape, const Transform &transform, const Filter &filter);
 
 /** collide_shape through the internal edge removing wrapper, flushed per body */
-void collide_shape_with_internal_edge_removal(World &world, CollideShapeCollector &collector,
+void collide_shape_with_internal_edge_removal(const World &world, CollideShapeCollector &collector,
                                               const CollideShapeSettings &settings, const Shape *shape,
                                               const Transform &transform, const Filter &filter);
 
-void collide_point(World &world, CollidePointCollector &collector, const CollidePointSettings &settings,
+void collide_point(const World &world, CollidePointCollector &collector, const CollidePointSettings &settings,
                    Vec3f point, const Filter &filter);
 
 }  // namespace query

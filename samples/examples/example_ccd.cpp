@@ -56,8 +56,31 @@ static void init(App &app) {
     ball.restitution = 0.0f;
     ball.friction = 0.5f;
     ball.motion_quality = MotionQuality::LINEAR_CAST;
-    RigidBody *fast_ball = rigid_body::create(*app.world, ball);
+    BodyId fast_ball = rigid_body::create(*app.world, ball);
     rigid_body::add_impulse(*app.world, fast_ball, vec3f::make(150000000.0f, 0.0f, 0.0f));
+
+    // one post halfway through each plank's first turn
+    Shape *post = app::keep(app, box::create({.half_extents = vec3f::make(0.15f, 1.0f, 0.15f)}));
+    Shape *plank = app::keep(app, box::create({.half_extents = vec3f::make(3.0f, 0.15f, 0.12f)}));
+    for (int i = 0; i < 2; i++) {
+        const float z = -5.0f - 8.0f * (float)i;
+        rigid_body::create(*app.world, {
+            .shape = post,
+            .object_layer = state.layers.not_moving,
+            .motion_type = MotionType::STATIC,
+            .position = vec3f::make(-7.4f, 1.0f, z - 0.7f),
+        });
+        BodyId blade = rigid_body::create(*app.world, {
+            .shape = plank,
+            .object_layer = state.layers.moving,
+            .motion_type = MotionType::DYNAMIC,
+            .position = vec3f::make(-10.0f, 1.5f, z),
+            .motion_quality = i == 0 ? MotionQuality::LINEAR_CAST : MotionQuality::LINEAR_ANGULAR_CAST,
+            .allowed_degrees_of_freedom = dof::ROTATION_Y,
+            .angular_damping = 0.0f,
+        });
+        rigid_body::set_angular_velocity(*app.world, blade, vec3f::make(0.0f, 31.46f, 0.0f));
+    }
 
     camera::look_at(app.camera, {-31.96f, 19.73f, -27.86f}, {-0.0505f, -0.4126f, -0.0229f});
 }

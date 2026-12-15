@@ -222,9 +222,9 @@ void test_offset_center_of_mass_sphere_vs_box(TestCtx &ctx) {
 void test_offset_center_of_mass_dispatch_rows(TestCtx &ctx) {
     dispatch::init();
     CHECK(ctx, shapes::collide_fn(ShapeType::OFFSET_CENTER_OF_MASS, ShapeType::BOX) ==
-                   offset_center_of_mass::collide_offset_center_of_mass_vs_shape);
+                   offset_center_of_mass::collide_offset_center_of_mass_vs_shape<CollideShapeCollector>);
     CHECK(ctx, shapes::collide_fn(ShapeType::BOX, ShapeType::OFFSET_CENTER_OF_MASS) ==
-                   offset_center_of_mass::collide_shape_vs_offset_center_of_mass);
+                   offset_center_of_mass::collide_shape_vs_offset_center_of_mass<CollideShapeCollector>);
     CHECK(ctx, shapes::cast_fn(ShapeType::OFFSET_CENTER_OF_MASS, ShapeType::SCALED) ==
                    offset_center_of_mass::cast_offset_center_of_mass_vs_shape);
     CHECK(ctx, shapes::cast_fn(ShapeType::TRANSFORMED, ShapeType::OFFSET_CENTER_OF_MASS) ==

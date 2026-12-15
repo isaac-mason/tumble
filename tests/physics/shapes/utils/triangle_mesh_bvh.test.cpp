@@ -1,3 +1,4 @@
+#include "physics/shapes/bvh_stats.h"
 #include "tumble/physics/shapes/utils/triangle_mesh_bvh.h"
 #include "tumble/math/aabox.h"
 
@@ -276,7 +277,7 @@ void test_triangle_mesh_bvh_grid(TestCtx &ctx) {
             check_queries(ctx, tree, *data);
 
             // a full binary tree: one fewer internal node than leaves
-            const TriangleMeshBvhStats stats = mesh_bvh::stats(tree.data, tree.length);
+            const BvhStats stats = bvh_stats(tree.data, tree.length);
             CHECK(ctx, stats.node_count == tree.length);
             CHECK(ctx, stats.leaf_count * 2 - 1 == stats.node_count);
             CHECK(ctx, (float)stats.min_depth <= stats.avg_depth && stats.avg_depth <= (float)stats.max_depth);
@@ -298,7 +299,7 @@ void test_triangle_mesh_bvh_small(TestCtx &ctx) {
     collections::Array<BvhNode> tree = {};
     mesh_bvh::build(tree, *empty, {});
     CHECK(ctx, tree.length == 0);
-    const TriangleMeshBvhStats empty_stats = mesh_bvh::stats(tree.data, tree.length);
+    const BvhStats empty_stats = bvh_stats(tree.data, tree.length);
     CHECK(ctx, empty_stats.node_count == 0 && empty_stats.leaf_count == 0 && empty_stats.max_depth == 0);
     triangle_mesh_data::destroy(empty);
 
@@ -313,7 +314,7 @@ void test_triangle_mesh_bvh_small(TestCtx &ctx) {
     CHECK(ctx, mesh_bvh::node_tri_start(tree.data, 0) == 0 && mesh_bvh::node_tri_count(tree.data, 0) == 1);
     const Box3f &bounds = tree[0].bounds;
     CHECK(ctx, bounds.min.x == 0 && bounds.min.y == 0 && bounds.min.z == 0 && bounds.max.x == 1 && bounds.max.y == 1 && bounds.max.z == 2);
-    const TriangleMeshBvhStats single_stats = mesh_bvh::stats(tree.data, tree.length);
+    const BvhStats single_stats = bvh_stats(tree.data, tree.length);
     CHECK(ctx, single_stats.node_count == 1 && single_stats.leaf_count == 1 && single_stats.max_depth == 0);
     triangle_mesh_data::destroy(single);
 
@@ -361,29 +362,7 @@ static TriangleMeshShape::Data *make_strip(const float *xs, uint32_t count) {
     return data;
 }
 
-void test_triangle_mesh_bvh_sah_small_mode_own_candidates(TestCtx &ctx) {
-
-    // five unit triangles at x = 0, 10, 20, 30, 40: aabb centers x = 0.5, 10.5, 20.5, 30.5, 40.5, y = 0.5,
-    // z = 0. the center extent is zero on y and z, so only x is tried. surface areas of flat boxes are
-    // 2 * dx * dy, all boxes have dy = 1; the leaf cost is 1.25 * n.
-    //
-    // root: bounds x [0, 41], area 82, leaf cost 6.25. candidates (left | right, cost = 1 + 1.25 * sum / 82):
-    //   0.5:  {} | {0..4}, all right, cost 1 + 1.25 * 5 = 7.25
-    //   10.5: {0} [0,1] area 2 | {1..4} [10,41] area 62, sum 2 * 1 + 62 * 4 = 250, cost 4.81
-    //   20.5: {0,1} [0,11] area 22 | {2,3,4} [20,41] area 42, sum 44 + 126 = 170, cost 3.59
-    //   30.5: {0,1,2} [0,21] area 42 | {3,4} [30,41] area 22, sum 126 + 44 = 170, cost 3.59
-    //   40.5: {0..3} [0,31] area 62 | {4} area 2, sum 250, cost 4.81
-    // 20.5 and 30.5 tie; the first strictly lower cost wins, so the root splits at 20.5:
-    // {0,1} is a leaf (2 <= max_leaf_tris), {2,3,4} splits again, with the root's stale bins still
-    // holding candidates below its own.
-    //
-    // {2,3,4}: bounds x [20, 41], area 42, leaf cost 3.75:
-    //   20.5: all right, cost 4.75
-    //   30.5: {2} area 2 | {3,4} area 22, sum 2 + 44 = 46, cost 1 + 1.25 * 46 / 42 = 2.37
-    //   40.5: {2,3} area 22 | {4} area 2, sum 46, cost 2.37
-    // it splits at 30.5 into leaves {2} and {3,4}.
-    //
-    // pre-order: root, leaf {0,1}, node, leaf {2}, leaf {3,4}
+void test_triangle_mesh_bvh_sah_first_minimum_across_empty_bins(TestCtx &ctx) {
     const float xs[5] = {0, 10, 20, 30, 40};
     TriangleMeshShape::Data *data = make_strip(xs, 5);
     collections::Array<BvhNode> tree = {};

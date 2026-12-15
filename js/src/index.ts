@@ -13,6 +13,7 @@ export {
 } from './constraints/common.js';
 export type { ConeConstraintSettings } from './constraints/cone-constraint.js';
 export * as coneConstraint from './constraints/cone-constraint.js';
+export type { ConstraintTuning } from './constraints/constraints.js';
 export * as constraints from './constraints/constraints.js';
 export type { DistanceConstraintSettings } from './constraints/distance-constraint.js';
 export * as distanceConstraint from './constraints/distance-constraint.js';
@@ -28,13 +29,27 @@ export type { SliderConstraintSettings } from './constraints/slider-constraint.j
 export * as sliderConstraint from './constraints/slider-constraint.js';
 export type { SwingTwistConstraintSettings } from './constraints/swing-twist-constraint.js';
 export * as swingTwistConstraint from './constraints/swing-twist-constraint.js';
-export type { ContactPair } from './contact-pairs.js';
-export * as contactPairs from './contact-pairs.js';
 export type { BodiesOptions, BodyOptions, JointsOptions, ShapeOptions } from './debug.js';
 export * as debug from './debug.js';
 export * as debugDraw from './debug-draw.js';
 export { DEBUG_VERTEX_BYTES, DEBUG_VERTEX_COLOR_OFFSET, type DebugDraw, type DebugViews } from './debug-draw.js';
-export type { ContactEvent, ContactRemovedEvent, ContactSettings, Listener } from './events.js';
+export {
+    type BorrowedContactEvent,
+    type BorrowedContactRemovedEvent,
+    type BorrowedContactSettings,
+    type ContactBeginEvent,
+    type ContactEndEvent,
+    type ContactEvent,
+    type ContactRemovedEvent,
+    type ContactSettings,
+    createContactBeginEvent,
+    createContactEndEvent,
+    getContactBeginEventAt,
+    getContactBeginEventCount,
+    getContactEndEventAt,
+    getContactEndEventCount,
+    type Listener,
+} from './events.js';
 export type { Filter } from './filter.js';
 export * as filter from './filter.js';
 export { type InitOptions, init } from './init.js';
@@ -53,7 +68,7 @@ export type { KCCBodyPolicy, KCCPolicy } from './kcc-policy.js';
 export * as kccPolicy from './kcc-policy.js';
 export type { Box3, Color, Mat4, Quat, Vec2, Vec3 } from './math.js';
 export * from './queries.js';
-export type { RigidBodySettings } from './rigid-body.js';
+export type { BodyContactData, RigidBodySettings } from './rigid-body.js';
 export * as rigidBody from './rigid-body.js';
 export type { BoxShapeSettings } from './shapes/box.js';
 export * as box from './shapes/box.js';
@@ -73,7 +88,6 @@ export * as plane from './shapes/plane.js';
 export type { ScaledShapeSettings } from './shapes/scaled.js';
 export * as scaled from './shapes/scaled.js';
 export {
-    BakeSupportAdjacency,
     BvhSplitStrategy,
     type CompoundChild,
     ConvexHullBuildError,
@@ -103,7 +117,6 @@ export {
     addBroadphaseLayer,
     addObjectLayer,
     type CcdSettings,
-    type ContactsSettings,
     createActiveBody,
     createWorld,
     createWorldSettings,

@@ -66,8 +66,8 @@ void test_cast_shape_vs_shape_sphere_vs_sphere(TestCtx &ctx) {
 
 void test_cast_shape_vs_shape_box_vs_box(TestCtx &ctx) {
     dispatch::init();
-    Ref<Shape> a = box::create({.half_extents = vec3f::splat(1.0f), .convex_radius = 0.0f});
-    Ref<Shape> b = box::create({.half_extents = vec3f::splat(1.0f), .convex_radius = 0.0f});
+    Ref<Shape> a = box::create({.half_extents = vec3f::splat(1.0f)});
+    Ref<Shape> b = box::create({.half_extents = vec3f::splat(1.0f)});
     const CastShapeSettings settings = cast_shape::default_settings();
     CastShapeCollector collector = cast_shape::create_collector(CollectorKind::ALL);
 
@@ -103,7 +103,7 @@ void test_cast_shape_vs_shape_box_vs_box(TestCtx &ctx) {
 void test_cast_shape_vs_shape_sphere_vs_box(TestCtx &ctx) {
     dispatch::init();
     Ref<Shape> a = sphere::create({.radius = 1.0f});
-    Ref<Shape> b = box::create({.half_extents = vec3f::splat(1.0f), .convex_radius = 0.0f});
+    Ref<Shape> b = box::create({.half_extents = vec3f::splat(1.0f)});
     const CastShapeSettings settings = cast_shape::default_settings();
     CastShapeCollector collector = cast_shape::create_collector(CollectorKind::ALL);
 
@@ -136,8 +136,8 @@ void test_cast_shape_vs_shape_sphere_vs_box(TestCtx &ctx) {
 
 void test_cast_shape_vs_shape_supporting_faces(TestCtx &ctx) {
     dispatch::init();
-    Ref<Shape> unit_box_a = box::create({.half_extents = vec3f::splat(1.0f), .convex_radius = 0.0f});
-    Ref<Shape> unit_box_b = box::create({.half_extents = vec3f::splat(1.0f), .convex_radius = 0.0f});
+    Ref<Shape> unit_box_a = box::create({.half_extents = vec3f::splat(1.0f)});
+    Ref<Shape> unit_box_b = box::create({.half_extents = vec3f::splat(1.0f)});
     Ref<Shape> ball = sphere::create({.radius = 1.0f});
     Ref<Shape> small_ball = sphere::create({.radius = 0.5f});
     CastShapeSettings with_faces = cast_shape::default_settings();
@@ -206,8 +206,8 @@ void test_cast_shape_vs_shape_supporting_faces(TestCtx &ctx) {
 
 void test_cast_shape_vs_shape_epa_faces(TestCtx &ctx) {
     dispatch::init();
-    Ref<Shape> a = box::create({.half_extents = vec3f::splat(0.5f), .convex_radius = 0.0f});
-    Ref<Shape> b = box::create({.half_extents = vec3f::splat(0.5f), .convex_radius = 0.0f});
+    Ref<Shape> a = box::create({.half_extents = vec3f::splat(0.5f)});
+    Ref<Shape> b = box::create({.half_extents = vec3f::splat(0.5f)});
     CastShapeSettings settings = cast_shape::default_settings();
     settings.collect_faces = true;
     CastShapeCollector collector = cast_shape::create_collector(CollectorKind::ALL);
@@ -222,26 +222,6 @@ void test_cast_shape_vs_shape_epa_faces(TestCtx &ctx) {
     CHECK(ctx, vec3f::z(hit.penetration_axis) > 0.0f);
     CHECK(ctx, near3(hit.normal, 0, 0, -1, 1e-4f));
     CHECK_NEAR(ctx, vec3f::length(hit.normal), 1.0f, 1e-5f);
-
-    a = nullptr;
-    b = nullptr;
-}
-
-void test_cast_shape_vs_shape_gjk_restart(TestCtx &ctx) {
-    dispatch::init();
-    // this configuration takes the branch where gjk fails to find a closer simplex and has already used its one
-    // restart. the contact points must come out of the previous valid simplex, not the rejected support point.
-    Ref<Shape> a = cylinder::create({.half_height = 0.3f, .radius = 0.4975f});
-    Ref<Shape> b = capsule::create({.half_height_of_cylinder = 2.03114343f, .radius = 7.19732189f});
-    CastShapeSettings settings = cast_shape::default_settings();
-    settings.use_shrunken_shape_and_convex_radius = true;
-    CastShapeCollector collector = cast_shape::create_collector(CollectorKind::ALL);
-
-    cast(collector, settings, a, pose({-0.951660156f, -2.09155273f, -7.63574218f}), {0.00244140625f, -0.0068359375f, 0.0029296875f}, b,
-         pose({0, 0, 0}));
-    CHECK(ctx, collector.hits.length == 1);
-    CHECK(ctx, collector.hits[0].fraction == 0.0f);
-    CHECK(ctx, vec3f::distance(collector.hits[0].point_a, collector.hits[0].point_b) < 1e-4f);
 
     a = nullptr;
     b = nullptr;

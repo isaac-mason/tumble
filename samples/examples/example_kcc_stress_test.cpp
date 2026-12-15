@@ -95,7 +95,7 @@ static Agent make_agent(App &app, float x, float z) {
     const Float3 position = {x, SPAWN_Y, z};
     Ref<KCC> character = kcc::create(settings, vec3f::load(position), quatf::identity());
     kcc::add(*app.world, *character);
-    app::set_color(app, rigid_body::get(*app.world, character->inner_rigid_body_id), color::make(242, 191, 77));
+    app::set_color(app, character->inner_rigid_body_id, color::make(242, 191, 77));
     return {character, seeded::next(state.random) * 2 * PI, 1 + seeded::next(state.random) * 2, position};
 }
 
@@ -150,7 +150,7 @@ static void steer(App &app, Agent &agent, float delta_time) {
     KCC &character = *agent.character;
     if (vec3f::y(character.position) < FALL_THRESHOLD) {
         kcc::set_position(*app.world, character, vec3f::load(agent.spawn_position));
-        app::snap(app, *rigid_body::get(*app.world, character.inner_rigid_body_id));
+        app::snap(app, character.inner_rigid_body_id);
         character.linear_velocity = vec3f::zero();
         return;
     }

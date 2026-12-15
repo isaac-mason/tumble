@@ -4,26 +4,39 @@
 
 #include "tumble/config.h"
 #include "tumble/physics/body/bodies.h"
+#include "tumble/physics/body/rigid_body.h"
 #include "tumble/physics/broadphase/broadphase.h"
 #include "tumble/physics/ccd.h"
 #include "tumble/physics/constraints/constraints.h"
 #include "tumble/physics/constraints/contact_constraints.h"
-#include "tumble/physics/contact_pairs.h"
 #include "tumble/physics/contacts.h"
 #include "tumble/physics/events.h"
 #include "tumble/physics/islands.h"
 #include "tumble/physics/manifold/manifold.h"
 #include "tumble/physics/pairs.h"
+#include "tumble/physics/shapes/convex.h"
+#include "tumble/physics/worker.h"
 #include "tumble/physics/world_settings.h"
 #include "tumble/util/temp_allocator.h"
 
 TUMBLE_NAMESPACE_BEGIN
 
-struct NarrowphaseScratch {
-    static constexpr uint32_t MAX_REDUCTION_MANIFOLDS = 32;
-    ContactManifold manifolds[MAX_REDUCTION_MANIFOLDS];
-    Vec3f first_world_space_normals[MAX_REDUCTION_MANIFOLDS];
-    ContactManifold temp_manifold;
+struct StepProfile {
+    uint64_t begin;
+    uint64_t pair_discovery;
+    uint64_t add_found_pairs;
+    uint64_t pair_sweep;
+    uint64_t collide;
+    uint64_t contact_states_islands;
+    uint64_t solve_prepare;
+    uint64_t solve_substeps;
+    uint64_t restitution_store;
+    uint64_t finish_positions;
+    uint64_t ccd_find;
+    uint64_t ccd_sort_resolve;
+    uint64_t ccd_finish;
+    uint64_t sleep_islands;
+    uint64_t total;
 };
 
 struct World {
@@ -35,24 +48,32 @@ struct World {
     ContactConstraints contact_constraints;
     Constraints constraints;
     Contacts contacts;
-    /**
-     * the contact pairs a user observes, keyed by their sides, not by the contacts above, whose identities are not those
-     * pairs: a ccd contact reports a contact the narrowphase already reported this step, and a pair is added or persisted
-     * by whether it was there last step
-     */
-    ContactPairs contact_pairs;
     Islands islands;
     CCD ccd;
-    NarrowphaseScratch narrowphase_scratch;
+    collections::Array<WorkerContext> workers;
     TempAllocator temp_allocator;
     WorldEvents events;
-    /** the step in flight, set by update::step_begin */
+    /** steps begun, this one included */
+    uint32_t step_index;
+    /** the step in flight */
     float delta_time;
-    /** the step before's, for the warm start ratio */
-    float previous_time_step;
+    bool stepping = false;
+    StepProfile profile = {};
+    TempAllocator split_allocator;
+    BlockOutputs<CollideOutput> collide_outputs;
+    BlockOutputs<FinishOutput> finish_outputs;
+    BlockOutputs<ccd::HitRange> ccd_outputs;
+    BlockOutputs<SweepOutput> sweep_outputs;
 };
 
 namespace world {
+
+inline bool is_stepping(const World &world) { return __atomic_load_n(&world.stepping, __ATOMIC_RELAXED); }
+
+inline const StepProfile &get_profile(const World &world) {
+    TUMBLE_ASSERT(!world::is_stepping(world));
+    return world.profile;
+}
 
 /** a world over a copy of the settings, which stay the caller's */
 World *create(const WorldSettings &settings);
@@ -65,23 +86,50 @@ void destroy(World *world);
  */
 void set_materials(World &world, const WorldMaterial *materials, uint32_t count);
 
-/**
- * one step that rejects and changes nothing: update.h's phases in order, finding pairs again while the narrowphase wakes
- * bodies. a caller that rejects pairs or changes contacts runs the phases itself
- */
+void set_worker_count(World &world, uint32_t count);
+
+/** one step: the contact listener, if any, hears its pairs and contacts as it runs */
 void step(World &world, float delta_time);
 
 /** how many bodies are on the active list: the dynamic and kinematic bodies awake, which the next step simulates */
-inline uint32_t get_num_active_bodies(const World &world) { return world.bodies.active_body_count; }
+inline uint32_t get_num_active_bodies(const World &world) {
+    TUMBLE_ASSERT(!world::is_stepping(world));
+    return bodies::awake_count(world.bodies);
+}
 
 /**
- * the active list, get_num_active_bodies long: body indices into bodies.pool, in no particular order. valid until the
- * list next changes, which a step, a body added or removed, or a body woken or put to sleep can do
+ * the body at a place in the active list, below get_num_active_bodies, in no particular order. valid until the list next
+ * changes, which a step, a body added or removed, or a body woken or put to sleep can do
  */
-inline const uint32_t *get_active_bodies(const World &world) { return world.bodies.active_body_indices.data; }
+inline BodyId get_active_body(const World &world, uint32_t position) {
+    TUMBLE_ASSERT(!world::is_stepping(world));
+    return bodies::awake_body(world.bodies, position).id;
+}
+
+/** the manifolds of bodies observing contacts that began touching in the last step, until the next */
+inline collections::Span<const ContactBeginEvent> contact_begin_events(const World &world) {
+    TUMBLE_ASSERT(!world::is_stepping(world));
+    return world.events.contact_begins;
+}
+
+/**
+ * the manifolds that began in an earlier step and ended in the last step, or since the step before it, until the next
+ * step: a removed body's manifolds are in the step after it was removed
+ */
+inline collections::Span<const ContactEndEvent> contact_end_events(const World &world) {
+    TUMBLE_ASSERT(!world::is_stepping(world));
+    return world.events.contact_ends;
+}
+
+/** told of the pairs and contacts of every step from now on; null for none. the listener stays the caller's */
+inline void set_contact_listener(World &world, ContactListener *listener) {
+    TUMBLE_ASSERT(!world::is_stepping(world));
+    world.events.listener = listener;
+}
 
 /** told of every body joining or leaving the active list from now on; null for none. the listener stays the caller's */
 inline void set_body_activation_listener(World &world, BodyActivationListener *listener) {
+    TUMBLE_ASSERT(!world::is_stepping(world));
     world.bodies.activation_listener = listener;
 }
 

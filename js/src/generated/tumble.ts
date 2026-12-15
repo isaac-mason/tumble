@@ -7,9 +7,9 @@
 import type { Instance } from '../module.js';
 
 /** fnv-1a of the description the manifest produced; the wasm carries the same and the loader refuses a mismatch. */
-export const SCHEMA_HASH = 0x03a1ef35;
+export const SCHEMA_HASH = 0xdbe31010;
 /** bytes of scratch the loader allocates for value params: the most any one call needs. */
-export const SCRATCH_BYTES = 400;
+export const SCRATCH_BYTES = 416;
 
 /** the address of an object the wasm owns, typed by what it is; 0 never occurs, null stands for no object. */
 export type Handle<Name extends string> = number & { readonly [HANDLE_OF]: Name };
@@ -42,6 +42,52 @@ export function hasWasm(): boolean {
     return wasm !== UNBOOTED;
 }
 
+export const CONTACT_EVENT_BODY_ID_A = 12;
+
+export const CONTACT_EVENT_BODY_ID_B = 16;
+
+export const CONTACT_EVENT_USER_DATA_A = 24;
+
+export const CONTACT_EVENT_USER_DATA_B = 32;
+
+export const CONTACT_EVENT_SUB_SHAPE_ID_A = 40;
+
+export const CONTACT_EVENT_SUB_SHAPE_ID_B = 44;
+
+export const CONTACT_EVENT_MATERIAL_ID_A = 48;
+
+export const CONTACT_EVENT_MATERIAL_ID_B = 52;
+
+export const CONTACT_EVENT_NORMAL = 64;
+
+export const CONTACT_EVENT_PENETRATION = 80;
+
+export const CONTACT_EVENT_NUM_POINTS = 84;
+
+export const CONTACT_EVENT_POINTS_A = 96;
+
+export const CONTACT_EVENT_POINTS_B = 160;
+
+export const CONTACT_SETTINGS_COMBINED_FRICTION = 0;
+
+export const CONTACT_SETTINGS_COMBINED_RESTITUTION = 4;
+
+export const CONTACT_SETTINGS_IS_SENSOR = 8;
+
+export const CONTACT_SETTINGS_INV_MASS_SCALE_1 = 12;
+
+export const CONTACT_SETTINGS_INV_MASS_SCALE_2 = 16;
+
+export const CONTACT_SETTINGS_INV_INERTIA_SCALE_1 = 20;
+
+export const CONTACT_SETTINGS_INV_INERTIA_SCALE_2 = 24;
+
+export const CONTACT_SETTINGS_RELATIVE_LINEAR_SURFACE_VELOCITY = 32;
+
+export const CONTACT_SETTINGS_RELATIVE_ANGULAR_SURFACE_VELOCITY = 48;
+
+export const CONTACT_EVENT_POINT_STRIDE = 16;
+
 export const ACTIVE_BODY_ROW_STRIDE = 68;
 
 export const ACTIVE_BODY_ROW_BODY = 0;
@@ -55,9 +101,6 @@ export const ACTIVE_BODY_ROW_CENTER_OF_MASS_POSITION = 32;
 export const ACTIVE_BODY_ROW_LINEAR_VELOCITY = 44;
 
 export const ACTIVE_BODY_ROW_ANGULAR_VELOCITY = 56;
-
-/** a body's active index off the active list */
-export const INACTIVE_BODY_INDEX = 0xffffffff;
 
 /** a cast collector's early out fraction before any hit */
 export const INITIAL_EARLY_OUT_FRACTION = 1.0000001192092896;
@@ -118,6 +161,20 @@ export const WasmError = {
 } as const;
 export type WasmError = (typeof WasmError)[keyof typeof WasmError];
 
+export const ListenerHook = {
+    /** onBodyPairValidate. */
+    BODY_PAIR_VALIDATE: 1,
+    /** onContactValidate. */
+    CONTACT_VALIDATE: 2,
+    /** onContactAdded. */
+    CONTACT_ADDED: 4,
+    /** onContactPersisted. */
+    CONTACT_PERSISTED: 8,
+    /** onContactRemoved. */
+    CONTACT_REMOVED: 16,
+} as const;
+export type ListenerHook = (typeof ListenerHook)[keyof typeof ListenerHook];
+
 export const MotionType = {
     /** never moves. */
     STATIC: 0,
@@ -133,6 +190,8 @@ export const MotionQuality = {
     DISCRETE: 0,
     /** cast along the velocity so a fast body cannot tunnel; dearer than discrete. */
     LINEAR_CAST: 1,
+    /** cast along the translation and shortest rotation arc. */
+    LINEAR_ANGULAR_CAST: 2,
 } as const;
 export type MotionQuality = (typeof MotionQuality)[keyof typeof MotionQuality];
 
@@ -170,7 +229,6 @@ export const ShapeType = {
     TRANSFORMED: 6,
     SCALED: 7,
     EMPTY: 8,
-    CYLINDER: 9,
     OFFSET_CENTER_OF_MASS: 10,
     PLANE: 11,
     STATIC_COMPOUND: 12,
@@ -186,25 +244,14 @@ export const ConvexHullBuildResult = {
     TOO_FEW_FACES: 3,
     /** the points coincide or lie on a line. */
     DEGENERATE: 4,
-    /** a negative convex radius. */
-    INVALID_CONVEX_RADIUS: 5,
     /** a point lies outside the built hull by more than 4 * max(coplanar distance, hull tolerance). */
     HULL_ERROR_TOO_LARGE: 6,
     /** more than 256 vertices survived; a larger hull tolerance gives fewer. */
     TOO_MANY_POINTS: 7,
-    /** a hull vertex on fewer than 2 faces. */
-    POINT_WITH_TOO_FEW_FACES: 8,
+    /** more faces or edges than a polytope holds, or a face edge with no twin. */
+    NOT_A_POLYTOPE: 9,
 } as const;
 export type ConvexHullBuildResult = (typeof ConvexHullBuildResult)[keyof typeof ConvexHullBuildResult];
-
-/** whether a hull keeps its vertex neighbours, for faster support queries on big hulls. */
-export const BakeSupportAdjacency = {
-    /** when the hull has many vertices. */
-    AUTO: 0,
-    NEVER: 1,
-    ALWAYS: 2,
-} as const;
-export type BakeSupportAdjacency = (typeof BakeSupportAdjacency)[keyof typeof BakeSupportAdjacency];
 
 /** how a mesh's bvh is split while it is built. */
 export const BvhSplitStrategy = {
@@ -1039,65 +1086,27 @@ export const MassProperties = {
     },
 };
 
-export type ContactsSettings = { contactPointPreserveLambdaMaxDistSq: number };
-export const ContactsSettings = {
-    size: 4,
-    create(): ContactsSettings {
-        return { contactPointPreserveLambdaMaxDistSq: 0 };
-    },
-    /** reads the value at a byte address of the wasm's memory into out, and returns out. */
-    read(out: ContactsSettings, address: number): ContactsSettings {
-        const mem = wasm.mem;
-        out.contactPointPreserveLambdaMaxDistSq = mem.f32[(address + 0) >> 2]!;
-        return out;
-    },
-    /** writes the value at a byte address of the wasm's memory. */
-    write(address: number, value: ContactsSettings): void {
-        const mem = wasm.mem;
-        mem.f32[(address + 0) >> 2] = value.contactPointPreserveLambdaMaxDistSq;
-    },
-    /** writes it at a byte offset of any buffer (little-endian), laid out as in the wasm's memory. */
-    writeTo(view: DataView, offset: number, value: ContactsSettings): void {
-        view.setFloat32(offset + 0, value.contactPointPreserveLambdaMaxDistSq, true);
-    },
-    /** reads it at a byte offset of any buffer (little-endian) into out, and returns out. */
-    readFrom(out: ContactsSettings, view: DataView, offset: number): ContactsSettings {
-        out.contactPointPreserveLambdaMaxDistSq = view.getFloat32(offset + 0, true);
-        return out;
-    },
-};
-
 export type NarrowphaseSettings = {
     collisionTolerance: number;
-    penetrationTolerance: number;
-    returnDeepestPoint: boolean;
     collideOnlyWithActiveEdges: boolean;
     speculativeContactDistance: number;
-    manifoldTolerance: number;
     collideWithBackfaces: boolean;
     useManifoldReduction: boolean;
     normalCosMaxDeltaRotation: number;
-    useBodyPairContactCache: boolean;
-    bodyPairCacheMaxDeltaPositionSq: number;
-    bodyPairCacheCosMaxDeltaRotationDiv2: number;
+    contactRecycleDistance: number;
     internalEdgeRemovalVertexToleranceSq: number;
 };
 export const NarrowphaseSettings = {
-    size: 44,
+    size: 28,
     create(): NarrowphaseSettings {
         return {
             collisionTolerance: 0,
-            penetrationTolerance: 0,
-            returnDeepestPoint: false,
             collideOnlyWithActiveEdges: false,
             speculativeContactDistance: 0,
-            manifoldTolerance: 0,
             collideWithBackfaces: false,
             useManifoldReduction: false,
             normalCosMaxDeltaRotation: 0,
-            useBodyPairContactCache: false,
-            bodyPairCacheMaxDeltaPositionSq: 0,
-            bodyPairCacheCosMaxDeltaRotationDiv2: 0,
+            contactRecycleDistance: 0,
             internalEdgeRemovalVertexToleranceSq: 0,
         };
     },
@@ -1105,142 +1114,122 @@ export const NarrowphaseSettings = {
     read(out: NarrowphaseSettings, address: number): NarrowphaseSettings {
         const mem = wasm.mem;
         out.collisionTolerance = mem.f32[(address + 0) >> 2]!;
-        out.penetrationTolerance = mem.f32[(address + 4) >> 2]!;
-        out.returnDeepestPoint = mem.u8[address + 8]! !== 0;
-        out.collideOnlyWithActiveEdges = mem.u8[address + 9]! !== 0;
-        out.speculativeContactDistance = mem.f32[(address + 12) >> 2]!;
-        out.manifoldTolerance = mem.f32[(address + 16) >> 2]!;
-        out.collideWithBackfaces = mem.u8[address + 20]! !== 0;
-        out.useManifoldReduction = mem.u8[address + 21]! !== 0;
-        out.normalCosMaxDeltaRotation = mem.f32[(address + 24) >> 2]!;
-        out.useBodyPairContactCache = mem.u8[address + 28]! !== 0;
-        out.bodyPairCacheMaxDeltaPositionSq = mem.f32[(address + 32) >> 2]!;
-        out.bodyPairCacheCosMaxDeltaRotationDiv2 = mem.f32[(address + 36) >> 2]!;
-        out.internalEdgeRemovalVertexToleranceSq = mem.f32[(address + 40) >> 2]!;
+        out.collideOnlyWithActiveEdges = mem.u8[address + 4]! !== 0;
+        out.speculativeContactDistance = mem.f32[(address + 8) >> 2]!;
+        out.collideWithBackfaces = mem.u8[address + 12]! !== 0;
+        out.useManifoldReduction = mem.u8[address + 13]! !== 0;
+        out.normalCosMaxDeltaRotation = mem.f32[(address + 16) >> 2]!;
+        out.contactRecycleDistance = mem.f32[(address + 20) >> 2]!;
+        out.internalEdgeRemovalVertexToleranceSq = mem.f32[(address + 24) >> 2]!;
         return out;
     },
     /** writes the value at a byte address of the wasm's memory. */
     write(address: number, value: NarrowphaseSettings): void {
         const mem = wasm.mem;
         mem.f32[(address + 0) >> 2] = value.collisionTolerance;
-        mem.f32[(address + 4) >> 2] = value.penetrationTolerance;
-        mem.u8[address + 8] = value.returnDeepestPoint ? 1 : 0;
-        mem.u8[address + 9] = value.collideOnlyWithActiveEdges ? 1 : 0;
-        mem.f32[(address + 12) >> 2] = value.speculativeContactDistance;
-        mem.f32[(address + 16) >> 2] = value.manifoldTolerance;
-        mem.u8[address + 20] = value.collideWithBackfaces ? 1 : 0;
-        mem.u8[address + 21] = value.useManifoldReduction ? 1 : 0;
-        mem.f32[(address + 24) >> 2] = value.normalCosMaxDeltaRotation;
-        mem.u8[address + 28] = value.useBodyPairContactCache ? 1 : 0;
-        mem.f32[(address + 32) >> 2] = value.bodyPairCacheMaxDeltaPositionSq;
-        mem.f32[(address + 36) >> 2] = value.bodyPairCacheCosMaxDeltaRotationDiv2;
-        mem.f32[(address + 40) >> 2] = value.internalEdgeRemovalVertexToleranceSq;
+        mem.u8[address + 4] = value.collideOnlyWithActiveEdges ? 1 : 0;
+        mem.f32[(address + 8) >> 2] = value.speculativeContactDistance;
+        mem.u8[address + 12] = value.collideWithBackfaces ? 1 : 0;
+        mem.u8[address + 13] = value.useManifoldReduction ? 1 : 0;
+        mem.f32[(address + 16) >> 2] = value.normalCosMaxDeltaRotation;
+        mem.f32[(address + 20) >> 2] = value.contactRecycleDistance;
+        mem.f32[(address + 24) >> 2] = value.internalEdgeRemovalVertexToleranceSq;
     },
     /** writes it at a byte offset of any buffer (little-endian), laid out as in the wasm's memory. */
     writeTo(view: DataView, offset: number, value: NarrowphaseSettings): void {
         view.setFloat32(offset + 0, value.collisionTolerance, true);
-        view.setFloat32(offset + 4, value.penetrationTolerance, true);
-        view.setUint8(offset + 8, value.returnDeepestPoint ? 1 : 0);
-        view.setUint8(offset + 9, value.collideOnlyWithActiveEdges ? 1 : 0);
-        view.setFloat32(offset + 12, value.speculativeContactDistance, true);
-        view.setFloat32(offset + 16, value.manifoldTolerance, true);
-        view.setUint8(offset + 20, value.collideWithBackfaces ? 1 : 0);
-        view.setUint8(offset + 21, value.useManifoldReduction ? 1 : 0);
-        view.setFloat32(offset + 24, value.normalCosMaxDeltaRotation, true);
-        view.setUint8(offset + 28, value.useBodyPairContactCache ? 1 : 0);
-        view.setFloat32(offset + 32, value.bodyPairCacheMaxDeltaPositionSq, true);
-        view.setFloat32(offset + 36, value.bodyPairCacheCosMaxDeltaRotationDiv2, true);
-        view.setFloat32(offset + 40, value.internalEdgeRemovalVertexToleranceSq, true);
+        view.setUint8(offset + 4, value.collideOnlyWithActiveEdges ? 1 : 0);
+        view.setFloat32(offset + 8, value.speculativeContactDistance, true);
+        view.setUint8(offset + 12, value.collideWithBackfaces ? 1 : 0);
+        view.setUint8(offset + 13, value.useManifoldReduction ? 1 : 0);
+        view.setFloat32(offset + 16, value.normalCosMaxDeltaRotation, true);
+        view.setFloat32(offset + 20, value.contactRecycleDistance, true);
+        view.setFloat32(offset + 24, value.internalEdgeRemovalVertexToleranceSq, true);
     },
     /** reads it at a byte offset of any buffer (little-endian) into out, and returns out. */
     readFrom(out: NarrowphaseSettings, view: DataView, offset: number): NarrowphaseSettings {
         out.collisionTolerance = view.getFloat32(offset + 0, true);
-        out.penetrationTolerance = view.getFloat32(offset + 4, true);
-        out.returnDeepestPoint = view.getUint8(offset + 8) !== 0;
-        out.collideOnlyWithActiveEdges = view.getUint8(offset + 9) !== 0;
-        out.speculativeContactDistance = view.getFloat32(offset + 12, true);
-        out.manifoldTolerance = view.getFloat32(offset + 16, true);
-        out.collideWithBackfaces = view.getUint8(offset + 20) !== 0;
-        out.useManifoldReduction = view.getUint8(offset + 21) !== 0;
-        out.normalCosMaxDeltaRotation = view.getFloat32(offset + 24, true);
-        out.useBodyPairContactCache = view.getUint8(offset + 28) !== 0;
-        out.bodyPairCacheMaxDeltaPositionSq = view.getFloat32(offset + 32, true);
-        out.bodyPairCacheCosMaxDeltaRotationDiv2 = view.getFloat32(offset + 36, true);
-        out.internalEdgeRemovalVertexToleranceSq = view.getFloat32(offset + 40, true);
+        out.collideOnlyWithActiveEdges = view.getUint8(offset + 4) !== 0;
+        out.speculativeContactDistance = view.getFloat32(offset + 8, true);
+        out.collideWithBackfaces = view.getUint8(offset + 12) !== 0;
+        out.useManifoldReduction = view.getUint8(offset + 13) !== 0;
+        out.normalCosMaxDeltaRotation = view.getFloat32(offset + 16, true);
+        out.contactRecycleDistance = view.getFloat32(offset + 20, true);
+        out.internalEdgeRemovalVertexToleranceSq = view.getFloat32(offset + 24, true);
         return out;
     },
 };
 
 export type SolverSettings = {
     minVelocityForRestitution: number;
-    velocityIterations: number;
-    positionIterations: number;
+    relaxPasses: number;
+    pushPasses: number;
     warmStarting: boolean;
-    penetrationSlop: number;
-    baumgarteFactor: number;
-    warmStartImpulseRatio: number;
-    maxPenetrationDistance: number;
+    substeps: number;
+    contactHertz: number;
+    contactDampingRatio: number;
+    contactPushMaxVelocity: number;
 };
 export const SolverSettings = {
     size: 32,
     create(): SolverSettings {
         return {
             minVelocityForRestitution: 0,
-            velocityIterations: 0,
-            positionIterations: 0,
+            relaxPasses: 0,
+            pushPasses: 0,
             warmStarting: false,
-            penetrationSlop: 0,
-            baumgarteFactor: 0,
-            warmStartImpulseRatio: 0,
-            maxPenetrationDistance: 0,
+            substeps: 0,
+            contactHertz: 0,
+            contactDampingRatio: 0,
+            contactPushMaxVelocity: 0,
         };
     },
     /** reads the value at a byte address of the wasm's memory into out, and returns out. */
     read(out: SolverSettings, address: number): SolverSettings {
         const mem = wasm.mem;
         out.minVelocityForRestitution = mem.f32[(address + 0) >> 2]!;
-        out.velocityIterations = mem.u32[(address + 4) >> 2]!;
-        out.positionIterations = mem.u32[(address + 8) >> 2]!;
+        out.relaxPasses = mem.u32[(address + 4) >> 2]!;
+        out.pushPasses = mem.u32[(address + 8) >> 2]!;
         out.warmStarting = mem.u8[address + 12]! !== 0;
-        out.penetrationSlop = mem.f32[(address + 16) >> 2]!;
-        out.baumgarteFactor = mem.f32[(address + 20) >> 2]!;
-        out.warmStartImpulseRatio = mem.f32[(address + 24) >> 2]!;
-        out.maxPenetrationDistance = mem.f32[(address + 28) >> 2]!;
+        out.substeps = mem.u32[(address + 16) >> 2]!;
+        out.contactHertz = mem.f32[(address + 20) >> 2]!;
+        out.contactDampingRatio = mem.f32[(address + 24) >> 2]!;
+        out.contactPushMaxVelocity = mem.f32[(address + 28) >> 2]!;
         return out;
     },
     /** writes the value at a byte address of the wasm's memory. */
     write(address: number, value: SolverSettings): void {
         const mem = wasm.mem;
         mem.f32[(address + 0) >> 2] = value.minVelocityForRestitution;
-        mem.u32[(address + 4) >> 2] = value.velocityIterations;
-        mem.u32[(address + 8) >> 2] = value.positionIterations;
+        mem.u32[(address + 4) >> 2] = value.relaxPasses;
+        mem.u32[(address + 8) >> 2] = value.pushPasses;
         mem.u8[address + 12] = value.warmStarting ? 1 : 0;
-        mem.f32[(address + 16) >> 2] = value.penetrationSlop;
-        mem.f32[(address + 20) >> 2] = value.baumgarteFactor;
-        mem.f32[(address + 24) >> 2] = value.warmStartImpulseRatio;
-        mem.f32[(address + 28) >> 2] = value.maxPenetrationDistance;
+        mem.u32[(address + 16) >> 2] = value.substeps;
+        mem.f32[(address + 20) >> 2] = value.contactHertz;
+        mem.f32[(address + 24) >> 2] = value.contactDampingRatio;
+        mem.f32[(address + 28) >> 2] = value.contactPushMaxVelocity;
     },
     /** writes it at a byte offset of any buffer (little-endian), laid out as in the wasm's memory. */
     writeTo(view: DataView, offset: number, value: SolverSettings): void {
         view.setFloat32(offset + 0, value.minVelocityForRestitution, true);
-        view.setUint32(offset + 4, value.velocityIterations, true);
-        view.setUint32(offset + 8, value.positionIterations, true);
+        view.setUint32(offset + 4, value.relaxPasses, true);
+        view.setUint32(offset + 8, value.pushPasses, true);
         view.setUint8(offset + 12, value.warmStarting ? 1 : 0);
-        view.setFloat32(offset + 16, value.penetrationSlop, true);
-        view.setFloat32(offset + 20, value.baumgarteFactor, true);
-        view.setFloat32(offset + 24, value.warmStartImpulseRatio, true);
-        view.setFloat32(offset + 28, value.maxPenetrationDistance, true);
+        view.setUint32(offset + 16, value.substeps, true);
+        view.setFloat32(offset + 20, value.contactHertz, true);
+        view.setFloat32(offset + 24, value.contactDampingRatio, true);
+        view.setFloat32(offset + 28, value.contactPushMaxVelocity, true);
     },
     /** reads it at a byte offset of any buffer (little-endian) into out, and returns out. */
     readFrom(out: SolverSettings, view: DataView, offset: number): SolverSettings {
         out.minVelocityForRestitution = view.getFloat32(offset + 0, true);
-        out.velocityIterations = view.getUint32(offset + 4, true);
-        out.positionIterations = view.getUint32(offset + 8, true);
+        out.relaxPasses = view.getUint32(offset + 4, true);
+        out.pushPasses = view.getUint32(offset + 8, true);
         out.warmStarting = view.getUint8(offset + 12) !== 0;
-        out.penetrationSlop = view.getFloat32(offset + 16, true);
-        out.baumgarteFactor = view.getFloat32(offset + 20, true);
-        out.warmStartImpulseRatio = view.getFloat32(offset + 24, true);
-        out.maxPenetrationDistance = view.getFloat32(offset + 28, true);
+        out.substeps = view.getUint32(offset + 16, true);
+        out.contactHertz = view.getFloat32(offset + 20, true);
+        out.contactDampingRatio = view.getFloat32(offset + 24, true);
+        out.contactPushMaxVelocity = view.getFloat32(offset + 28, true);
         return out;
     },
 };
@@ -1281,18 +1270,24 @@ export const SleepingSettings = {
     },
 };
 
-export type CcdSettings = { linearCastThreshold: number; linearCastMaxPenetration: number; minVelocityForRestitution: number };
+export type CcdSettings = {
+    linearCastThreshold: number;
+    linearCastMaxPenetration: number;
+    maxPenetration: number;
+    manifoldTolerance: number;
+};
 export const CcdSettings = {
-    size: 12,
+    size: 16,
     create(): CcdSettings {
-        return { linearCastThreshold: 0, linearCastMaxPenetration: 0, minVelocityForRestitution: 0 };
+        return { linearCastThreshold: 0, linearCastMaxPenetration: 0, maxPenetration: 0, manifoldTolerance: 0 };
     },
     /** reads the value at a byte address of the wasm's memory into out, and returns out. */
     read(out: CcdSettings, address: number): CcdSettings {
         const mem = wasm.mem;
         out.linearCastThreshold = mem.f32[(address + 0) >> 2]!;
         out.linearCastMaxPenetration = mem.f32[(address + 4) >> 2]!;
-        out.minVelocityForRestitution = mem.f32[(address + 8) >> 2]!;
+        out.maxPenetration = mem.f32[(address + 8) >> 2]!;
+        out.manifoldTolerance = mem.f32[(address + 12) >> 2]!;
         return out;
     },
     /** writes the value at a byte address of the wasm's memory. */
@@ -1300,19 +1295,22 @@ export const CcdSettings = {
         const mem = wasm.mem;
         mem.f32[(address + 0) >> 2] = value.linearCastThreshold;
         mem.f32[(address + 4) >> 2] = value.linearCastMaxPenetration;
-        mem.f32[(address + 8) >> 2] = value.minVelocityForRestitution;
+        mem.f32[(address + 8) >> 2] = value.maxPenetration;
+        mem.f32[(address + 12) >> 2] = value.manifoldTolerance;
     },
     /** writes it at a byte offset of any buffer (little-endian), laid out as in the wasm's memory. */
     writeTo(view: DataView, offset: number, value: CcdSettings): void {
         view.setFloat32(offset + 0, value.linearCastThreshold, true);
         view.setFloat32(offset + 4, value.linearCastMaxPenetration, true);
-        view.setFloat32(offset + 8, value.minVelocityForRestitution, true);
+        view.setFloat32(offset + 8, value.maxPenetration, true);
+        view.setFloat32(offset + 12, value.manifoldTolerance, true);
     },
     /** reads it at a byte offset of any buffer (little-endian) into out, and returns out. */
     readFrom(out: CcdSettings, view: DataView, offset: number): CcdSettings {
         out.linearCastThreshold = view.getFloat32(offset + 0, true);
         out.linearCastMaxPenetration = view.getFloat32(offset + 4, true);
-        out.minVelocityForRestitution = view.getFloat32(offset + 8, true);
+        out.maxPenetration = view.getFloat32(offset + 8, true);
+        out.manifoldTolerance = view.getFloat32(offset + 12, true);
         return out;
     },
 };
@@ -1417,11 +1415,11 @@ export const ContactSettings = {
     },
 };
 
-export type PairEvent = { bodyIdA: number; bodyIdB: number; userDataA: number; userDataB: number; rejected: boolean };
+export type PairEvent = { bodyIdA: number; bodyIdB: number; userDataA: number; userDataB: number };
 export const PairEvent = {
     size: 40,
     create(): PairEvent {
-        return { bodyIdA: 0, bodyIdB: 0, userDataA: 0, userDataB: 0, rejected: false };
+        return { bodyIdA: 0, bodyIdB: 0, userDataA: 0, userDataB: 0 };
     },
     /** reads the value at a byte address of the wasm's memory into out, and returns out. */
     read(out: PairEvent, address: number): PairEvent {
@@ -1430,7 +1428,6 @@ export const PairEvent = {
         out.bodyIdB = mem.u32[(address + 12) >> 2]!;
         out.userDataA = mem.u32[(address + 16) >> 2]! + mem.u32[(address + 16 + 4) >> 2]! * 0x100000000;
         out.userDataB = mem.u32[(address + 24) >> 2]! + mem.u32[(address + 24 + 4) >> 2]! * 0x100000000;
-        out.rejected = mem.u8[address + 36]! !== 0;
         return out;
     },
     /** writes the value at a byte address of the wasm's memory. */
@@ -1442,12 +1439,6 @@ export const PairEvent = {
         mem.u32[(address + 16 + 4) >> 2] = Math.floor(value.userDataA / 0x100000000);
         mem.u32[(address + 24) >> 2] = value.userDataB >>> 0;
         mem.u32[(address + 24 + 4) >> 2] = Math.floor(value.userDataB / 0x100000000);
-        mem.u8[address + 36] = value.rejected ? 1 : 0;
-    },
-    /** the field of the value at a byte address of the wasm's memory, set in place. */
-    setRejected(address: number, value: boolean): void {
-        const mem = wasm.mem;
-        mem.u8[address + 36] = value ? 1 : 0;
     },
     /** writes it at a byte offset of any buffer (little-endian), laid out as in the wasm's memory. */
     writeTo(view: DataView, offset: number, value: PairEvent): void {
@@ -1457,7 +1448,6 @@ export const PairEvent = {
         view.setUint32(offset + 20, Math.floor(value.userDataA / 0x100000000), true);
         view.setUint32(offset + 24, value.userDataB >>> 0, true);
         view.setUint32(offset + 28, Math.floor(value.userDataB / 0x100000000), true);
-        view.setUint8(offset + 36, value.rejected ? 1 : 0);
     },
     /** reads it at a byte offset of any buffer (little-endian) into out, and returns out. */
     readFrom(out: PairEvent, view: DataView, offset: number): PairEvent {
@@ -1465,7 +1455,6 @@ export const PairEvent = {
         out.bodyIdB = view.getUint32(offset + 12, true);
         out.userDataA = view.getUint32(offset + 16, true) + view.getUint32(offset + 20, true) * 0x100000000;
         out.userDataB = view.getUint32(offset + 24, true) + view.getUint32(offset + 28, true) * 0x100000000;
-        out.rejected = view.getUint8(offset + 36) !== 0;
         return out;
     },
 };
@@ -1484,12 +1473,9 @@ export type ContactEvent = {
     numPoints: number;
     pointsA: Vec3f[];
     pointsB: Vec3f[];
-    settings: ContactSettings;
-    rejected: boolean;
-    settingsChanged: boolean;
 };
 export const ContactEvent = {
-    size: 304,
+    size: 224,
     create(): ContactEvent {
         return {
             bodyIdA: 0,
@@ -1505,16 +1491,13 @@ export const ContactEvent = {
             numPoints: 0,
             pointsA: Array.from({ length: 4 }, () => Vec3f.create()),
             pointsB: Array.from({ length: 4 }, () => Vec3f.create()),
-            settings: ContactSettings.create(),
-            rejected: false,
-            settingsChanged: false,
         };
     },
     /** reads the value at a byte address of the wasm's memory into out, and returns out. */
     read(out: ContactEvent, address: number): ContactEvent {
         const mem = wasm.mem;
-        out.bodyIdA = mem.u32[(address + 16) >> 2]!;
-        out.bodyIdB = mem.u32[(address + 20) >> 2]!;
+        out.bodyIdA = mem.u32[(address + 12) >> 2]!;
+        out.bodyIdB = mem.u32[(address + 16) >> 2]!;
         out.userDataA = mem.u32[(address + 24) >> 2]! + mem.u32[(address + 24 + 4) >> 2]! * 0x100000000;
         out.userDataB = mem.u32[(address + 32) >> 2]! + mem.u32[(address + 32 + 4) >> 2]! * 0x100000000;
         out.subShapeIdA = mem.u32[(address + 40) >> 2]!;
@@ -1550,28 +1533,13 @@ export const ContactEvent = {
         out.pointsB[3]![0] = mem.f32[(address + 208) >> 2]!;
         out.pointsB[3]![1] = mem.f32[(address + 212) >> 2]!;
         out.pointsB[3]![2] = mem.f32[(address + 216) >> 2]!;
-        out.settings.combinedFriction = mem.f32[(address + 224) >> 2]!;
-        out.settings.combinedRestitution = mem.f32[(address + 228) >> 2]!;
-        out.settings.isSensor = mem.u8[address + 232]! !== 0;
-        out.settings.invMassScale1 = mem.f32[(address + 236) >> 2]!;
-        out.settings.invMassScale2 = mem.f32[(address + 240) >> 2]!;
-        out.settings.invInertiaScale1 = mem.f32[(address + 244) >> 2]!;
-        out.settings.invInertiaScale2 = mem.f32[(address + 248) >> 2]!;
-        out.settings.relativeLinearSurfaceVelocity[0] = mem.f32[(address + 256) >> 2]!;
-        out.settings.relativeLinearSurfaceVelocity[1] = mem.f32[(address + 260) >> 2]!;
-        out.settings.relativeLinearSurfaceVelocity[2] = mem.f32[(address + 264) >> 2]!;
-        out.settings.relativeAngularSurfaceVelocity[0] = mem.f32[(address + 272) >> 2]!;
-        out.settings.relativeAngularSurfaceVelocity[1] = mem.f32[(address + 276) >> 2]!;
-        out.settings.relativeAngularSurfaceVelocity[2] = mem.f32[(address + 280) >> 2]!;
-        out.rejected = mem.u8[address + 288]! !== 0;
-        out.settingsChanged = mem.u8[address + 289]! !== 0;
         return out;
     },
     /** writes the value at a byte address of the wasm's memory. */
     write(address: number, value: ContactEvent): void {
         const mem = wasm.mem;
-        mem.u32[(address + 16) >> 2] = value.bodyIdA;
-        mem.u32[(address + 20) >> 2] = value.bodyIdB;
+        mem.u32[(address + 12) >> 2] = value.bodyIdA;
+        mem.u32[(address + 16) >> 2] = value.bodyIdB;
         mem.u32[(address + 24) >> 2] = value.userDataA >>> 0;
         mem.u32[(address + 24 + 4) >> 2] = Math.floor(value.userDataA / 0x100000000);
         mem.u32[(address + 32) >> 2] = value.userDataB >>> 0;
@@ -1618,45 +1586,11 @@ export const ContactEvent = {
         mem.f32[(address + 212) >> 2] = value.pointsB[3]![1];
         mem.f32[(address + 216) >> 2] = value.pointsB[3]![2];
         mem.f32[(address + 220) >> 2] = value.pointsB[3]![2];
-        mem.f32[(address + 224) >> 2] = value.settings.combinedFriction;
-        mem.f32[(address + 228) >> 2] = value.settings.combinedRestitution;
-        mem.u8[address + 232] = value.settings.isSensor ? 1 : 0;
-        mem.f32[(address + 236) >> 2] = value.settings.invMassScale1;
-        mem.f32[(address + 240) >> 2] = value.settings.invMassScale2;
-        mem.f32[(address + 244) >> 2] = value.settings.invInertiaScale1;
-        mem.f32[(address + 248) >> 2] = value.settings.invInertiaScale2;
-        mem.f32[(address + 256) >> 2] = value.settings.relativeLinearSurfaceVelocity[0];
-        mem.f32[(address + 260) >> 2] = value.settings.relativeLinearSurfaceVelocity[1];
-        mem.f32[(address + 264) >> 2] = value.settings.relativeLinearSurfaceVelocity[2];
-        mem.f32[(address + 268) >> 2] = value.settings.relativeLinearSurfaceVelocity[2];
-        mem.f32[(address + 272) >> 2] = value.settings.relativeAngularSurfaceVelocity[0];
-        mem.f32[(address + 276) >> 2] = value.settings.relativeAngularSurfaceVelocity[1];
-        mem.f32[(address + 280) >> 2] = value.settings.relativeAngularSurfaceVelocity[2];
-        mem.f32[(address + 284) >> 2] = value.settings.relativeAngularSurfaceVelocity[2];
-        mem.u8[address + 288] = value.rejected ? 1 : 0;
-        mem.u8[address + 289] = value.settingsChanged ? 1 : 0;
-    },
-    /** the field of the value at a byte address of the wasm's memory, read or written in place. */
-    readSettings(out: ContactSettings, address: number): ContactSettings {
-        return ContactSettings.read(out, address + 224);
-    },
-    writeSettings(address: number, value: ContactSettings): void {
-        ContactSettings.write(address + 224, value);
-    },
-    /** the field of the value at a byte address of the wasm's memory, set in place. */
-    setRejected(address: number, value: boolean): void {
-        const mem = wasm.mem;
-        mem.u8[address + 288] = value ? 1 : 0;
-    },
-    /** the field of the value at a byte address of the wasm's memory, set in place. */
-    setSettingsChanged(address: number, value: boolean): void {
-        const mem = wasm.mem;
-        mem.u8[address + 289] = value ? 1 : 0;
     },
     /** writes it at a byte offset of any buffer (little-endian), laid out as in the wasm's memory. */
     writeTo(view: DataView, offset: number, value: ContactEvent): void {
-        view.setUint32(offset + 16, value.bodyIdA, true);
-        view.setUint32(offset + 20, value.bodyIdB, true);
+        view.setUint32(offset + 12, value.bodyIdA, true);
+        view.setUint32(offset + 16, value.bodyIdB, true);
         view.setUint32(offset + 24, value.userDataA >>> 0, true);
         view.setUint32(offset + 28, Math.floor(value.userDataA / 0x100000000), true);
         view.setUint32(offset + 32, value.userDataB >>> 0, true);
@@ -1703,28 +1637,11 @@ export const ContactEvent = {
         view.setFloat32(offset + 212, value.pointsB[3]![1], true);
         view.setFloat32(offset + 216, value.pointsB[3]![2], true);
         view.setFloat32(offset + 220, value.pointsB[3]![2], true);
-        view.setFloat32(offset + 224, value.settings.combinedFriction, true);
-        view.setFloat32(offset + 228, value.settings.combinedRestitution, true);
-        view.setUint8(offset + 232, value.settings.isSensor ? 1 : 0);
-        view.setFloat32(offset + 236, value.settings.invMassScale1, true);
-        view.setFloat32(offset + 240, value.settings.invMassScale2, true);
-        view.setFloat32(offset + 244, value.settings.invInertiaScale1, true);
-        view.setFloat32(offset + 248, value.settings.invInertiaScale2, true);
-        view.setFloat32(offset + 256, value.settings.relativeLinearSurfaceVelocity[0], true);
-        view.setFloat32(offset + 260, value.settings.relativeLinearSurfaceVelocity[1], true);
-        view.setFloat32(offset + 264, value.settings.relativeLinearSurfaceVelocity[2], true);
-        view.setFloat32(offset + 268, value.settings.relativeLinearSurfaceVelocity[2], true);
-        view.setFloat32(offset + 272, value.settings.relativeAngularSurfaceVelocity[0], true);
-        view.setFloat32(offset + 276, value.settings.relativeAngularSurfaceVelocity[1], true);
-        view.setFloat32(offset + 280, value.settings.relativeAngularSurfaceVelocity[2], true);
-        view.setFloat32(offset + 284, value.settings.relativeAngularSurfaceVelocity[2], true);
-        view.setUint8(offset + 288, value.rejected ? 1 : 0);
-        view.setUint8(offset + 289, value.settingsChanged ? 1 : 0);
     },
     /** reads it at a byte offset of any buffer (little-endian) into out, and returns out. */
     readFrom(out: ContactEvent, view: DataView, offset: number): ContactEvent {
-        out.bodyIdA = view.getUint32(offset + 16, true);
-        out.bodyIdB = view.getUint32(offset + 20, true);
+        out.bodyIdA = view.getUint32(offset + 12, true);
+        out.bodyIdB = view.getUint32(offset + 16, true);
         out.userDataA = view.getUint32(offset + 24, true) + view.getUint32(offset + 28, true) * 0x100000000;
         out.userDataB = view.getUint32(offset + 32, true) + view.getUint32(offset + 36, true) * 0x100000000;
         out.subShapeIdA = view.getUint32(offset + 40, true);
@@ -1760,21 +1677,6 @@ export const ContactEvent = {
         out.pointsB[3]![0] = view.getFloat32(offset + 208, true);
         out.pointsB[3]![1] = view.getFloat32(offset + 212, true);
         out.pointsB[3]![2] = view.getFloat32(offset + 216, true);
-        out.settings.combinedFriction = view.getFloat32(offset + 224, true);
-        out.settings.combinedRestitution = view.getFloat32(offset + 228, true);
-        out.settings.isSensor = view.getUint8(offset + 232) !== 0;
-        out.settings.invMassScale1 = view.getFloat32(offset + 236, true);
-        out.settings.invMassScale2 = view.getFloat32(offset + 240, true);
-        out.settings.invInertiaScale1 = view.getFloat32(offset + 244, true);
-        out.settings.invInertiaScale2 = view.getFloat32(offset + 248, true);
-        out.settings.relativeLinearSurfaceVelocity[0] = view.getFloat32(offset + 256, true);
-        out.settings.relativeLinearSurfaceVelocity[1] = view.getFloat32(offset + 260, true);
-        out.settings.relativeLinearSurfaceVelocity[2] = view.getFloat32(offset + 264, true);
-        out.settings.relativeAngularSurfaceVelocity[0] = view.getFloat32(offset + 272, true);
-        out.settings.relativeAngularSurfaceVelocity[1] = view.getFloat32(offset + 276, true);
-        out.settings.relativeAngularSurfaceVelocity[2] = view.getFloat32(offset + 280, true);
-        out.rejected = view.getUint8(offset + 288) !== 0;
-        out.settingsChanged = view.getUint8(offset + 289) !== 0;
         return out;
     },
 };
@@ -1815,6 +1717,260 @@ export const ContactRemovedEvent = {
         out.bodyIdB = view.getUint32(offset + 4, true);
         out.subShapeIdA = view.getUint32(offset + 8, true);
         out.subShapeIdB = view.getUint32(offset + 12, true);
+        return out;
+    },
+};
+
+export type ContactBeginEvent = {
+    bodyIdA: number;
+    bodyIdB: number;
+    subShapeIdA: number;
+    subShapeIdB: number;
+    contactIndex: number;
+};
+export const ContactBeginEvent = {
+    size: 20,
+    create(): ContactBeginEvent {
+        return { bodyIdA: 0, bodyIdB: 0, subShapeIdA: 0, subShapeIdB: 0, contactIndex: 0 };
+    },
+    /** reads the value at a byte address of the wasm's memory into out, and returns out. */
+    read(out: ContactBeginEvent, address: number): ContactBeginEvent {
+        const mem = wasm.mem;
+        out.bodyIdA = mem.u32[(address + 0) >> 2]!;
+        out.bodyIdB = mem.u32[(address + 4) >> 2]!;
+        out.subShapeIdA = mem.u32[(address + 8) >> 2]!;
+        out.subShapeIdB = mem.u32[(address + 12) >> 2]!;
+        out.contactIndex = mem.i32[(address + 16) >> 2]!;
+        return out;
+    },
+    /** writes the value at a byte address of the wasm's memory. */
+    write(address: number, value: ContactBeginEvent): void {
+        const mem = wasm.mem;
+        mem.u32[(address + 0) >> 2] = value.bodyIdA;
+        mem.u32[(address + 4) >> 2] = value.bodyIdB;
+        mem.u32[(address + 8) >> 2] = value.subShapeIdA;
+        mem.u32[(address + 12) >> 2] = value.subShapeIdB;
+        mem.i32[(address + 16) >> 2] = value.contactIndex;
+    },
+    /** writes it at a byte offset of any buffer (little-endian), laid out as in the wasm's memory. */
+    writeTo(view: DataView, offset: number, value: ContactBeginEvent): void {
+        view.setUint32(offset + 0, value.bodyIdA, true);
+        view.setUint32(offset + 4, value.bodyIdB, true);
+        view.setUint32(offset + 8, value.subShapeIdA, true);
+        view.setUint32(offset + 12, value.subShapeIdB, true);
+        view.setInt32(offset + 16, value.contactIndex, true);
+    },
+    /** reads it at a byte offset of any buffer (little-endian) into out, and returns out. */
+    readFrom(out: ContactBeginEvent, view: DataView, offset: number): ContactBeginEvent {
+        out.bodyIdA = view.getUint32(offset + 0, true);
+        out.bodyIdB = view.getUint32(offset + 4, true);
+        out.subShapeIdA = view.getUint32(offset + 8, true);
+        out.subShapeIdB = view.getUint32(offset + 12, true);
+        out.contactIndex = view.getInt32(offset + 16, true);
+        return out;
+    },
+};
+
+export type ContactEndEvent = { bodyIdA: number; bodyIdB: number; subShapeIdA: number; subShapeIdB: number };
+export const ContactEndEvent = {
+    size: 16,
+    create(): ContactEndEvent {
+        return { bodyIdA: 0, bodyIdB: 0, subShapeIdA: 0, subShapeIdB: 0 };
+    },
+    /** reads the value at a byte address of the wasm's memory into out, and returns out. */
+    read(out: ContactEndEvent, address: number): ContactEndEvent {
+        const mem = wasm.mem;
+        out.bodyIdA = mem.u32[(address + 0) >> 2]!;
+        out.bodyIdB = mem.u32[(address + 4) >> 2]!;
+        out.subShapeIdA = mem.u32[(address + 8) >> 2]!;
+        out.subShapeIdB = mem.u32[(address + 12) >> 2]!;
+        return out;
+    },
+    /** writes the value at a byte address of the wasm's memory. */
+    write(address: number, value: ContactEndEvent): void {
+        const mem = wasm.mem;
+        mem.u32[(address + 0) >> 2] = value.bodyIdA;
+        mem.u32[(address + 4) >> 2] = value.bodyIdB;
+        mem.u32[(address + 8) >> 2] = value.subShapeIdA;
+        mem.u32[(address + 12) >> 2] = value.subShapeIdB;
+    },
+    /** writes it at a byte offset of any buffer (little-endian), laid out as in the wasm's memory. */
+    writeTo(view: DataView, offset: number, value: ContactEndEvent): void {
+        view.setUint32(offset + 0, value.bodyIdA, true);
+        view.setUint32(offset + 4, value.bodyIdB, true);
+        view.setUint32(offset + 8, value.subShapeIdA, true);
+        view.setUint32(offset + 12, value.subShapeIdB, true);
+    },
+    /** reads it at a byte offset of any buffer (little-endian) into out, and returns out. */
+    readFrom(out: ContactEndEvent, view: DataView, offset: number): ContactEndEvent {
+        out.bodyIdA = view.getUint32(offset + 0, true);
+        out.bodyIdB = view.getUint32(offset + 4, true);
+        out.subShapeIdA = view.getUint32(offset + 8, true);
+        out.subShapeIdB = view.getUint32(offset + 12, true);
+        return out;
+    },
+};
+
+export type BodyContactData = {
+    otherBodyId: number;
+    subShapeId: number;
+    otherSubShapeId: number;
+    normal: Vec3f;
+    penetration: number;
+    numPoints: number;
+    points: Vec3f[];
+};
+export const BodyContactData = {
+    size: 112,
+    create(): BodyContactData {
+        return {
+            otherBodyId: 0,
+            subShapeId: 0,
+            otherSubShapeId: 0,
+            normal: Vec3f.create(),
+            penetration: 0,
+            numPoints: 0,
+            points: Array.from({ length: 4 }, () => Vec3f.create()),
+        };
+    },
+    /** reads the value at a byte address of the wasm's memory into out, and returns out. */
+    read(out: BodyContactData, address: number): BodyContactData {
+        const mem = wasm.mem;
+        out.otherBodyId = mem.u32[(address + 0) >> 2]!;
+        out.subShapeId = mem.u32[(address + 4) >> 2]!;
+        out.otherSubShapeId = mem.u32[(address + 8) >> 2]!;
+        out.normal[0] = mem.f32[(address + 16) >> 2]!;
+        out.normal[1] = mem.f32[(address + 20) >> 2]!;
+        out.normal[2] = mem.f32[(address + 24) >> 2]!;
+        out.penetration = mem.f32[(address + 32) >> 2]!;
+        out.numPoints = mem.u32[(address + 36) >> 2]!;
+        out.points[0]![0] = mem.f32[(address + 48) >> 2]!;
+        out.points[0]![1] = mem.f32[(address + 52) >> 2]!;
+        out.points[0]![2] = mem.f32[(address + 56) >> 2]!;
+        out.points[1]![0] = mem.f32[(address + 64) >> 2]!;
+        out.points[1]![1] = mem.f32[(address + 68) >> 2]!;
+        out.points[1]![2] = mem.f32[(address + 72) >> 2]!;
+        out.points[2]![0] = mem.f32[(address + 80) >> 2]!;
+        out.points[2]![1] = mem.f32[(address + 84) >> 2]!;
+        out.points[2]![2] = mem.f32[(address + 88) >> 2]!;
+        out.points[3]![0] = mem.f32[(address + 96) >> 2]!;
+        out.points[3]![1] = mem.f32[(address + 100) >> 2]!;
+        out.points[3]![2] = mem.f32[(address + 104) >> 2]!;
+        return out;
+    },
+    /** writes the value at a byte address of the wasm's memory. */
+    write(address: number, value: BodyContactData): void {
+        const mem = wasm.mem;
+        mem.u32[(address + 0) >> 2] = value.otherBodyId;
+        mem.u32[(address + 4) >> 2] = value.subShapeId;
+        mem.u32[(address + 8) >> 2] = value.otherSubShapeId;
+        mem.f32[(address + 16) >> 2] = value.normal[0];
+        mem.f32[(address + 20) >> 2] = value.normal[1];
+        mem.f32[(address + 24) >> 2] = value.normal[2];
+        mem.f32[(address + 28) >> 2] = value.normal[2];
+        mem.f32[(address + 32) >> 2] = value.penetration;
+        mem.u32[(address + 36) >> 2] = value.numPoints;
+        mem.f32[(address + 48) >> 2] = value.points[0]![0];
+        mem.f32[(address + 52) >> 2] = value.points[0]![1];
+        mem.f32[(address + 56) >> 2] = value.points[0]![2];
+        mem.f32[(address + 60) >> 2] = value.points[0]![2];
+        mem.f32[(address + 64) >> 2] = value.points[1]![0];
+        mem.f32[(address + 68) >> 2] = value.points[1]![1];
+        mem.f32[(address + 72) >> 2] = value.points[1]![2];
+        mem.f32[(address + 76) >> 2] = value.points[1]![2];
+        mem.f32[(address + 80) >> 2] = value.points[2]![0];
+        mem.f32[(address + 84) >> 2] = value.points[2]![1];
+        mem.f32[(address + 88) >> 2] = value.points[2]![2];
+        mem.f32[(address + 92) >> 2] = value.points[2]![2];
+        mem.f32[(address + 96) >> 2] = value.points[3]![0];
+        mem.f32[(address + 100) >> 2] = value.points[3]![1];
+        mem.f32[(address + 104) >> 2] = value.points[3]![2];
+        mem.f32[(address + 108) >> 2] = value.points[3]![2];
+    },
+    /** writes it at a byte offset of any buffer (little-endian), laid out as in the wasm's memory. */
+    writeTo(view: DataView, offset: number, value: BodyContactData): void {
+        view.setUint32(offset + 0, value.otherBodyId, true);
+        view.setUint32(offset + 4, value.subShapeId, true);
+        view.setUint32(offset + 8, value.otherSubShapeId, true);
+        view.setFloat32(offset + 16, value.normal[0], true);
+        view.setFloat32(offset + 20, value.normal[1], true);
+        view.setFloat32(offset + 24, value.normal[2], true);
+        view.setFloat32(offset + 28, value.normal[2], true);
+        view.setFloat32(offset + 32, value.penetration, true);
+        view.setUint32(offset + 36, value.numPoints, true);
+        view.setFloat32(offset + 48, value.points[0]![0], true);
+        view.setFloat32(offset + 52, value.points[0]![1], true);
+        view.setFloat32(offset + 56, value.points[0]![2], true);
+        view.setFloat32(offset + 60, value.points[0]![2], true);
+        view.setFloat32(offset + 64, value.points[1]![0], true);
+        view.setFloat32(offset + 68, value.points[1]![1], true);
+        view.setFloat32(offset + 72, value.points[1]![2], true);
+        view.setFloat32(offset + 76, value.points[1]![2], true);
+        view.setFloat32(offset + 80, value.points[2]![0], true);
+        view.setFloat32(offset + 84, value.points[2]![1], true);
+        view.setFloat32(offset + 88, value.points[2]![2], true);
+        view.setFloat32(offset + 92, value.points[2]![2], true);
+        view.setFloat32(offset + 96, value.points[3]![0], true);
+        view.setFloat32(offset + 100, value.points[3]![1], true);
+        view.setFloat32(offset + 104, value.points[3]![2], true);
+        view.setFloat32(offset + 108, value.points[3]![2], true);
+    },
+    /** reads it at a byte offset of any buffer (little-endian) into out, and returns out. */
+    readFrom(out: BodyContactData, view: DataView, offset: number): BodyContactData {
+        out.otherBodyId = view.getUint32(offset + 0, true);
+        out.subShapeId = view.getUint32(offset + 4, true);
+        out.otherSubShapeId = view.getUint32(offset + 8, true);
+        out.normal[0] = view.getFloat32(offset + 16, true);
+        out.normal[1] = view.getFloat32(offset + 20, true);
+        out.normal[2] = view.getFloat32(offset + 24, true);
+        out.penetration = view.getFloat32(offset + 32, true);
+        out.numPoints = view.getUint32(offset + 36, true);
+        out.points[0]![0] = view.getFloat32(offset + 48, true);
+        out.points[0]![1] = view.getFloat32(offset + 52, true);
+        out.points[0]![2] = view.getFloat32(offset + 56, true);
+        out.points[1]![0] = view.getFloat32(offset + 64, true);
+        out.points[1]![1] = view.getFloat32(offset + 68, true);
+        out.points[1]![2] = view.getFloat32(offset + 72, true);
+        out.points[2]![0] = view.getFloat32(offset + 80, true);
+        out.points[2]![1] = view.getFloat32(offset + 84, true);
+        out.points[2]![2] = view.getFloat32(offset + 88, true);
+        out.points[3]![0] = view.getFloat32(offset + 96, true);
+        out.points[3]![1] = view.getFloat32(offset + 100, true);
+        out.points[3]![2] = view.getFloat32(offset + 104, true);
+        return out;
+    },
+};
+
+export type JointEvent = { constraintId: number; userData: number };
+export const JointEvent = {
+    size: 16,
+    create(): JointEvent {
+        return { constraintId: 0, userData: 0 };
+    },
+    /** reads the value at a byte address of the wasm's memory into out, and returns out. */
+    read(out: JointEvent, address: number): JointEvent {
+        const mem = wasm.mem;
+        out.constraintId = mem.u32[(address + 0) >> 2]!;
+        out.userData = mem.u32[(address + 8) >> 2]! + mem.u32[(address + 8 + 4) >> 2]! * 0x100000000;
+        return out;
+    },
+    /** writes the value at a byte address of the wasm's memory. */
+    write(address: number, value: JointEvent): void {
+        const mem = wasm.mem;
+        mem.u32[(address + 0) >> 2] = value.constraintId;
+        mem.u32[(address + 8) >> 2] = value.userData >>> 0;
+        mem.u32[(address + 8 + 4) >> 2] = Math.floor(value.userData / 0x100000000);
+    },
+    /** writes it at a byte offset of any buffer (little-endian), laid out as in the wasm's memory. */
+    writeTo(view: DataView, offset: number, value: JointEvent): void {
+        view.setUint32(offset + 0, value.constraintId, true);
+        view.setUint32(offset + 8, value.userData >>> 0, true);
+        view.setUint32(offset + 12, Math.floor(value.userData / 0x100000000), true);
+    },
+    /** reads it at a byte offset of any buffer (little-endian) into out, and returns out. */
+    readFrom(out: JointEvent, view: DataView, offset: number): JointEvent {
+        out.constraintId = view.getUint32(offset + 0, true);
+        out.userData = view.getUint32(offset + 8, true) + view.getUint32(offset + 12, true) * 0x100000000;
         return out;
     },
 };
@@ -1871,8 +2027,6 @@ export type BodySettings = {
     angularDamping: number;
     maxLinearVelocity: number;
     maxAngularVelocity: number;
-    numVelocityStepsOverride: number;
-    numPositionStepsOverride: number;
     friction: number;
     restitution: number;
     frictionCombineMode: number;
@@ -1882,7 +2036,6 @@ export type BodySettings = {
     useManifoldReduction: boolean;
     allowSleeping: boolean;
     sensor: boolean;
-    enhancedInternalEdgeRemoval: boolean;
     collideKinematicVsNonDynamic: boolean;
     observesContacts: boolean;
     mass: number;
@@ -1906,8 +2059,6 @@ export const BodySettings = {
             angularDamping: 0,
             maxLinearVelocity: 0,
             maxAngularVelocity: 0,
-            numVelocityStepsOverride: 0,
-            numPositionStepsOverride: 0,
             friction: 0,
             restitution: 0,
             frictionCombineMode: 0,
@@ -1917,7 +2068,6 @@ export const BodySettings = {
             useManifoldReduction: false,
             allowSleeping: false,
             sensor: false,
-            enhancedInternalEdgeRemoval: false,
             collideKinematicVsNonDynamic: false,
             observesContacts: false,
             mass: 0,
@@ -1946,22 +2096,19 @@ export const BodySettings = {
         out.angularDamping = mem.f32[(address + 68) >> 2]!;
         out.maxLinearVelocity = mem.f32[(address + 72) >> 2]!;
         out.maxAngularVelocity = mem.f32[(address + 76) >> 2]!;
-        out.numVelocityStepsOverride = mem.u32[(address + 80) >> 2]!;
-        out.numPositionStepsOverride = mem.u32[(address + 84) >> 2]!;
-        out.friction = mem.f32[(address + 88) >> 2]!;
-        out.restitution = mem.f32[(address + 92) >> 2]!;
-        out.frictionCombineMode = mem.u32[(address + 96) >> 2]!;
-        out.restitutionCombineMode = mem.u32[(address + 100) >> 2]!;
-        out.collisionGroups = mem.u32[(address + 104) >> 2]!;
-        out.collisionMask = mem.u32[(address + 108) >> 2]!;
-        out.useManifoldReduction = mem.u8[address + 112]! !== 0;
-        out.allowSleeping = mem.u8[address + 113]! !== 0;
-        out.sensor = mem.u8[address + 114]! !== 0;
-        out.enhancedInternalEdgeRemoval = mem.u8[address + 115]! !== 0;
-        out.collideKinematicVsNonDynamic = mem.u8[address + 116]! !== 0;
-        out.observesContacts = mem.u8[address + 117]! !== 0;
-        out.mass = mem.f32[(address + 120) >> 2]!;
-        out.hasMassProperties = mem.u8[address + 124]! !== 0;
+        out.friction = mem.f32[(address + 80) >> 2]!;
+        out.restitution = mem.f32[(address + 84) >> 2]!;
+        out.frictionCombineMode = mem.u32[(address + 88) >> 2]!;
+        out.restitutionCombineMode = mem.u32[(address + 92) >> 2]!;
+        out.collisionGroups = mem.u32[(address + 96) >> 2]!;
+        out.collisionMask = mem.u32[(address + 100) >> 2]!;
+        out.useManifoldReduction = mem.u8[address + 104]! !== 0;
+        out.allowSleeping = mem.u8[address + 105]! !== 0;
+        out.sensor = mem.u8[address + 106]! !== 0;
+        out.collideKinematicVsNonDynamic = mem.u8[address + 107]! !== 0;
+        out.observesContacts = mem.u8[address + 108]! !== 0;
+        out.mass = mem.f32[(address + 112) >> 2]!;
+        out.hasMassProperties = mem.u8[address + 116]! !== 0;
         out.massProperties.mass = mem.f32[(address + 128) >> 2]!;
         out.massProperties.inertia[0] = mem.f32[(address + 144) >> 2]!;
         out.massProperties.inertia[1] = mem.f32[(address + 148) >> 2]!;
@@ -2003,22 +2150,19 @@ export const BodySettings = {
         mem.f32[(address + 68) >> 2] = value.angularDamping;
         mem.f32[(address + 72) >> 2] = value.maxLinearVelocity;
         mem.f32[(address + 76) >> 2] = value.maxAngularVelocity;
-        mem.u32[(address + 80) >> 2] = value.numVelocityStepsOverride;
-        mem.u32[(address + 84) >> 2] = value.numPositionStepsOverride;
-        mem.f32[(address + 88) >> 2] = value.friction;
-        mem.f32[(address + 92) >> 2] = value.restitution;
-        mem.u32[(address + 96) >> 2] = value.frictionCombineMode;
-        mem.u32[(address + 100) >> 2] = value.restitutionCombineMode;
-        mem.u32[(address + 104) >> 2] = value.collisionGroups;
-        mem.u32[(address + 108) >> 2] = value.collisionMask;
-        mem.u8[address + 112] = value.useManifoldReduction ? 1 : 0;
-        mem.u8[address + 113] = value.allowSleeping ? 1 : 0;
-        mem.u8[address + 114] = value.sensor ? 1 : 0;
-        mem.u8[address + 115] = value.enhancedInternalEdgeRemoval ? 1 : 0;
-        mem.u8[address + 116] = value.collideKinematicVsNonDynamic ? 1 : 0;
-        mem.u8[address + 117] = value.observesContacts ? 1 : 0;
-        mem.f32[(address + 120) >> 2] = value.mass;
-        mem.u8[address + 124] = value.hasMassProperties ? 1 : 0;
+        mem.f32[(address + 80) >> 2] = value.friction;
+        mem.f32[(address + 84) >> 2] = value.restitution;
+        mem.u32[(address + 88) >> 2] = value.frictionCombineMode;
+        mem.u32[(address + 92) >> 2] = value.restitutionCombineMode;
+        mem.u32[(address + 96) >> 2] = value.collisionGroups;
+        mem.u32[(address + 100) >> 2] = value.collisionMask;
+        mem.u8[address + 104] = value.useManifoldReduction ? 1 : 0;
+        mem.u8[address + 105] = value.allowSleeping ? 1 : 0;
+        mem.u8[address + 106] = value.sensor ? 1 : 0;
+        mem.u8[address + 107] = value.collideKinematicVsNonDynamic ? 1 : 0;
+        mem.u8[address + 108] = value.observesContacts ? 1 : 0;
+        mem.f32[(address + 112) >> 2] = value.mass;
+        mem.u8[address + 116] = value.hasMassProperties ? 1 : 0;
         mem.f32[(address + 128) >> 2] = value.massProperties.mass;
         mem.f32[(address + 144) >> 2] = value.massProperties.inertia[0];
         mem.f32[(address + 148) >> 2] = value.massProperties.inertia[1];
@@ -2058,22 +2202,19 @@ export const BodySettings = {
         view.setFloat32(offset + 68, value.angularDamping, true);
         view.setFloat32(offset + 72, value.maxLinearVelocity, true);
         view.setFloat32(offset + 76, value.maxAngularVelocity, true);
-        view.setUint32(offset + 80, value.numVelocityStepsOverride, true);
-        view.setUint32(offset + 84, value.numPositionStepsOverride, true);
-        view.setFloat32(offset + 88, value.friction, true);
-        view.setFloat32(offset + 92, value.restitution, true);
-        view.setUint32(offset + 96, value.frictionCombineMode, true);
-        view.setUint32(offset + 100, value.restitutionCombineMode, true);
-        view.setUint32(offset + 104, value.collisionGroups, true);
-        view.setUint32(offset + 108, value.collisionMask, true);
-        view.setUint8(offset + 112, value.useManifoldReduction ? 1 : 0);
-        view.setUint8(offset + 113, value.allowSleeping ? 1 : 0);
-        view.setUint8(offset + 114, value.sensor ? 1 : 0);
-        view.setUint8(offset + 115, value.enhancedInternalEdgeRemoval ? 1 : 0);
-        view.setUint8(offset + 116, value.collideKinematicVsNonDynamic ? 1 : 0);
-        view.setUint8(offset + 117, value.observesContacts ? 1 : 0);
-        view.setFloat32(offset + 120, value.mass, true);
-        view.setUint8(offset + 124, value.hasMassProperties ? 1 : 0);
+        view.setFloat32(offset + 80, value.friction, true);
+        view.setFloat32(offset + 84, value.restitution, true);
+        view.setUint32(offset + 88, value.frictionCombineMode, true);
+        view.setUint32(offset + 92, value.restitutionCombineMode, true);
+        view.setUint32(offset + 96, value.collisionGroups, true);
+        view.setUint32(offset + 100, value.collisionMask, true);
+        view.setUint8(offset + 104, value.useManifoldReduction ? 1 : 0);
+        view.setUint8(offset + 105, value.allowSleeping ? 1 : 0);
+        view.setUint8(offset + 106, value.sensor ? 1 : 0);
+        view.setUint8(offset + 107, value.collideKinematicVsNonDynamic ? 1 : 0);
+        view.setUint8(offset + 108, value.observesContacts ? 1 : 0);
+        view.setFloat32(offset + 112, value.mass, true);
+        view.setUint8(offset + 116, value.hasMassProperties ? 1 : 0);
         view.setFloat32(offset + 128, value.massProperties.mass, true);
         view.setFloat32(offset + 144, value.massProperties.inertia[0], true);
         view.setFloat32(offset + 148, value.massProperties.inertia[1], true);
@@ -2112,22 +2253,19 @@ export const BodySettings = {
         out.angularDamping = view.getFloat32(offset + 68, true);
         out.maxLinearVelocity = view.getFloat32(offset + 72, true);
         out.maxAngularVelocity = view.getFloat32(offset + 76, true);
-        out.numVelocityStepsOverride = view.getUint32(offset + 80, true);
-        out.numPositionStepsOverride = view.getUint32(offset + 84, true);
-        out.friction = view.getFloat32(offset + 88, true);
-        out.restitution = view.getFloat32(offset + 92, true);
-        out.frictionCombineMode = view.getUint32(offset + 96, true);
-        out.restitutionCombineMode = view.getUint32(offset + 100, true);
-        out.collisionGroups = view.getUint32(offset + 104, true);
-        out.collisionMask = view.getUint32(offset + 108, true);
-        out.useManifoldReduction = view.getUint8(offset + 112) !== 0;
-        out.allowSleeping = view.getUint8(offset + 113) !== 0;
-        out.sensor = view.getUint8(offset + 114) !== 0;
-        out.enhancedInternalEdgeRemoval = view.getUint8(offset + 115) !== 0;
-        out.collideKinematicVsNonDynamic = view.getUint8(offset + 116) !== 0;
-        out.observesContacts = view.getUint8(offset + 117) !== 0;
-        out.mass = view.getFloat32(offset + 120, true);
-        out.hasMassProperties = view.getUint8(offset + 124) !== 0;
+        out.friction = view.getFloat32(offset + 80, true);
+        out.restitution = view.getFloat32(offset + 84, true);
+        out.frictionCombineMode = view.getUint32(offset + 88, true);
+        out.restitutionCombineMode = view.getUint32(offset + 92, true);
+        out.collisionGroups = view.getUint32(offset + 96, true);
+        out.collisionMask = view.getUint32(offset + 100, true);
+        out.useManifoldReduction = view.getUint8(offset + 104) !== 0;
+        out.allowSleeping = view.getUint8(offset + 105) !== 0;
+        out.sensor = view.getUint8(offset + 106) !== 0;
+        out.collideKinematicVsNonDynamic = view.getUint8(offset + 107) !== 0;
+        out.observesContacts = view.getUint8(offset + 108) !== 0;
+        out.mass = view.getFloat32(offset + 112, true);
+        out.hasMassProperties = view.getUint8(offset + 116) !== 0;
         out.massProperties.mass = view.getFloat32(offset + 128, true);
         out.massProperties.inertia[0] = view.getFloat32(offset + 144, true);
         out.massProperties.inertia[1] = view.getFloat32(offset + 148, true);
@@ -2300,11 +2438,11 @@ export const TriangleMeshTriangle = {
     },
 };
 
-export type BoxSettings = { halfExtents: Vec3f; convexRadius: number; density: number; materialId: number };
+export type BoxSettings = { halfExtents: Vec3f; density: number; materialId: number };
 export const BoxSettings = {
     size: 32,
     create(): BoxSettings {
-        return { halfExtents: Vec3f.create(), convexRadius: 0, density: 0, materialId: 0 };
+        return { halfExtents: Vec3f.create(), density: 0, materialId: 0 };
     },
     /** reads the value at a byte address of the wasm's memory into out, and returns out. */
     read(out: BoxSettings, address: number): BoxSettings {
@@ -2312,9 +2450,8 @@ export const BoxSettings = {
         out.halfExtents[0] = mem.f32[(address + 0) >> 2]!;
         out.halfExtents[1] = mem.f32[(address + 4) >> 2]!;
         out.halfExtents[2] = mem.f32[(address + 8) >> 2]!;
-        out.convexRadius = mem.f32[(address + 16) >> 2]!;
-        out.density = mem.f32[(address + 20) >> 2]!;
-        out.materialId = mem.i32[(address + 24) >> 2]!;
+        out.density = mem.f32[(address + 16) >> 2]!;
+        out.materialId = mem.i32[(address + 20) >> 2]!;
         return out;
     },
     /** writes the value at a byte address of the wasm's memory. */
@@ -2324,9 +2461,8 @@ export const BoxSettings = {
         mem.f32[(address + 4) >> 2] = value.halfExtents[1];
         mem.f32[(address + 8) >> 2] = value.halfExtents[2];
         mem.f32[(address + 12) >> 2] = value.halfExtents[2];
-        mem.f32[(address + 16) >> 2] = value.convexRadius;
-        mem.f32[(address + 20) >> 2] = value.density;
-        mem.i32[(address + 24) >> 2] = value.materialId;
+        mem.f32[(address + 16) >> 2] = value.density;
+        mem.i32[(address + 20) >> 2] = value.materialId;
     },
     /** writes it at a byte offset of any buffer (little-endian), laid out as in the wasm's memory. */
     writeTo(view: DataView, offset: number, value: BoxSettings): void {
@@ -2334,18 +2470,16 @@ export const BoxSettings = {
         view.setFloat32(offset + 4, value.halfExtents[1], true);
         view.setFloat32(offset + 8, value.halfExtents[2], true);
         view.setFloat32(offset + 12, value.halfExtents[2], true);
-        view.setFloat32(offset + 16, value.convexRadius, true);
-        view.setFloat32(offset + 20, value.density, true);
-        view.setInt32(offset + 24, value.materialId, true);
+        view.setFloat32(offset + 16, value.density, true);
+        view.setInt32(offset + 20, value.materialId, true);
     },
     /** reads it at a byte offset of any buffer (little-endian) into out, and returns out. */
     readFrom(out: BoxSettings, view: DataView, offset: number): BoxSettings {
         out.halfExtents[0] = view.getFloat32(offset + 0, true);
         out.halfExtents[1] = view.getFloat32(offset + 4, true);
         out.halfExtents[2] = view.getFloat32(offset + 8, true);
-        out.convexRadius = view.getFloat32(offset + 16, true);
-        out.density = view.getFloat32(offset + 20, true);
-        out.materialId = view.getInt32(offset + 24, true);
+        out.density = view.getFloat32(offset + 16, true);
+        out.materialId = view.getInt32(offset + 20, true);
         return out;
     },
 };
@@ -2426,18 +2560,18 @@ export const CapsuleSettings = {
     },
 };
 
-export type CylinderSettings = { halfHeight: number; radius: number; convexRadius: number; density: number; materialId: number };
+export type CylinderSettings = { halfHeight: number; radius: number; sides: number; density: number; materialId: number };
 export const CylinderSettings = {
     size: 20,
     create(): CylinderSettings {
-        return { halfHeight: 0, radius: 0, convexRadius: 0, density: 0, materialId: 0 };
+        return { halfHeight: 0, radius: 0, sides: 0, density: 0, materialId: 0 };
     },
     /** reads the value at a byte address of the wasm's memory into out, and returns out. */
     read(out: CylinderSettings, address: number): CylinderSettings {
         const mem = wasm.mem;
         out.halfHeight = mem.f32[(address + 0) >> 2]!;
         out.radius = mem.f32[(address + 4) >> 2]!;
-        out.convexRadius = mem.f32[(address + 8) >> 2]!;
+        out.sides = mem.u32[(address + 8) >> 2]!;
         out.density = mem.f32[(address + 12) >> 2]!;
         out.materialId = mem.i32[(address + 16) >> 2]!;
         return out;
@@ -2447,7 +2581,7 @@ export const CylinderSettings = {
         const mem = wasm.mem;
         mem.f32[(address + 0) >> 2] = value.halfHeight;
         mem.f32[(address + 4) >> 2] = value.radius;
-        mem.f32[(address + 8) >> 2] = value.convexRadius;
+        mem.u32[(address + 8) >> 2] = value.sides;
         mem.f32[(address + 12) >> 2] = value.density;
         mem.i32[(address + 16) >> 2] = value.materialId;
     },
@@ -2455,7 +2589,7 @@ export const CylinderSettings = {
     writeTo(view: DataView, offset: number, value: CylinderSettings): void {
         view.setFloat32(offset + 0, value.halfHeight, true);
         view.setFloat32(offset + 4, value.radius, true);
-        view.setFloat32(offset + 8, value.convexRadius, true);
+        view.setUint32(offset + 8, value.sides, true);
         view.setFloat32(offset + 12, value.density, true);
         view.setInt32(offset + 16, value.materialId, true);
     },
@@ -2463,7 +2597,7 @@ export const CylinderSettings = {
     readFrom(out: CylinderSettings, view: DataView, offset: number): CylinderSettings {
         out.halfHeight = view.getFloat32(offset + 0, true);
         out.radius = view.getFloat32(offset + 4, true);
-        out.convexRadius = view.getFloat32(offset + 8, true);
+        out.sides = view.getUint32(offset + 8, true);
         out.density = view.getFloat32(offset + 12, true);
         out.materialId = view.getInt32(offset + 16, true);
         return out;
@@ -2561,38 +2695,23 @@ export const PlaneSettings = {
 export type ConvexHullSettings = {
     positions: Pointer<'f32'>;
     numPositions: number;
-    convexRadius: number;
     hullTolerance: number;
-    maxErrorConvexRadius: number;
-    bakeSupportAdjacency: number;
     density: number;
     materialId: number;
 };
 export const ConvexHullSettings = {
-    size: 32,
+    size: 20,
     create(): ConvexHullSettings {
-        return {
-            positions: 0 as Pointer<'f32'>,
-            numPositions: 0,
-            convexRadius: 0,
-            hullTolerance: 0,
-            maxErrorConvexRadius: 0,
-            bakeSupportAdjacency: 0,
-            density: 0,
-            materialId: 0,
-        };
+        return { positions: 0 as Pointer<'f32'>, numPositions: 0, hullTolerance: 0, density: 0, materialId: 0 };
     },
     /** reads the value at a byte address of the wasm's memory into out, and returns out. */
     read(out: ConvexHullSettings, address: number): ConvexHullSettings {
         const mem = wasm.mem;
         out.positions = mem.u32[(address + 0) >> 2]! as Pointer<'f32'>;
         out.numPositions = mem.u32[(address + 4) >> 2]!;
-        out.convexRadius = mem.f32[(address + 8) >> 2]!;
-        out.hullTolerance = mem.f32[(address + 12) >> 2]!;
-        out.maxErrorConvexRadius = mem.f32[(address + 16) >> 2]!;
-        out.bakeSupportAdjacency = mem.u32[(address + 20) >> 2]!;
-        out.density = mem.f32[(address + 24) >> 2]!;
-        out.materialId = mem.i32[(address + 28) >> 2]!;
+        out.hullTolerance = mem.f32[(address + 8) >> 2]!;
+        out.density = mem.f32[(address + 12) >> 2]!;
+        out.materialId = mem.i32[(address + 16) >> 2]!;
         return out;
     },
     /** writes the value at a byte address of the wasm's memory. */
@@ -2600,34 +2719,25 @@ export const ConvexHullSettings = {
         const mem = wasm.mem;
         mem.u32[(address + 0) >> 2] = value.positions;
         mem.u32[(address + 4) >> 2] = value.numPositions;
-        mem.f32[(address + 8) >> 2] = value.convexRadius;
-        mem.f32[(address + 12) >> 2] = value.hullTolerance;
-        mem.f32[(address + 16) >> 2] = value.maxErrorConvexRadius;
-        mem.u32[(address + 20) >> 2] = value.bakeSupportAdjacency;
-        mem.f32[(address + 24) >> 2] = value.density;
-        mem.i32[(address + 28) >> 2] = value.materialId;
+        mem.f32[(address + 8) >> 2] = value.hullTolerance;
+        mem.f32[(address + 12) >> 2] = value.density;
+        mem.i32[(address + 16) >> 2] = value.materialId;
     },
     /** writes it at a byte offset of any buffer (little-endian), laid out as in the wasm's memory. */
     writeTo(view: DataView, offset: number, value: ConvexHullSettings): void {
         view.setUint32(offset + 0, value.positions, true);
         view.setUint32(offset + 4, value.numPositions, true);
-        view.setFloat32(offset + 8, value.convexRadius, true);
-        view.setFloat32(offset + 12, value.hullTolerance, true);
-        view.setFloat32(offset + 16, value.maxErrorConvexRadius, true);
-        view.setUint32(offset + 20, value.bakeSupportAdjacency, true);
-        view.setFloat32(offset + 24, value.density, true);
-        view.setInt32(offset + 28, value.materialId, true);
+        view.setFloat32(offset + 8, value.hullTolerance, true);
+        view.setFloat32(offset + 12, value.density, true);
+        view.setInt32(offset + 16, value.materialId, true);
     },
     /** reads it at a byte offset of any buffer (little-endian) into out, and returns out. */
     readFrom(out: ConvexHullSettings, view: DataView, offset: number): ConvexHullSettings {
         out.positions = view.getUint32(offset + 0, true) as Pointer<'f32'>;
         out.numPositions = view.getUint32(offset + 4, true);
-        out.convexRadius = view.getFloat32(offset + 8, true);
-        out.hullTolerance = view.getFloat32(offset + 12, true);
-        out.maxErrorConvexRadius = view.getFloat32(offset + 16, true);
-        out.bakeSupportAdjacency = view.getUint32(offset + 20, true);
-        out.density = view.getFloat32(offset + 24, true);
-        out.materialId = view.getInt32(offset + 28, true);
+        out.hullTolerance = view.getFloat32(offset + 8, true);
+        out.density = view.getFloat32(offset + 12, true);
+        out.materialId = view.getInt32(offset + 16, true);
         return out;
     },
 };
@@ -3074,20 +3184,26 @@ export type PointConstraintSettings = {
     pointA: Vec3f;
     pointB: Vec3f;
     space: number;
-    constraintPriority: number;
-    numVelocityStepsOverride: number;
-    numPositionStepsOverride: number;
+    constraintHertz: number;
+    constraintDampingRatio: number;
+    forceThreshold: number;
+    torqueThreshold: number;
+    userData: number;
+    collideConnected: boolean;
 };
 export const PointConstraintSettings = {
-    size: 48,
+    size: 80,
     create(): PointConstraintSettings {
         return {
             pointA: Vec3f.create(),
             pointB: Vec3f.create(),
             space: 0,
-            constraintPriority: 0,
-            numVelocityStepsOverride: 0,
-            numPositionStepsOverride: 0,
+            constraintHertz: 0,
+            constraintDampingRatio: 0,
+            forceThreshold: 0,
+            torqueThreshold: 0,
+            userData: 0,
+            collideConnected: false,
         };
     },
     /** reads the value at a byte address of the wasm's memory into out, and returns out. */
@@ -3100,9 +3216,12 @@ export const PointConstraintSettings = {
         out.pointB[1] = mem.f32[(address + 20) >> 2]!;
         out.pointB[2] = mem.f32[(address + 24) >> 2]!;
         out.space = mem.u32[(address + 32) >> 2]!;
-        out.constraintPriority = mem.u32[(address + 36) >> 2]!;
-        out.numVelocityStepsOverride = mem.u32[(address + 40) >> 2]!;
-        out.numPositionStepsOverride = mem.u32[(address + 44) >> 2]!;
+        out.constraintHertz = mem.f32[(address + 36) >> 2]!;
+        out.constraintDampingRatio = mem.f32[(address + 40) >> 2]!;
+        out.forceThreshold = mem.f32[(address + 44) >> 2]!;
+        out.torqueThreshold = mem.f32[(address + 48) >> 2]!;
+        out.userData = mem.u32[(address + 56) >> 2]! + mem.u32[(address + 56 + 4) >> 2]! * 0x100000000;
+        out.collideConnected = mem.u8[address + 64]! !== 0;
         return out;
     },
     /** writes the value at a byte address of the wasm's memory. */
@@ -3117,9 +3236,13 @@ export const PointConstraintSettings = {
         mem.f32[(address + 24) >> 2] = value.pointB[2];
         mem.f32[(address + 28) >> 2] = value.pointB[2];
         mem.u32[(address + 32) >> 2] = value.space;
-        mem.u32[(address + 36) >> 2] = value.constraintPriority;
-        mem.u32[(address + 40) >> 2] = value.numVelocityStepsOverride;
-        mem.u32[(address + 44) >> 2] = value.numPositionStepsOverride;
+        mem.f32[(address + 36) >> 2] = value.constraintHertz;
+        mem.f32[(address + 40) >> 2] = value.constraintDampingRatio;
+        mem.f32[(address + 44) >> 2] = value.forceThreshold;
+        mem.f32[(address + 48) >> 2] = value.torqueThreshold;
+        mem.u32[(address + 56) >> 2] = value.userData >>> 0;
+        mem.u32[(address + 56 + 4) >> 2] = Math.floor(value.userData / 0x100000000);
+        mem.u8[address + 64] = value.collideConnected ? 1 : 0;
     },
     /** writes it at a byte offset of any buffer (little-endian), laid out as in the wasm's memory. */
     writeTo(view: DataView, offset: number, value: PointConstraintSettings): void {
@@ -3132,9 +3255,13 @@ export const PointConstraintSettings = {
         view.setFloat32(offset + 24, value.pointB[2], true);
         view.setFloat32(offset + 28, value.pointB[2], true);
         view.setUint32(offset + 32, value.space, true);
-        view.setUint32(offset + 36, value.constraintPriority, true);
-        view.setUint32(offset + 40, value.numVelocityStepsOverride, true);
-        view.setUint32(offset + 44, value.numPositionStepsOverride, true);
+        view.setFloat32(offset + 36, value.constraintHertz, true);
+        view.setFloat32(offset + 40, value.constraintDampingRatio, true);
+        view.setFloat32(offset + 44, value.forceThreshold, true);
+        view.setFloat32(offset + 48, value.torqueThreshold, true);
+        view.setUint32(offset + 56, value.userData >>> 0, true);
+        view.setUint32(offset + 60, Math.floor(value.userData / 0x100000000), true);
+        view.setUint8(offset + 64, value.collideConnected ? 1 : 0);
     },
     /** reads it at a byte offset of any buffer (little-endian) into out, and returns out. */
     readFrom(out: PointConstraintSettings, view: DataView, offset: number): PointConstraintSettings {
@@ -3145,9 +3272,12 @@ export const PointConstraintSettings = {
         out.pointB[1] = view.getFloat32(offset + 20, true);
         out.pointB[2] = view.getFloat32(offset + 24, true);
         out.space = view.getUint32(offset + 32, true);
-        out.constraintPriority = view.getUint32(offset + 36, true);
-        out.numVelocityStepsOverride = view.getUint32(offset + 40, true);
-        out.numPositionStepsOverride = view.getUint32(offset + 44, true);
+        out.constraintHertz = view.getFloat32(offset + 36, true);
+        out.constraintDampingRatio = view.getFloat32(offset + 40, true);
+        out.forceThreshold = view.getFloat32(offset + 44, true);
+        out.torqueThreshold = view.getFloat32(offset + 48, true);
+        out.userData = view.getUint32(offset + 56, true) + view.getUint32(offset + 60, true) * 0x100000000;
+        out.collideConnected = view.getUint8(offset + 64) !== 0;
         return out;
     },
 };
@@ -3159,12 +3289,15 @@ export type DistanceConstraintSettings = {
     maxDistance: number;
     springSettings: SpringSettings;
     space: number;
-    constraintPriority: number;
-    numVelocityStepsOverride: number;
-    numPositionStepsOverride: number;
+    constraintHertz: number;
+    constraintDampingRatio: number;
+    forceThreshold: number;
+    torqueThreshold: number;
+    userData: number;
+    collideConnected: boolean;
 };
 export const DistanceConstraintSettings = {
-    size: 80,
+    size: 96,
     create(): DistanceConstraintSettings {
         return {
             pointA: Vec3f.create(),
@@ -3173,9 +3306,12 @@ export const DistanceConstraintSettings = {
             maxDistance: 0,
             springSettings: SpringSettings.create(),
             space: 0,
-            constraintPriority: 0,
-            numVelocityStepsOverride: 0,
-            numPositionStepsOverride: 0,
+            constraintHertz: 0,
+            constraintDampingRatio: 0,
+            forceThreshold: 0,
+            torqueThreshold: 0,
+            userData: 0,
+            collideConnected: false,
         };
     },
     /** reads the value at a byte address of the wasm's memory into out, and returns out. */
@@ -3193,9 +3329,12 @@ export const DistanceConstraintSettings = {
         out.springSettings.frequencyOrStiffness = mem.f32[(address + 44) >> 2]!;
         out.springSettings.damping = mem.f32[(address + 48) >> 2]!;
         out.space = mem.u32[(address + 52) >> 2]!;
-        out.constraintPriority = mem.u32[(address + 56) >> 2]!;
-        out.numVelocityStepsOverride = mem.u32[(address + 60) >> 2]!;
-        out.numPositionStepsOverride = mem.u32[(address + 64) >> 2]!;
+        out.constraintHertz = mem.f32[(address + 56) >> 2]!;
+        out.constraintDampingRatio = mem.f32[(address + 60) >> 2]!;
+        out.forceThreshold = mem.f32[(address + 64) >> 2]!;
+        out.torqueThreshold = mem.f32[(address + 68) >> 2]!;
+        out.userData = mem.u32[(address + 72) >> 2]! + mem.u32[(address + 72 + 4) >> 2]! * 0x100000000;
+        out.collideConnected = mem.u8[address + 80]! !== 0;
         return out;
     },
     /** writes the value at a byte address of the wasm's memory. */
@@ -3215,9 +3354,13 @@ export const DistanceConstraintSettings = {
         mem.f32[(address + 44) >> 2] = value.springSettings.frequencyOrStiffness;
         mem.f32[(address + 48) >> 2] = value.springSettings.damping;
         mem.u32[(address + 52) >> 2] = value.space;
-        mem.u32[(address + 56) >> 2] = value.constraintPriority;
-        mem.u32[(address + 60) >> 2] = value.numVelocityStepsOverride;
-        mem.u32[(address + 64) >> 2] = value.numPositionStepsOverride;
+        mem.f32[(address + 56) >> 2] = value.constraintHertz;
+        mem.f32[(address + 60) >> 2] = value.constraintDampingRatio;
+        mem.f32[(address + 64) >> 2] = value.forceThreshold;
+        mem.f32[(address + 68) >> 2] = value.torqueThreshold;
+        mem.u32[(address + 72) >> 2] = value.userData >>> 0;
+        mem.u32[(address + 72 + 4) >> 2] = Math.floor(value.userData / 0x100000000);
+        mem.u8[address + 80] = value.collideConnected ? 1 : 0;
     },
     /** writes it at a byte offset of any buffer (little-endian), laid out as in the wasm's memory. */
     writeTo(view: DataView, offset: number, value: DistanceConstraintSettings): void {
@@ -3235,9 +3378,13 @@ export const DistanceConstraintSettings = {
         view.setFloat32(offset + 44, value.springSettings.frequencyOrStiffness, true);
         view.setFloat32(offset + 48, value.springSettings.damping, true);
         view.setUint32(offset + 52, value.space, true);
-        view.setUint32(offset + 56, value.constraintPriority, true);
-        view.setUint32(offset + 60, value.numVelocityStepsOverride, true);
-        view.setUint32(offset + 64, value.numPositionStepsOverride, true);
+        view.setFloat32(offset + 56, value.constraintHertz, true);
+        view.setFloat32(offset + 60, value.constraintDampingRatio, true);
+        view.setFloat32(offset + 64, value.forceThreshold, true);
+        view.setFloat32(offset + 68, value.torqueThreshold, true);
+        view.setUint32(offset + 72, value.userData >>> 0, true);
+        view.setUint32(offset + 76, Math.floor(value.userData / 0x100000000), true);
+        view.setUint8(offset + 80, value.collideConnected ? 1 : 0);
     },
     /** reads it at a byte offset of any buffer (little-endian) into out, and returns out. */
     readFrom(out: DistanceConstraintSettings, view: DataView, offset: number): DistanceConstraintSettings {
@@ -3253,9 +3400,12 @@ export const DistanceConstraintSettings = {
         out.springSettings.frequencyOrStiffness = view.getFloat32(offset + 44, true);
         out.springSettings.damping = view.getFloat32(offset + 48, true);
         out.space = view.getUint32(offset + 52, true);
-        out.constraintPriority = view.getUint32(offset + 56, true);
-        out.numVelocityStepsOverride = view.getUint32(offset + 60, true);
-        out.numPositionStepsOverride = view.getUint32(offset + 64, true);
+        out.constraintHertz = view.getFloat32(offset + 56, true);
+        out.constraintDampingRatio = view.getFloat32(offset + 60, true);
+        out.forceThreshold = view.getFloat32(offset + 64, true);
+        out.torqueThreshold = view.getFloat32(offset + 68, true);
+        out.userData = view.getUint32(offset + 72, true) + view.getUint32(offset + 76, true) * 0x100000000;
+        out.collideConnected = view.getUint8(offset + 80) !== 0;
         return out;
     },
 };
@@ -3273,12 +3423,15 @@ export type HingeConstraintSettings = {
     limitsSpringSettings: SpringSettings;
     maxFrictionTorque: number;
     motorSettings: MotorSettings;
-    constraintPriority: number;
-    numVelocityStepsOverride: number;
-    numPositionStepsOverride: number;
+    constraintHertz: number;
+    constraintDampingRatio: number;
+    forceThreshold: number;
+    torqueThreshold: number;
+    userData: number;
+    collideConnected: boolean;
 };
 export const HingeConstraintSettings = {
-    size: 176,
+    size: 192,
     create(): HingeConstraintSettings {
         return {
             pointA: Vec3f.create(),
@@ -3293,9 +3446,12 @@ export const HingeConstraintSettings = {
             limitsSpringSettings: SpringSettings.create(),
             maxFrictionTorque: 0,
             motorSettings: MotorSettings.create(),
-            constraintPriority: 0,
-            numVelocityStepsOverride: 0,
-            numPositionStepsOverride: 0,
+            constraintHertz: 0,
+            constraintDampingRatio: 0,
+            forceThreshold: 0,
+            torqueThreshold: 0,
+            userData: 0,
+            collideConnected: false,
         };
     },
     /** reads the value at a byte address of the wasm's memory into out, and returns out. */
@@ -3333,9 +3489,12 @@ export const HingeConstraintSettings = {
         out.motorSettings.maxForceLimit = mem.f32[(address + 140) >> 2]!;
         out.motorSettings.minTorqueLimit = mem.f32[(address + 144) >> 2]!;
         out.motorSettings.maxTorqueLimit = mem.f32[(address + 148) >> 2]!;
-        out.constraintPriority = mem.u32[(address + 152) >> 2]!;
-        out.numVelocityStepsOverride = mem.u32[(address + 156) >> 2]!;
-        out.numPositionStepsOverride = mem.u32[(address + 160) >> 2]!;
+        out.constraintHertz = mem.f32[(address + 152) >> 2]!;
+        out.constraintDampingRatio = mem.f32[(address + 156) >> 2]!;
+        out.forceThreshold = mem.f32[(address + 160) >> 2]!;
+        out.torqueThreshold = mem.f32[(address + 164) >> 2]!;
+        out.userData = mem.u32[(address + 168) >> 2]! + mem.u32[(address + 168 + 4) >> 2]! * 0x100000000;
+        out.collideConnected = mem.u8[address + 176]! !== 0;
         return out;
     },
     /** writes the value at a byte address of the wasm's memory. */
@@ -3379,9 +3538,13 @@ export const HingeConstraintSettings = {
         mem.f32[(address + 140) >> 2] = value.motorSettings.maxForceLimit;
         mem.f32[(address + 144) >> 2] = value.motorSettings.minTorqueLimit;
         mem.f32[(address + 148) >> 2] = value.motorSettings.maxTorqueLimit;
-        mem.u32[(address + 152) >> 2] = value.constraintPriority;
-        mem.u32[(address + 156) >> 2] = value.numVelocityStepsOverride;
-        mem.u32[(address + 160) >> 2] = value.numPositionStepsOverride;
+        mem.f32[(address + 152) >> 2] = value.constraintHertz;
+        mem.f32[(address + 156) >> 2] = value.constraintDampingRatio;
+        mem.f32[(address + 160) >> 2] = value.forceThreshold;
+        mem.f32[(address + 164) >> 2] = value.torqueThreshold;
+        mem.u32[(address + 168) >> 2] = value.userData >>> 0;
+        mem.u32[(address + 168 + 4) >> 2] = Math.floor(value.userData / 0x100000000);
+        mem.u8[address + 176] = value.collideConnected ? 1 : 0;
     },
     /** writes it at a byte offset of any buffer (little-endian), laid out as in the wasm's memory. */
     writeTo(view: DataView, offset: number, value: HingeConstraintSettings): void {
@@ -3423,9 +3586,13 @@ export const HingeConstraintSettings = {
         view.setFloat32(offset + 140, value.motorSettings.maxForceLimit, true);
         view.setFloat32(offset + 144, value.motorSettings.minTorqueLimit, true);
         view.setFloat32(offset + 148, value.motorSettings.maxTorqueLimit, true);
-        view.setUint32(offset + 152, value.constraintPriority, true);
-        view.setUint32(offset + 156, value.numVelocityStepsOverride, true);
-        view.setUint32(offset + 160, value.numPositionStepsOverride, true);
+        view.setFloat32(offset + 152, value.constraintHertz, true);
+        view.setFloat32(offset + 156, value.constraintDampingRatio, true);
+        view.setFloat32(offset + 160, value.forceThreshold, true);
+        view.setFloat32(offset + 164, value.torqueThreshold, true);
+        view.setUint32(offset + 168, value.userData >>> 0, true);
+        view.setUint32(offset + 172, Math.floor(value.userData / 0x100000000), true);
+        view.setUint8(offset + 176, value.collideConnected ? 1 : 0);
     },
     /** reads it at a byte offset of any buffer (little-endian) into out, and returns out. */
     readFrom(out: HingeConstraintSettings, view: DataView, offset: number): HingeConstraintSettings {
@@ -3461,9 +3628,12 @@ export const HingeConstraintSettings = {
         out.motorSettings.maxForceLimit = view.getFloat32(offset + 140, true);
         out.motorSettings.minTorqueLimit = view.getFloat32(offset + 144, true);
         out.motorSettings.maxTorqueLimit = view.getFloat32(offset + 148, true);
-        out.constraintPriority = view.getUint32(offset + 152, true);
-        out.numVelocityStepsOverride = view.getUint32(offset + 156, true);
-        out.numPositionStepsOverride = view.getUint32(offset + 160, true);
+        out.constraintHertz = view.getFloat32(offset + 152, true);
+        out.constraintDampingRatio = view.getFloat32(offset + 156, true);
+        out.forceThreshold = view.getFloat32(offset + 160, true);
+        out.torqueThreshold = view.getFloat32(offset + 164, true);
+        out.userData = view.getUint32(offset + 168, true) + view.getUint32(offset + 172, true) * 0x100000000;
+        out.collideConnected = view.getUint8(offset + 176) !== 0;
         return out;
     },
 };
@@ -3482,12 +3652,15 @@ export type SliderConstraintSettings = {
     limitsSpringSettings: SpringSettings;
     maxFrictionForce: number;
     motorSettings: MotorSettings;
-    constraintPriority: number;
-    numVelocityStepsOverride: number;
-    numPositionStepsOverride: number;
+    constraintHertz: number;
+    constraintDampingRatio: number;
+    forceThreshold: number;
+    torqueThreshold: number;
+    userData: number;
+    collideConnected: boolean;
 };
 export const SliderConstraintSettings = {
-    size: 176,
+    size: 192,
     create(): SliderConstraintSettings {
         return {
             pointA: Vec3f.create(),
@@ -3503,9 +3676,12 @@ export const SliderConstraintSettings = {
             limitsSpringSettings: SpringSettings.create(),
             maxFrictionForce: 0,
             motorSettings: MotorSettings.create(),
-            constraintPriority: 0,
-            numVelocityStepsOverride: 0,
-            numPositionStepsOverride: 0,
+            constraintHertz: 0,
+            constraintDampingRatio: 0,
+            forceThreshold: 0,
+            torqueThreshold: 0,
+            userData: 0,
+            collideConnected: false,
         };
     },
     /** reads the value at a byte address of the wasm's memory into out, and returns out. */
@@ -3544,9 +3720,12 @@ export const SliderConstraintSettings = {
         out.motorSettings.maxForceLimit = mem.f32[(address + 144) >> 2]!;
         out.motorSettings.minTorqueLimit = mem.f32[(address + 148) >> 2]!;
         out.motorSettings.maxTorqueLimit = mem.f32[(address + 152) >> 2]!;
-        out.constraintPriority = mem.u32[(address + 156) >> 2]!;
-        out.numVelocityStepsOverride = mem.u32[(address + 160) >> 2]!;
-        out.numPositionStepsOverride = mem.u32[(address + 164) >> 2]!;
+        out.constraintHertz = mem.f32[(address + 156) >> 2]!;
+        out.constraintDampingRatio = mem.f32[(address + 160) >> 2]!;
+        out.forceThreshold = mem.f32[(address + 164) >> 2]!;
+        out.torqueThreshold = mem.f32[(address + 168) >> 2]!;
+        out.userData = mem.u32[(address + 176) >> 2]! + mem.u32[(address + 176 + 4) >> 2]! * 0x100000000;
+        out.collideConnected = mem.u8[address + 184]! !== 0;
         return out;
     },
     /** writes the value at a byte address of the wasm's memory. */
@@ -3591,9 +3770,13 @@ export const SliderConstraintSettings = {
         mem.f32[(address + 144) >> 2] = value.motorSettings.maxForceLimit;
         mem.f32[(address + 148) >> 2] = value.motorSettings.minTorqueLimit;
         mem.f32[(address + 152) >> 2] = value.motorSettings.maxTorqueLimit;
-        mem.u32[(address + 156) >> 2] = value.constraintPriority;
-        mem.u32[(address + 160) >> 2] = value.numVelocityStepsOverride;
-        mem.u32[(address + 164) >> 2] = value.numPositionStepsOverride;
+        mem.f32[(address + 156) >> 2] = value.constraintHertz;
+        mem.f32[(address + 160) >> 2] = value.constraintDampingRatio;
+        mem.f32[(address + 164) >> 2] = value.forceThreshold;
+        mem.f32[(address + 168) >> 2] = value.torqueThreshold;
+        mem.u32[(address + 176) >> 2] = value.userData >>> 0;
+        mem.u32[(address + 176 + 4) >> 2] = Math.floor(value.userData / 0x100000000);
+        mem.u8[address + 184] = value.collideConnected ? 1 : 0;
     },
     /** writes it at a byte offset of any buffer (little-endian), laid out as in the wasm's memory. */
     writeTo(view: DataView, offset: number, value: SliderConstraintSettings): void {
@@ -3636,9 +3819,13 @@ export const SliderConstraintSettings = {
         view.setFloat32(offset + 144, value.motorSettings.maxForceLimit, true);
         view.setFloat32(offset + 148, value.motorSettings.minTorqueLimit, true);
         view.setFloat32(offset + 152, value.motorSettings.maxTorqueLimit, true);
-        view.setUint32(offset + 156, value.constraintPriority, true);
-        view.setUint32(offset + 160, value.numVelocityStepsOverride, true);
-        view.setUint32(offset + 164, value.numPositionStepsOverride, true);
+        view.setFloat32(offset + 156, value.constraintHertz, true);
+        view.setFloat32(offset + 160, value.constraintDampingRatio, true);
+        view.setFloat32(offset + 164, value.forceThreshold, true);
+        view.setFloat32(offset + 168, value.torqueThreshold, true);
+        view.setUint32(offset + 176, value.userData >>> 0, true);
+        view.setUint32(offset + 180, Math.floor(value.userData / 0x100000000), true);
+        view.setUint8(offset + 184, value.collideConnected ? 1 : 0);
     },
     /** reads it at a byte offset of any buffer (little-endian) into out, and returns out. */
     readFrom(out: SliderConstraintSettings, view: DataView, offset: number): SliderConstraintSettings {
@@ -3675,9 +3862,12 @@ export const SliderConstraintSettings = {
         out.motorSettings.maxForceLimit = view.getFloat32(offset + 144, true);
         out.motorSettings.minTorqueLimit = view.getFloat32(offset + 148, true);
         out.motorSettings.maxTorqueLimit = view.getFloat32(offset + 152, true);
-        out.constraintPriority = view.getUint32(offset + 156, true);
-        out.numVelocityStepsOverride = view.getUint32(offset + 160, true);
-        out.numPositionStepsOverride = view.getUint32(offset + 164, true);
+        out.constraintHertz = view.getFloat32(offset + 156, true);
+        out.constraintDampingRatio = view.getFloat32(offset + 160, true);
+        out.forceThreshold = view.getFloat32(offset + 164, true);
+        out.torqueThreshold = view.getFloat32(offset + 168, true);
+        out.userData = view.getUint32(offset + 176, true) + view.getUint32(offset + 180, true) * 0x100000000;
+        out.collideConnected = view.getUint8(offset + 184) !== 0;
         return out;
     },
 };
@@ -3691,12 +3881,15 @@ export type FixedConstraintSettings = {
     axisYB: Vec3f;
     space: number;
     autoDetectPoint: boolean;
-    constraintPriority: number;
-    numVelocityStepsOverride: number;
-    numPositionStepsOverride: number;
+    constraintHertz: number;
+    constraintDampingRatio: number;
+    forceThreshold: number;
+    torqueThreshold: number;
+    userData: number;
+    collideConnected: boolean;
 };
 export const FixedConstraintSettings = {
-    size: 128,
+    size: 144,
     create(): FixedConstraintSettings {
         return {
             pointA: Vec3f.create(),
@@ -3707,9 +3900,12 @@ export const FixedConstraintSettings = {
             axisYB: Vec3f.create(),
             space: 0,
             autoDetectPoint: false,
-            constraintPriority: 0,
-            numVelocityStepsOverride: 0,
-            numPositionStepsOverride: 0,
+            constraintHertz: 0,
+            constraintDampingRatio: 0,
+            forceThreshold: 0,
+            torqueThreshold: 0,
+            userData: 0,
+            collideConnected: false,
         };
     },
     /** reads the value at a byte address of the wasm's memory into out, and returns out. */
@@ -3735,9 +3931,12 @@ export const FixedConstraintSettings = {
         out.axisYB[2] = mem.f32[(address + 88) >> 2]!;
         out.space = mem.u32[(address + 96) >> 2]!;
         out.autoDetectPoint = mem.u8[address + 100]! !== 0;
-        out.constraintPriority = mem.u32[(address + 104) >> 2]!;
-        out.numVelocityStepsOverride = mem.u32[(address + 108) >> 2]!;
-        out.numPositionStepsOverride = mem.u32[(address + 112) >> 2]!;
+        out.constraintHertz = mem.f32[(address + 104) >> 2]!;
+        out.constraintDampingRatio = mem.f32[(address + 108) >> 2]!;
+        out.forceThreshold = mem.f32[(address + 112) >> 2]!;
+        out.torqueThreshold = mem.f32[(address + 116) >> 2]!;
+        out.userData = mem.u32[(address + 120) >> 2]! + mem.u32[(address + 120 + 4) >> 2]! * 0x100000000;
+        out.collideConnected = mem.u8[address + 128]! !== 0;
         return out;
     },
     /** writes the value at a byte address of the wasm's memory. */
@@ -3769,9 +3968,13 @@ export const FixedConstraintSettings = {
         mem.f32[(address + 92) >> 2] = value.axisYB[2];
         mem.u32[(address + 96) >> 2] = value.space;
         mem.u8[address + 100] = value.autoDetectPoint ? 1 : 0;
-        mem.u32[(address + 104) >> 2] = value.constraintPriority;
-        mem.u32[(address + 108) >> 2] = value.numVelocityStepsOverride;
-        mem.u32[(address + 112) >> 2] = value.numPositionStepsOverride;
+        mem.f32[(address + 104) >> 2] = value.constraintHertz;
+        mem.f32[(address + 108) >> 2] = value.constraintDampingRatio;
+        mem.f32[(address + 112) >> 2] = value.forceThreshold;
+        mem.f32[(address + 116) >> 2] = value.torqueThreshold;
+        mem.u32[(address + 120) >> 2] = value.userData >>> 0;
+        mem.u32[(address + 120 + 4) >> 2] = Math.floor(value.userData / 0x100000000);
+        mem.u8[address + 128] = value.collideConnected ? 1 : 0;
     },
     /** writes it at a byte offset of any buffer (little-endian), laid out as in the wasm's memory. */
     writeTo(view: DataView, offset: number, value: FixedConstraintSettings): void {
@@ -3801,9 +4004,13 @@ export const FixedConstraintSettings = {
         view.setFloat32(offset + 92, value.axisYB[2], true);
         view.setUint32(offset + 96, value.space, true);
         view.setUint8(offset + 100, value.autoDetectPoint ? 1 : 0);
-        view.setUint32(offset + 104, value.constraintPriority, true);
-        view.setUint32(offset + 108, value.numVelocityStepsOverride, true);
-        view.setUint32(offset + 112, value.numPositionStepsOverride, true);
+        view.setFloat32(offset + 104, value.constraintHertz, true);
+        view.setFloat32(offset + 108, value.constraintDampingRatio, true);
+        view.setFloat32(offset + 112, value.forceThreshold, true);
+        view.setFloat32(offset + 116, value.torqueThreshold, true);
+        view.setUint32(offset + 120, value.userData >>> 0, true);
+        view.setUint32(offset + 124, Math.floor(value.userData / 0x100000000), true);
+        view.setUint8(offset + 128, value.collideConnected ? 1 : 0);
     },
     /** reads it at a byte offset of any buffer (little-endian) into out, and returns out. */
     readFrom(out: FixedConstraintSettings, view: DataView, offset: number): FixedConstraintSettings {
@@ -3827,9 +4034,12 @@ export const FixedConstraintSettings = {
         out.axisYB[2] = view.getFloat32(offset + 88, true);
         out.space = view.getUint32(offset + 96, true);
         out.autoDetectPoint = view.getUint8(offset + 100) !== 0;
-        out.constraintPriority = view.getUint32(offset + 104, true);
-        out.numVelocityStepsOverride = view.getUint32(offset + 108, true);
-        out.numPositionStepsOverride = view.getUint32(offset + 112, true);
+        out.constraintHertz = view.getFloat32(offset + 104, true);
+        out.constraintDampingRatio = view.getFloat32(offset + 108, true);
+        out.forceThreshold = view.getFloat32(offset + 112, true);
+        out.torqueThreshold = view.getFloat32(offset + 116, true);
+        out.userData = view.getUint32(offset + 120, true) + view.getUint32(offset + 124, true) * 0x100000000;
+        out.collideConnected = view.getUint8(offset + 128) !== 0;
         return out;
     },
 };
@@ -3841,12 +4051,15 @@ export type ConeConstraintSettings = {
     twistAxisB: Vec3f;
     halfConeAngle: number;
     space: number;
-    constraintPriority: number;
-    numVelocityStepsOverride: number;
-    numPositionStepsOverride: number;
+    constraintHertz: number;
+    constraintDampingRatio: number;
+    forceThreshold: number;
+    torqueThreshold: number;
+    userData: number;
+    collideConnected: boolean;
 };
 export const ConeConstraintSettings = {
-    size: 96,
+    size: 112,
     create(): ConeConstraintSettings {
         return {
             pointA: Vec3f.create(),
@@ -3855,9 +4068,12 @@ export const ConeConstraintSettings = {
             twistAxisB: Vec3f.create(),
             halfConeAngle: 0,
             space: 0,
-            constraintPriority: 0,
-            numVelocityStepsOverride: 0,
-            numPositionStepsOverride: 0,
+            constraintHertz: 0,
+            constraintDampingRatio: 0,
+            forceThreshold: 0,
+            torqueThreshold: 0,
+            userData: 0,
+            collideConnected: false,
         };
     },
     /** reads the value at a byte address of the wasm's memory into out, and returns out. */
@@ -3877,9 +4093,12 @@ export const ConeConstraintSettings = {
         out.twistAxisB[2] = mem.f32[(address + 56) >> 2]!;
         out.halfConeAngle = mem.f32[(address + 64) >> 2]!;
         out.space = mem.u32[(address + 68) >> 2]!;
-        out.constraintPriority = mem.u32[(address + 72) >> 2]!;
-        out.numVelocityStepsOverride = mem.u32[(address + 76) >> 2]!;
-        out.numPositionStepsOverride = mem.u32[(address + 80) >> 2]!;
+        out.constraintHertz = mem.f32[(address + 72) >> 2]!;
+        out.constraintDampingRatio = mem.f32[(address + 76) >> 2]!;
+        out.forceThreshold = mem.f32[(address + 80) >> 2]!;
+        out.torqueThreshold = mem.f32[(address + 84) >> 2]!;
+        out.userData = mem.u32[(address + 88) >> 2]! + mem.u32[(address + 88 + 4) >> 2]! * 0x100000000;
+        out.collideConnected = mem.u8[address + 96]! !== 0;
         return out;
     },
     /** writes the value at a byte address of the wasm's memory. */
@@ -3903,9 +4122,13 @@ export const ConeConstraintSettings = {
         mem.f32[(address + 60) >> 2] = value.twistAxisB[2];
         mem.f32[(address + 64) >> 2] = value.halfConeAngle;
         mem.u32[(address + 68) >> 2] = value.space;
-        mem.u32[(address + 72) >> 2] = value.constraintPriority;
-        mem.u32[(address + 76) >> 2] = value.numVelocityStepsOverride;
-        mem.u32[(address + 80) >> 2] = value.numPositionStepsOverride;
+        mem.f32[(address + 72) >> 2] = value.constraintHertz;
+        mem.f32[(address + 76) >> 2] = value.constraintDampingRatio;
+        mem.f32[(address + 80) >> 2] = value.forceThreshold;
+        mem.f32[(address + 84) >> 2] = value.torqueThreshold;
+        mem.u32[(address + 88) >> 2] = value.userData >>> 0;
+        mem.u32[(address + 88 + 4) >> 2] = Math.floor(value.userData / 0x100000000);
+        mem.u8[address + 96] = value.collideConnected ? 1 : 0;
     },
     /** writes it at a byte offset of any buffer (little-endian), laid out as in the wasm's memory. */
     writeTo(view: DataView, offset: number, value: ConeConstraintSettings): void {
@@ -3927,9 +4150,13 @@ export const ConeConstraintSettings = {
         view.setFloat32(offset + 60, value.twistAxisB[2], true);
         view.setFloat32(offset + 64, value.halfConeAngle, true);
         view.setUint32(offset + 68, value.space, true);
-        view.setUint32(offset + 72, value.constraintPriority, true);
-        view.setUint32(offset + 76, value.numVelocityStepsOverride, true);
-        view.setUint32(offset + 80, value.numPositionStepsOverride, true);
+        view.setFloat32(offset + 72, value.constraintHertz, true);
+        view.setFloat32(offset + 76, value.constraintDampingRatio, true);
+        view.setFloat32(offset + 80, value.forceThreshold, true);
+        view.setFloat32(offset + 84, value.torqueThreshold, true);
+        view.setUint32(offset + 88, value.userData >>> 0, true);
+        view.setUint32(offset + 92, Math.floor(value.userData / 0x100000000), true);
+        view.setUint8(offset + 96, value.collideConnected ? 1 : 0);
     },
     /** reads it at a byte offset of any buffer (little-endian) into out, and returns out. */
     readFrom(out: ConeConstraintSettings, view: DataView, offset: number): ConeConstraintSettings {
@@ -3947,9 +4174,12 @@ export const ConeConstraintSettings = {
         out.twistAxisB[2] = view.getFloat32(offset + 56, true);
         out.halfConeAngle = view.getFloat32(offset + 64, true);
         out.space = view.getUint32(offset + 68, true);
-        out.constraintPriority = view.getUint32(offset + 72, true);
-        out.numVelocityStepsOverride = view.getUint32(offset + 76, true);
-        out.numPositionStepsOverride = view.getUint32(offset + 80, true);
+        out.constraintHertz = view.getFloat32(offset + 72, true);
+        out.constraintDampingRatio = view.getFloat32(offset + 76, true);
+        out.forceThreshold = view.getFloat32(offset + 80, true);
+        out.torqueThreshold = view.getFloat32(offset + 84, true);
+        out.userData = view.getUint32(offset + 88, true) + view.getUint32(offset + 92, true) * 0x100000000;
+        out.collideConnected = view.getUint8(offset + 96) !== 0;
         return out;
     },
 };
@@ -3970,12 +4200,15 @@ export type SwingTwistConstraintSettings = {
     maxFrictionTorque: number;
     swingMotorSettings: MotorSettings;
     twistMotorSettings: MotorSettings;
-    constraintPriority: number;
-    numVelocityStepsOverride: number;
-    numPositionStepsOverride: number;
+    constraintHertz: number;
+    constraintDampingRatio: number;
+    forceThreshold: number;
+    torqueThreshold: number;
+    userData: number;
+    collideConnected: boolean;
 };
 export const SwingTwistConstraintSettings = {
-    size: 192,
+    size: 224,
     create(): SwingTwistConstraintSettings {
         return {
             pointA: Vec3f.create(),
@@ -3993,9 +4226,12 @@ export const SwingTwistConstraintSettings = {
             maxFrictionTorque: 0,
             swingMotorSettings: MotorSettings.create(),
             twistMotorSettings: MotorSettings.create(),
-            constraintPriority: 0,
-            numVelocityStepsOverride: 0,
-            numPositionStepsOverride: 0,
+            constraintHertz: 0,
+            constraintDampingRatio: 0,
+            forceThreshold: 0,
+            torqueThreshold: 0,
+            userData: 0,
+            collideConnected: false,
         };
     },
     /** reads the value at a byte address of the wasm's memory into out, and returns out. */
@@ -4040,9 +4276,12 @@ export const SwingTwistConstraintSettings = {
         out.twistMotorSettings.maxForceLimit = mem.f32[(address + 168) >> 2]!;
         out.twistMotorSettings.minTorqueLimit = mem.f32[(address + 172) >> 2]!;
         out.twistMotorSettings.maxTorqueLimit = mem.f32[(address + 176) >> 2]!;
-        out.constraintPriority = mem.u32[(address + 180) >> 2]!;
-        out.numVelocityStepsOverride = mem.u32[(address + 184) >> 2]!;
-        out.numPositionStepsOverride = mem.u32[(address + 188) >> 2]!;
+        out.constraintHertz = mem.f32[(address + 180) >> 2]!;
+        out.constraintDampingRatio = mem.f32[(address + 184) >> 2]!;
+        out.forceThreshold = mem.f32[(address + 188) >> 2]!;
+        out.torqueThreshold = mem.f32[(address + 192) >> 2]!;
+        out.userData = mem.u32[(address + 200) >> 2]! + mem.u32[(address + 200 + 4) >> 2]! * 0x100000000;
+        out.collideConnected = mem.u8[address + 208]! !== 0;
         return out;
     },
     /** writes the value at a byte address of the wasm's memory. */
@@ -4093,9 +4332,13 @@ export const SwingTwistConstraintSettings = {
         mem.f32[(address + 168) >> 2] = value.twistMotorSettings.maxForceLimit;
         mem.f32[(address + 172) >> 2] = value.twistMotorSettings.minTorqueLimit;
         mem.f32[(address + 176) >> 2] = value.twistMotorSettings.maxTorqueLimit;
-        mem.u32[(address + 180) >> 2] = value.constraintPriority;
-        mem.u32[(address + 184) >> 2] = value.numVelocityStepsOverride;
-        mem.u32[(address + 188) >> 2] = value.numPositionStepsOverride;
+        mem.f32[(address + 180) >> 2] = value.constraintHertz;
+        mem.f32[(address + 184) >> 2] = value.constraintDampingRatio;
+        mem.f32[(address + 188) >> 2] = value.forceThreshold;
+        mem.f32[(address + 192) >> 2] = value.torqueThreshold;
+        mem.u32[(address + 200) >> 2] = value.userData >>> 0;
+        mem.u32[(address + 200 + 4) >> 2] = Math.floor(value.userData / 0x100000000);
+        mem.u8[address + 208] = value.collideConnected ? 1 : 0;
     },
     /** writes it at a byte offset of any buffer (little-endian), laid out as in the wasm's memory. */
     writeTo(view: DataView, offset: number, value: SwingTwistConstraintSettings): void {
@@ -4144,9 +4387,13 @@ export const SwingTwistConstraintSettings = {
         view.setFloat32(offset + 168, value.twistMotorSettings.maxForceLimit, true);
         view.setFloat32(offset + 172, value.twistMotorSettings.minTorqueLimit, true);
         view.setFloat32(offset + 176, value.twistMotorSettings.maxTorqueLimit, true);
-        view.setUint32(offset + 180, value.constraintPriority, true);
-        view.setUint32(offset + 184, value.numVelocityStepsOverride, true);
-        view.setUint32(offset + 188, value.numPositionStepsOverride, true);
+        view.setFloat32(offset + 180, value.constraintHertz, true);
+        view.setFloat32(offset + 184, value.constraintDampingRatio, true);
+        view.setFloat32(offset + 188, value.forceThreshold, true);
+        view.setFloat32(offset + 192, value.torqueThreshold, true);
+        view.setUint32(offset + 200, value.userData >>> 0, true);
+        view.setUint32(offset + 204, Math.floor(value.userData / 0x100000000), true);
+        view.setUint8(offset + 208, value.collideConnected ? 1 : 0);
     },
     /** reads it at a byte offset of any buffer (little-endian) into out, and returns out. */
     readFrom(out: SwingTwistConstraintSettings, view: DataView, offset: number): SwingTwistConstraintSettings {
@@ -4189,9 +4436,12 @@ export const SwingTwistConstraintSettings = {
         out.twistMotorSettings.maxForceLimit = view.getFloat32(offset + 168, true);
         out.twistMotorSettings.minTorqueLimit = view.getFloat32(offset + 172, true);
         out.twistMotorSettings.maxTorqueLimit = view.getFloat32(offset + 176, true);
-        out.constraintPriority = view.getUint32(offset + 180, true);
-        out.numVelocityStepsOverride = view.getUint32(offset + 184, true);
-        out.numPositionStepsOverride = view.getUint32(offset + 188, true);
+        out.constraintHertz = view.getFloat32(offset + 180, true);
+        out.constraintDampingRatio = view.getFloat32(offset + 184, true);
+        out.forceThreshold = view.getFloat32(offset + 188, true);
+        out.torqueThreshold = view.getFloat32(offset + 192, true);
+        out.userData = view.getUint32(offset + 200, true) + view.getUint32(offset + 204, true) * 0x100000000;
+        out.collideConnected = view.getUint8(offset + 208) !== 0;
         return out;
     },
 };
@@ -4210,12 +4460,15 @@ export type SixDOFConstraintSettings = {
     maxFriction: number[];
     limitsSpringSettings: SpringSettings[];
     motorSettings: MotorSettings[];
-    constraintPriority: number;
-    numVelocityStepsOverride: number;
-    numPositionStepsOverride: number;
+    constraintHertz: number;
+    constraintDampingRatio: number;
+    forceThreshold: number;
+    torqueThreshold: number;
+    userData: number;
+    collideConnected: boolean;
 };
 export const SixDOFConstraintSettings = {
-    size: 400,
+    size: 416,
     create(): SixDOFConstraintSettings {
         return {
             pointA: Vec3f.create(),
@@ -4231,9 +4484,12 @@ export const SixDOFConstraintSettings = {
             maxFriction: [0, 0, 0, 0, 0, 0],
             limitsSpringSettings: Array.from({ length: 3 }, () => SpringSettings.create()),
             motorSettings: Array.from({ length: 6 }, () => MotorSettings.create()),
-            constraintPriority: 0,
-            numVelocityStepsOverride: 0,
-            numPositionStepsOverride: 0,
+            constraintHertz: 0,
+            constraintDampingRatio: 0,
+            forceThreshold: 0,
+            torqueThreshold: 0,
+            userData: 0,
+            collideConnected: false,
         };
     },
     /** reads the value at a byte address of the wasm's memory into out, and returns out. */
@@ -4328,9 +4584,12 @@ export const SixDOFConstraintSettings = {
         out.motorSettings[5]!.maxForceLimit = mem.f32[(address + 368) >> 2]!;
         out.motorSettings[5]!.minTorqueLimit = mem.f32[(address + 372) >> 2]!;
         out.motorSettings[5]!.maxTorqueLimit = mem.f32[(address + 376) >> 2]!;
-        out.constraintPriority = mem.u32[(address + 380) >> 2]!;
-        out.numVelocityStepsOverride = mem.u32[(address + 384) >> 2]!;
-        out.numPositionStepsOverride = mem.u32[(address + 388) >> 2]!;
+        out.constraintHertz = mem.f32[(address + 380) >> 2]!;
+        out.constraintDampingRatio = mem.f32[(address + 384) >> 2]!;
+        out.forceThreshold = mem.f32[(address + 388) >> 2]!;
+        out.torqueThreshold = mem.f32[(address + 392) >> 2]!;
+        out.userData = mem.u32[(address + 400) >> 2]! + mem.u32[(address + 400 + 4) >> 2]! * 0x100000000;
+        out.collideConnected = mem.u8[address + 408]! !== 0;
         return out;
     },
     /** writes the value at a byte address of the wasm's memory. */
@@ -4431,9 +4690,13 @@ export const SixDOFConstraintSettings = {
         mem.f32[(address + 368) >> 2] = value.motorSettings[5]!.maxForceLimit;
         mem.f32[(address + 372) >> 2] = value.motorSettings[5]!.minTorqueLimit;
         mem.f32[(address + 376) >> 2] = value.motorSettings[5]!.maxTorqueLimit;
-        mem.u32[(address + 380) >> 2] = value.constraintPriority;
-        mem.u32[(address + 384) >> 2] = value.numVelocityStepsOverride;
-        mem.u32[(address + 388) >> 2] = value.numPositionStepsOverride;
+        mem.f32[(address + 380) >> 2] = value.constraintHertz;
+        mem.f32[(address + 384) >> 2] = value.constraintDampingRatio;
+        mem.f32[(address + 388) >> 2] = value.forceThreshold;
+        mem.f32[(address + 392) >> 2] = value.torqueThreshold;
+        mem.u32[(address + 400) >> 2] = value.userData >>> 0;
+        mem.u32[(address + 400 + 4) >> 2] = Math.floor(value.userData / 0x100000000);
+        mem.u8[address + 408] = value.collideConnected ? 1 : 0;
     },
     /** writes it at a byte offset of any buffer (little-endian), laid out as in the wasm's memory. */
     writeTo(view: DataView, offset: number, value: SixDOFConstraintSettings): void {
@@ -4532,9 +4795,13 @@ export const SixDOFConstraintSettings = {
         view.setFloat32(offset + 368, value.motorSettings[5]!.maxForceLimit, true);
         view.setFloat32(offset + 372, value.motorSettings[5]!.minTorqueLimit, true);
         view.setFloat32(offset + 376, value.motorSettings[5]!.maxTorqueLimit, true);
-        view.setUint32(offset + 380, value.constraintPriority, true);
-        view.setUint32(offset + 384, value.numVelocityStepsOverride, true);
-        view.setUint32(offset + 388, value.numPositionStepsOverride, true);
+        view.setFloat32(offset + 380, value.constraintHertz, true);
+        view.setFloat32(offset + 384, value.constraintDampingRatio, true);
+        view.setFloat32(offset + 388, value.forceThreshold, true);
+        view.setFloat32(offset + 392, value.torqueThreshold, true);
+        view.setUint32(offset + 400, value.userData >>> 0, true);
+        view.setUint32(offset + 404, Math.floor(value.userData / 0x100000000), true);
+        view.setUint8(offset + 408, value.collideConnected ? 1 : 0);
     },
     /** reads it at a byte offset of any buffer (little-endian) into out, and returns out. */
     readFrom(out: SixDOFConstraintSettings, view: DataView, offset: number): SixDOFConstraintSettings {
@@ -4627,9 +4894,12 @@ export const SixDOFConstraintSettings = {
         out.motorSettings[5]!.maxForceLimit = view.getFloat32(offset + 368, true);
         out.motorSettings[5]!.minTorqueLimit = view.getFloat32(offset + 372, true);
         out.motorSettings[5]!.maxTorqueLimit = view.getFloat32(offset + 376, true);
-        out.constraintPriority = view.getUint32(offset + 380, true);
-        out.numVelocityStepsOverride = view.getUint32(offset + 384, true);
-        out.numPositionStepsOverride = view.getUint32(offset + 388, true);
+        out.constraintHertz = view.getFloat32(offset + 380, true);
+        out.constraintDampingRatio = view.getFloat32(offset + 384, true);
+        out.forceThreshold = view.getFloat32(offset + 388, true);
+        out.torqueThreshold = view.getFloat32(offset + 392, true);
+        out.userData = view.getUint32(offset + 400, true) + view.getUint32(offset + 404, true) * 0x100000000;
+        out.collideConnected = view.getUint8(offset + 408) !== 0;
         return out;
     },
 };
@@ -4778,26 +5048,22 @@ export type CastShapeSettings = {
     collideWithBackfacesTriangles: boolean;
     collideWithBackfacesConvex: boolean;
     collisionTolerance: number;
-    penetrationTolerance: number;
     returnDeepestPoint: boolean;
-    useShrunkenShapeAndConvexRadius: boolean;
     collideOnlyWithActiveEdges: boolean;
     activeEdgeMovementDirection: Vec3;
-    extraConvexRadius: number;
+    extraRadius: number;
 };
 export const CastShapeSettings = {
-    size: 32,
+    size: 28,
     create(): CastShapeSettings {
         return {
             collideWithBackfacesTriangles: false,
             collideWithBackfacesConvex: false,
             collisionTolerance: 0,
-            penetrationTolerance: 0,
             returnDeepestPoint: false,
-            useShrunkenShapeAndConvexRadius: false,
             collideOnlyWithActiveEdges: false,
             activeEdgeMovementDirection: Vec3.create(),
-            extraConvexRadius: 0,
+            extraRadius: 0,
         };
     },
     /** reads the value at a byte address of the wasm's memory into out, and returns out. */
@@ -4806,14 +5072,12 @@ export const CastShapeSettings = {
         out.collideWithBackfacesTriangles = mem.u8[address + 0]! !== 0;
         out.collideWithBackfacesConvex = mem.u8[address + 1]! !== 0;
         out.collisionTolerance = mem.f32[(address + 4) >> 2]!;
-        out.penetrationTolerance = mem.f32[(address + 8) >> 2]!;
-        out.returnDeepestPoint = mem.u8[address + 12]! !== 0;
-        out.useShrunkenShapeAndConvexRadius = mem.u8[address + 13]! !== 0;
-        out.collideOnlyWithActiveEdges = mem.u8[address + 14]! !== 0;
-        out.activeEdgeMovementDirection[0] = mem.f32[(address + 16) >> 2]!;
-        out.activeEdgeMovementDirection[1] = mem.f32[(address + 20) >> 2]!;
-        out.activeEdgeMovementDirection[2] = mem.f32[(address + 24) >> 2]!;
-        out.extraConvexRadius = mem.f32[(address + 28) >> 2]!;
+        out.returnDeepestPoint = mem.u8[address + 8]! !== 0;
+        out.collideOnlyWithActiveEdges = mem.u8[address + 9]! !== 0;
+        out.activeEdgeMovementDirection[0] = mem.f32[(address + 12) >> 2]!;
+        out.activeEdgeMovementDirection[1] = mem.f32[(address + 16) >> 2]!;
+        out.activeEdgeMovementDirection[2] = mem.f32[(address + 20) >> 2]!;
+        out.extraRadius = mem.f32[(address + 24) >> 2]!;
         return out;
     },
     /** writes the value at a byte address of the wasm's memory. */
@@ -4822,42 +5086,36 @@ export const CastShapeSettings = {
         mem.u8[address + 0] = value.collideWithBackfacesTriangles ? 1 : 0;
         mem.u8[address + 1] = value.collideWithBackfacesConvex ? 1 : 0;
         mem.f32[(address + 4) >> 2] = value.collisionTolerance;
-        mem.f32[(address + 8) >> 2] = value.penetrationTolerance;
-        mem.u8[address + 12] = value.returnDeepestPoint ? 1 : 0;
-        mem.u8[address + 13] = value.useShrunkenShapeAndConvexRadius ? 1 : 0;
-        mem.u8[address + 14] = value.collideOnlyWithActiveEdges ? 1 : 0;
-        mem.f32[(address + 16) >> 2] = value.activeEdgeMovementDirection[0];
-        mem.f32[(address + 20) >> 2] = value.activeEdgeMovementDirection[1];
-        mem.f32[(address + 24) >> 2] = value.activeEdgeMovementDirection[2];
-        mem.f32[(address + 28) >> 2] = value.extraConvexRadius;
+        mem.u8[address + 8] = value.returnDeepestPoint ? 1 : 0;
+        mem.u8[address + 9] = value.collideOnlyWithActiveEdges ? 1 : 0;
+        mem.f32[(address + 12) >> 2] = value.activeEdgeMovementDirection[0];
+        mem.f32[(address + 16) >> 2] = value.activeEdgeMovementDirection[1];
+        mem.f32[(address + 20) >> 2] = value.activeEdgeMovementDirection[2];
+        mem.f32[(address + 24) >> 2] = value.extraRadius;
     },
     /** writes it at a byte offset of any buffer (little-endian), laid out as in the wasm's memory. */
     writeTo(view: DataView, offset: number, value: CastShapeSettings): void {
         view.setUint8(offset + 0, value.collideWithBackfacesTriangles ? 1 : 0);
         view.setUint8(offset + 1, value.collideWithBackfacesConvex ? 1 : 0);
         view.setFloat32(offset + 4, value.collisionTolerance, true);
-        view.setFloat32(offset + 8, value.penetrationTolerance, true);
-        view.setUint8(offset + 12, value.returnDeepestPoint ? 1 : 0);
-        view.setUint8(offset + 13, value.useShrunkenShapeAndConvexRadius ? 1 : 0);
-        view.setUint8(offset + 14, value.collideOnlyWithActiveEdges ? 1 : 0);
-        view.setFloat32(offset + 16, value.activeEdgeMovementDirection[0], true);
-        view.setFloat32(offset + 20, value.activeEdgeMovementDirection[1], true);
-        view.setFloat32(offset + 24, value.activeEdgeMovementDirection[2], true);
-        view.setFloat32(offset + 28, value.extraConvexRadius, true);
+        view.setUint8(offset + 8, value.returnDeepestPoint ? 1 : 0);
+        view.setUint8(offset + 9, value.collideOnlyWithActiveEdges ? 1 : 0);
+        view.setFloat32(offset + 12, value.activeEdgeMovementDirection[0], true);
+        view.setFloat32(offset + 16, value.activeEdgeMovementDirection[1], true);
+        view.setFloat32(offset + 20, value.activeEdgeMovementDirection[2], true);
+        view.setFloat32(offset + 24, value.extraRadius, true);
     },
     /** reads it at a byte offset of any buffer (little-endian) into out, and returns out. */
     readFrom(out: CastShapeSettings, view: DataView, offset: number): CastShapeSettings {
         out.collideWithBackfacesTriangles = view.getUint8(offset + 0) !== 0;
         out.collideWithBackfacesConvex = view.getUint8(offset + 1) !== 0;
         out.collisionTolerance = view.getFloat32(offset + 4, true);
-        out.penetrationTolerance = view.getFloat32(offset + 8, true);
-        out.returnDeepestPoint = view.getUint8(offset + 12) !== 0;
-        out.useShrunkenShapeAndConvexRadius = view.getUint8(offset + 13) !== 0;
-        out.collideOnlyWithActiveEdges = view.getUint8(offset + 14) !== 0;
-        out.activeEdgeMovementDirection[0] = view.getFloat32(offset + 16, true);
-        out.activeEdgeMovementDirection[1] = view.getFloat32(offset + 20, true);
-        out.activeEdgeMovementDirection[2] = view.getFloat32(offset + 24, true);
-        out.extraConvexRadius = view.getFloat32(offset + 28, true);
+        out.returnDeepestPoint = view.getUint8(offset + 8) !== 0;
+        out.collideOnlyWithActiveEdges = view.getUint8(offset + 9) !== 0;
+        out.activeEdgeMovementDirection[0] = view.getFloat32(offset + 12, true);
+        out.activeEdgeMovementDirection[1] = view.getFloat32(offset + 16, true);
+        out.activeEdgeMovementDirection[2] = view.getFloat32(offset + 20, true);
+        out.extraRadius = view.getFloat32(offset + 24, true);
         return out;
     },
 };
@@ -4983,19 +5241,17 @@ export const CastShapeHit = {
 export type CollideShapeSettings = {
     maxSeparationDistance: number;
     collisionTolerance: number;
-    penetrationTolerance: number;
     collideWithBackfaces: boolean;
     collideOnlyWithActiveEdges: boolean;
     activeEdgeMovementDirection: Vec3;
     internalEdgeRemovalVertexToleranceSq: number;
 };
 export const CollideShapeSettings = {
-    size: 32,
+    size: 28,
     create(): CollideShapeSettings {
         return {
             maxSeparationDistance: 0,
             collisionTolerance: 0,
-            penetrationTolerance: 0,
             collideWithBackfaces: false,
             collideOnlyWithActiveEdges: false,
             activeEdgeMovementDirection: Vec3.create(),
@@ -5007,13 +5263,12 @@ export const CollideShapeSettings = {
         const mem = wasm.mem;
         out.maxSeparationDistance = mem.f32[(address + 0) >> 2]!;
         out.collisionTolerance = mem.f32[(address + 4) >> 2]!;
-        out.penetrationTolerance = mem.f32[(address + 8) >> 2]!;
-        out.collideWithBackfaces = mem.u8[address + 12]! !== 0;
-        out.collideOnlyWithActiveEdges = mem.u8[address + 13]! !== 0;
-        out.activeEdgeMovementDirection[0] = mem.f32[(address + 16) >> 2]!;
-        out.activeEdgeMovementDirection[1] = mem.f32[(address + 20) >> 2]!;
-        out.activeEdgeMovementDirection[2] = mem.f32[(address + 24) >> 2]!;
-        out.internalEdgeRemovalVertexToleranceSq = mem.f32[(address + 28) >> 2]!;
+        out.collideWithBackfaces = mem.u8[address + 8]! !== 0;
+        out.collideOnlyWithActiveEdges = mem.u8[address + 9]! !== 0;
+        out.activeEdgeMovementDirection[0] = mem.f32[(address + 12) >> 2]!;
+        out.activeEdgeMovementDirection[1] = mem.f32[(address + 16) >> 2]!;
+        out.activeEdgeMovementDirection[2] = mem.f32[(address + 20) >> 2]!;
+        out.internalEdgeRemovalVertexToleranceSq = mem.f32[(address + 24) >> 2]!;
         return out;
     },
     /** writes the value at a byte address of the wasm's memory. */
@@ -5021,37 +5276,34 @@ export const CollideShapeSettings = {
         const mem = wasm.mem;
         mem.f32[(address + 0) >> 2] = value.maxSeparationDistance;
         mem.f32[(address + 4) >> 2] = value.collisionTolerance;
-        mem.f32[(address + 8) >> 2] = value.penetrationTolerance;
-        mem.u8[address + 12] = value.collideWithBackfaces ? 1 : 0;
-        mem.u8[address + 13] = value.collideOnlyWithActiveEdges ? 1 : 0;
-        mem.f32[(address + 16) >> 2] = value.activeEdgeMovementDirection[0];
-        mem.f32[(address + 20) >> 2] = value.activeEdgeMovementDirection[1];
-        mem.f32[(address + 24) >> 2] = value.activeEdgeMovementDirection[2];
-        mem.f32[(address + 28) >> 2] = value.internalEdgeRemovalVertexToleranceSq;
+        mem.u8[address + 8] = value.collideWithBackfaces ? 1 : 0;
+        mem.u8[address + 9] = value.collideOnlyWithActiveEdges ? 1 : 0;
+        mem.f32[(address + 12) >> 2] = value.activeEdgeMovementDirection[0];
+        mem.f32[(address + 16) >> 2] = value.activeEdgeMovementDirection[1];
+        mem.f32[(address + 20) >> 2] = value.activeEdgeMovementDirection[2];
+        mem.f32[(address + 24) >> 2] = value.internalEdgeRemovalVertexToleranceSq;
     },
     /** writes it at a byte offset of any buffer (little-endian), laid out as in the wasm's memory. */
     writeTo(view: DataView, offset: number, value: CollideShapeSettings): void {
         view.setFloat32(offset + 0, value.maxSeparationDistance, true);
         view.setFloat32(offset + 4, value.collisionTolerance, true);
-        view.setFloat32(offset + 8, value.penetrationTolerance, true);
-        view.setUint8(offset + 12, value.collideWithBackfaces ? 1 : 0);
-        view.setUint8(offset + 13, value.collideOnlyWithActiveEdges ? 1 : 0);
-        view.setFloat32(offset + 16, value.activeEdgeMovementDirection[0], true);
-        view.setFloat32(offset + 20, value.activeEdgeMovementDirection[1], true);
-        view.setFloat32(offset + 24, value.activeEdgeMovementDirection[2], true);
-        view.setFloat32(offset + 28, value.internalEdgeRemovalVertexToleranceSq, true);
+        view.setUint8(offset + 8, value.collideWithBackfaces ? 1 : 0);
+        view.setUint8(offset + 9, value.collideOnlyWithActiveEdges ? 1 : 0);
+        view.setFloat32(offset + 12, value.activeEdgeMovementDirection[0], true);
+        view.setFloat32(offset + 16, value.activeEdgeMovementDirection[1], true);
+        view.setFloat32(offset + 20, value.activeEdgeMovementDirection[2], true);
+        view.setFloat32(offset + 24, value.internalEdgeRemovalVertexToleranceSq, true);
     },
     /** reads it at a byte offset of any buffer (little-endian) into out, and returns out. */
     readFrom(out: CollideShapeSettings, view: DataView, offset: number): CollideShapeSettings {
         out.maxSeparationDistance = view.getFloat32(offset + 0, true);
         out.collisionTolerance = view.getFloat32(offset + 4, true);
-        out.penetrationTolerance = view.getFloat32(offset + 8, true);
-        out.collideWithBackfaces = view.getUint8(offset + 12) !== 0;
-        out.collideOnlyWithActiveEdges = view.getUint8(offset + 13) !== 0;
-        out.activeEdgeMovementDirection[0] = view.getFloat32(offset + 16, true);
-        out.activeEdgeMovementDirection[1] = view.getFloat32(offset + 20, true);
-        out.activeEdgeMovementDirection[2] = view.getFloat32(offset + 24, true);
-        out.internalEdgeRemovalVertexToleranceSq = view.getFloat32(offset + 28, true);
+        out.collideWithBackfaces = view.getUint8(offset + 8) !== 0;
+        out.collideOnlyWithActiveEdges = view.getUint8(offset + 9) !== 0;
+        out.activeEdgeMovementDirection[0] = view.getFloat32(offset + 12, true);
+        out.activeEdgeMovementDirection[1] = view.getFloat32(offset + 16, true);
+        out.activeEdgeMovementDirection[2] = view.getFloat32(offset + 20, true);
+        out.internalEdgeRemovalVertexToleranceSq = view.getFloat32(offset + 24, true);
         return out;
     },
 };
@@ -5311,12 +5563,11 @@ export type KCCSettings = {
     hasSupportingVolumePlane: boolean;
     supportingVolumePlane: Plane3;
     userData: number;
-    observesContacts: boolean;
     innerRigidBodyShape: Shape | null;
     innerRigidBodyObjectLayer: number;
 };
 export const KCCSettings = {
-    size: 128,
+    size: 120,
     create(): KCCSettings {
         return {
             shape: null,
@@ -5339,7 +5590,6 @@ export const KCCSettings = {
             hasSupportingVolumePlane: false,
             supportingVolumePlane: Plane3.create(),
             userData: 0,
-            observesContacts: false,
             innerRigidBodyShape: null,
             innerRigidBodyObjectLayer: 0,
         };
@@ -5374,9 +5624,8 @@ export const KCCSettings = {
         out.supportingVolumePlane.normal[2] = mem.f32[(address + 92) >> 2]!;
         out.supportingVolumePlane.constant = mem.f32[(address + 96) >> 2]!;
         out.userData = mem.u32[(address + 104) >> 2]! + mem.u32[(address + 104 + 4) >> 2]! * 0x100000000;
-        out.observesContacts = mem.u8[address + 112]! !== 0;
-        out.innerRigidBodyShape = (mem.u32[(address + 116) >> 2]! || null) as Shape | null;
-        out.innerRigidBodyObjectLayer = mem.u32[(address + 120) >> 2]!;
+        out.innerRigidBodyShape = (mem.u32[(address + 112) >> 2]! || null) as Shape | null;
+        out.innerRigidBodyObjectLayer = mem.u32[(address + 116) >> 2]!;
         return out;
     },
     /** writes the value at a byte address of the wasm's memory. */
@@ -5410,9 +5659,8 @@ export const KCCSettings = {
         mem.f32[(address + 96) >> 2] = value.supportingVolumePlane.constant;
         mem.u32[(address + 104) >> 2] = value.userData >>> 0;
         mem.u32[(address + 104 + 4) >> 2] = Math.floor(value.userData / 0x100000000);
-        mem.u8[address + 112] = value.observesContacts ? 1 : 0;
-        mem.u32[(address + 116) >> 2] = value.innerRigidBodyShape ?? 0;
-        mem.u32[(address + 120) >> 2] = value.innerRigidBodyObjectLayer;
+        mem.u32[(address + 112) >> 2] = value.innerRigidBodyShape ?? 0;
+        mem.u32[(address + 116) >> 2] = value.innerRigidBodyObjectLayer;
     },
     /** writes it at a byte offset of any buffer (little-endian), laid out as in the wasm's memory. */
     writeTo(view: DataView, offset: number, value: KCCSettings): void {
@@ -5444,9 +5692,8 @@ export const KCCSettings = {
         view.setFloat32(offset + 96, value.supportingVolumePlane.constant, true);
         view.setUint32(offset + 104, value.userData >>> 0, true);
         view.setUint32(offset + 108, Math.floor(value.userData / 0x100000000), true);
-        view.setUint8(offset + 112, value.observesContacts ? 1 : 0);
-        view.setUint32(offset + 116, value.innerRigidBodyShape ?? 0, true);
-        view.setUint32(offset + 120, value.innerRigidBodyObjectLayer, true);
+        view.setUint32(offset + 112, value.innerRigidBodyShape ?? 0, true);
+        view.setUint32(offset + 116, value.innerRigidBodyObjectLayer, true);
     },
     /** reads it at a byte offset of any buffer (little-endian) into out, and returns out. */
     readFrom(out: KCCSettings, view: DataView, offset: number): KCCSettings {
@@ -5477,9 +5724,8 @@ export const KCCSettings = {
         out.supportingVolumePlane.normal[2] = view.getFloat32(offset + 92, true);
         out.supportingVolumePlane.constant = view.getFloat32(offset + 96, true);
         out.userData = view.getUint32(offset + 104, true) + view.getUint32(offset + 108, true) * 0x100000000;
-        out.observesContacts = view.getUint8(offset + 112) !== 0;
-        out.innerRigidBodyShape = (view.getUint32(offset + 116, true) || null) as Shape | null;
-        out.innerRigidBodyObjectLayer = view.getUint32(offset + 120, true);
+        out.innerRigidBodyShape = (view.getUint32(offset + 112, true) || null) as Shape | null;
+        out.innerRigidBodyObjectLayer = view.getUint32(offset + 116, true);
         return out;
     },
 };
@@ -6317,150 +6563,11 @@ export const DebugJointsOptions = {
     },
 };
 
-export type ContactPair = {
-    handle: number;
-    bodyA: number;
-    subShapeA: number;
-    userDataA: number;
-    sensorA: boolean;
-    bodyB: number;
-    subShapeB: number;
-    userDataB: number;
-    sensorB: boolean;
-    point: Vec3;
-    normal: Vec3;
-    penetrationDepth: number;
-    relativeVelocity: Vec3;
-    added: boolean;
-};
-export const ContactPair = {
-    size: 96,
-    create(): ContactPair {
-        return {
-            handle: 0,
-            bodyA: 0,
-            subShapeA: 0,
-            userDataA: 0,
-            sensorA: false,
-            bodyB: 0,
-            subShapeB: 0,
-            userDataB: 0,
-            sensorB: false,
-            point: Vec3.create(),
-            normal: Vec3.create(),
-            penetrationDepth: 0,
-            relativeVelocity: Vec3.create(),
-            added: false,
-        };
-    },
-    /** reads the value at a byte address of the wasm's memory into out, and returns out. */
-    read(out: ContactPair, address: number): ContactPair {
-        const mem = wasm.mem;
-        out.handle = mem.u32[(address + 0) >> 2]!;
-        out.bodyA = mem.u32[(address + 4) >> 2]!;
-        out.subShapeA = mem.u32[(address + 8) >> 2]!;
-        out.userDataA = mem.u32[(address + 16) >> 2]! + mem.u32[(address + 16 + 4) >> 2]! * 0x100000000;
-        out.sensorA = mem.u8[address + 24]! !== 0;
-        out.bodyB = mem.u32[(address + 28) >> 2]!;
-        out.subShapeB = mem.u32[(address + 32) >> 2]!;
-        out.userDataB = mem.u32[(address + 40) >> 2]! + mem.u32[(address + 40 + 4) >> 2]! * 0x100000000;
-        out.sensorB = mem.u8[address + 48]! !== 0;
-        out.point[0] = mem.f32[(address + 52) >> 2]!;
-        out.point[1] = mem.f32[(address + 56) >> 2]!;
-        out.point[2] = mem.f32[(address + 60) >> 2]!;
-        out.normal[0] = mem.f32[(address + 64) >> 2]!;
-        out.normal[1] = mem.f32[(address + 68) >> 2]!;
-        out.normal[2] = mem.f32[(address + 72) >> 2]!;
-        out.penetrationDepth = mem.f32[(address + 76) >> 2]!;
-        out.relativeVelocity[0] = mem.f32[(address + 80) >> 2]!;
-        out.relativeVelocity[1] = mem.f32[(address + 84) >> 2]!;
-        out.relativeVelocity[2] = mem.f32[(address + 88) >> 2]!;
-        out.added = mem.u8[address + 92]! !== 0;
-        return out;
-    },
-    /** writes the value at a byte address of the wasm's memory. */
-    write(address: number, value: ContactPair): void {
-        const mem = wasm.mem;
-        mem.u32[(address + 0) >> 2] = value.handle;
-        mem.u32[(address + 4) >> 2] = value.bodyA;
-        mem.u32[(address + 8) >> 2] = value.subShapeA;
-        mem.u32[(address + 16) >> 2] = value.userDataA >>> 0;
-        mem.u32[(address + 16 + 4) >> 2] = Math.floor(value.userDataA / 0x100000000);
-        mem.u8[address + 24] = value.sensorA ? 1 : 0;
-        mem.u32[(address + 28) >> 2] = value.bodyB;
-        mem.u32[(address + 32) >> 2] = value.subShapeB;
-        mem.u32[(address + 40) >> 2] = value.userDataB >>> 0;
-        mem.u32[(address + 40 + 4) >> 2] = Math.floor(value.userDataB / 0x100000000);
-        mem.u8[address + 48] = value.sensorB ? 1 : 0;
-        mem.f32[(address + 52) >> 2] = value.point[0];
-        mem.f32[(address + 56) >> 2] = value.point[1];
-        mem.f32[(address + 60) >> 2] = value.point[2];
-        mem.f32[(address + 64) >> 2] = value.normal[0];
-        mem.f32[(address + 68) >> 2] = value.normal[1];
-        mem.f32[(address + 72) >> 2] = value.normal[2];
-        mem.f32[(address + 76) >> 2] = value.penetrationDepth;
-        mem.f32[(address + 80) >> 2] = value.relativeVelocity[0];
-        mem.f32[(address + 84) >> 2] = value.relativeVelocity[1];
-        mem.f32[(address + 88) >> 2] = value.relativeVelocity[2];
-        mem.u8[address + 92] = value.added ? 1 : 0;
-    },
-    /** writes it at a byte offset of any buffer (little-endian), laid out as in the wasm's memory. */
-    writeTo(view: DataView, offset: number, value: ContactPair): void {
-        view.setUint32(offset + 0, value.handle, true);
-        view.setUint32(offset + 4, value.bodyA, true);
-        view.setUint32(offset + 8, value.subShapeA, true);
-        view.setUint32(offset + 16, value.userDataA >>> 0, true);
-        view.setUint32(offset + 20, Math.floor(value.userDataA / 0x100000000), true);
-        view.setUint8(offset + 24, value.sensorA ? 1 : 0);
-        view.setUint32(offset + 28, value.bodyB, true);
-        view.setUint32(offset + 32, value.subShapeB, true);
-        view.setUint32(offset + 40, value.userDataB >>> 0, true);
-        view.setUint32(offset + 44, Math.floor(value.userDataB / 0x100000000), true);
-        view.setUint8(offset + 48, value.sensorB ? 1 : 0);
-        view.setFloat32(offset + 52, value.point[0], true);
-        view.setFloat32(offset + 56, value.point[1], true);
-        view.setFloat32(offset + 60, value.point[2], true);
-        view.setFloat32(offset + 64, value.normal[0], true);
-        view.setFloat32(offset + 68, value.normal[1], true);
-        view.setFloat32(offset + 72, value.normal[2], true);
-        view.setFloat32(offset + 76, value.penetrationDepth, true);
-        view.setFloat32(offset + 80, value.relativeVelocity[0], true);
-        view.setFloat32(offset + 84, value.relativeVelocity[1], true);
-        view.setFloat32(offset + 88, value.relativeVelocity[2], true);
-        view.setUint8(offset + 92, value.added ? 1 : 0);
-    },
-    /** reads it at a byte offset of any buffer (little-endian) into out, and returns out. */
-    readFrom(out: ContactPair, view: DataView, offset: number): ContactPair {
-        out.handle = view.getUint32(offset + 0, true);
-        out.bodyA = view.getUint32(offset + 4, true);
-        out.subShapeA = view.getUint32(offset + 8, true);
-        out.userDataA = view.getUint32(offset + 16, true) + view.getUint32(offset + 20, true) * 0x100000000;
-        out.sensorA = view.getUint8(offset + 24) !== 0;
-        out.bodyB = view.getUint32(offset + 28, true);
-        out.subShapeB = view.getUint32(offset + 32, true);
-        out.userDataB = view.getUint32(offset + 40, true) + view.getUint32(offset + 44, true) * 0x100000000;
-        out.sensorB = view.getUint8(offset + 48) !== 0;
-        out.point[0] = view.getFloat32(offset + 52, true);
-        out.point[1] = view.getFloat32(offset + 56, true);
-        out.point[2] = view.getFloat32(offset + 60, true);
-        out.normal[0] = view.getFloat32(offset + 64, true);
-        out.normal[1] = view.getFloat32(offset + 68, true);
-        out.normal[2] = view.getFloat32(offset + 72, true);
-        out.penetrationDepth = view.getFloat32(offset + 76, true);
-        out.relativeVelocity[0] = view.getFloat32(offset + 80, true);
-        out.relativeVelocity[1] = view.getFloat32(offset + 84, true);
-        out.relativeVelocity[2] = view.getFloat32(offset + 88, true);
-        out.added = view.getUint8(offset + 92) !== 0;
-        return out;
-    },
-};
-
 export type WorldSettings = Handle<'WorldSettings'>;
 /** WorldSettings's fields as a plain object, for WorldSettings.writeTo / readFrom over another realm's buffer. */
 export type WorldSettingsValue = {
     gravity: Vec3f;
     gravityEnabled: boolean;
-    contacts: ContactsSettings;
     narrowphase: NarrowphaseSettings;
     solver: SolverSettings;
     sleeping: SleepingSettings;
@@ -6473,17 +6580,15 @@ export const WorldSettings = {
     offset: {
         gravity: 64,
         gravityEnabled: 80,
-        contacts: 84,
-        narrowphase: 88,
-        solver: 132,
-        sleeping: 164,
-        ccd: 176,
+        narrowphase: 84,
+        solver: 112,
+        sleeping: 144,
+        ccd: 156,
     },
     createValue(): WorldSettingsValue {
         return {
             gravity: Vec3f.create(),
             gravityEnabled: false,
-            contacts: ContactsSettings.create(),
             narrowphase: NarrowphaseSettings.create(),
             solver: SolverSettings.create(),
             sleeping: SleepingSettings.create(),
@@ -6497,34 +6602,29 @@ export const WorldSettings = {
         view.setFloat32(offset + 72, value.gravity[2], true);
         view.setFloat32(offset + 76, value.gravity[2], true);
         view.setUint8(offset + 80, value.gravityEnabled ? 1 : 0);
-        view.setFloat32(offset + 84, value.contacts.contactPointPreserveLambdaMaxDistSq, true);
-        view.setFloat32(offset + 88, value.narrowphase.collisionTolerance, true);
-        view.setFloat32(offset + 92, value.narrowphase.penetrationTolerance, true);
-        view.setUint8(offset + 96, value.narrowphase.returnDeepestPoint ? 1 : 0);
-        view.setUint8(offset + 97, value.narrowphase.collideOnlyWithActiveEdges ? 1 : 0);
-        view.setFloat32(offset + 100, value.narrowphase.speculativeContactDistance, true);
-        view.setFloat32(offset + 104, value.narrowphase.manifoldTolerance, true);
-        view.setUint8(offset + 108, value.narrowphase.collideWithBackfaces ? 1 : 0);
-        view.setUint8(offset + 109, value.narrowphase.useManifoldReduction ? 1 : 0);
-        view.setFloat32(offset + 112, value.narrowphase.normalCosMaxDeltaRotation, true);
-        view.setUint8(offset + 116, value.narrowphase.useBodyPairContactCache ? 1 : 0);
-        view.setFloat32(offset + 120, value.narrowphase.bodyPairCacheMaxDeltaPositionSq, true);
-        view.setFloat32(offset + 124, value.narrowphase.bodyPairCacheCosMaxDeltaRotationDiv2, true);
-        view.setFloat32(offset + 128, value.narrowphase.internalEdgeRemovalVertexToleranceSq, true);
-        view.setFloat32(offset + 132, value.solver.minVelocityForRestitution, true);
-        view.setUint32(offset + 136, value.solver.velocityIterations, true);
-        view.setUint32(offset + 140, value.solver.positionIterations, true);
-        view.setUint8(offset + 144, value.solver.warmStarting ? 1 : 0);
-        view.setFloat32(offset + 148, value.solver.penetrationSlop, true);
-        view.setFloat32(offset + 152, value.solver.baumgarteFactor, true);
-        view.setFloat32(offset + 156, value.solver.warmStartImpulseRatio, true);
-        view.setFloat32(offset + 160, value.solver.maxPenetrationDistance, true);
-        view.setUint8(offset + 164, value.sleeping.allowSleeping ? 1 : 0);
-        view.setFloat32(offset + 168, value.sleeping.timeBeforeSleep, true);
-        view.setFloat32(offset + 172, value.sleeping.pointVelocitySleepThreshold, true);
-        view.setFloat32(offset + 176, value.ccd.linearCastThreshold, true);
-        view.setFloat32(offset + 180, value.ccd.linearCastMaxPenetration, true);
-        view.setFloat32(offset + 184, value.ccd.minVelocityForRestitution, true);
+        view.setFloat32(offset + 84, value.narrowphase.collisionTolerance, true);
+        view.setUint8(offset + 88, value.narrowphase.collideOnlyWithActiveEdges ? 1 : 0);
+        view.setFloat32(offset + 92, value.narrowphase.speculativeContactDistance, true);
+        view.setUint8(offset + 96, value.narrowphase.collideWithBackfaces ? 1 : 0);
+        view.setUint8(offset + 97, value.narrowphase.useManifoldReduction ? 1 : 0);
+        view.setFloat32(offset + 100, value.narrowphase.normalCosMaxDeltaRotation, true);
+        view.setFloat32(offset + 104, value.narrowphase.contactRecycleDistance, true);
+        view.setFloat32(offset + 108, value.narrowphase.internalEdgeRemovalVertexToleranceSq, true);
+        view.setFloat32(offset + 112, value.solver.minVelocityForRestitution, true);
+        view.setUint32(offset + 116, value.solver.relaxPasses, true);
+        view.setUint32(offset + 120, value.solver.pushPasses, true);
+        view.setUint8(offset + 124, value.solver.warmStarting ? 1 : 0);
+        view.setUint32(offset + 128, value.solver.substeps, true);
+        view.setFloat32(offset + 132, value.solver.contactHertz, true);
+        view.setFloat32(offset + 136, value.solver.contactDampingRatio, true);
+        view.setFloat32(offset + 140, value.solver.contactPushMaxVelocity, true);
+        view.setUint8(offset + 144, value.sleeping.allowSleeping ? 1 : 0);
+        view.setFloat32(offset + 148, value.sleeping.timeBeforeSleep, true);
+        view.setFloat32(offset + 152, value.sleeping.pointVelocitySleepThreshold, true);
+        view.setFloat32(offset + 156, value.ccd.linearCastThreshold, true);
+        view.setFloat32(offset + 160, value.ccd.linearCastMaxPenetration, true);
+        view.setFloat32(offset + 164, value.ccd.maxPenetration, true);
+        view.setFloat32(offset + 168, value.ccd.manifoldTolerance, true);
     },
     /** reads it at a byte offset of any buffer (little-endian) into out, and returns out. */
     readFrom(out: WorldSettingsValue, view: DataView, offset: number): WorldSettingsValue {
@@ -6532,34 +6632,29 @@ export const WorldSettings = {
         out.gravity[1] = view.getFloat32(offset + 68, true);
         out.gravity[2] = view.getFloat32(offset + 72, true);
         out.gravityEnabled = view.getUint8(offset + 80) !== 0;
-        out.contacts.contactPointPreserveLambdaMaxDistSq = view.getFloat32(offset + 84, true);
-        out.narrowphase.collisionTolerance = view.getFloat32(offset + 88, true);
-        out.narrowphase.penetrationTolerance = view.getFloat32(offset + 92, true);
-        out.narrowphase.returnDeepestPoint = view.getUint8(offset + 96) !== 0;
-        out.narrowphase.collideOnlyWithActiveEdges = view.getUint8(offset + 97) !== 0;
-        out.narrowphase.speculativeContactDistance = view.getFloat32(offset + 100, true);
-        out.narrowphase.manifoldTolerance = view.getFloat32(offset + 104, true);
-        out.narrowphase.collideWithBackfaces = view.getUint8(offset + 108) !== 0;
-        out.narrowphase.useManifoldReduction = view.getUint8(offset + 109) !== 0;
-        out.narrowphase.normalCosMaxDeltaRotation = view.getFloat32(offset + 112, true);
-        out.narrowphase.useBodyPairContactCache = view.getUint8(offset + 116) !== 0;
-        out.narrowphase.bodyPairCacheMaxDeltaPositionSq = view.getFloat32(offset + 120, true);
-        out.narrowphase.bodyPairCacheCosMaxDeltaRotationDiv2 = view.getFloat32(offset + 124, true);
-        out.narrowphase.internalEdgeRemovalVertexToleranceSq = view.getFloat32(offset + 128, true);
-        out.solver.minVelocityForRestitution = view.getFloat32(offset + 132, true);
-        out.solver.velocityIterations = view.getUint32(offset + 136, true);
-        out.solver.positionIterations = view.getUint32(offset + 140, true);
-        out.solver.warmStarting = view.getUint8(offset + 144) !== 0;
-        out.solver.penetrationSlop = view.getFloat32(offset + 148, true);
-        out.solver.baumgarteFactor = view.getFloat32(offset + 152, true);
-        out.solver.warmStartImpulseRatio = view.getFloat32(offset + 156, true);
-        out.solver.maxPenetrationDistance = view.getFloat32(offset + 160, true);
-        out.sleeping.allowSleeping = view.getUint8(offset + 164) !== 0;
-        out.sleeping.timeBeforeSleep = view.getFloat32(offset + 168, true);
-        out.sleeping.pointVelocitySleepThreshold = view.getFloat32(offset + 172, true);
-        out.ccd.linearCastThreshold = view.getFloat32(offset + 176, true);
-        out.ccd.linearCastMaxPenetration = view.getFloat32(offset + 180, true);
-        out.ccd.minVelocityForRestitution = view.getFloat32(offset + 184, true);
+        out.narrowphase.collisionTolerance = view.getFloat32(offset + 84, true);
+        out.narrowphase.collideOnlyWithActiveEdges = view.getUint8(offset + 88) !== 0;
+        out.narrowphase.speculativeContactDistance = view.getFloat32(offset + 92, true);
+        out.narrowphase.collideWithBackfaces = view.getUint8(offset + 96) !== 0;
+        out.narrowphase.useManifoldReduction = view.getUint8(offset + 97) !== 0;
+        out.narrowphase.normalCosMaxDeltaRotation = view.getFloat32(offset + 100, true);
+        out.narrowphase.contactRecycleDistance = view.getFloat32(offset + 104, true);
+        out.narrowphase.internalEdgeRemovalVertexToleranceSq = view.getFloat32(offset + 108, true);
+        out.solver.minVelocityForRestitution = view.getFloat32(offset + 112, true);
+        out.solver.relaxPasses = view.getUint32(offset + 116, true);
+        out.solver.pushPasses = view.getUint32(offset + 120, true);
+        out.solver.warmStarting = view.getUint8(offset + 124) !== 0;
+        out.solver.substeps = view.getUint32(offset + 128, true);
+        out.solver.contactHertz = view.getFloat32(offset + 132, true);
+        out.solver.contactDampingRatio = view.getFloat32(offset + 136, true);
+        out.solver.contactPushMaxVelocity = view.getFloat32(offset + 140, true);
+        out.sleeping.allowSleeping = view.getUint8(offset + 144) !== 0;
+        out.sleeping.timeBeforeSleep = view.getFloat32(offset + 148, true);
+        out.sleeping.pointVelocitySleepThreshold = view.getFloat32(offset + 152, true);
+        out.ccd.linearCastThreshold = view.getFloat32(offset + 156, true);
+        out.ccd.linearCastMaxPenetration = view.getFloat32(offset + 160, true);
+        out.ccd.maxPenetration = view.getFloat32(offset + 164, true);
+        out.ccd.manifoldTolerance = view.getFloat32(offset + 168, true);
         return out;
     },
 
@@ -6579,39 +6674,32 @@ export const WorldSettings = {
         mem.u8[worldSettings + 80] = value ? 1 : 0;
     },
 
-    readContacts(out: ContactsSettings, worldSettings: WorldSettings): ContactsSettings {
-        return ContactsSettings.read(out, worldSettings + 84);
-    },
-    writeContacts(worldSettings: WorldSettings, value: ContactsSettings): void {
-        ContactsSettings.write(worldSettings + 84, value);
-    },
-
     readNarrowphase(out: NarrowphaseSettings, worldSettings: WorldSettings): NarrowphaseSettings {
-        return NarrowphaseSettings.read(out, worldSettings + 88);
+        return NarrowphaseSettings.read(out, worldSettings + 84);
     },
     writeNarrowphase(worldSettings: WorldSettings, value: NarrowphaseSettings): void {
-        NarrowphaseSettings.write(worldSettings + 88, value);
+        NarrowphaseSettings.write(worldSettings + 84, value);
     },
 
     readSolver(out: SolverSettings, worldSettings: WorldSettings): SolverSettings {
-        return SolverSettings.read(out, worldSettings + 132);
+        return SolverSettings.read(out, worldSettings + 112);
     },
     writeSolver(worldSettings: WorldSettings, value: SolverSettings): void {
-        SolverSettings.write(worldSettings + 132, value);
+        SolverSettings.write(worldSettings + 112, value);
     },
 
     readSleeping(out: SleepingSettings, worldSettings: WorldSettings): SleepingSettings {
-        return SleepingSettings.read(out, worldSettings + 164);
+        return SleepingSettings.read(out, worldSettings + 144);
     },
     writeSleeping(worldSettings: WorldSettings, value: SleepingSettings): void {
-        SleepingSettings.write(worldSettings + 164, value);
+        SleepingSettings.write(worldSettings + 144, value);
     },
 
     readCcd(out: CcdSettings, worldSettings: WorldSettings): CcdSettings {
-        return CcdSettings.read(out, worldSettings + 176);
+        return CcdSettings.read(out, worldSettings + 156);
     },
     writeCcd(worldSettings: WorldSettings, value: CcdSettings): void {
-        CcdSettings.write(worldSettings + 176, value);
+        CcdSettings.write(worldSettings + 156, value);
     },
 
     create(): WorldSettings {
@@ -6643,32 +6731,7 @@ export const WorldSettings = {
 };
 
 export type World = Handle<'World'>;
-/** World's fields as a plain object, for World.writeTo / readFrom over another realm's buffer. */
-export type WorldValue = { events: WorldEventsValue };
 export const World = {
-    size: 71408,
-    align: 16,
-    /** byte offset of each field, for hot paths that read the views directly. */
-    offset: {
-        events: 71348,
-    },
-    createValue(): WorldValue {
-        return { events: WorldEvents.createValue() };
-    },
-    /** writes it at a byte offset of any buffer (little-endian), laid out as in the wasm's memory. */
-    writeTo(view: DataView, offset: number, value: WorldValue): void {
-        view.setUint32(offset + 71396, value.events.woken, true);
-    },
-    /** reads it at a byte offset of any buffer (little-endian) into out, and returns out. */
-    readFrom(out: WorldValue, view: DataView, offset: number): WorldValue {
-        out.events.woken = view.getUint32(offset + 71396, true);
-        return out;
-    },
-
-    events(world: World): WorldEvents {
-        return (world + 71348) as WorldEvents;
-    },
-
     create(settings: WorldSettings): World {
         const r = wasm.exports.tumble_world_create(settings);
         wasm.grew();
@@ -6680,33 +6743,8 @@ export const World = {
         wasm.exports.tumble_world_destroy(world);
     },
 
-    step(world: World, deltaTime: number): void {
-        wasm.exports.tumble_world_step(world, deltaTime);
-        wasm.grew();
-    },
-
-    stepBegin(world: World, deltaTime: number): void {
-        wasm.exports.tumble_world_step_begin(world, deltaTime);
-        wasm.grew();
-    },
-
-    findPairs(world: World): void {
-        wasm.exports.tumble_world_find_pairs(world);
-        wasm.grew();
-    },
-
-    narrowphase(world: World): void {
-        wasm.exports.tumble_world_narrowphase(world);
-        wasm.grew();
-    },
-
-    solve(world: World): void {
-        wasm.exports.tumble_world_solve(world);
-        wasm.grew();
-    },
-
-    stepEnd(world: World): void {
-        wasm.exports.tumble_world_step_end(world);
+    step(world: World, deltaTime: number, hooks: number): void {
+        wasm.exports.tumble_world_step(world, deltaTime, hooks);
         wasm.grew();
     },
 
@@ -6726,6 +6764,46 @@ export const World = {
         const scratch = wasm.scratch;
         Vec3.write(scratch + 0, gravity);
         wasm.exports.tumble_world_set_gravity(world, scratch + 0);
+    },
+
+    contactsRemovedCount(world: World): number {
+        const r = wasm.exports.tumble_world_contacts_removed_count(world);
+        return r >>> 0;
+    },
+
+    contactsRemoved(world: World): Pointer<'u32'> {
+        const r = wasm.exports.tumble_world_contacts_removed(world);
+        return r as Pointer<'u32'>;
+    },
+
+    jointEventsCount(world: World): number {
+        const r = wasm.exports.tumble_world_joint_events_count(world);
+        return r >>> 0;
+    },
+
+    jointEvents(world: World): Pointer<'u32'> {
+        const r = wasm.exports.tumble_world_joint_events(world);
+        return r as Pointer<'u32'>;
+    },
+
+    contactBeginEventsCount(world: World): number {
+        const r = wasm.exports.tumble_world_contact_begin_events_count(world);
+        return r >>> 0;
+    },
+
+    contactBeginEvents(world: World): Pointer<'u32'> {
+        const r = wasm.exports.tumble_world_contact_begin_events(world);
+        return r as Pointer<'u32'>;
+    },
+
+    contactEndEventsCount(world: World): number {
+        const r = wasm.exports.tumble_world_contact_end_events_count(world);
+        return r >>> 0;
+    },
+
+    contactEndEvents(world: World): Pointer<'u32'> {
+        const r = wasm.exports.tumble_world_contact_end_events(world);
+        return r as Pointer<'u32'>;
     },
 };
 
@@ -6798,271 +6876,49 @@ export const Shape = {
     },
 };
 
-export type WorldEvents = Handle<'WorldEvents'>;
-/** WorldEvents's fields as a plain object, for WorldEvents.writeTo / readFrom over another realm's buffer. */
-export type WorldEventsValue = { woken: number };
-export const WorldEvents = {
-    size: 52,
-    align: 4,
-    /** byte offset of each field, for hot paths that read the views directly. */
-    offset: {
-        pairs: 0,
-        contactsAdded: 12,
-        contactsPersisted: 24,
-        contactsRemoved: 36,
-        woken: 48,
-    },
-    createValue(): WorldEventsValue {
-        return { woken: 0 };
-    },
-    /** writes it at a byte offset of any buffer (little-endian), laid out as in the wasm's memory. */
-    writeTo(view: DataView, offset: number, value: WorldEventsValue): void {
-        view.setUint32(offset + 48, value.woken, true);
-    },
-    /** reads it at a byte offset of any buffer (little-endian) into out, and returns out. */
-    readFrom(out: WorldEventsValue, view: DataView, offset: number): WorldEventsValue {
-        out.woken = view.getUint32(offset + 48, true);
-        return out;
-    },
-
-    pairsLength(worldEvents: WorldEvents): number {
-        const mem = wasm.mem;
-        return mem.u32[(worldEvents + 4) >> 2]!;
-    },
-    /** the address of the element at index, to read or write its fields in place. */
-    pairsAddress(worldEvents: WorldEvents, index: number): number {
-        const mem = wasm.mem;
-        return mem.u32[(worldEvents + 0) >> 2]! + index * 40;
-    },
-    readPairs(out: PairEvent, worldEvents: WorldEvents, index: number): PairEvent {
-        const mem = wasm.mem;
-        return PairEvent.read(out, mem.u32[(worldEvents + 0) >> 2]! + index * 40);
-    },
-
-    contactsAddedLength(worldEvents: WorldEvents): number {
-        const mem = wasm.mem;
-        return mem.u32[(worldEvents + 16) >> 2]!;
-    },
-    /** the address of the element at index, to read or write its fields in place. */
-    contactsAddedAddress(worldEvents: WorldEvents, index: number): number {
-        const mem = wasm.mem;
-        return mem.u32[(worldEvents + 12) >> 2]! + index * 304;
-    },
-    readContactsAdded(out: ContactEvent, worldEvents: WorldEvents, index: number): ContactEvent {
-        const mem = wasm.mem;
-        return ContactEvent.read(out, mem.u32[(worldEvents + 12) >> 2]! + index * 304);
-    },
-
-    contactsPersistedLength(worldEvents: WorldEvents): number {
-        const mem = wasm.mem;
-        return mem.u32[(worldEvents + 28) >> 2]!;
-    },
-    /** the address of the element at index, to read or write its fields in place. */
-    contactsPersistedAddress(worldEvents: WorldEvents, index: number): number {
-        const mem = wasm.mem;
-        return mem.u32[(worldEvents + 24) >> 2]! + index * 304;
-    },
-    readContactsPersisted(out: ContactEvent, worldEvents: WorldEvents, index: number): ContactEvent {
-        const mem = wasm.mem;
-        return ContactEvent.read(out, mem.u32[(worldEvents + 24) >> 2]! + index * 304);
-    },
-
-    contactsRemovedLength(worldEvents: WorldEvents): number {
-        const mem = wasm.mem;
-        return mem.u32[(worldEvents + 40) >> 2]!;
-    },
-    /** the address of the element at index, to read or write its fields in place. */
-    contactsRemovedAddress(worldEvents: WorldEvents, index: number): number {
-        const mem = wasm.mem;
-        return mem.u32[(worldEvents + 36) >> 2]! + index * 16;
-    },
-    readContactsRemoved(out: ContactRemovedEvent, worldEvents: WorldEvents, index: number): ContactRemovedEvent {
-        const mem = wasm.mem;
-        return ContactRemovedEvent.read(out, mem.u32[(worldEvents + 36) >> 2]! + index * 16);
-    },
-
-    /** the bodies the last narrowphase woke, whose pairs are not found yet. */
-    woken(worldEvents: WorldEvents): number {
-        const mem = wasm.mem;
-        return mem.u32[(worldEvents + 48) >> 2]!;
-    },
-};
-
-export type MotionProperties = Handle<'MotionProperties'>;
-/** MotionProperties's fields as a plain object, for MotionProperties.writeTo / readFrom over another realm's buffer. */
-export type MotionPropertiesValue = { linearVelocity: Vec3f; angularVelocity: Vec3f; invMass: number };
-export const MotionProperties = {
-    size: 272,
-    align: 16,
-    /** byte offset of each field, for hot paths that read the views directly. */
-    offset: {
-        linearVelocity: 0,
-        angularVelocity: 16,
-        invMass: 88,
-    },
-    createValue(): MotionPropertiesValue {
-        return { linearVelocity: Vec3f.create(), angularVelocity: Vec3f.create(), invMass: 0 };
-    },
-    /** writes it at a byte offset of any buffer (little-endian), laid out as in the wasm's memory. */
-    writeTo(view: DataView, offset: number, value: MotionPropertiesValue): void {
-        view.setFloat32(offset + 0, value.linearVelocity[0], true);
-        view.setFloat32(offset + 4, value.linearVelocity[1], true);
-        view.setFloat32(offset + 8, value.linearVelocity[2], true);
-        view.setFloat32(offset + 12, value.linearVelocity[2], true);
-        view.setFloat32(offset + 16, value.angularVelocity[0], true);
-        view.setFloat32(offset + 20, value.angularVelocity[1], true);
-        view.setFloat32(offset + 24, value.angularVelocity[2], true);
-        view.setFloat32(offset + 28, value.angularVelocity[2], true);
-        view.setFloat32(offset + 88, value.invMass, true);
-    },
-    /** reads it at a byte offset of any buffer (little-endian) into out, and returns out. */
-    readFrom(out: MotionPropertiesValue, view: DataView, offset: number): MotionPropertiesValue {
-        out.linearVelocity[0] = view.getFloat32(offset + 0, true);
-        out.linearVelocity[1] = view.getFloat32(offset + 4, true);
-        out.linearVelocity[2] = view.getFloat32(offset + 8, true);
-        out.angularVelocity[0] = view.getFloat32(offset + 16, true);
-        out.angularVelocity[1] = view.getFloat32(offset + 20, true);
-        out.angularVelocity[2] = view.getFloat32(offset + 24, true);
-        out.invMass = view.getFloat32(offset + 88, true);
-        return out;
-    },
-
-    readLinearVelocity(out: Vec3f, motionProperties: MotionProperties): Vec3f {
-        return Vec3f.read(out, motionProperties + 0);
-    },
-
-    readAngularVelocity(out: Vec3f, motionProperties: MotionProperties): Vec3f {
-        return Vec3f.read(out, motionProperties + 16);
-    },
-
-    invMass(motionProperties: MotionProperties): number {
-        const mem = wasm.mem;
-        return mem.f32[(motionProperties + 88) >> 2]!;
-    },
-};
-
 export type RigidBody = Handle<'RigidBody'>;
 /** RigidBody's fields as a plain object, for RigidBody.writeTo / readFrom over another realm's buffer. */
 export type RigidBodyValue = {
-    position: Vec3f;
-    quaternion: Quatf;
-    centerOfMassPosition: Vec3f;
     userData: number;
     shape: Shape | null;
     motionType: number;
-    motionProperties: MotionPropertiesValue;
     friction: number;
     restitution: number;
-    aabb: AABox;
     objectLayer: number;
-    activeIndex: number;
 };
 export const RigidBody = {
-    size: 608,
+    size: 240,
     align: 16,
     /** byte offset of each field, for hot paths that read the views directly. */
     offset: {
-        position: 32,
-        quaternion: 48,
-        centerOfMassPosition: 64,
         userData: 16,
         shape: 24,
-        motionType: 96,
-        motionProperties: 208,
-        friction: 480,
-        restitution: 484,
-        aabb: 512,
-        objectLayer: 544,
-        activeIndex: 576,
+        motionType: 48,
+        friction: 52,
+        restitution: 56,
+        objectLayer: 84,
     },
     createValue(): RigidBodyValue {
-        return {
-            position: Vec3f.create(),
-            quaternion: Quatf.create(),
-            centerOfMassPosition: Vec3f.create(),
-            userData: 0,
-            shape: null,
-            motionType: 0,
-            motionProperties: MotionProperties.createValue(),
-            friction: 0,
-            restitution: 0,
-            aabb: AABox.create(),
-            objectLayer: 0,
-            activeIndex: 0,
-        };
+        return { userData: 0, shape: null, motionType: 0, friction: 0, restitution: 0, objectLayer: 0 };
     },
     /** writes it at a byte offset of any buffer (little-endian), laid out as in the wasm's memory. */
     writeTo(view: DataView, offset: number, value: RigidBodyValue): void {
-        view.setFloat32(offset + 32, value.position[0], true);
-        view.setFloat32(offset + 36, value.position[1], true);
-        view.setFloat32(offset + 40, value.position[2], true);
-        view.setFloat32(offset + 44, value.position[2], true);
-        view.setFloat32(offset + 48, value.quaternion[0], true);
-        view.setFloat32(offset + 52, value.quaternion[1], true);
-        view.setFloat32(offset + 56, value.quaternion[2], true);
-        view.setFloat32(offset + 60, value.quaternion[3], true);
-        view.setFloat32(offset + 64, value.centerOfMassPosition[0], true);
-        view.setFloat32(offset + 68, value.centerOfMassPosition[1], true);
-        view.setFloat32(offset + 72, value.centerOfMassPosition[2], true);
-        view.setFloat32(offset + 76, value.centerOfMassPosition[2], true);
         view.setUint32(offset + 16, value.userData >>> 0, true);
         view.setUint32(offset + 20, Math.floor(value.userData / 0x100000000), true);
         view.setUint32(offset + 24, value.shape ?? 0, true);
-        view.setUint32(offset + 96, value.motionType, true);
-        view.setFloat32(offset + 208, value.motionProperties.linearVelocity[0], true);
-        view.setFloat32(offset + 212, value.motionProperties.linearVelocity[1], true);
-        view.setFloat32(offset + 216, value.motionProperties.linearVelocity[2], true);
-        view.setFloat32(offset + 220, value.motionProperties.linearVelocity[2], true);
-        view.setFloat32(offset + 224, value.motionProperties.angularVelocity[0], true);
-        view.setFloat32(offset + 228, value.motionProperties.angularVelocity[1], true);
-        view.setFloat32(offset + 232, value.motionProperties.angularVelocity[2], true);
-        view.setFloat32(offset + 236, value.motionProperties.angularVelocity[2], true);
-        view.setFloat32(offset + 296, value.motionProperties.invMass, true);
-        view.setFloat32(offset + 480, value.friction, true);
-        view.setFloat32(offset + 484, value.restitution, true);
-        view.setFloat32(offset + 512, value.aabb.min[0], true);
-        view.setFloat32(offset + 516, value.aabb.min[1], true);
-        view.setFloat32(offset + 520, value.aabb.min[2], true);
-        view.setFloat32(offset + 524, value.aabb.min[2], true);
-        view.setFloat32(offset + 528, value.aabb.max[0], true);
-        view.setFloat32(offset + 532, value.aabb.max[1], true);
-        view.setFloat32(offset + 536, value.aabb.max[2], true);
-        view.setFloat32(offset + 540, value.aabb.max[2], true);
-        view.setUint32(offset + 544, value.objectLayer, true);
-        view.setUint32(offset + 576, value.activeIndex, true);
+        view.setUint32(offset + 48, value.motionType, true);
+        view.setFloat32(offset + 52, value.friction, true);
+        view.setFloat32(offset + 56, value.restitution, true);
+        view.setUint32(offset + 84, value.objectLayer, true);
     },
     /** reads it at a byte offset of any buffer (little-endian) into out, and returns out. */
     readFrom(out: RigidBodyValue, view: DataView, offset: number): RigidBodyValue {
-        out.position[0] = view.getFloat32(offset + 32, true);
-        out.position[1] = view.getFloat32(offset + 36, true);
-        out.position[2] = view.getFloat32(offset + 40, true);
-        out.quaternion[0] = view.getFloat32(offset + 48, true);
-        out.quaternion[1] = view.getFloat32(offset + 52, true);
-        out.quaternion[2] = view.getFloat32(offset + 56, true);
-        out.quaternion[3] = view.getFloat32(offset + 60, true);
-        out.centerOfMassPosition[0] = view.getFloat32(offset + 64, true);
-        out.centerOfMassPosition[1] = view.getFloat32(offset + 68, true);
-        out.centerOfMassPosition[2] = view.getFloat32(offset + 72, true);
         out.userData = view.getUint32(offset + 16, true) + view.getUint32(offset + 20, true) * 0x100000000;
         out.shape = (view.getUint32(offset + 24, true) || null) as Shape | null;
-        out.motionType = view.getUint32(offset + 96, true);
-        out.motionProperties.linearVelocity[0] = view.getFloat32(offset + 208, true);
-        out.motionProperties.linearVelocity[1] = view.getFloat32(offset + 212, true);
-        out.motionProperties.linearVelocity[2] = view.getFloat32(offset + 216, true);
-        out.motionProperties.angularVelocity[0] = view.getFloat32(offset + 224, true);
-        out.motionProperties.angularVelocity[1] = view.getFloat32(offset + 228, true);
-        out.motionProperties.angularVelocity[2] = view.getFloat32(offset + 232, true);
-        out.motionProperties.invMass = view.getFloat32(offset + 296, true);
-        out.friction = view.getFloat32(offset + 480, true);
-        out.restitution = view.getFloat32(offset + 484, true);
-        out.aabb.min[0] = view.getFloat32(offset + 512, true);
-        out.aabb.min[1] = view.getFloat32(offset + 516, true);
-        out.aabb.min[2] = view.getFloat32(offset + 520, true);
-        out.aabb.max[0] = view.getFloat32(offset + 528, true);
-        out.aabb.max[1] = view.getFloat32(offset + 532, true);
-        out.aabb.max[2] = view.getFloat32(offset + 536, true);
-        out.objectLayer = view.getUint32(offset + 544, true);
-        out.activeIndex = view.getUint32(offset + 576, true);
+        out.motionType = view.getUint32(offset + 48, true);
+        out.friction = view.getFloat32(offset + 52, true);
+        out.restitution = view.getFloat32(offset + 56, true);
+        out.objectLayer = view.getUint32(offset + 84, true);
         return out;
     },
 
@@ -7070,31 +6926,14 @@ export const RigidBody = {
     get(world: World, id: number): RigidBody | null {
         const mem = wasm.mem;
         const index = id & 0x7fffff;
-        if (index >= mem.u32[(world + 320) >> 2]!) return null;
-        const rigidBody = mem.u32[(mem.u32[(world + 316) >> 2]! >> 2) + index]!;
+        if (index >= mem.u32[(world + 360) >> 2]!) return null;
+        const rigidBody = mem.u32[(mem.u32[(world + 356) >> 2]! >> 2) + index]!;
         return mem.u32[rigidBody >> 2] === id ? (rigidBody as RigidBody) : null;
-    },
-
-    readPosition(out: Vec3f, rigidBody: RigidBody): Vec3f {
-        return Vec3f.read(out, rigidBody + 32);
-    },
-
-    readQuaternion(out: Quatf, rigidBody: RigidBody): Quatf {
-        return Quatf.read(out, rigidBody + 48);
-    },
-
-    readCenterOfMassPosition(out: Vec3f, rigidBody: RigidBody): Vec3f {
-        return Vec3f.read(out, rigidBody + 64);
     },
 
     userData(rigidBody: RigidBody): number {
         const mem = wasm.mem;
         return mem.u32[(rigidBody + 16) >> 2]! + mem.u32[(rigidBody + 16 + 4) >> 2]! * 0x100000000;
-    },
-    setUserData(rigidBody: RigidBody, value: number): void {
-        const mem = wasm.mem;
-        mem.u32[(rigidBody + 16) >> 2] = value >>> 0;
-        mem.u32[(rigidBody + 16 + 4) >> 2] = Math.floor(value / 0x100000000);
     },
 
     shape(rigidBody: RigidBody): Shape | null {
@@ -7105,43 +6944,22 @@ export const RigidBody = {
 
     motionType(rigidBody: RigidBody): number {
         const mem = wasm.mem;
-        return mem.u32[(rigidBody + 96) >> 2]!;
-    },
-
-    motionProperties(rigidBody: RigidBody): MotionProperties {
-        return (rigidBody + 208) as MotionProperties;
+        return mem.u32[(rigidBody + 48) >> 2]!;
     },
 
     friction(rigidBody: RigidBody): number {
         const mem = wasm.mem;
-        return mem.f32[(rigidBody + 480) >> 2]!;
-    },
-    setFriction(rigidBody: RigidBody, value: number): void {
-        const mem = wasm.mem;
-        mem.f32[(rigidBody + 480) >> 2] = value;
+        return mem.f32[(rigidBody + 52) >> 2]!;
     },
 
     restitution(rigidBody: RigidBody): number {
         const mem = wasm.mem;
-        return mem.f32[(rigidBody + 484) >> 2]!;
-    },
-    setRestitution(rigidBody: RigidBody, value: number): void {
-        const mem = wasm.mem;
-        mem.f32[(rigidBody + 484) >> 2] = value;
-    },
-
-    readAabb(out: AABox, rigidBody: RigidBody): AABox {
-        return AABox.read(out, rigidBody + 512);
+        return mem.f32[(rigidBody + 56) >> 2]!;
     },
 
     objectLayer(rigidBody: RigidBody): number {
         const mem = wasm.mem;
-        return mem.u32[(rigidBody + 544) >> 2]!;
-    },
-
-    activeIndex(rigidBody: RigidBody): number {
-        const mem = wasm.mem;
-        return mem.u32[(rigidBody + 576) >> 2]!;
+        return mem.u32[(rigidBody + 84) >> 2]!;
     },
 
     defaultSettings(out: BodySettings): BodySettings {
@@ -7162,6 +6980,79 @@ export const RigidBody = {
     remove(world: World, body: number): boolean {
         const r = wasm.exports.tumble_rigid_body_remove(world, body);
         return r !== 0;
+    },
+
+    getPosition(out: Vec3, world: World, body: number): boolean {
+        const scratch = wasm.scratch;
+        const r = wasm.exports.tumble_rigid_body_get_position(scratch + 0, world, body);
+        if (r === 0) return false;
+        Vec3.read(out, scratch + 0);
+        return true;
+    },
+
+    getQuaternion(out: Quat, world: World, body: number): boolean {
+        const scratch = wasm.scratch;
+        const r = wasm.exports.tumble_rigid_body_get_quaternion(scratch + 0, world, body);
+        if (r === 0) return false;
+        Quat.read(out, scratch + 0);
+        return true;
+    },
+
+    getCenterOfMassPosition(out: Vec3, world: World, body: number): boolean {
+        const scratch = wasm.scratch;
+        const r = wasm.exports.tumble_rigid_body_get_center_of_mass_position(scratch + 0, world, body);
+        if (r === 0) return false;
+        Vec3.read(out, scratch + 0);
+        return true;
+    },
+
+    getLinearVelocity(out: Vec3, world: World, body: number): boolean {
+        const scratch = wasm.scratch;
+        const r = wasm.exports.tumble_rigid_body_get_linear_velocity(scratch + 0, world, body);
+        if (r === 0) return false;
+        Vec3.read(out, scratch + 0);
+        return true;
+    },
+
+    getAngularVelocity(out: Vec3, world: World, body: number): boolean {
+        const scratch = wasm.scratch;
+        const r = wasm.exports.tumble_rigid_body_get_angular_velocity(scratch + 0, world, body);
+        if (r === 0) return false;
+        Vec3.read(out, scratch + 0);
+        return true;
+    },
+
+    getBounds(out: Box3, world: World, body: number): boolean {
+        const scratch = wasm.scratch;
+        const r = wasm.exports.tumble_rigid_body_get_bounds(scratch + 0, world, body);
+        if (r === 0) return false;
+        Box3.read(out, scratch + 0);
+        return true;
+    },
+
+    getInverseMass(world: World, body: number): number {
+        const r = wasm.exports.tumble_rigid_body_get_inverse_mass(world, body);
+        return r;
+    },
+
+    getMass(world: World, body: number): number {
+        const r = wasm.exports.tumble_rigid_body_get_mass(world, body);
+        return r;
+    },
+
+    isSleeping(world: World, body: number): boolean {
+        const r = wasm.exports.tumble_rigid_body_is_sleeping(world, body);
+        return r !== 0;
+    },
+
+    readContactData(world: World, body: number, capacity: number): number {
+        const r = wasm.exports.tumble_rigid_body_read_contact_data(world, body, capacity);
+        return r >>> 0;
+    },
+
+    contactData(world: World): Pointer<'u32'> {
+        const r = wasm.exports.tumble_rigid_body_contact_data(world);
+        return r as Pointer<'u32'>;
     },
 
     getVelocityAtPoint(out: Vec3, world: World, body: number, point: Vec3): boolean {
@@ -7205,8 +7096,23 @@ export const RigidBody = {
         return r !== 0;
     },
 
+    setFriction(world: World, body: number, friction: number): boolean {
+        const r = wasm.exports.tumble_rigid_body_set_friction(world, body, friction);
+        return r !== 0;
+    },
+
+    setRestitution(world: World, body: number, restitution: number): boolean {
+        const r = wasm.exports.tumble_rigid_body_set_restitution(world, body, restitution);
+        return r !== 0;
+    },
+
     bodiesShareConstraint(world: World, bodyA: number, bodyB: number): boolean {
         const r = wasm.exports.tumble_rigid_body_bodies_share_constraint(world, bodyA, bodyB);
+        return r !== 0;
+    },
+
+    setUserData(world: World, body: number, low: number, high: number): boolean {
+        const r = wasm.exports.tumble_rigid_body_set_user_data(world, body, low, high);
         return r !== 0;
     },
 
@@ -7417,18 +7323,17 @@ export const Sphere = {
 
 export type Box = Handle<'Box'>;
 /** Box's fields as a plain object, for Box.writeTo / readFrom over another realm's buffer. */
-export type BoxValue = { halfExtents: Vec3f; convexRadius: number; density: number };
+export type BoxValue = { halfExtents: Vec3f; density: number };
 export const Box = {
     size: 112,
     align: 16,
     /** byte offset of each field, for hot paths that read the views directly. */
     offset: {
         halfExtents: 80,
-        convexRadius: 96,
-        density: 100,
+        density: 96,
     },
     createValue(): BoxValue {
-        return { halfExtents: Vec3f.create(), convexRadius: 0, density: 0 };
+        return { halfExtents: Vec3f.create(), density: 0 };
     },
     /** writes it at a byte offset of any buffer (little-endian), laid out as in the wasm's memory. */
     writeTo(view: DataView, offset: number, value: BoxValue): void {
@@ -7436,16 +7341,14 @@ export const Box = {
         view.setFloat32(offset + 84, value.halfExtents[1], true);
         view.setFloat32(offset + 88, value.halfExtents[2], true);
         view.setFloat32(offset + 92, value.halfExtents[2], true);
-        view.setFloat32(offset + 96, value.convexRadius, true);
-        view.setFloat32(offset + 100, value.density, true);
+        view.setFloat32(offset + 96, value.density, true);
     },
     /** reads it at a byte offset of any buffer (little-endian) into out, and returns out. */
     readFrom(out: BoxValue, view: DataView, offset: number): BoxValue {
         out.halfExtents[0] = view.getFloat32(offset + 80, true);
         out.halfExtents[1] = view.getFloat32(offset + 84, true);
         out.halfExtents[2] = view.getFloat32(offset + 88, true);
-        out.convexRadius = view.getFloat32(offset + 96, true);
-        out.density = view.getFloat32(offset + 100, true);
+        out.density = view.getFloat32(offset + 96, true);
         return out;
     },
 
@@ -7453,14 +7356,9 @@ export const Box = {
         return Vec3f.read(out, box + 80);
     },
 
-    convexRadius(box: Box): number {
-        const mem = wasm.mem;
-        return mem.f32[(box + 96) >> 2]!;
-    },
-
     density(box: Box): number {
         const mem = wasm.mem;
-        return mem.f32[(box + 100) >> 2]!;
+        return mem.f32[(box + 96) >> 2]!;
     },
 
     defaultSettings(out: BoxSettings): BoxSettings {
@@ -7550,81 +7448,6 @@ export const Capsule = {
         const scratch = wasm.scratch;
         CapsuleSettings.write(scratch + 0, settings);
         wasm.exports.tumble_capsule_update(shape, scratch + 0);
-    },
-};
-
-export type Cylinder = Handle<'Cylinder'>;
-/** Cylinder's fields as a plain object, for Cylinder.writeTo / readFrom over another realm's buffer. */
-export type CylinderValue = { halfHeight: number; radius: number; convexRadius: number; density: number };
-export const Cylinder = {
-    size: 96,
-    align: 16,
-    /** byte offset of each field, for hot paths that read the views directly. */
-    offset: {
-        halfHeight: 80,
-        radius: 84,
-        convexRadius: 88,
-        density: 92,
-    },
-    createValue(): CylinderValue {
-        return { halfHeight: 0, radius: 0, convexRadius: 0, density: 0 };
-    },
-    /** writes it at a byte offset of any buffer (little-endian), laid out as in the wasm's memory. */
-    writeTo(view: DataView, offset: number, value: CylinderValue): void {
-        view.setFloat32(offset + 80, value.halfHeight, true);
-        view.setFloat32(offset + 84, value.radius, true);
-        view.setFloat32(offset + 88, value.convexRadius, true);
-        view.setFloat32(offset + 92, value.density, true);
-    },
-    /** reads it at a byte offset of any buffer (little-endian) into out, and returns out. */
-    readFrom(out: CylinderValue, view: DataView, offset: number): CylinderValue {
-        out.halfHeight = view.getFloat32(offset + 80, true);
-        out.radius = view.getFloat32(offset + 84, true);
-        out.convexRadius = view.getFloat32(offset + 88, true);
-        out.density = view.getFloat32(offset + 92, true);
-        return out;
-    },
-
-    halfHeight(cylinder: Cylinder): number {
-        const mem = wasm.mem;
-        return mem.f32[(cylinder + 80) >> 2]!;
-    },
-
-    radius(cylinder: Cylinder): number {
-        const mem = wasm.mem;
-        return mem.f32[(cylinder + 84) >> 2]!;
-    },
-
-    convexRadius(cylinder: Cylinder): number {
-        const mem = wasm.mem;
-        return mem.f32[(cylinder + 88) >> 2]!;
-    },
-
-    density(cylinder: Cylinder): number {
-        const mem = wasm.mem;
-        return mem.f32[(cylinder + 92) >> 2]!;
-    },
-
-    defaultSettings(out: CylinderSettings): CylinderSettings {
-        const scratch = wasm.scratch;
-        wasm.exports.tumble_cylinder_default_settings(scratch + 0);
-        CylinderSettings.read(out, scratch + 0);
-        return out;
-    },
-
-    create(settings: CylinderSettings): Shape {
-        const scratch = wasm.scratch;
-        CylinderSettings.write(scratch + 0, settings);
-        const r = wasm.exports.tumble_cylinder_create(scratch + 0);
-        wasm.grew();
-        if (r === 0) wasm.check();
-        return r as Shape;
-    },
-
-    update(shape: Shape, settings: CylinderSettings): void {
-        const scratch = wasm.scratch;
-        CylinderSettings.write(scratch + 0, settings);
-        wasm.exports.tumble_cylinder_update(shape, scratch + 0);
     },
 };
 
@@ -8031,28 +7854,25 @@ export const StaticCompound = {
 
 export type ConvexHullData = Handle<'ConvexHullData'>;
 /** ConvexHullData's fields as a plain object, for ConvexHullData.writeTo / readFrom over another realm's buffer. */
-export type ConvexHullDataValue = { convexRadius: number };
+export type ConvexHullDataValue = {  };
 export const ConvexHullData = {
-    size: 240,
+    size: 272,
     align: 16,
     /** byte offset of each field, for hot paths that read the views directly. */
     offset: {
         points: 0,
-        faces: 48,
-        planes: 60,
-        vertexIndices: 72,
-        convexRadius: 108,
+        faces: 12,
+        planes: 24,
+        vertexIndices: 36,
     },
     createValue(): ConvexHullDataValue {
-        return { convexRadius: 0 };
+        return {  };
     },
     /** writes it at a byte offset of any buffer (little-endian), laid out as in the wasm's memory. */
     writeTo(view: DataView, offset: number, value: ConvexHullDataValue): void {
-        view.setFloat32(offset + 108, value.convexRadius, true);
     },
     /** reads it at a byte offset of any buffer (little-endian) into out, and returns out. */
     readFrom(out: ConvexHullDataValue, view: DataView, offset: number): ConvexHullDataValue {
-        out.convexRadius = view.getFloat32(offset + 108, true);
         return out;
     },
 
@@ -8072,46 +7892,41 @@ export const ConvexHullData = {
 
     facesLength(convexHullData: ConvexHullData): number {
         const mem = wasm.mem;
-        return mem.u32[(convexHullData + 52) >> 2]!;
+        return mem.u32[(convexHullData + 16) >> 2]!;
     },
     /** the address of the element at index, to read or write its fields in place. */
     facesAddress(convexHullData: ConvexHullData, index: number): number {
         const mem = wasm.mem;
-        return mem.u32[(convexHullData + 48) >> 2]! + index * 8;
+        return mem.u32[(convexHullData + 12) >> 2]! + index * 8;
     },
     readFaces(out: ConvexHullFace, convexHullData: ConvexHullData, index: number): ConvexHullFace {
         const mem = wasm.mem;
-        return ConvexHullFace.read(out, mem.u32[(convexHullData + 48) >> 2]! + index * 8);
+        return ConvexHullFace.read(out, mem.u32[(convexHullData + 12) >> 2]! + index * 8);
     },
 
     /** a face's: its normal in x, y and z, its constant in w. */
     planesLength(convexHullData: ConvexHullData): number {
         const mem = wasm.mem;
-        return mem.u32[(convexHullData + 64) >> 2]!;
+        return mem.u32[(convexHullData + 28) >> 2]!;
     },
     /** the address of the element at index, to read or write its fields in place. */
     planesAddress(convexHullData: ConvexHullData, index: number): number {
         const mem = wasm.mem;
-        return mem.u32[(convexHullData + 60) >> 2]! + index * 16;
+        return mem.u32[(convexHullData + 24) >> 2]! + index * 16;
     },
     readPlanes(out: Planef, convexHullData: ConvexHullData, index: number): Planef {
         const mem = wasm.mem;
-        return Planef.read(out, mem.u32[(convexHullData + 60) >> 2]! + index * 16);
+        return Planef.read(out, mem.u32[(convexHullData + 24) >> 2]! + index * 16);
     },
 
     /** each face's points, counter clockwise seen from outside. */
     vertexIndicesLength(convexHullData: ConvexHullData): number {
         const mem = wasm.mem;
-        return mem.u32[(convexHullData + 76) >> 2]!;
+        return mem.u32[(convexHullData + 40) >> 2]!;
     },
     vertexIndicesAt(convexHullData: ConvexHullData, index: number): number {
         const mem = wasm.mem;
-        return mem.u32[(mem.u32[(convexHullData + 72) >> 2]! + index * 4) >> 2]!;
-    },
-
-    convexRadius(convexHullData: ConvexHullData): number {
-        const mem = wasm.mem;
-        return mem.f32[(convexHullData + 108) >> 2]!;
+        return mem.u32[(mem.u32[(convexHullData + 36) >> 2]! + index * 4) >> 2]!;
     },
 };
 
@@ -8366,11 +8181,6 @@ export function schemaHash(): number {
     return r >>> 0;
 }
 
-export function simdCheck(): number {
-    const r = wasm.exports.tumble_wasm_simd_check();
-    return r;
-}
-
 export function error(): number {
     const r = wasm.exports.tumble_wasm_error();
     return r >>> 0;
@@ -8437,6 +8247,24 @@ export const ActiveBodies = {
     },
 };
 
+export const Cylinder = {
+    defaultSettings(out: CylinderSettings): CylinderSettings {
+        const scratch = wasm.scratch;
+        wasm.exports.tumble_cylinder_default_settings(scratch + 0);
+        CylinderSettings.read(out, scratch + 0);
+        return out;
+    },
+
+    create(settings: CylinderSettings): Shape {
+        const scratch = wasm.scratch;
+        CylinderSettings.write(scratch + 0, settings);
+        const r = wasm.exports.tumble_cylinder_create(scratch + 0);
+        wasm.grew();
+        if (r === 0) wasm.check();
+        return r as Shape;
+    },
+};
+
 export const Empty = {
     create(): Shape {
         const r = wasm.exports.tumble_empty_create();
@@ -8469,6 +8297,67 @@ export const Constraint = {
 
     remove(world: World, constraint: number): boolean {
         const r = wasm.exports.tumble_constraint_remove(world, constraint);
+        return r !== 0;
+    },
+
+    getConstraintForce(out: Vec3, world: World, constraint: number): boolean {
+        const scratch = wasm.scratch;
+        const r = wasm.exports.tumble_constraint_get_constraint_force(scratch + 0, world, constraint);
+        if (r === 0) return false;
+        Vec3.read(out, scratch + 0);
+        return true;
+    },
+
+    getConstraintTorque(out: Vec3, world: World, constraint: number): boolean {
+        const scratch = wasm.scratch;
+        const r = wasm.exports.tumble_constraint_get_constraint_torque(scratch + 0, world, constraint);
+        if (r === 0) return false;
+        Vec3.read(out, scratch + 0);
+        return true;
+    },
+
+    setConstraintTuning(world: World, constraint: number, hertz: number, dampingRatio: number): boolean {
+        const r = wasm.exports.tumble_constraint_set_constraint_tuning(world, constraint, hertz, dampingRatio);
+        return r !== 0;
+    },
+
+    getConstraintHertz(world: World, constraint: number): number {
+        const r = wasm.exports.tumble_constraint_get_constraint_hertz(world, constraint);
+        return r;
+    },
+
+    getConstraintDampingRatio(world: World, constraint: number): number {
+        const r = wasm.exports.tumble_constraint_get_constraint_damping_ratio(world, constraint);
+        return r;
+    },
+
+    setForceThreshold(world: World, constraint: number, threshold: number): boolean {
+        const r = wasm.exports.tumble_constraint_set_force_threshold(world, constraint, threshold);
+        return r !== 0;
+    },
+
+    getForceThreshold(world: World, constraint: number): number {
+        const r = wasm.exports.tumble_constraint_get_force_threshold(world, constraint);
+        return r;
+    },
+
+    setTorqueThreshold(world: World, constraint: number, threshold: number): boolean {
+        const r = wasm.exports.tumble_constraint_set_torque_threshold(world, constraint, threshold);
+        return r !== 0;
+    },
+
+    getTorqueThreshold(world: World, constraint: number): number {
+        const r = wasm.exports.tumble_constraint_get_torque_threshold(world, constraint);
+        return r;
+    },
+
+    setCollideConnected(world: World, constraint: number, collideConnected: boolean): boolean {
+        const r = wasm.exports.tumble_constraint_set_collide_connected(world, constraint, collideConnected ? 1 : 0);
+        return r !== 0;
+    },
+
+    getCollideConnected(world: World, constraint: number): boolean {
+        const r = wasm.exports.tumble_constraint_get_collide_connected(world, constraint);
         return r !== 0;
     },
 };
@@ -9698,54 +9587,6 @@ export const Debug = {
     },
 };
 
-export const ContactPairs = {
-    begin(world: World): void {
-        wasm.exports.tumble_contact_pairs_begin(world);
-        wasm.grew();
-    },
-
-    recordWorldContacts(world: World, firstAdded: number, firstPersisted: number): void {
-        wasm.exports.tumble_contact_pairs_record_world_contacts(world, firstAdded, firstPersisted);
-        wasm.grew();
-    },
-
-    recordCharacterContacts(world: World, character: KCC): void {
-        wasm.exports.tumble_contact_pairs_record_character_contacts(world, character);
-        wasm.grew();
-    },
-
-    end(world: World): void {
-        wasm.exports.tumble_contact_pairs_end(world);
-        wasm.grew();
-    },
-
-    activeCount(world: World): number {
-        const r = wasm.exports.tumble_contact_pairs_active_count(world);
-        return r >>> 0;
-    },
-
-    readActive(out: ContactPair, world: World, index: number): boolean {
-        const scratch = wasm.scratch;
-        const r = wasm.exports.tumble_contact_pairs_read_active(scratch + 0, world, index);
-        if (r === 0) return false;
-        ContactPair.read(out, scratch + 0);
-        return true;
-    },
-
-    removedCount(world: World): number {
-        const r = wasm.exports.tumble_contact_pairs_removed_count(world);
-        return r >>> 0;
-    },
-
-    readRemoved(out: ContactPair, world: World, index: number): boolean {
-        const scratch = wasm.scratch;
-        const r = wasm.exports.tumble_contact_pairs_read_removed(scratch + 0, world, index);
-        if (r === 0) return false;
-        ContactPair.read(out, scratch + 0);
-        return true;
-    },
-};
-
 /** the extern "C" surface, every function taking and returning numbers; the namespaces above call these. */
 export type WasmExports = {
     __heap_base: WebAssembly.Global;
@@ -9753,7 +9594,6 @@ export type WasmExports = {
     tumble_wasm_init(heapBegin: number): number;
     tumble_wasm_abi_version(): number;
     tumble_wasm_schema_hash(): number;
-    tumble_wasm_simd_check(): number;
     tumble_wasm_error(): number;
     tumble_wasm_error_clear(): void;
     tumble_wasm_alloc_bytes(bytes: number): number;
@@ -9767,15 +9607,18 @@ export type WasmExports = {
     tumble_world_settings_enable_collision(settings: number, objectLayerA: number, objectLayerB: number): void;
     tumble_world_create(settings: number): number;
     tumble_world_destroy(world: number): void;
-    tumble_world_step(world: number, deltaTime: number): void;
-    tumble_world_step_begin(world: number, deltaTime: number): void;
-    tumble_world_find_pairs(world: number): void;
-    tumble_world_narrowphase(world: number): void;
-    tumble_world_solve(world: number): void;
-    tumble_world_step_end(world: number): void;
+    tumble_world_step(world: number, deltaTime: number, hooks: number): void;
     tumble_world_set_materials(world: number, frictionRestitution: number, count: number): void;
     tumble_world_get_gravity(out: number, world: number): void;
     tumble_world_set_gravity(world: number, gravity: number): void;
+    tumble_world_contacts_removed_count(world: number): number;
+    tumble_world_contacts_removed(world: number): number;
+    tumble_world_joint_events_count(world: number): number;
+    tumble_world_joint_events(world: number): number;
+    tumble_world_contact_begin_events_count(world: number): number;
+    tumble_world_contact_begin_events(world: number): number;
+    tumble_world_contact_end_events_count(world: number): number;
+    tumble_world_contact_end_events(world: number): number;
     tumble_activation_events(world: number): number;
     tumble_activation_read_event(out: number, world: number, index: number): number;
     tumble_activation_clear(world: number): void;
@@ -9785,13 +9628,27 @@ export type WasmExports = {
     tumble_rigid_body_default_settings(out: number): void;
     tumble_rigid_body_create(world: number, settings: number): number;
     tumble_rigid_body_remove(world: number, body: number): number;
+    tumble_rigid_body_get_position(out: number, world: number, body: number): number;
+    tumble_rigid_body_get_quaternion(out: number, world: number, body: number): number;
+    tumble_rigid_body_get_center_of_mass_position(out: number, world: number, body: number): number;
+    tumble_rigid_body_get_linear_velocity(out: number, world: number, body: number): number;
+    tumble_rigid_body_get_angular_velocity(out: number, world: number, body: number): number;
+    tumble_rigid_body_get_bounds(out: number, world: number, body: number): number;
+    tumble_rigid_body_get_inverse_mass(world: number, body: number): number;
+    tumble_rigid_body_get_mass(world: number, body: number): number;
+    tumble_rigid_body_is_sleeping(world: number, body: number): number;
+    tumble_rigid_body_read_contact_data(world: number, body: number, capacity: number): number;
+    tumble_rigid_body_contact_data(world: number): number;
     tumble_rigid_body_get_velocity_at_point(out: number, world: number, body: number, point: number): number;
     tumble_rigid_body_get_material(world: number, body: number, subShapeId: number): number;
     tumble_rigid_body_get_surface_normal(out: number, world: number, body: number, subShapeId: number, position: number): number;
     tumble_rigid_body_get_inverse_inertia(out: number, world: number, body: number): number;
     tumble_rigid_body_get_gravity_factor(world: number, body: number): number;
     tumble_rigid_body_set_gravity_factor(world: number, body: number, gravityFactor: number): number;
+    tumble_rigid_body_set_friction(world: number, body: number, friction: number): number;
+    tumble_rigid_body_set_restitution(world: number, body: number, restitution: number): number;
     tumble_rigid_body_bodies_share_constraint(world: number, bodyA: number, bodyB: number): number;
+    tumble_rigid_body_set_user_data(world: number, body: number, low: number, high: number): number;
     tumble_rigid_body_set_position(world: number, body: number, position: number, wake: number): number;
     tumble_rigid_body_set_quaternion(world: number, body: number, quaternion: number, wake: number): number;
     tumble_rigid_body_set_transform(world: number, body: number, position: number, quaternion: number, wake: number): number;
@@ -9835,7 +9692,6 @@ export type WasmExports = {
     tumble_capsule_update(shape: number, settings: number): void;
     tumble_cylinder_default_settings(out: number): void;
     tumble_cylinder_create(settings: number): number;
-    tumble_cylinder_update(shape: number, settings: number): void;
     tumble_plane_default_settings(out: number): void;
     tumble_plane_create(settings: number): number;
     tumble_empty_create(): number;
@@ -9858,6 +9714,17 @@ export type WasmExports = {
     tumble_constraint_set_enabled(world: number, constraint: number, enabled: number): number;
     tumble_constraint_is_enabled(world: number, constraint: number): number;
     tumble_constraint_remove(world: number, constraint: number): number;
+    tumble_constraint_get_constraint_force(out: number, world: number, constraint: number): number;
+    tumble_constraint_get_constraint_torque(out: number, world: number, constraint: number): number;
+    tumble_constraint_set_constraint_tuning(world: number, constraint: number, hertz: number, dampingRatio: number): number;
+    tumble_constraint_get_constraint_hertz(world: number, constraint: number): number;
+    tumble_constraint_get_constraint_damping_ratio(world: number, constraint: number): number;
+    tumble_constraint_set_force_threshold(world: number, constraint: number, threshold: number): number;
+    tumble_constraint_get_force_threshold(world: number, constraint: number): number;
+    tumble_constraint_set_torque_threshold(world: number, constraint: number, threshold: number): number;
+    tumble_constraint_get_torque_threshold(world: number, constraint: number): number;
+    tumble_constraint_set_collide_connected(world: number, constraint: number, collideConnected: number): number;
+    tumble_constraint_get_collide_connected(world: number, constraint: number): number;
     tumble_point_constraint_default_settings(out: number): void;
     tumble_point_constraint_create(world: number, bodyA: number, bodyB: number, settings: number): number;
     tumble_point_constraint_get_total_lambda(out: number, world: number, constraint: number): number;
@@ -10153,12 +10020,4 @@ export type WasmExports = {
     tumble_debug_character_contacts(out: number, character: number): void;
     tumble_debug_contact_constraints(out: number, world: number): void;
     tumble_debug_joints(out: number, world: number, options: number): void;
-    tumble_contact_pairs_begin(world: number): void;
-    tumble_contact_pairs_record_world_contacts(world: number, firstAdded: number, firstPersisted: number): void;
-    tumble_contact_pairs_record_character_contacts(world: number, character: number): void;
-    tumble_contact_pairs_end(world: number): void;
-    tumble_contact_pairs_active_count(world: number): number;
-    tumble_contact_pairs_read_active(out: number, world: number, index: number): number;
-    tumble_contact_pairs_removed_count(world: number): number;
-    tumble_contact_pairs_read_removed(out: number, world: number, index: number): number;
 };

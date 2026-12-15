@@ -10,6 +10,7 @@
 #include "tumble/physics/collision/cast_shape_vs_shape.h"
 #include "tumble/physics/collision/collide_point_vs_shape.h"
 #include "tumble/physics/collision/collide_shape_vs_shape.h"
+#include "tumble/physics/collision/pair_manifold.h"
 #include "tumble/physics/collision/support.h"
 #include "tumble/physics/utils/face.h"
 #include "tumble/util/assert.h"
@@ -20,6 +21,8 @@ TUMBLE_NAMESPACE_BEGIN
 
 struct World;
 struct DebugDraw;
+struct ConvexGeometry;
+struct PolytopeScratch;
 // a shape is the fields every shape has, and each type's own struct derives from it: small shapes keep their payload
 // inline, the heavy ones (hull, mesh, compound) point at data many shapes can share, the wrappers hold the shape they
 // wrap. shapes::as<T> reads a shape as its type's struct once `type` says which. each type's struct and functions live in
@@ -37,7 +40,6 @@ enum class ShapeType : uint32_t {
     TRANSFORMED = 6,
     SCALED = 7,
     EMPTY = 8,
-    CYLINDER = 9,
     OFFSET_CENTER_OF_MASS = 10,
     PLANE = 11,
     STATIC_COMPOUND = 12,
@@ -127,7 +129,7 @@ const T &as(const Shape *shape) {
 /** another Ref holds the shape; Ref calls it */
 /** a Ref lets go of the shape, the last one freeing it with its type's destroy; Ref calls it */
 
-/** added to the count of an embedded shape, so letting go of it never reaches 0: jolt's value */
+/** added to the count of an embedded shape, so letting go of it never reaches 0 */
 constexpr uint32_t EMBEDDED_REF_COUNT = 0x0ebedded;
 
 /**
@@ -158,6 +160,30 @@ struct SupportingFaceResult {
     Vec3f scale;
 };
 
+/**
+ * a piece of a container shape, in the container's unscaled local space: a triangle or a quad of its surface, or a shape it
+ * holds. its sub shape id is `index` as a level among `count`, pushed by the engine
+ */
+struct ShapeLeaf {
+    enum class Kind : uint32_t {
+        /** `corners[0..2]`, counter clockwise seen from the front */
+        TRIANGLE = 0,
+        /** `corners[0..3]`, counter clockwise seen from the front, collided as the triangles (0, 1, 2) and (0, 2, 3) */
+        QUAD = 1,
+        /** `shape` placed by `position` and `quaternion` */
+        SHAPE = 2,
+    };
+    Kind kind;
+    uint32_t index;
+    uint32_t count;
+    Float3 corners[4];
+    /** bit k for the edge from corner k to the next; a contact on an edge or vertex whose edges are all clear takes the face's normal */
+    uint32_t active_edges;
+    const Shape *shape;
+    Float3 position;
+    Float4 quaternion;
+};
+
 struct GetLeafShapeResult {
     /** null when the path did not resolve */
     const Shape *shape;
@@ -182,8 +208,10 @@ typedef int32_t (*GetMaterialFn)(const Shape *shape, SubShapeId sub_shape_id);
 typedef float (*GetInnerRadiusFn)(const Shape *shape);
 typedef void (*GetLeafShapeFn)(GetLeafShapeResult &out, const Shape *shape, SubShapeId sub_shape_id);
 typedef void (*GetSubShapeTransformedShapeFn)(GetSubShapeTransformedShapeResult &out, const Shape *shape, SubShapeId sub_shape_id);
-/** fills a support for a convex shape in `mode` at `scale`; the convex narrowphase's one view of a shape */
-typedef void (*SetSupportFn)(Support &out, const Shape *shape, SupportFunctionMode mode, Vec3f scale);
+/** fills a support for a convex shape at `scale`: its core, and the radius that rounds it */
+typedef void (*SetSupportFn)(Support &out, const Shape *shape, Vec3f scale);
+/** the shape at `scale` as what it collides as, a scaled polytope made in `scratch`; false when it has none */
+typedef bool (*GetConvexGeometryFn)(ConvexGeometry &out, const Shape *shape, Vec3f scale, PolytopeScratch &scratch);
 typedef void (*CastRayFn)(CastRayCollector &collector, const CastRaySettings &settings, const Rayf &ray,
                           const Shape *shape, const SubShapeIdBuilder &sub_shape_id, const Transform &transform);
 typedef void (*CollidePointFn)(CollidePointCollector &collector, const CollidePointSettings &settings,
@@ -200,6 +228,10 @@ typedef void (*CastShapeVsShapeFn)(CastShapeCollector &collector, const CastShap
                                    Vec3f displacement_a, const Shape *shape_b, const SubShapeIdBuilder &sub_shape_id_b,
                                    const Transform &transform_b);
 
+typedef bool (*LeafIndexVisitor)(void *context, uint32_t index);
+typedef void (*ForEachLeafIndexFn)(const Shape *shape, const AABox &bounds, LeafIndexVisitor visit, void *context);
+typedef void (*GetLeafFn)(ShapeLeaf &out, const Shape *shape, uint32_t index);
+
 /** appends the shape's wireframe at `transform` (scale included) to `out`, through debug::line */
 typedef void (*ShapeDrawFn)(DebugDraw &out, const Shape *shape, const Transform &transform, Color color);
 
@@ -211,6 +243,8 @@ struct ShapeDef {
     ShapeDestroyFn destroy;
     /** present for convex types only; null otherwise */
     SetSupportFn set_support;
+    /** present for convex types that collide by the convex manifolds: a sphere, a capsule or a polytope; null otherwise */
+    GetConvexGeometryFn get_convex_geometry;
     ComputeMassPropertiesFn compute_mass_properties;
     GetSurfaceNormalFn get_surface_normal;
     GetSupportingFaceFn get_supporting_face;
@@ -222,6 +256,8 @@ struct ShapeDef {
     GetSubShapeTransformedShapeFn get_sub_shape_transformed_shape;
     CastRayFn cast_ray;
     CollidePointFn collide_point;
+    ForEachLeafIndexFn for_each_leaf_index;
+    GetLeafFn get_leaf;
     /** null draws the shape's bounds */
     ShapeDrawFn draw;
     /**
@@ -246,26 +282,70 @@ ShapeDef define_shape(const ShapeDef &def);
 /** the tables, filled once by dispatch.cpp */
 extern ShapeDef shape_defs[SHAPE_TYPE_COUNT];
 extern CollideShapeVsShapeFn collide_table[SHAPE_TYPE_COUNT][SHAPE_TYPE_COUNT];
+extern CollidePairFn pair_table[SHAPE_TYPE_COUNT][SHAPE_TYPE_COUNT];
 extern CastShapeVsShapeFn cast_table[SHAPE_TYPE_COUNT][SHAPE_TYPE_COUNT];
 
 inline const ShapeDef &def_of(const Shape *shape) { return shape_defs[shape_type_index(shape->type)]; }
+template <typename Visit>
+void for_each_leaf(const Shape *shape, const AABox &bounds, Visit visit) {
+    const ShapeDef &def = def_of(shape);
+    struct Walk {
+        const Shape *shape;
+        GetLeafFn get_leaf;
+        Visit &visit;
+    } walk{shape, def.get_leaf, visit};
+    def.for_each_leaf_index(shape, bounds, [](void *context, uint32_t index) {
+        Walk &walk = *static_cast<Walk *>(context);
+        ShapeLeaf leaf;
+        walk.get_leaf(leaf, walk.shape, index);
+        return walk.visit(leaf);
+    }, &walk);
+}
+
 inline bool is_convex(const Shape *shape) { return def_of(shape).set_support != nullptr; }
 /** false when a leaf anywhere in the shape (under wrappers and compound children) skips the pair cache */
 bool caches_pairs(const Shape *shape);
 
 void set_shape_def(const ShapeDef &def);
-/** a handler for the pair; a later set for the same pair replaces an earlier one */
+/** a handler for the pair's queries; a later set for the same pair replaces an earlier one. the simulation collides by the pair's manifold function */
 void set_collide_shape_fn(ShapeType type_a, ShapeType type_b, CollideShapeVsShapeFn fn);
+/** the pair's manifold function, made by the narrowphase of bodies */
+void set_pair_fn(ShapeType type_a, ShapeType type_b, CollidePairFn fn);
 void set_cast_shape_fn(ShapeType type_a, ShapeType type_b, CastShapeVsShapeFn fn);
 inline CollideShapeVsShapeFn collide_fn(ShapeType a, ShapeType b) { return collide_table[shape_type_index(a)][shape_type_index(b)]; }
 inline CastShapeVsShapeFn cast_fn(ShapeType a, ShapeType b) { return cast_table[shape_type_index(a)][shape_type_index(b)]; }
+inline CollidePairFn pair_fn(ShapeType a, ShapeType b) { return pair_table[shape_type_index(a)][shape_type_index(b)]; }
+
+/** what a walk of a shape's children needs of its output: the table to look a pair up in, and when to stop. a query's output is a collector, the narrowphase's a pair context */
+template <typename Out>
+struct Walk;
+
+template <>
+struct Walk<CollideShapeCollector> {
+    using Fn = CollideShapeVsShapeFn;
+    static Fn fn(ShapeType a, ShapeType b) { return collide_fn(a, b); }
+    static bool done(const CollideShapeCollector &out) { return collide_shape::should_early_out(out); }
+};
+
+template <>
+struct Walk<PairContext> {
+    using Fn = CollidePairFn;
+    static Fn fn(ShapeType a, ShapeType b) { return pair_fn(a, b); }
+    static bool done(const PairContext &) { return false; }
+};
+
+/** the instances of a walk of a shape's children, written once for both outputs: put after its definition */
+#define TUMBLE_INSTANTIATE_WALK(walk)                                                                                                 \
+    template void walk<CollideShapeCollector>(CollideShapeCollector &, const CollideShapeSettings &, const Shape *,                   \
+                                              const SubShapeIdBuilder &, const Transform &, const Shape *, const SubShapeIdBuilder &, \
+                                              const Transform &);                                                                     \
+    template void walk<PairContext>(PairContext &, const CollideShapeSettings &, const Shape *, const SubShapeIdBuilder &,            \
+                                    const Transform &, const Shape *, const SubShapeIdBuilder &, const Transform &);
 
 // the calls every shape answers, through its def
 
 /** fills a support for a convex shape; only reached through a dispatch entry that exists for convex types */
-inline void set_shape_support(Support &out, const Shape *shape, SupportFunctionMode mode, Vec3f scale) {
-    def_of(shape).set_support(out, shape, mode, scale);
-}
+inline void set_shape_support(Support &out, const Shape *shape, Vec3f scale) { def_of(shape).set_support(out, shape, scale); }
 /** the surface normal at `position` on the sub-shape, local space */
 Vec3f get_shape_surface_normal(const Shape *shape, Vec3f position, SubShapeId sub_shape_id);
 MassProperties &compute_mass_properties(MassProperties &out, const Shape *shape);

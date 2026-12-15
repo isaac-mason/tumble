@@ -55,7 +55,7 @@ struct OrientedBox {
     Vec3f half_extents;
 };
 
-/** normal . x + constant = 0: the normal in lanes 0 to 2, the constant in lane 3, as jolt's Plane */
+/** normal . x + constant = 0: the normal in lanes 0 to 2, the constant in lane 3 */
 struct Plane {
     V128 v;
     Plane() = default;

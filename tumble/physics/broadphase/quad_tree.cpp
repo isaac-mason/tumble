@@ -4,6 +4,7 @@
 #include "tumble/math/scalar.h"
 #include "tumble/math/vec3f.h"
 #include "tumble/physics/body/rigid_body.h"
+#include "tumble/physics/collision/segment.h"
 #include "tumble/util/assert.h"
 #include "tumble/util/bits.h"
 
@@ -25,6 +26,15 @@ static void init_node(QuadTree::Node &node, bool is_changed) {
     }
     node.parent_node_index = INVALID_NODE_INDEX;
     node.is_changed = is_changed ? 1 : 0;
+    node.leaf_count = 0;
+    node.moved_children = 0;
+}
+
+static uint32_t moved_lanes(const QuadTree &tree, const QuadTree::Node &node) { return node.moved_stamp == tree.moved_stamp ? node.moved_children : 0u; }
+
+static void set_moved_lanes(const QuadTree &tree, QuadTree::Node &node, uint32_t lanes) {
+    node.moved_children = lanes;
+    node.moved_stamp = tree.moved_stamp;
 }
 
 static AABox get_child_bounds(const QuadTree::Node &node, uint32_t child_index) {
@@ -102,6 +112,7 @@ static uint32_t allocate_node(QuadTree &tree, bool is_changed) {
         tree.nodes.push({});
     }
     init_node(tree.nodes[index], is_changed);
+    tree.nodes[index].moved_stamp = tree.moved_stamp;
     return index;
 }
 
@@ -121,7 +132,7 @@ static void set_body_location(RigidBody &body, uint32_t node_index, uint32_t chi
 
 QuadTree create() {
     QuadTree tree = {};
-    tree.expansion_margin = 0.05f;
+    tree.expansion_margin = MAX_AABB_MARGIN;
     tree.root_node = allocate_node(tree, false);
     return tree;
 }
@@ -139,44 +150,37 @@ static AABox body_bounds(const QuadTree &tree, const RigidBody &body) {
 
 AABox read_body_bounds(const QuadTree &tree, const RigidBody &body) { return body_bounds(tree, body); }
 
-static void mark_node_and_parents_changed(QuadTree &tree, uint32_t node_index) {
+static void remove_descendant(QuadTree &tree, uint32_t node_index) {
     uint32_t index = node_index;
     do {
-        // if a node has changed, its parent has too
         QuadTree::Node &node = tree.nodes[index];
-        if (node.is_changed) break;
+        node.leaf_count--;
         node.is_changed = 1;
         index = node.parent_node_index;
     } while (index != INVALID_NODE_INDEX);
 }
 
-static void widen_and_mark_node_and_parents_changed(QuadTree &tree, uint32_t node_index, const AABox &new_bounds) {
-    uint32_t index = node_index;
+static uint32_t child_slot(const QuadTree::Node &parent, uint32_t index) {
+    const QuadTree::NodeId id = from_node_index(index);
+    for (uint32_t i = 0; i < 4; i++) {
+        if (parent.child_node_id[i] == id) return i;
+    }
+    TUMBLE_ASSERT(false);
+    return 0;
+}
+
+static void widen_and_mark_moved(QuadTree &tree, uint32_t index, uint32_t child_index, const AABox &new_bounds, bool widening) {
     for (;;) {
         QuadTree::Node &node = tree.nodes[index];
+        const bool was_changed = node.is_changed != 0;
+        const uint32_t was_moved = moved_lanes(tree, node);
         node.is_changed = 1;
-
+        set_moved_lanes(tree, node, was_moved | (1u << child_index));
         const uint32_t parent_index = node.parent_node_index;
-        if (parent_index == INVALID_NODE_INDEX) break;
-
-        // which child of the parent this node is
+        if (parent_index == INVALID_NODE_INDEX || (!widening && was_changed && was_moved != 0)) return;
         QuadTree::Node &parent = tree.nodes[parent_index];
-        const QuadTree::NodeId id = from_node_index(index);
-        uint32_t child_index = 4;
-        for (uint32_t i = 0; i < 4; i++) {
-            if (parent.child_node_id[i] == id) {
-                child_index = i;
-                break;
-            }
-        }
-        TUMBLE_ASSERT(child_index != 4);
-
-        // the bounds only ever grow until the rebuild
-        if (!encapsulate_child_bounds(parent, child_index, new_bounds)) {
-            // no change to the bounds: only the marking remains
-            if (!parent.is_changed) mark_node_and_parents_changed(tree, parent_index);
-            break;
-        }
+        child_index = child_slot(parent, index);
+        if (widening) widening = encapsulate_child_bounds(parent, child_index, new_bounds);
         index = parent_index;
     }
 }
@@ -185,10 +189,12 @@ static bool try_insert_leaf(QuadTree &tree, uint32_t node_index, RigidBody *body
     QuadTree::Node &node = tree.nodes[node_index];
     for (uint32_t child_index = 0; child_index < 4; child_index++) {
         if (node.child_node_id[child_index] != INVALID_NODE_ID) continue;
+        TUMBLE_ASSERT(node_index == tree.root_node);
+        node.leaf_count++;
         node.child_node_id[child_index] = body->index;
         set_body_location(*body, node_index, child_index);
         set_child_bounds(node, child_index, leaf_bounds);
-        widen_and_mark_node_and_parents_changed(tree, node_index, leaf_bounds);
+        widen_and_mark_moved(tree, node_index, child_index, leaf_bounds, true);
         tree.num_bodies++;
         return true;
     }
@@ -204,6 +210,7 @@ static void create_new_root(QuadTree &tree, RigidBody *body, const AABox &leaf_b
     QuadTree::Node &new_root = tree.nodes[new_root_index];
 
     // the old root as the first child, with its own bounds: nothing widens it concurrently
+    new_root.leaf_count = root.leaf_count + 1;
     new_root.child_node_id[0] = from_node_index(root_index);
     set_child_bounds(new_root, 0, get_node_bounds(root));
 
@@ -213,11 +220,19 @@ static void create_new_root(QuadTree &tree, RigidBody *body, const AABox &leaf_b
     tree.root_node = new_root_index;
     set_body_location(*body, new_root_index, 1);
     root.parent_node_index = new_root_index;
+    new_root.moved_children = (moved_lanes(tree, root) != 0 ? 1u : 0u) | 2u;
     tree.num_bodies++;
 }
 
-void add(QuadTree &tree, RigidBody *body) {
-    const AABox leaf_bounds = aabox::expand_by_margin(body->aabb, tree.expansion_margin);
+static constexpr float MARGIN_PER_REACH = 0.125f;
+
+/** the expansion margin, at most an eighth of how far a convex shape reaches */
+static float leaf_margin(const QuadTree &tree, const BodySim &sim) {
+    return sim.convex_reach >= 0.0f ? scalar::min(tree.expansion_margin, MARGIN_PER_REACH * sim.convex_reach) : tree.expansion_margin;
+}
+
+void add(QuadTree &tree, RigidBody *body, const BodySim &sim) {
+    const AABox leaf_bounds = aabox::expand_by_margin(sim.aabb, leaf_margin(tree, sim));
     tree.dirty = true;
     if (!try_insert_leaf(tree, tree.root_node, body, leaf_bounds)) create_new_root(tree, body, leaf_bounds);
 }
@@ -236,37 +251,75 @@ void remove(QuadTree &tree, RigidBody *body) {
     node.child_node_id[child_index] = INVALID_NODE_ID;
 
     // volumes never shrink before the rebuild, so only the marking bubbles up
-    mark_node_and_parents_changed(tree, node_index);
+    remove_descendant(tree, node_index);
     tree.num_bodies--;
 }
 
-bool update(QuadTree &tree, const RigidBody *body) {
-    if (body->broadphase_node == -1) return false;
+static void replace_leaf(QuadTree &tree, const RigidBody *body, const AABox &new_bounds, bool widening) {
     uint32_t node_index, child_index;
     get_body_location(*body, node_index, child_index);
     QuadTree::Node &node = tree.nodes[node_index];
 
-    // still inside its fat box
-    const AABox aabb = body->aabb;
-    if (aabox::contains(get_child_bounds(node, child_index), aabb)) return false;
-
     // the fat box is replaced, so the persistent pairs see where the body is now, then the ancestors widen to fit
-    const AABox new_bounds = aabox::expand_by_margin(aabb, tree.expansion_margin);
     set_child_bounds(node, child_index, new_bounds);
-    widen_and_mark_node_and_parents_changed(tree, node_index, new_bounds);
+    widen_and_mark_moved(tree, node_index, child_index, new_bounds, widening);
     tree.dirty = true;
+}
+
+bool prepare_move(AABox &fat_bounds, const QuadTree &tree, const RigidBody *body, const BodySim &sim) {
+    if (body->broadphase_node == -1) return false;
+    uint32_t node_index, child_index;
+    get_body_location(*body, node_index, child_index);
+    if (aabox::contains(get_child_bounds(tree.nodes[node_index], child_index), sim.aabb)) return false;
+    fat_bounds = aabox::expand_by_margin(sim.aabb, leaf_margin(tree, sim));
     return true;
 }
 
-
-/**
- * a node's bounds, or a body's fat box. a body's is read from its slot in the tree being replaced: the rebuild frees
- * the old nodes only after the new tree is in, so they hold it throughout.
- */
-static AABox get_node_or_body_bounds(const QuadTree &tree, const Bodies &bodies, QuadTree::NodeId id) {
-    if (is_node(id)) return get_node_bounds(tree.nodes[node_index(id)]);
-    return body_bounds(tree, *bodies.pool[id]);
+bool update(QuadTree &tree, const RigidBody *body, const BodySim &sim) {
+    AABox fat_bounds;
+    if (!prepare_move(fat_bounds, tree, body, sim)) return false;
+    replace_leaf(tree, body, fat_bounds, true);
+    return true;
 }
+
+void move_escaped(QuadTree &tree, const RigidBody *body, const AABox &fat_bounds) { replace_leaf(tree, body, fat_bounds, false); }
+
+void mark_moved(QuadTree &tree, const RigidBody *body) {
+    if (body->broadphase_node == -1) return;
+    uint32_t index, child_index;
+    get_body_location(*body, index, child_index);
+    for (;;) {
+        QuadTree::Node &node = tree.nodes[index];
+        const uint32_t was_moved = moved_lanes(tree, node);
+        set_moved_lanes(tree, node, was_moved | (1u << child_index));
+        const uint32_t parent_index = node.parent_node_index;
+        if (was_moved != 0 || parent_index == INVALID_NODE_INDEX) return;
+        child_index = child_slot(tree.nodes[parent_index], index);
+        index = parent_index;
+    }
+}
+
+void refit(QuadTree &tree) {
+    if (moved_lanes(tree, tree.nodes[tree.root_node]) == 0) return;
+    collections::Array<uint32_t> &order = tree.refit_order;
+    order.length = 0;
+    order.push(tree.root_node);
+    for (uint32_t i = 0; i < order.length; i++) {
+        const QuadTree::Node &node = tree.nodes[order[i]];
+        uint32_t mask = moved_lanes(tree, node);
+        while (mask != 0) {
+            const uint32_t lane = bits::count_trailing_zeros(mask);
+            mask &= mask - 1;
+            if (is_node(node.child_node_id[lane])) order.push(node_index(node.child_node_id[lane]));
+        }
+    }
+    for (uint32_t i = order.length; i-- > 1;) {
+        const QuadTree::Node &node = tree.nodes[order[i]];
+        QuadTree::Node &parent = tree.nodes[node.parent_node_index];
+        set_child_bounds(parent, child_slot(parent, order[i]), get_node_bounds(node));
+    }
+}
+
 
 static float axis(Vec3f v, uint32_t dimension) { return dimension == 0 ? vec3f::x(v) : dimension == 1 ? vec3f::y(v) : vec3f::z(v); }
 
@@ -336,16 +389,17 @@ static void partition4(QuadTree::NodeId *ids, Vec3f *centers, int32_t begin, int
 
 /** a tree over ids[0, number): the root's id (a body's own when number is 1), its bounds in out_bounds */
 static QuadTree::NodeId build_tree(QuadTree &tree, const Bodies &bodies, int32_t number, uint32_t max_depth_mark_changed, AABox &out_bounds) {
-    QuadTree::NodeId *ids = tree.build_ids.data;
+    const QuadTree::NodeId *leaf_ids = tree.build_ids.data;
+    const AABox *leaf_bounds = tree.build_bounds.data;
     if (number == 0) {
         out_bounds = {vec3f::splat(LARGE_FLOAT), vec3f::splat(-LARGE_FLOAT)};
         return INVALID_NODE_ID;
     }
     if (number == 1) {
         // a node returned as the root has no parent
-        if (is_node(ids[0])) tree.nodes[node_index(ids[0])].parent_node_index = INVALID_NODE_INDEX;
-        out_bounds = get_node_or_body_bounds(tree, bodies, ids[0]);
-        return ids[0];
+        if (is_node(leaf_ids[0])) tree.nodes[node_index(leaf_ids[0])].parent_node_index = INVALID_NODE_INDEX;
+        out_bounds = leaf_bounds[0];
+        return leaf_ids[0];
     }
 
     // the centres of everything inserted
@@ -354,7 +408,13 @@ static QuadTree::NodeId build_tree(QuadTree &tree, const Bodies &bodies, int32_t
     centers_vec.reserve((uint32_t)number);
     centers_vec.length = (uint32_t)number;
     Vec3f *centers = centers_vec.data;
-    for (int32_t i = 0; i < number; i++) centers[i] = aabox::center(get_node_or_body_bounds(tree, bodies, ids[i]));
+    for (int32_t i = 0; i < number; i++) centers[i] = aabox::center(leaf_bounds[i]);
+    collections::Array<uint32_t> &order = tree.build_order;
+    order.length = 0;
+    order.reserve((uint32_t)number);
+    order.length = (uint32_t)number;
+    uint32_t *ids = order.data;
+    for (int32_t i = 0; i < number; i++) ids[i] = (uint32_t)i;
 
     // the recursive build, on a stack of its own
     collections::Array<QuadTree::BuildEntry> &stack = tree.build_stack;
@@ -384,7 +444,9 @@ static QuadTree::NodeId build_tree(QuadTree &tree, const Bodies &bodies, int32_t
             prev.node_bounds_max = vec3f::max(prev.node_bounds_max, cur.node_bounds_max);
             tree.nodes[cur.node_index].parent_node_index = prev.node_index;
             QuadTree::Node &parent = tree.nodes[prev.node_index];
+            parent.leaf_count += tree.nodes[cur.node_index].leaf_count;
             parent.child_node_id[prev.child_index] = from_node_index(cur.node_index);
+            if (moved_lanes(tree, tree.nodes[cur.node_index]) != 0) parent.moved_children |= 1u << prev.child_index;
             set_child_bounds(parent, (uint32_t)prev.child_index, {cur.node_bounds_min, cur.node_bounds_max});
             stack.length--;
             continue;
@@ -395,16 +457,20 @@ static QuadTree::NodeId build_tree(QuadTree &tree, const Bodies &bodies, int32_t
         const int32_t num_bodies = high - low;
 
         if (num_bodies == 1) {
-            const QuadTree::NodeId child = ids[low];
-            const AABox b = get_node_or_body_bounds(tree, bodies, child);
+            const QuadTree::NodeId child = leaf_ids[ids[low]];
+            const AABox &b = leaf_bounds[ids[low]];
 
             QuadTree::Node &node = tree.nodes[cur.node_index];
+            node.leaf_count += is_node(child) ? tree.nodes[node_index(child)].leaf_count : 1u;
             node.child_node_id[cur.child_index] = child;
             set_child_bounds(node, (uint32_t)cur.child_index, b);
             if (is_node(child)) {
                 tree.nodes[node_index(child)].parent_node_index = cur.node_index;
+                if (moved_lanes(tree, tree.nodes[node_index(child)]) != 0) node.moved_children |= 1u << cur.child_index;
             } else {
-                set_body_location(*bodies.pool[child], cur.node_index, (uint32_t)cur.child_index);
+                RigidBody &body = *bodies.pool[child];
+                set_body_location(body, cur.node_index, (uint32_t)cur.child_index);
+                if (body.in_move_set) node.moved_children |= 1u << cur.child_index;
             }
 
             cur.node_bounds_min = vec3f::min(cur.node_bounds_min, b.min);
@@ -428,36 +494,46 @@ static QuadTree::NodeId build_tree(QuadTree &tree, const Bodies &bodies, int32_t
 }
 
 /** the new root, built from the bodies and the unchanged subtrees */
-static QuadTree::NodeId update_prepare(QuadTree &tree, const Bodies &bodies, bool full_rebuild) {
+static QuadTree::NodeId update_prepare(QuadTree &tree, const Bodies &bodies) {
     TUMBLE_ASSERT(tree.free_node_batch.length == 0);
     tree.dirty = false;
+    tree.num_bodies_at_rebuild = tree.num_bodies;
 
     // collect the bodies and the unchanged subtrees, freeing the changed nodes into the batch
     collections::Array<QuadTree::NodeId> &ids = tree.build_ids;
+    collections::Array<AABox> &leaf_bounds = tree.build_bounds;
     collections::Array<QuadTree::NodeId> &stack = tree.node_stack;
+    collections::Array<AABox> &bounds_stack = tree.bounds_stack;
     ids.length = 0;
+    leaf_bounds.length = 0;
     stack.length = 0;
+    bounds_stack.length = 0;
     stack.push(from_node_index(tree.root_node));
+    bounds_stack.push(get_node_bounds(tree.nodes[tree.root_node]));
     do {
         const QuadTree::NodeId id = stack.data[--stack.length];
+        const AABox bounds = bounds_stack.data[--bounds_stack.length];
         if (is_body(id)) {
             ids.push(id);
+            leaf_bounds.push(bounds);
             continue;
         }
         const uint32_t index = node_index(id);
         const QuadTree::Node &node = tree.nodes[index];
-        if (!node.is_changed && !full_rebuild) {
-            // unchanged: one unit
+        if (!node.is_changed) {
             ids.push(id);
+            leaf_bounds.push(bounds);
         } else {
             for (uint32_t i = 0; i < 4; i++) {
-                if (is_valid(node.child_node_id[i])) stack.push(node.child_node_id[i]);
+                if (!is_valid(node.child_node_id[i])) continue;
+                stack.push(node.child_node_id[i]);
+                bounds_stack.push(get_child_bounds(node, i));
             }
             tree.free_node_batch.push(index);
         }
     } while (stack.length > 0);
 
-    TUMBLE_ASSERT(full_rebuild ? ids.length == tree.num_bodies : ids.length <= tree.num_bodies);
+    TUMBLE_ASSERT(ids.length <= tree.num_bodies);
 
     if (ids.length == 0) return from_node_index(allocate_node(tree, false));
 
@@ -468,8 +544,10 @@ static QuadTree::NodeId update_prepare(QuadTree &tree, const Bodies &bodies, boo
         const uint32_t root_index = allocate_node(tree, false);
         QuadTree::Node &root = tree.nodes[root_index];
         set_child_bounds(root, 0, root_bounds);
+        root.leaf_count = 1;
         root.child_node_id[0] = root_id;
         set_body_location(*bodies.pool[root_id], root_index, 0);
+        if (bodies.pool[root_id]->in_move_set) root.moved_children = 1u;
         root_id = from_node_index(root_index);
     }
     return root_id;
@@ -478,11 +556,12 @@ static QuadTree::NodeId update_prepare(QuadTree &tree, const Bodies &bodies, boo
 /** the new tree becomes the current one, and the nodes it replaced are free */
 static void update_finalize(QuadTree &tree, QuadTree::NodeId root_id) {
     tree.root_node = node_index(root_id);
+    TUMBLE_ASSERT(tree.nodes[tree.root_node].leaf_count == tree.num_bodies);
     for (uint32_t i = 0; i < tree.free_node_batch.length; i++) tree.free_nodes.push(tree.free_node_batch[i]);
     tree.free_node_batch.length = 0;
 }
 
-void rebuild(QuadTree &tree, const Bodies &bodies) { update_finalize(tree, update_prepare(tree, bodies, false)); }
+void rebuild(QuadTree &tree, const Bodies &bodies) { update_finalize(tree, update_prepare(tree, bodies)); }
 
 
 template <typename T>
@@ -510,7 +589,7 @@ static inline uint32_t contains4(const QuadTree::Node &node, V128 px, V128 py, V
     return v4f::bitmask(v4f::bit_and(v4f::bit_and(x, y), z));
 }
 
-/** within radius_sq of the centre, for four boxes given as six lanes of bounds: jolt's AABox4VsSphere */
+/** within radius_sq of the centre, for four boxes given as six lanes of bounds */
 static inline uint32_t sphere4(V128 min_x, V128 min_y, V128 min_z, V128 max_x, V128 max_y, V128 max_z, V128 cx, V128 cy, V128 cz,
                                V128 radius_sq) {
     const V128 dx = v4f::sub(v4f::min(v4f::max(cx, min_x), max_x), cx);
@@ -531,7 +610,6 @@ struct BoxAxes {
 };
 
 static BoxAxes box_axes(const OrientedBox &box) {
-    // jolt's epsilon for AABox4VsBox
     constexpr float EPSILON = 1.0e-6f;
     BoxAxes axes;
     for (int k = 0; k < 3; k++) {
@@ -554,7 +632,7 @@ static BoxAxes box_axes(const OrientedBox &box) {
 }
 
 /**
- * the oriented box overlaps each of four boxes given as six lanes of bounds: jolt's AABox4VsBox, from real time collision
+ * the oriented box overlaps each of four boxes given as six lanes of bounds, from real time collision
  * detection 4.4.1, with a the aligned boxes and b the oriented one so its orientation needs no inverse
  */
 static inline uint32_t oriented_box4(const BoxAxes &b, V128 min_x, V128 min_y, V128 min_z, V128 max_x, V128 max_y, V128 max_z) {
@@ -637,47 +715,13 @@ static void walk_tree(const QuadTree &tree, const Bodies &bodies, Test test, Lea
     } while (top >= 0);
 }
 
-/**
- * a ray segment for the slab tests: origin, per-axis reciprocal of the direction (0 on an axis the
- * ray runs parallel to) and the segment's end in t.
- */
-struct SlabRay {
-    V128 origin;
-    V128 inv;
-    V128 parallel;
-    float t_max;
-};
-
-static inline SlabRay slab_ray(V128 origin, V128 inv, float t_max) { return {origin, inv, v4f::eq(inv, v4f::zero()), t_max}; }
-
-/**
- * entry t of the segment into a box, in [0, t_max], or infinity when the segment misses the box or
- * the box lies entirely behind the origin. the three slabs side by side in the lanes.
- */
-static inline float slab_entry(const SlabRay &ray, V128 min, V128 max) {
-    // parallel to a slab: the segment stays at the origin there, which must lie inside it
-    const uint32_t outside = v4f::bitmask(v4f::lt(ray.origin, min)) | v4f::bitmask(v4f::gt(ray.origin, max));
-    if (outside & v4f::bitmask(ray.parallel) & 7u) return scalar::INF;
-    const V128 t0 = v4f::mul(v4f::sub(min, ray.origin), ray.inv);
-    const V128 t1 = v4f::mul(v4f::sub(max, ray.origin), ray.inv);
-    const V128 ordered = v4f::lt(t0, t1);
-    const V128 near = v4f::select(v4f::zero(), v4f::select(t0, t1, ordered), ray.parallel);
-    const V128 far = v4f::select(v4f::splat(ray.t_max), v4f::select(t1, t0, ordered), ray.parallel);
-    const float t_min = scalar::max(scalar::max(0.0f, v4f::lane<0>(near)), scalar::max(v4f::lane<1>(near), v4f::lane<2>(near)));
-    const float t_max = scalar::min(scalar::min(ray.t_max, v4f::lane<0>(far)), scalar::min(v4f::lane<1>(far), v4f::lane<2>(far)));
-    return t_max < t_min ? scalar::INF : t_min;
-}
-
-/** reciprocal of a ray displacement component, computed once per query; (nearly) zero marks the axis parallel. */
-static inline float safe_reciprocal(float d) { return d > 1e-30f || d < -1e-30f ? 1.0f / d : 0.0f; }
-
 /** the query filter's group/mask, object layer and body filter tests on a body */
 static bool filter_body(const Filter &query_filter, const RigidBody *body) {
     if (!filter::should_pair_collide(query_filter.collision_groups, query_filter.collision_mask, body->collision_groups, body->collision_mask)) {
         return false;
     }
     if (!filter::filter_object_layer(query_filter, body->object_layer)) return false;
-    if (query_filter.body_filter && !query_filter.body_filter(body, query_filter.body_filter_context)) return false;
+    if (query_filter.body_filter && !query_filter.body_filter(body->id, query_filter.body_filter_context)) return false;
     return true;
 }
 
@@ -691,48 +735,367 @@ static SplatBox splat_box(const AABox &box) {
             v4f::splat(vec3f::x(box.max)), v4f::splat(vec3f::y(box.max)), v4f::splat(vec3f::z(box.max))};
 }
 
-void intersect_aabb_fat_leaves(const Bodies &bodies, QuadTree &tree, const AABox &aabb, BodyVisitor &visitor) {
-    if (tree.num_bodies == 0) return;
-    const SplatBox s = splat_box(aabb);
-    const V128 min_x = s.min_x, min_y = s.min_y, min_z = s.min_z, max_x = s.max_x, max_y = s.max_y, max_z = s.max_z;
-    walk_tree(
-        tree, bodies, [&](const QuadTree::Node &node) { return overlap4(node, min_x, min_y, min_z, max_x, max_y, max_z); },
-        [&](RigidBody *body) {
-            visitor.visit(&visitor, body);
-            return !visitor.should_exit;
-        });
+void clear_moved(QuadTree &tree) {
+    if (++tree.moved_stamp != 0) return;
+    for (uint32_t i = 0; i < tree.nodes.length; i++) set_moved_lanes(tree, tree.nodes[i], 0);
 }
 
-void intersect_aabb(const Bodies &bodies, QuadTree &tree, const AABox &aabb, const Filter &query_filter, BodyVisitor &visitor) {
+static SplatBox splat_child(const QuadTree::Node &node, uint32_t child_index, float margin) {
+    return {v4f::splat(node.bounds_min_x[child_index] - margin), v4f::splat(node.bounds_min_y[child_index] - margin),
+            v4f::splat(node.bounds_min_z[child_index] - margin), v4f::splat(node.bounds_max_x[child_index] + margin),
+            v4f::splat(node.bounds_max_y[child_index] + margin), v4f::splat(node.bounds_max_z[child_index] + margin)};
+}
+
+static inline uint32_t overlap4(const QuadTree::Node &node, const SplatBox &box) {
+    return overlap4(node, box.min_x, box.min_y, box.min_z, box.max_x, box.max_y, box.max_z) & 0xfu;
+}
+
+static void collide_body_and_subtree(PairVisitor &visitor, const QuadTree &tree, uint32_t subtree, const SplatBox &box, bool body_moved,
+                                     QuadTree::NodeId body) {
+    WalkStack<QuadTree::NodeId> walk_stack;
+    QuadTree::NodeId *stack = reserve_stack(walk_stack, 0);
+    int32_t top = 0;
+    stack[0] = subtree;
+    do {
+        const QuadTree::Node &node = tree.nodes[stack[top--]];
+        uint32_t mask = overlap4(node, box) & (body_moved ? 0xfu : moved_lanes(tree, node));
+        stack = reserve_stack(walk_stack, (uint32_t)(top + 1));
+        while (mask != 0) {
+            const uint32_t lane = bits::count_trailing_zeros(mask);
+            mask &= mask - 1;
+            const QuadTree::NodeId child = node.child_node_id[lane];
+            if (is_body(child)) {
+                visitor.visit(visitor.context, body, child);
+            } else {
+                stack[++top] = node_index(child);
+            }
+        }
+    } while (top >= 0);
+}
+
+static AABox child_box(const QuadTree::Node &node, uint32_t lane, float margin) {
+    return aabox::expand_by_margin(get_child_bounds(node, lane), margin);
+}
+
+static PairWalk moved_against_still(const QuadTree &moved_tree, uint32_t moved_node, const QuadTree &still_tree, uint32_t still_node, const AABox &still_box) {
+    return {PairWalk::MOVED_AGAINST_STILL, &moved_tree, &still_tree, moved_node, still_node, still_box};
+}
+
+static void collide_moved_and_still(PairVisitor &visitor, const QuadTree &moved_tree, uint32_t moved_subtree, const QuadTree &still_tree, uint32_t still_subtree,
+                                    const SplatBox &still_box, float margin) {
+    WalkStack<QuadTree::NodeId> walk_stack;
+    QuadTree::NodeId *stack = reserve_stack(walk_stack, 0);
+    int32_t top = 0;
+    stack[0] = moved_subtree;
+    do {
+        const QuadTree::Node &node = moved_tree.nodes[stack[top--]];
+        uint32_t mask = overlap4(node, still_box) & moved_lanes(moved_tree, node);
+        stack = reserve_stack(walk_stack, (uint32_t)(top + 1));
+        while (mask != 0) {
+            const uint32_t lane = bits::count_trailing_zeros(mask);
+            mask &= mask - 1;
+            const QuadTree::NodeId child = node.child_node_id[lane];
+            if (is_body(child)) {
+                collide_body_and_subtree(visitor, still_tree, still_subtree, splat_child(node, lane, margin), true, child);
+            } else {
+                stack[++top] = node_index(child);
+            }
+        }
+    } while (top >= 0);
+}
+
+static PairWalk body_against_subtree(const QuadTree &tree, uint32_t node, const QuadTree &body_tree, uint32_t body, const AABox &box, bool moved) {
+    return {moved ? PairWalk::MOVED_BODY : PairWalk::STILL_BODY, &tree, &body_tree, node, body, box};
+}
+
+static void split_body_and_subtree(collections::Array<PairWalk> &parts, PairVisitor &visitor, const PairWalk &walk) {
+    const QuadTree &tree = *walk.tree_a;
+    const QuadTree::Node &node = tree.nodes[walk.node_a];
+    uint32_t mask = overlap4(node, splat_box(walk.box));
+    if (walk.kind == PairWalk::STILL_BODY) mask &= moved_lanes(tree, node);
+    while (mask != 0) {
+        const uint32_t lane = bits::count_trailing_zeros(mask);
+        mask &= mask - 1;
+        const QuadTree::NodeId child = node.child_node_id[lane];
+        if (is_body(child)) {
+            visitor.visit(visitor.context, walk.node_b, child);
+        } else {
+            PairWalk part = walk;
+            part.node_a = node_index(child);
+            parts.push(part);
+        }
+    }
+}
+
+static void split_moved_and_still(collections::Array<PairWalk> &parts, const PairWalk &walk, float margin) {
+    const QuadTree &moved_tree = *walk.tree_a;
+    const QuadTree::Node &node = moved_tree.nodes[walk.node_a];
+    uint32_t mask = overlap4(node, splat_box(walk.box)) & moved_lanes(moved_tree, node);
+    while (mask != 0) {
+        const uint32_t lane = bits::count_trailing_zeros(mask);
+        mask &= mask - 1;
+        const QuadTree::NodeId child = node.child_node_id[lane];
+        if (is_body(child)) {
+            parts.push(body_against_subtree(*walk.tree_b, walk.node_b, moved_tree, child, child_box(node, lane, margin), true));
+        } else {
+            PairWalk part = walk;
+            part.node_a = node_index(child);
+            parts.push(part);
+        }
+    }
+}
+
+struct NodeLanes {
+    V128 min_x, min_y, min_z, max_x, max_y, max_z;
+};
+
+static inline NodeLanes node_lanes(const QuadTree::Node &node, float margin) {
+    const V128 m = v4f::splat(margin);
+    return {v4f::sub(v4f::load4(node.bounds_min_x), m), v4f::sub(v4f::load4(node.bounds_min_y), m), v4f::sub(v4f::load4(node.bounds_min_z), m),
+            v4f::add(v4f::load4(node.bounds_max_x), m), v4f::add(v4f::load4(node.bounds_max_y), m), v4f::add(v4f::load4(node.bounds_max_z), m)};
+}
+
+template <int X, int Y, int Z, int W>
+static inline uint32_t overlap_rotated(const NodeLanes &a, const NodeLanes &b) {
+    const V128 x = v4f::bit_and(v4f::le(a.min_x, v4f::shuffle<X, Y, Z, W>(b.max_x)), v4f::ge(a.max_x, v4f::shuffle<X, Y, Z, W>(b.min_x)));
+    const V128 y = v4f::bit_and(v4f::le(a.min_y, v4f::shuffle<X, Y, Z, W>(b.max_y)), v4f::ge(a.max_y, v4f::shuffle<X, Y, Z, W>(b.min_y)));
+    const V128 z = v4f::bit_and(v4f::le(a.min_z, v4f::shuffle<X, Y, Z, W>(b.max_z)), v4f::ge(a.max_z, v4f::shuffle<X, Y, Z, W>(b.min_z)));
+    return v4f::bitmask(v4f::bit_and(v4f::bit_and(x, y), z)) & 0xfu;
+}
+
+static inline uint32_t rotate_bits(uint32_t mask, uint32_t rotation) { return ((mask >> rotation) | (mask << (4 - rotation))) & 0xfu; }
+
+struct NodePair {
+    uint32_t a;
+    uint32_t b;
+};
+
+using PairStack = WalkStack<NodePair>;
+
+/** a pair of children: the pairs under them found where the walk is cheap, the rest left as node pairs on the stack, or as the parts of a split */
+template <bool SPLIT>
+static inline void collide_children(PairVisitor &visitor, const QuadTree &tree_a, const QuadTree::Node &node_a, uint32_t i, const QuadTree &tree_b,
+                                    const QuadTree::Node &node_b, uint32_t j, float margin, PairStack &stack,
+                                    collections::Array<PairWalk> *parts) {
+    const QuadTree::NodeId child_a = node_a.child_node_id[i];
+    const QuadTree::NodeId child_b = node_b.child_node_id[j];
+    const bool moved_a = ((moved_lanes(tree_a, node_a) >> i) & 1u) != 0;
+    const bool moved_b = ((moved_lanes(tree_b, node_b) >> j) & 1u) != 0;
+    if (is_body(child_a)) {
+        if (is_body(child_b)) {
+            visitor.visit(visitor.context, child_a, child_b);
+        } else {
+            if constexpr (SPLIT) parts->push(body_against_subtree(tree_b, node_index(child_b), tree_a, child_a, child_box(node_a, i, margin), moved_a));
+            else collide_body_and_subtree(visitor, tree_b, node_index(child_b), splat_child(node_a, i, margin), moved_a, child_a);
+        }
+    } else if (is_body(child_b)) {
+        if constexpr (SPLIT) parts->push(body_against_subtree(tree_a, node_index(child_a), tree_b, child_b, child_box(node_b, j, margin), moved_b));
+        else collide_body_and_subtree(visitor, tree_a, node_index(child_a), splat_child(node_b, j, margin), moved_b, child_b);
+    } else if (!moved_b) {
+        if constexpr (SPLIT) {
+            parts->push(moved_against_still(tree_a, node_index(child_a), tree_b, node_index(child_b), child_box(node_b, j, margin)));
+        } else {
+            collide_moved_and_still(visitor, tree_a, node_index(child_a), tree_b, node_index(child_b), splat_child(node_b, j, margin), margin);
+        }
+    } else if (!moved_a) {
+        if constexpr (SPLIT) {
+            parts->push(moved_against_still(tree_b, node_index(child_b), tree_a, node_index(child_a), child_box(node_a, i, margin)));
+        } else {
+            collide_moved_and_still(visitor, tree_b, node_index(child_b), tree_a, node_index(child_a), splat_child(node_a, i, margin), margin);
+        }
+    } else {
+        stack.push({node_index(child_a), node_index(child_b)});
+    }
+}
+
+template <bool SPLIT>
+static inline void collide_node_pair(PairVisitor &visitor, const QuadTree &tree_a, const QuadTree &tree_b, float margin, const NodePair &pair, PairStack &stack,
+                                     collections::Array<PairWalk> *parts) {
+    const QuadTree::Node &node_a = tree_a.nodes[pair.a];
+    const QuadTree::Node &node_b = tree_b.nodes[pair.b];
+    const NodeLanes lanes_a = node_lanes(node_a, margin);
+    const NodeLanes lanes_b = node_lanes(node_b, 0.0f);
+    const uint32_t moved_a = moved_lanes(tree_a, node_a);
+    const uint32_t moved_b = moved_lanes(tree_b, node_b);
+    const uint32_t overlaps[4] = {
+        overlap_rotated<0, 1, 2, 3>(lanes_a, lanes_b) & (moved_a | moved_b),
+        overlap_rotated<1, 2, 3, 0>(lanes_a, lanes_b) & (moved_a | rotate_bits(moved_b, 1)),
+        overlap_rotated<2, 3, 0, 1>(lanes_a, lanes_b) & (moved_a | rotate_bits(moved_b, 2)),
+        overlap_rotated<3, 0, 1, 2>(lanes_a, lanes_b) & (moved_a | rotate_bits(moved_b, 3)),
+    };
+    for (uint32_t rotation = 0; rotation < 4; rotation++) {
+        uint32_t mask = overlaps[rotation];
+        while (mask != 0) {
+            const uint32_t i = bits::count_trailing_zeros(mask);
+            mask &= mask - 1;
+            collide_children<SPLIT>(visitor, tree_a, node_a, i, tree_b, node_b, (i + rotation) & 3u, margin, stack, parts);
+        }
+    }
+}
+
+static void collide_subtrees(PairVisitor &visitor, const QuadTree &tree_a, const QuadTree &tree_b, float margin, PairStack &stack) {
+    while (stack.length > 0) {
+        const NodePair pair = stack.data()[--stack.length];
+        collide_node_pair<false>(visitor, tree_a, tree_b, margin, pair, stack, nullptr);
+    }
+}
+
+static void drain_node_pairs(collections::Array<PairWalk> &parts, const QuadTree &tree_a, const QuadTree &tree_b, PairStack &stack) {
+    while (stack.length > 0) {
+        const NodePair pair = stack.data()[--stack.length];
+        parts.push({PairWalk::SUBTREES, &tree_a, &tree_b, pair.a, pair.b, {}});
+    }
+}
+
+template <bool SPLIT>
+static inline void collide_siblings(PairVisitor &visitor, const QuadTree &tree, const QuadTree::Node &node, float margin, PairStack &stack,
+                                    collections::Array<PairWalk> *parts) {
+    const uint32_t moved = moved_lanes(tree, node);
+    for (uint32_t i = 0; i < 3; i++) {
+        if (!is_valid(node.child_node_id[i])) continue;
+        const bool moved_a = ((moved >> i) & 1u) != 0;
+        uint32_t mask = overlap4(node, splat_child(node, i, margin)) & (moved_a ? 0xfu : moved) & (0xeu << i) & 0xfu;
+        while (mask != 0) {
+            const uint32_t j = bits::count_trailing_zeros(mask);
+            mask &= mask - 1;
+            collide_children<SPLIT>(visitor, tree, node, i, tree, node, j, margin, stack, parts);
+            if constexpr (!SPLIT) collide_subtrees(visitor, tree, tree, margin, stack);
+        }
+    }
+}
+
+static void collide_moved_subtree(PairVisitor &visitor, const QuadTree &tree, uint32_t root, float margin) {
+    PairStack pair_stack;
+    WalkStack<QuadTree::NodeId> walk_stack;
+    QuadTree::NodeId *stack = reserve_stack(walk_stack, 0);
+    int32_t top = 0;
+    stack[0] = root;
+    do {
+        const QuadTree::Node &node = tree.nodes[stack[top--]];
+        collide_siblings<false>(visitor, tree, node, margin, pair_stack, nullptr);
+        stack = reserve_stack(walk_stack, (uint32_t)(top + 1));
+        uint32_t mask = moved_lanes(tree, node);
+        while (mask != 0) {
+            const uint32_t lane = bits::count_trailing_zeros(mask);
+            mask &= mask - 1;
+            const QuadTree::NodeId child = node.child_node_id[lane];
+            if (is_node(child)) stack[++top] = node_index(child);
+        }
+    } while (top >= 0);
+}
+
+void plan_moved_pairs(collections::Array<PairWalk> &walks, const QuadTree &tree) {
+    if (moved_lanes(tree, tree.nodes[tree.root_node]) == 0) return;
+    walks.push({PairWalk::SELF, &tree, &tree, tree.root_node, 0, {}});
+}
+
+void plan_moved_pairs(collections::Array<PairWalk> &walks, const QuadTree &tree_a, const QuadTree &tree_b, float margin) {
+    if (tree_a.num_bodies == 0 || tree_b.num_bodies == 0) return;
+    const QuadTree::Node &root_a = tree_a.nodes[tree_a.root_node];
+    const QuadTree::Node &root_b = tree_b.nodes[tree_b.root_node];
+    const uint32_t moved_a = moved_lanes(tree_a, root_a);
+    const uint32_t moved_b = moved_lanes(tree_b, root_b);
+    if ((moved_a | moved_b) == 0) return;
+    const AABox bounds_a = aabox::expand_by_margin(get_node_bounds(root_a), margin);
+    const AABox bounds_b = get_node_bounds(root_b);
+    if (!aabox::intersects(bounds_a, bounds_b)) return;
+    if (moved_b == 0) {
+        walks.push(moved_against_still(tree_a, tree_a.root_node, tree_b, tree_b.root_node, aabox::expand_by_margin(bounds_b, margin)));
+    } else if (moved_a == 0) {
+        walks.push(moved_against_still(tree_b, tree_b.root_node, tree_a, tree_a.root_node, bounds_a));
+    } else {
+        walks.push({PairWalk::SUBTREES, &tree_a, &tree_b, tree_a.root_node, tree_b.root_node, {}});
+    }
+}
+
+uint32_t pair_walk_leaf_count(const PairWalk &walk) {
+    const uint32_t count = walk.tree_a->nodes[walk.node_a].leaf_count;
+    if (walk.kind == PairWalk::SUBTREES || walk.kind == PairWalk::MOVED_AGAINST_STILL) return count + walk.tree_b->nodes[walk.node_b].leaf_count;
+    return count;
+}
+
+void split_pair_walk(collections::Array<PairWalk> &parts, PairVisitor &visitor, const PairWalk &walk, float margin) {
+    PairStack pair_stack;
+    switch (walk.kind) {
+        case PairWalk::SELF: {
+            const QuadTree &tree = *walk.tree_a;
+            const QuadTree::Node &node = tree.nodes[walk.node_a];
+            collide_siblings<true>(visitor, tree, node, margin, pair_stack, &parts);
+            drain_node_pairs(parts, tree, tree, pair_stack);
+            uint32_t mask = moved_lanes(tree, node);
+            while (mask != 0) {
+                const uint32_t lane = bits::count_trailing_zeros(mask);
+                mask &= mask - 1;
+                const QuadTree::NodeId child = node.child_node_id[lane];
+                if (is_node(child)) parts.push({PairWalk::SELF, &tree, &tree, node_index(child), 0, {}});
+            }
+            return;
+        }
+        case PairWalk::SUBTREES:
+            collide_node_pair<true>(visitor, *walk.tree_a, *walk.tree_b, margin, {walk.node_a, walk.node_b}, pair_stack, &parts);
+            drain_node_pairs(parts, *walk.tree_a, *walk.tree_b, pair_stack);
+            return;
+        case PairWalk::MOVED_AGAINST_STILL:
+            split_moved_and_still(parts, walk, margin);
+            return;
+        case PairWalk::MOVED_BODY:
+        case PairWalk::STILL_BODY:
+            split_body_and_subtree(parts, visitor, walk);
+            return;
+    }
+}
+
+void run_pair_walk(PairVisitor &visitor, const PairWalk &walk, float margin) {
+    switch (walk.kind) {
+        case PairWalk::SELF:
+            collide_moved_subtree(visitor, *walk.tree_a, walk.node_a, margin);
+            return;
+        case PairWalk::SUBTREES: {
+            PairStack pair_stack;
+            pair_stack.push({walk.node_a, walk.node_b});
+            collide_subtrees(visitor, *walk.tree_a, *walk.tree_b, margin, pair_stack);
+            return;
+        }
+        case PairWalk::MOVED_AGAINST_STILL:
+            collide_moved_and_still(visitor, *walk.tree_a, walk.node_a, *walk.tree_b, walk.node_b, splat_box(walk.box), margin);
+            return;
+        case PairWalk::MOVED_BODY:
+        case PairWalk::STILL_BODY:
+            collide_body_and_subtree(visitor, *walk.tree_a, walk.node_a, splat_box(walk.box), walk.kind == PairWalk::MOVED_BODY, walk.node_b);
+            return;
+    }
+}
+
+void intersect_aabb(const Bodies &bodies, const QuadTree &tree, const AABox &aabb, const Filter &query_filter, BodyVisitor &visitor) {
     if (tree.num_bodies == 0) return;
     const SplatBox s = splat_box(aabb);
     const V128 min_x = s.min_x, min_y = s.min_y, min_z = s.min_z, max_x = s.max_x, max_y = s.max_y, max_z = s.max_z;
     const AABox &query = aabb;
     walk_tree(
         tree, bodies, [&](const QuadTree::Node &node) { return overlap4(node, min_x, min_y, min_z, max_x, max_y, max_z); },
-        [&](RigidBody *body) {
+        [&](const RigidBody *body) {
             if (!filter_body(query_filter, body)) return true;
             // the fat box overlapped: the body's own box must too
-            if (!aabox::intersects(body->aabb, query)) return true;
+            if (!aabox::intersects(bodies::sim(bodies, *body).aabb, query)) return true;
             visitor.visit(&visitor, body);
             return !visitor.should_exit;
         });
 }
 
-void intersect_point(const Bodies &bodies, QuadTree &tree, Vec3f point, const Filter &query_filter, BodyVisitor &visitor) {
+void intersect_point(const Bodies &bodies, const QuadTree &tree, Vec3f point, const Filter &query_filter, BodyVisitor &visitor) {
     if (tree.num_bodies == 0) return;
     const V128 px = v4f::splat(vec3f::x(point)), py = v4f::splat(vec3f::y(point)), pz = v4f::splat(vec3f::z(point));
     walk_tree(
         tree, bodies, [&](const QuadTree::Node &node) { return contains4(node, px, py, pz); },
-        [&](RigidBody *body) {
+        [&](const RigidBody *body) {
             if (!filter_body(query_filter, body)) return true;
-            if (!aabox::contains_point(body->aabb, point)) return true;
+            if (!aabox::contains_point(bodies::sim(bodies, *body).aabb, point)) return true;
             visitor.visit(&visitor, body);
             return !visitor.should_exit;
         });
 }
 
-void intersect_sphere(const Bodies &bodies, QuadTree &tree, Vec3f center, float radius, const Filter &query_filter,
+void intersect_sphere(const Bodies &bodies, const QuadTree &tree, Vec3f center, float radius, const Filter &query_filter,
                       BodyVisitor &visitor) {
     if (tree.num_bodies == 0) return;
     const V128 cx = v4f::splat(vec3f::x(center)), cy = v4f::splat(vec3f::y(center)), cz = v4f::splat(vec3f::z(center));
@@ -743,10 +1106,10 @@ void intersect_sphere(const Bodies &bodies, QuadTree &tree, Vec3f center, float 
             return sphere4(v4f::load4(node.bounds_min_x), v4f::load4(node.bounds_min_y), v4f::load4(node.bounds_min_z), v4f::load4(node.bounds_max_x),
                            v4f::load4(node.bounds_max_y), v4f::load4(node.bounds_max_z), cx, cy, cz, radius_sq);
         },
-        [&](RigidBody *body) {
+        [&](const RigidBody *body) {
             if (!filter_body(query_filter, body)) return true;
             // the fat box was near enough: the body's own box must be too
-            const SplatBox box = splat_box(body->aabb);
+            const SplatBox box = splat_box(bodies::sim(bodies, *body).aabb);
             if ((sphere4(box.min_x, box.min_y, box.min_z, box.max_x, box.max_y, box.max_z, cx, cy, cz, radius_sq) &
                  1u) == 0u) {
                 return true;
@@ -756,7 +1119,7 @@ void intersect_sphere(const Bodies &bodies, QuadTree &tree, Vec3f center, float 
         });
 }
 
-void intersect_oriented_box(const Bodies &bodies, QuadTree &tree, const OrientedBox &box, const Filter &query_filter,
+void intersect_oriented_box(const Bodies &bodies, const QuadTree &tree, const OrientedBox &box, const Filter &query_filter,
                             BodyVisitor &visitor) {
     if (tree.num_bodies == 0) return;
     const BoxAxes axes = box_axes(box);
@@ -766,9 +1129,9 @@ void intersect_oriented_box(const Bodies &bodies, QuadTree &tree, const Oriented
             return oriented_box4(axes, v4f::load4(node.bounds_min_x), v4f::load4(node.bounds_min_y), v4f::load4(node.bounds_min_z),
                                  v4f::load4(node.bounds_max_x), v4f::load4(node.bounds_max_y), v4f::load4(node.bounds_max_z));
         },
-        [&](RigidBody *body) {
+        [&](const RigidBody *body) {
             if (!filter_body(query_filter, body)) return true;
-            const SplatBox own = splat_box(body->aabb);
+            const SplatBox own = splat_box(bodies::sim(bodies, *body).aabb);
             if ((oriented_box4(axes, own.min_x, own.min_y, own.min_z, own.max_x, own.max_y, own.max_z) &
                  1u) == 0u) {
                 return true;
@@ -778,7 +1141,7 @@ void intersect_oriented_box(const Bodies &bodies, QuadTree &tree, const Oriented
         });
 }
 
-void walk(const Bodies &bodies, QuadTree &tree, BodyVisitor &visitor) {
+void walk(const Bodies &bodies, const QuadTree &tree, BodyVisitor &visitor) {
     if (tree.num_bodies == 0) return;
     walk_tree(
         tree, bodies,
@@ -787,7 +1150,7 @@ void walk(const Bodies &bodies, QuadTree &tree, BodyVisitor &visitor) {
             for (uint32_t i = 0; i < 4; i++) mask |= is_valid(node.child_node_id[i]) ? 1u << i : 0u;
             return mask;
         },
-        [&](RigidBody *body) {
+        [&](const RigidBody *body) {
             visitor.visit(&visitor, body);
             return !visitor.should_exit;
         });
@@ -797,31 +1160,12 @@ void walk(const Bodies &bodies, QuadTree &tree, BodyVisitor &visitor) {
  * slab_entry for the four children at once: each lane's entry t of the segment into the child grown by
  * expand, in [0, t_max], or infinity when it misses, lies behind the origin, or the child is empty
  */
-static inline V128 slab_entry4(const SlabRay &ray, V128 expand, const QuadTree::Node &node) {
+static inline V128 slab_entry4(const segment::Ray &ray, V128 expand, const QuadTree::Node &node) {
     const V128 ex = v4f::shuffle<0, 0, 0, 0>(expand), ey = v4f::shuffle<1, 1, 1, 1>(expand), ez = v4f::shuffle<2, 2, 2, 2>(expand);
     const V128 min_x = v4f::sub(v4f::load4(node.bounds_min_x), ex), max_x = v4f::add(v4f::load4(node.bounds_max_x), ex);
     const V128 min_y = v4f::sub(v4f::load4(node.bounds_min_y), ey), max_y = v4f::add(v4f::load4(node.bounds_max_y), ey);
     const V128 min_z = v4f::sub(v4f::load4(node.bounds_min_z), ez), max_z = v4f::add(v4f::load4(node.bounds_max_z), ez);
-    const V128 seg_max = v4f::splat(ray.t_max);
-    const V128 zero = v4f::zero();
-
-    V128 miss = v4f::bit_or(v4f::bit_or(v4f::gt(min_x, max_x), v4f::gt(min_y, max_y)), v4f::gt(min_z, max_z));
-    V128 near = zero;
-    V128 far = seg_max;
-    const auto slab = [&](V128 origin, V128 inv, V128 parallel, V128 lo, V128 hi) {
-        // parallel to the slab: the segment stays at the origin there, which must lie inside it
-        miss = v4f::bit_or(miss, v4f::bit_and(parallel, v4f::bit_or(v4f::lt(origin, lo), v4f::gt(origin, hi))));
-        const V128 t0 = v4f::mul(v4f::sub(lo, origin), inv);
-        const V128 t1 = v4f::mul(v4f::sub(hi, origin), inv);
-        const V128 ordered = v4f::lt(t0, t1);
-        near = v4f::max(near, v4f::select(zero, v4f::select(t0, t1, ordered), parallel));
-        far = v4f::min(far, v4f::select(seg_max, v4f::select(t1, t0, ordered), parallel));
-    };
-    slab(v4f::shuffle<0, 0, 0, 0>(ray.origin), v4f::shuffle<0, 0, 0, 0>(ray.inv), v4f::shuffle<0, 0, 0, 0>(ray.parallel), min_x, max_x);
-    slab(v4f::shuffle<1, 1, 1, 1>(ray.origin), v4f::shuffle<1, 1, 1, 1>(ray.inv), v4f::shuffle<1, 1, 1, 1>(ray.parallel), min_y, max_y);
-    slab(v4f::shuffle<2, 2, 2, 2>(ray.origin), v4f::shuffle<2, 2, 2, 2>(ray.inv), v4f::shuffle<2, 2, 2, 2>(ray.parallel), min_z, max_z);
-    miss = v4f::bit_or(miss, v4f::lt(far, near));
-    return v4f::select(v4f::splat(scalar::INF), near, miss);
+    return segment::entry4(ray, min_x, min_y, min_z, max_x, max_y, max_z);
 }
 
 /**
@@ -829,7 +1173,7 @@ static inline V128 slab_entry4(const SlabRay &ray, V128 expand, const QuadTree::
  * hit so far culled. children are grown by expand (a cast shape's half extents, zero for a ray); the body's own box is
  * tested at the leaf
  */
-static void cast_walk(const Bodies &bodies, const QuadTree &tree, const SlabRay &ray, V128 expand, const Filter &query_filter,
+static void cast_walk(const Bodies &bodies, const QuadTree &tree, const segment::Ray &ray, V128 expand, const Filter &query_filter,
                       BodyVisitor &visitor) {
     WalkStack<QuadTree::NodeId> walk_stack;
     WalkStack<float> fraction_stack;
@@ -843,10 +1187,12 @@ static void cast_walk(const Bodies &bodies, const QuadTree &tree, const SlabRay 
     do {
         const QuadTree::NodeId id = stack[top];
         if (is_body(id)) {
-            RigidBody *body = bodies.pool[id];
-            const float entry = filter_body(query_filter, body)
-                                    ? slab_entry(ray, v4f::sub(body->aabb.min.v, expand), v4f::add(body->aabb.max.v, expand))
-                                    : scalar::INF;
+            const RigidBody *body = bodies.pool[id];
+            float entry = scalar::INF;
+            if (filter_body(query_filter, body)) {
+                const AABox &box = bodies::sim(bodies, *body).aabb;
+                entry = visitor.cast_fat_leaves ? fractions[top] : segment::entry(ray, v4f::sub(box.min.v, expand), v4f::add(box.max.v, expand));
+            }
             if (entry != scalar::INF) {
                 visitor.fraction = entry;
                 visitor.visit(&visitor, body);
@@ -887,19 +1233,14 @@ static void cast_walk(const Bodies &bodies, const QuadTree &tree, const SlabRay 
     } while (top >= 0);
 }
 
-void cast_ray(const Bodies &bodies, QuadTree &tree, const Rayf &ray, const Filter &query_filter, BodyVisitor &visitor) {
+void cast_ray(const Bodies &bodies, const QuadTree &tree, const Rayf &ray, const Filter &query_filter, BodyVisitor &visitor) {
     if (tree.num_bodies == 0) return;
 
-    // reciprocals of the displacement, once per query, for the fraction-space slab tests
-    const SlabRay slab = slab_ray(
-        ray.origin.v,
-        v4f::make(safe_reciprocal(vec3f::x(ray.direction) * ray.length), safe_reciprocal(vec3f::y(ray.direction) * ray.length),
-                  safe_reciprocal(vec3f::z(ray.direction) * ray.length), 0.0f),
-        1.0f);
+    const auto slab = segment::make(ray.origin, vec3f::scale(ray.direction, ray.length));
     cast_walk(bodies, tree, slab, v4f::zero(), query_filter, visitor);
 }
 
-void cast_aabb(const Bodies &bodies, QuadTree &tree, const AABox &cast_bounds, Vec3f displacement, const Filter &query_filter,
+void cast_aabb(const Bodies &bodies, const QuadTree &tree, const AABox &cast_bounds, Vec3f displacement, const Filter &query_filter,
                BodyVisitor &visitor) {
     if (tree.num_bodies == 0) return;
 
@@ -909,12 +1250,7 @@ void cast_aabb(const Bodies &bodies, QuadTree &tree, const AABox &cast_bounds, V
     const V128 origin = v4f::mul(v4f::add(cast_min, cast_max), v4f::splat(0.5f));
     const V128 half = v4f::mul(v4f::sub(cast_max, cast_min), v4f::splat(0.5f));
 
-    // reciprocals of the displacement, once per query, for the fraction-space slab tests; a still cast is an overlap test,
-    // its entries 0 or infinity
-    const SlabRay ray = slab_ray(origin,
-                                 v4f::make(safe_reciprocal(vec3f::x(displacement)), safe_reciprocal(vec3f::y(displacement)),
-                                           safe_reciprocal(vec3f::z(displacement)), 0.0f),
-                                 1.0f);
+    const auto ray = segment::make({origin}, displacement);
     cast_walk(bodies, tree, ray, half, query_filter, visitor);
 }
 

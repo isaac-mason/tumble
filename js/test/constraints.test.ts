@@ -24,6 +24,7 @@ import {
     sliderConstraint,
     sphere,
     swingTwistConstraint,
+    updateWorld,
     type Vec3,
 } from '../src';
 import * as Low from '../src/generated/tumble';
@@ -147,10 +148,14 @@ describe('constraints', () => {
             maxDistance: 3,
             springSettings: { mode: SpringMode.FREQUENCY_AND_DAMPING, frequencyOrStiffness: 2, damping: 0.5 },
         });
-        steps(world, 90);
+        let lowest = 5;
+        for (let i = 0; i < 90; i++) {
+            steps(world, 1);
+            lowest = Math.min(lowest, positionOf(scene, bob)[1]);
+        }
         const [x, y] = positionOf(scene, bob);
         expect(Math.hypot(x - 10, y - 5)).toBeCloseTo(2, 1);
-        expect(y).toBeLessThan(4.9);
+        expect(lowest).toBeLessThan(4.9);
         steps(world, 150);
         const [jx, jy] = positionOf(scene, jumper);
         expect(Math.hypot(jx - 10, jy - 5)).toBeLessThan(3.3);
@@ -310,12 +315,6 @@ describe('constraints', () => {
         expect(() => sliderConstraint.create(world, frame, door, { limitsMax: -1 })).toThrow(RangeError);
         expect(() => distanceConstraint.create(world, frame, door, { minDistance: 2, maxDistance: 1 })).toThrow(RangeError);
         expect(() => coneConstraint.create(world, frame, door, { halfConeAngle: 4 })).toThrow(RangeError);
-        // a priority is jolt's uint32, which a negative or fractional one would not round trip through
-        expect(() => pointConstraint.create(world, frame, door, { constraintPriority: -1 })).toThrow(RangeError);
-        expect(() => sixDOFConstraint.create(world, frame, door, { constraintPriority: 1.5 })).toThrow(RangeError);
-        expect(() => fixedConstraint.create(world, frame, door, { constraintPriority: 2 ** 32 })).toThrow(RangeError);
-        const highest = fixedConstraint.create(world, frame, door, { constraintPriority: 0xffffffff });
-        expect(constraints.exists(world, highest)).toBe(true);
         // equal limits on a soft spring are allowed
         const soft = hingeConstraint.create(world, frame, door, {
             limitsMin: 0,
@@ -335,6 +334,217 @@ describe('constraints', () => {
             }),
         ).toThrow(RangeError);
         expect(() => pointConstraint.create(world, frame, INVALID_BODY_ID)).toThrow('tumble: BAD_HANDLE');
+        releaseScene(scene);
+        releaseParts(parts);
+    });
+
+    test('a hanging weight pulls its point and hinge with its weight; a cantilever turns its hinge by weight times lever', async () => {
+        const scene = await makeScene((settings) => {
+            settings.sleeping.allowSleeping = false;
+        });
+        const parts = makeParts();
+        const { world } = scene;
+        const pivot = anchor(scene, parts, [0, 5, 0]);
+        const hanging = dynamic(scene, parts.ball, [0, 4, 0]);
+        const point = pointConstraint.create(world, pivot, hanging, { pointA: [0, 5, 0], pointB: [0, 5, 0] });
+        const beam = dynamic(scene, parts.ball, [5, 5, 0]);
+        const hinge = hingeConstraint.create(world, pivot, beam, {
+            pointA: [3, 5, 0],
+            pointB: [3, 5, 0],
+            hingeAxisA: [1, 0, 0],
+            hingeAxisB: [1, 0, 0],
+            normalAxisA: [0, 1, 0],
+            normalAxisB: [0, 1, 0],
+        });
+        const force: Vec3 = [0, 0, 0];
+        const torque: Vec3 = [0, 0, 0];
+        expect(constraints.getForce(force, world, point)).toBe(true);
+        expect(force).toEqual([0, 0, 0]);
+        steps(world, 120);
+        const weight = rigidBody.getMass(world, hanging) * 9.81;
+        expect(constraints.getForce(force, world, point)).toBe(true);
+        expect(force[1] / weight).toBeCloseTo(1, 2);
+        expect(constraints.getTorque(torque, world, point)).toBe(true);
+        expect(torque).toEqual([0, 0, 0]);
+        expect(constraints.getForce(force, world, hinge)).toBe(true);
+        expect(force[1] / weight).toBeCloseTo(1, 2);
+        expect(constraints.getTorque(torque, world, hinge)).toBe(true);
+        expect(torque[2] / (weight * 2)).toBeCloseTo(1, 1);
+        constraints.remove(world, point);
+        expect(constraints.getForce(force, world, point)).toBe(false);
+        releaseScene(scene);
+        releaseParts(parts);
+    });
+
+    test('a joint threshold is heard once a step while it is reached, and not once asleep', async () => {
+        const scene = await makeScene();
+        const parts = makeParts();
+        const { world } = scene;
+        const pivot = anchor(scene, parts, [0, 5, 0]);
+        const hanging = dynamic(scene, parts.ball, [0, 4, 0]);
+        const weight = rigidBody.getMass(world, hanging) * 9.81;
+        const over = pointConstraint.create(world, pivot, hanging, {
+            pointA: [0, 5, 0],
+            pointB: [0, 5, 0],
+            forceThreshold: 0.5 * weight,
+            userData: 7,
+        });
+        const held = dynamic(scene, parts.ball, [3, 4, 0]);
+        const under = pointConstraint.create(world, pivot, held, {
+            pointA: [3, 5, 0],
+            pointB: [3, 5, 0],
+            forceThreshold: 2 * weight,
+        });
+        const heard: [number, number][] = [];
+        const listener = { onJointThreshold: (constraint: number, userData: number) => heard.push([constraint, userData]) };
+        for (let i = 0; i < 10; i++) {
+            heard.length = 0;
+            updateWorld(world, listener, 1 / 60);
+            expect(heard).toEqual([[over, 7]]);
+        }
+        expect(constraints.getForceThreshold(world, under)).toBe(Math.fround(2 * weight));
+        expect(constraints.setForceThreshold(world, under, 0)).toBe(true);
+        heard.length = 0;
+        updateWorld(world, listener, 1 / 60);
+        expect(heard.map(([constraint]) => constraint).sort()).toEqual([over, under].sort());
+        for (let i = 0; i < 300; i++) updateWorld(world, listener, 1 / 60);
+        expect(rigidBody.isSleeping(world, hanging) && rigidBody.isSleeping(world, held)).toBe(true);
+        heard.length = 0;
+        updateWorld(world, listener, 1 / 60);
+        expect(heard).toEqual([]);
+        expect(() => constraints.setTorqueThreshold(world, under, -1)).toThrow(RangeError);
+        expect(() => pointConstraint.create(world, pivot, held, { forceThreshold: -1 })).toThrow(RangeError);
+        releaseScene(scene);
+        releaseParts(parts);
+    });
+
+    test('tuning reads back, and a lower constraint hertz lets a heavy chain stretch more', async () => {
+        const chainBottom = async (hertz: number): Promise<number> => {
+            const scene = await makeScene();
+            const parts = makeParts();
+            const { world } = scene;
+            let previous = anchor(scene, parts, [0, 20, 0]);
+            let link = previous;
+            for (let i = 0; i < 10; i++) {
+                const top = 20 - i;
+                link = dynamic(scene, parts.ball, [0, top - 0.5, 0]);
+                const id = pointConstraint.create(world, previous, link, {
+                    pointA: [0, top, 0],
+                    pointB: [0, top, 0],
+                    constraintHertz: hertz,
+                });
+                const tuning = { hertz: 0, dampingRatio: 0 };
+                expect(constraints.getTuning(tuning, world, id)).toBe(true);
+                expect(tuning).toEqual({ hertz, dampingRatio: 2 });
+                previous = link;
+            }
+            steps(world, 240);
+            const bottom = positionOf(scene, link)[1];
+            releaseScene(scene);
+            releaseParts(parts);
+            return bottom;
+        };
+        expect(await chainBottom(5)).toBeLessThan((await chainBottom(60)) - 0.01);
+
+        const scene = await makeScene();
+        const parts = makeParts();
+        const { world } = scene;
+        const pivot = anchor(scene, parts, [0, 5, 0]);
+        const id = pointConstraint.create(world, pivot, dynamic(scene, parts.ball, [0, 4, 0]));
+        expect(constraints.setTuning(world, id, 30, 1)).toBe(true);
+        const tuning = { hertz: 0, dampingRatio: 0 };
+        expect(constraints.getTuning(tuning, world, id)).toBe(true);
+        expect(tuning).toEqual({ hertz: 30, dampingRatio: 1 });
+        expect(() => constraints.setTuning(world, id, -1, 1)).toThrow(RangeError);
+        expect(constraints.getTorqueThreshold(world, id)).toBe(Math.fround(3.4028234663852886e38));
+        constraints.remove(world, id);
+        expect(constraints.setTuning(world, id, 30, 1)).toBe(false);
+        expect(constraints.getTuning(tuning, world, id)).toBe(false);
+        releaseScene(scene);
+        releaseParts(parts);
+    });
+
+    test('joined bodies make no pair unless a constraint between them has collideConnected', async () => {
+        const scene = await makeScene((settings) => {
+            settings.gravity = [0, 0, 0];
+        });
+        const parts = makeParts();
+        const { world } = scene;
+        const pairs: [number, number][] = [];
+        const listener = {
+            onBodyPairValidate: (a: number, b: number) => {
+                pairs.push([a, b]);
+                return true;
+            },
+        };
+        const heard = (a: number, b: number): boolean => {
+            pairs.length = 0;
+            updateWorld(world, listener, 1 / 60);
+            return pairs.some(([x, y]) => (x === a && y === b) || (x === b && y === a));
+        };
+        const creates = [
+            (a: number, b: number, collideConnected?: boolean) => pointConstraint.create(world, a, b, { collideConnected }),
+            (a: number, b: number, collideConnected?: boolean) => distanceConstraint.create(world, a, b, { collideConnected }),
+            (a: number, b: number, collideConnected?: boolean) => hingeConstraint.create(world, a, b, { collideConnected }),
+            (a: number, b: number, collideConnected?: boolean) => sliderConstraint.create(world, a, b, { collideConnected }),
+            (a: number, b: number, collideConnected?: boolean) => fixedConstraint.create(world, a, b, { collideConnected }),
+            (a: number, b: number, collideConnected?: boolean) => coneConstraint.create(world, a, b, { collideConnected }),
+            (a: number, b: number, collideConnected?: boolean) => swingTwistConstraint.create(world, a, b, { collideConnected }),
+            (a: number, b: number, collideConnected?: boolean) => sixDOFConstraint.create(world, a, b, { collideConnected }),
+        ];
+        creates.forEach((create, i) => {
+            const a = dynamic(scene, parts.ball, [3 * i, 5, 0]);
+            const b = dynamic(scene, parts.ball, [3 * i + 0.4, 5, 0]);
+            const joint = create(a, b);
+            expect(constraints.getCollideConnected(world, joint)).toBe(false);
+            expect(heard(a, b)).toBe(false);
+            const c = dynamic(scene, parts.ball, [3 * i, 8, 0]);
+            const d = dynamic(scene, parts.ball, [3 * i + 0.4, 8, 0]);
+            expect(constraints.getCollideConnected(world, create(c, d, true))).toBe(true);
+            expect(heard(c, d)).toBe(true);
+        });
+        releaseScene(scene);
+        releaseParts(parts);
+    });
+
+    test('collideConnected set on a live joint drops or finds the pair, and removing the joint finds it', async () => {
+        const scene = await makeScene((settings) => {
+            settings.gravity = [0, 0, 0];
+        });
+        const parts = makeParts();
+        const { world } = scene;
+        let paired = false;
+        const a = dynamic(scene, parts.ball, [0, 5, 0]);
+        const b = dynamic(scene, parts.ball, [0.4, 5, 0]);
+        const listener = {
+            onBodyPairValidate: (x: number, y: number) => {
+                if ((x === a && y === b) || (x === b && y === a)) paired = true;
+                return true;
+            },
+        };
+        const heard = (): boolean => {
+            paired = false;
+            updateWorld(world, listener, 1 / 60);
+            return paired;
+        };
+        expect(heard()).toBe(true);
+        const joint = hingeConstraint.create(world, a, b);
+        expect(heard()).toBe(false);
+        expect(constraints.setCollideConnected(world, joint, true)).toBe(true);
+        expect(heard()).toBe(true);
+        // a second joint with it off keeps them apart
+        const second = pointConstraint.create(world, a, b);
+        expect(heard()).toBe(false);
+        expect(constraints.setCollideConnected(world, second, true)).toBe(true);
+        expect(heard()).toBe(true);
+        expect(constraints.setCollideConnected(world, joint, false)).toBe(true);
+        expect(constraints.getCollideConnected(world, joint)).toBe(false);
+        expect(heard()).toBe(false);
+        constraints.remove(world, joint);
+        expect(heard()).toBe(true);
+        constraints.remove(world, second);
+        expect(constraints.setCollideConnected(world, joint, true)).toBe(false);
+        expect(constraints.getCollideConnected(world, joint)).toBe(false);
         releaseScene(scene);
         releaseParts(parts);
     });

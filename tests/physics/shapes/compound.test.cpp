@@ -75,7 +75,7 @@ void test_compound_create(TestCtx &ctx) {
     scratch[0].shape = b;
     CHECK(ctx, shapes::as<CompoundShape>(copy).data->children[0].shape == s);
 
-    // destroying the compound leaves the children: freeing them afterwards gives back exactly their two blocks
+    // destroying the compound leaves the children: freeing them afterwards gives back exactly their blocks
     c = nullptr;
     copy = nullptr;
     const size_t with_children = util::allocated_blocks();
@@ -159,7 +159,7 @@ void test_compound_mass_properties_parallel_axis(TestCtx &ctx) {
 void test_compound_mass_properties_rotated_child(TestCtx &ctx) {
     dispatch::init();
     // a box turned a quarter about z: its x and y inertia swap, and a single child sits on the centre of mass
-    Ref<Shape> b = box::create({.half_extents = vec3f::make(1, 2, 3), .convex_radius = 0.0f});
+    Ref<Shape> b = box::create({.half_extents = vec3f::make(1, 2, 3)});
     MassProperties own;
     shapes::compute_mass_properties(own, b);
 
@@ -323,8 +323,7 @@ void test_compound_leaf_shape(TestCtx &ctx) {
 
 void test_compound_dispatch_wiring(TestCtx &ctx) {
     dispatch::init();
-    const ShapeType others[] = {ShapeType::SPHERE, ShapeType::BOX, ShapeType::CAPSULE, ShapeType::CONVEX_HULL,
-                                        ShapeType::CYLINDER};
+    const ShapeType others[] = {ShapeType::SPHERE, ShapeType::BOX, ShapeType::CAPSULE, ShapeType::CONVEX_HULL};
     for (ShapeType t : others) {
         CHECK(ctx, shapes::collide_fn(ShapeType::COMPOUND, t) == compound::collide_compound_vs_shape);
         CHECK(ctx, shapes::collide_fn(t, ShapeType::COMPOUND) == compound::collide_shape_vs_compound);
@@ -457,7 +456,7 @@ void test_compound_cast_ray_and_point(TestCtx &ctx) {
 
 void test_compound_cast_shape(TestCtx &ctx) {
     dispatch::init();
-    Ref<Shape> b = box::create({.half_extents = vec3f::splat(0.5f), .convex_radius = 0.0f});
+    Ref<Shape> b = box::create({.half_extents = vec3f::splat(0.5f)});
     const CompoundShapeSettings::Child children[] = {{vec3f::make(-2, 0, 0), quatf::identity(), b}, {vec3f::make(2, 0, 0), quatf::identity(), b}};
     Ref<Shape> c = make_compound(children, 2);
     Ref<Shape> s = sphere::create({.radius = 0.5f});
@@ -717,7 +716,7 @@ void test_compound_rotated_child_under_non_uniform_scale(TestCtx &ctx) {
     // a bar long along its own x, turned to lie along y, under a scale that stretches x by 2. the scale applies in the
     // compound's space, so the bar is 1 wide in x (0.25 * 2 each side) and 2 tall in y; passed to the child unrotated it
     // would stretch the bar's own long axis instead (0.25 in x, 2 each side in y)
-    Ref<Shape> bar = box::create({.half_extents = vec3f::make(1, 0.25f, 0.25f), .convex_radius = 0.0f});
+    Ref<Shape> bar = box::create({.half_extents = vec3f::make(1, 0.25f, 0.25f)});
     const CompoundShapeSettings::Child children[] = {{vec3f::make(0, 0, 0), axis_angle(vec3f::make(0, 0, 1), scalar::PI * 0.5f), bar}};
     const Float3 scale = {2, 1, 1};
     Ref<Shape> shapes_under_test[2] = {make_compound(children, 1), static_compound::create({.children = children, .num_children = 1})};

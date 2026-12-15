@@ -5,8 +5,7 @@
 #include "tumble/math/quatf.h"
 #include "tumble/math/scalar.h"
 #include "tumble/math/vec3f.h"
-#include "tumble/util/alloc.h"
-#include "tumble/util/assert.h"
+#include "tumble/util/construct.h"
 
 TUMBLE_NAMESPACE_BEGIN
 
@@ -208,47 +207,6 @@ void build(collections::Array<BvhNode> &out, collections::Array<CompoundShape::C
     reordered.reserve(count);
     for (uint32_t i = 0; i < count; i++) reordered.push(util::move(children[indices[i]]));
     children = util::move(reordered);
-}
-
-StaticCompoundBvhStats stats(const BvhNode *nodes, uint32_t node_count) {
-    StaticCompoundBvhStats out = {};
-    if (node_count == 0) return out;
-
-    uint32_t depth_sum = 0;
-    out.min_depth = 0xffffffffu;
-
-    int32_t stack_node[STACK_SIZE + 1];
-    uint32_t stack_depth[STACK_SIZE + 1];
-    uint32_t stack_size = 0;
-    stack_node[stack_size] = 0;
-    stack_depth[stack_size] = 0;
-    stack_size++;
-
-    while (stack_size > 0) {
-        stack_size--;
-        const int32_t node = stack_node[stack_size];
-        const uint32_t depth = stack_depth[stack_size];
-        out.node_count++;
-
-        if (bvh::node_is_leaf(nodes, node)) {
-            out.leaf_count++;
-            if (depth < out.min_depth) out.min_depth = depth;
-            if (depth > out.max_depth) out.max_depth = depth;
-            depth_sum += depth;
-            out.total_children += node_child_count(nodes, node);
-        } else {
-            TUMBLE_ASSERT(stack_size + 2 <= STACK_SIZE + 1);
-            stack_node[stack_size] = bvh::node_right(nodes, node);
-            stack_depth[stack_size] = depth + 1;
-            stack_size++;
-            stack_node[stack_size] = bvh::node_left(node);
-            stack_depth[stack_size] = depth + 1;
-            stack_size++;
-        }
-    }
-
-    out.avg_depth = out.leaf_count > 0 ? (float)depth_sum / (float)out.leaf_count : 0.0f;
-    return out;
 }
 
 }  // namespace static_compound_bvh

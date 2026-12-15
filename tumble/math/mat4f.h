@@ -27,7 +27,7 @@ inline Mat4f zero() { return {{v4f::zero(), v4f::zero(), v4f::zero(), v4f::zero(
 /** the first three lanes of column i */
 inline Vec3f axis(const Mat4f &m, int i) { return {vec3f::fix_w(m.c[i])}; }
 
-/** column i's first three lanes v, its fourth 0 (1 for column 3), as jolt's Mat44::SetColumn3 */
+/** column i's first three lanes v, its fourth 0 (1 for column 3) */
 inline void set_axis(Mat4f &out, int i, Vec3f v) {
     float lanes[4];
     v4f::store4(lanes, v.v);
@@ -35,7 +35,7 @@ inline void set_axis(Mat4f &out, int i, Vec3f v) {
     out.c[i] = v4f::load4(lanes);
 }
 
-/** the element at (row, column), as jolt's Mat44::operator() */
+/** the element at (row, column) */
 inline float element(const Mat4f &m, int row, int column) {
     float lanes[4];
     v4f::store4(lanes, m.c[column]);
@@ -247,6 +247,13 @@ inline Mat4f from_rotation_translation(Quatf q, Vec3f v) {
 }
 
 inline Vec3f get_translation(const Mat4f &mat) { return {vec3f::fix_w(mat.c[3])}; }
+
+/** the inverse of a rotation and translation: the rotation transposed, the translation turned back and negated. */
+inline Mat4f invert_rotation_translation(const Mat4f &m) {
+    const Mat4f rotation_inverse = transpose({{m.c[0], m.c[1], m.c[2], v4f::make(0, 0, 0, 1)}});
+    const Vec3f translation = vec3f::negate(multiply3x3_transposed_vec(m, get_translation(m)));
+    return {{rotation_inverse.c[0], rotation_inverse.c[1], rotation_inverse.c[2], v4f::set_lane<3>(translation.v, 1.0f)}};
+}
 
 inline Mat4f from_rotation_translation_scale(Quatf q, Vec3f v, Vec3f s) {
     Mat4f out;

@@ -55,11 +55,11 @@ addBody(bodies, ground);
 
 // each kind of shape made once, and shared by every body of it
 const ball = sphere.create({ radius: 0.5 });
-const rail = box.create({ halfExtents: [0.1, 1.5, 0.1], convexRadius: 0.05 });
-const rung = box.create({ halfExtents: [0.6, 0.1, 0.1], convexRadius: 0.05 });
+const rail = box.create({ halfExtents: [0.1, 1.5, 0.1]});
+const rung = box.create({ halfExtents: [0.6, 0.1, 0.1]});
 const kinds: { shape: Shape; color: string }[] = [
     { shape: ball, color: spectrum[1] },
-    { shape: box.create({ halfExtents: [0.5, 0.5, 0.5], convexRadius: 0.05 }), color: spectrum[5] },
+    { shape: box.create({ halfExtents: [0.5, 0.5, 0.5]}), color: spectrum[5] },
     { shape: capsule.create({ halfHeightOfCylinder: 1, radius: 1 }), color: spectrum[3] },
     { shape: cylinder.create({ halfHeight: 0.75, radius: 0.5 }), color: spectrum[6] },
     {
@@ -91,10 +91,10 @@ const kinds: { shape: Shape; color: string }[] = [
         // a heavy head moved to the top of the handle by a transformed shape, inside a compound
         shape: compound.create({
             children: [
-                { shape: box.create({ halfExtents: [0.2, 1.5, 0.2], convexRadius: 0.05 }) },
+                { shape: box.create({ halfExtents: [0.2, 1.5, 0.2]}) },
                 {
                     shape: transformed.create({
-                        shape: box.create({ halfExtents: [0.8, 0.3, 0.3], convexRadius: 0.05, density: 10000 }),
+                        shape: box.create({ halfExtents: [0.8, 0.3, 0.3], density: 10000 }),
                         position: [0, 1.5, 0],
                     }),
                 },
@@ -105,7 +105,6 @@ const kinds: { shape: Shape; color: string }[] = [
     {
         shape: convexHull.create({
             positions: [-0.5, 0, -0.5, 0.5, 0, -0.5, 0.5, 0, 0.5, -0.5, 0, 0.5, 0, 1, 0],
-            convexRadius: 0.05,
         }),
         color: spectrum[6],
     },

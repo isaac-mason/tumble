@@ -55,7 +55,7 @@ void update(Shape *shape) {
     shape->volume = compute_capsule_volume(capsule.half_height_of_cylinder, capsule.radius);
 }
 
-void set_support(Support &out, const Shape *shape, SupportFunctionMode mode, Vec3f scale) {
+void set_support(Support &out, const Shape *shape, Vec3f scale) {
     const CapsuleShape &capsule = shapes::as<CapsuleShape>(shape);
     const float abs_scale = scalar::abs(vec3f::x(scale));  // uniform scale only
     const float scaled_half_height = abs_scale * capsule.half_height_of_cylinder;
@@ -65,14 +65,7 @@ void set_support(Support &out, const Shape *shape, SupportFunctionMode mode, Vec
     out.has_transform = false;
     out.add_radius = 0.0f;
     out.capsule.half_height = scaled_half_height;
-
-    if (mode == SupportFunctionMode::INCLUDE_CONVEX_RADIUS) {
-        out.capsule.radius = scaled_radius;  // a capsule is a rounded segment
-        out.convex_radius = 0.0f;
-    } else {
-        out.capsule.radius = 0.0f;  // segment only, the radius is reported instead
-        out.convex_radius = scaled_radius;
-    }
+    out.radius = scaled_radius;
 }
 
 void compute_mass_properties(MassProperties &out, const Shape *shape) {
@@ -128,54 +121,24 @@ void get_surface_normal(SurfaceNormalResult &io, const Shape *shape, SubShapeId 
 }
 
 void get_supporting_face(SupportingFaceResult &io, Vec3f direction, const Shape *shape, SubShapeId) {
-    // the scaled capsule: |vec3f::x(scale)| sizes it (the scale is uniform), so a mirrored scale changes
-    // nothing; the transform then carries rotation and translation only
     SupportingFace &face = io.face;
-    const float abs_scale = scalar::abs(vec3f::x(io.scale));
-    const float half_height_of_cylinder = abs_scale * shapes::as<CapsuleShape>(shape).half_height_of_cylinder;
-    const float radius = abs_scale * shapes::as<CapsuleShape>(shape).radius;
+    face.num_vertices = 0;
+    if (vec3f::squared_length(vec3f::with_y(direction, 0.0f)) == 0.0f) return;
 
-    // direction in the horizontal plane
-    const float horizontal_dir_x = vec3f::x(direction);
-    const float horizontal_dir_z = vec3f::z(direction);
+    const CapsuleShape &capsule = shapes::as<CapsuleShape>(shape);
+    const float scale = scalar::abs(vec3f::x(io.scale));
+    const Vec3f half_height = vec3f::make(0.0f, scale * capsule.half_height_of_cylinder, 0.0f);
+    const float direction_length = vec3f::length(direction);
+    const Vec3f offset = vec3f::scale(direction, -(scale * capsule.radius) / direction_length);
+    const Vec3f top = vec3f::add(offset, half_height);
+    const Vec3f bottom = vec3f::subtract(offset, half_height);
 
-    // zero: hitting from top or bottom, so there is no supporting face
-    const float len = scalar::sqrt(horizontal_dir_x * horizontal_dir_x + horizontal_dir_z * horizontal_dir_z);
-    if (len == 0.0f) {
-        face.num_vertices = 0;
-        return;
-    }
-
-    // support point for the top and bottom sphere opposite `direction` (including convex radius)
-    const float support_x = (radius / len) * horizontal_dir_x;
-    const float support_z = (radius / len) * horizontal_dir_z;
-
-    // support_top = (0, half_height, 0) - support
-    const float support_top_x = -support_x;
-    const float support_top_y = half_height_of_cylinder;
-    const float support_top_z = -support_z;
-
-    // support_bottom = (0, -half_height, 0) - support
-    const float support_bottom_x = -support_x;
-    const float support_bottom_y = -half_height_of_cylinder;
-    const float support_bottom_z = -support_z;
-
-    // projection on direction. direction is not normalized, so both sides of the test below are
-    // multiplied by its length.
-    const float proj_top = support_top_x * vec3f::x(direction) + support_top_y * vec3f::y(direction) + support_top_z * vec3f::z(direction);
-    const float proj_bottom = support_bottom_x * vec3f::x(direction) + support_bottom_y * vec3f::y(direction) + support_bottom_z * vec3f::z(direction);
-
-    const float capsule_projection_slop = 0.02f;
-    const float direction_length = scalar::sqrt(vec3f::x(direction) * vec3f::x(direction) + vec3f::y(direction) * vec3f::y(direction) + vec3f::z(direction) * vec3f::z(direction));
-
-    // roughly equal: the line; otherwise there is only one point
-    if (scalar::abs(proj_top - proj_bottom) < capsule_projection_slop * direction_length) {
+    constexpr float capsule_projection_slop = 0.02f;
+    if (scalar::abs(vec3f::dot(top, direction) - vec3f::dot(bottom, direction)) < capsule_projection_slop * direction_length) {
         face.num_vertices = 2;
-        face.vertices[0] = vec3f::make(support_top_x, support_top_y, support_top_z);
-        face.vertices[1] = vec3f::make(support_bottom_x, support_bottom_y, support_bottom_z);
+        face.vertices[0] = top;
+        face.vertices[1] = bottom;
         face::transform_with_mat4_rotation_translation(face, io.transform);
-    } else {
-        face.num_vertices = 0;
     }
 }
 
@@ -186,6 +149,7 @@ ShapeDef def() {
     shape_def.type = ShapeType::CAPSULE;
     shape_def.destroy = destroy;
     shape_def.set_support = set_support;
+    shape_def.get_convex_geometry = convex::capsule_geometry;
     shape_def.compute_mass_properties = compute_mass_properties;
     shape_def.get_surface_normal = get_surface_normal;
     shape_def.get_supporting_face = get_supporting_face;

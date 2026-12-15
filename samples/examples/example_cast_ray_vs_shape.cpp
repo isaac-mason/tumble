@@ -131,7 +131,7 @@ static void make_shapes(App &app) {
     Model suzanne = model::load("suzi.glb");
     collections::Array<Vec3f> suzanne_points = model::points(suzanne);
     state.shapes[OPTION_CONVEX_HULL] =
-        app::keep(app, convex_hull::create({.positions = suzanne_points.data, .num_positions = suzanne_points.length, .convex_radius = 0.0f}));
+        app::keep(app, convex_hull::create({.positions = suzanne_points.data, .num_positions = suzanne_points.length}));
     suzanne_points.release();
     model::release(suzanne);
 

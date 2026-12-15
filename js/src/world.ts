@@ -6,7 +6,6 @@ import type { Quat, Vec3 } from './math.js';
 
 export type World = Low.World;
 
-export type ContactsSettings = Low.ContactsSettings;
 export type NarrowphaseSettings = Low.NarrowphaseSettings;
 export type SolverSettings = Low.SolverSettings;
 export type SleepingSettings = Low.SleepingSettings;
@@ -17,7 +16,6 @@ export type WorldSettings = {
     /** m/s2 */
     gravity: Vec3;
     gravityEnabled: boolean;
-    contacts: ContactsSettings;
     narrowphase: NarrowphaseSettings;
     solver: SolverSettings;
     sleeping: SleepingSettings;
@@ -35,7 +33,6 @@ export function createWorldSettings(): WorldSettings {
     const settings: WorldSettings = {
         gravity: Low.WorldSettings.readGravity(Low.Vec3.create(), native),
         gravityEnabled: Low.WorldSettings.gravityEnabled(native),
-        contacts: Low.WorldSettings.readContacts(Low.ContactsSettings.create(), native),
         narrowphase: Low.WorldSettings.readNarrowphase(Low.NarrowphaseSettings.create(), native),
         solver: Low.WorldSettings.readSolver(Low.SolverSettings.create(), native),
         sleeping: Low.WorldSettings.readSleeping(Low.SleepingSettings.create(), native),
@@ -74,7 +71,6 @@ export function createWorld(settings: WorldSettings): World {
     for (const [a, b] of settings.collisions) Low.WorldSettings.enableCollision(native, a, b);
     Low.WorldSettings.writeGravity(native, settings.gravity);
     Low.WorldSettings.setGravityEnabled(native, settings.gravityEnabled);
-    Low.WorldSettings.writeContacts(native, settings.contacts);
     Low.WorldSettings.writeNarrowphase(native, settings.narrowphase);
     Low.WorldSettings.writeSolver(native, settings.solver);
     Low.WorldSettings.writeSleeping(native, settings.sleeping);

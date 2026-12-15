@@ -9,6 +9,7 @@ import {
     collideShape,
     collideShapeWithInternalEdgeRemoval,
     createAllCastRayCollector,
+    createAllCastShapeCollector,
     createAllCollidePointCollector,
     createAllCollideShapeCollector,
     createAnyCastRayCollector,
@@ -68,6 +69,30 @@ function releaseStack(stack: Stack): void {
 }
 
 describe('queries', () => {
+    test('a ray inside a body filter preserves the current and remaining outer hits', async () => {
+        const stack = await makeStack();
+        const { world } = stack;
+        const queryFilter = filter.create(world);
+        const settings = createDefaultCastRaySettings();
+        const outer = createAllCastRayCollector();
+        const inner = createAllCastRayCollector();
+        const expected = createAllCastRayCollector();
+        castRay(world, expected, settings, [0, 10, 0], DOWN, 20);
+        const asked: number[] = [];
+        queryFilter.bodyFilter = (body) => {
+            asked.push(body);
+            inner.reset();
+            castRay(world, inner, settings, [0, 2, 0], DOWN, 20);
+            expect(inner.hits).toHaveLength(2);
+            return body !== stack.lower;
+        };
+        castRay(world, outer, settings, [0, 10, 0], DOWN, 20, queryFilter);
+        expect(asked).toEqual(expected.hits.map((hit) => hit.bodyIdB));
+        expect(outer.hits).toEqual(expected.hits.filter((hit) => hit.bodyIdB !== stack.lower));
+        filter.destroy(queryFilter);
+        releaseStack(stack);
+    });
+
     test('a ray down the stack: the closest, any and every hit, closest first', async () => {
         const stack = await makeStack();
         const { world } = stack;
@@ -254,11 +279,34 @@ describe('queries', () => {
         expect(Low.allocatedBytes()).toBe(before);
         releaseStack(stack);
     });
+    test('sorted casts keep accumulated ties in arrival order and deeper initial overlaps first', () => {
+        const rays = createAllCastRayCollector();
+        const shapes = createAllCastShapeCollector();
+        const fractions = [0.5, 0, 0.25, 0, 0.5, 0, 0.25, 0, 0.5, 0];
+        for (const [id, fraction] of fractions.entries()) {
+            if (id === 5) {
+                rays.sort();
+                shapes.sort();
+            }
+            rays.addHit({ ...Low.CastRayHit.create(), status: CastRayStatus.COLLIDING, fraction, bodyIdB: id });
+            shapes.addHit({
+                ...Low.CastShapeHit.create(),
+                status: CastShapeStatus.COLLIDING,
+                fraction,
+                penetrationDepth: id % 4 === 3 ? 2 : 1,
+                bodyIdB: id,
+            });
+        }
+        rays.sort();
+        shapes.sort();
+        expect(rays.hits.map((hit) => hit.bodyIdB)).toEqual([1, 3, 5, 7, 9, 2, 6, 0, 4, 8]);
+        expect(shapes.hits.map((hit) => hit.bodyIdB)).toEqual([3, 7, 1, 5, 9, 2, 6, 0, 4, 8]);
+    });
+
     test('every hit of a ray through many bodies, closest first, and reset and sorted again the same', async () => {
         const scene = await makeScene();
         const { world } = scene;
         const plate = box.create({ halfExtents: [0.5, 0.1, 0.5] });
-        // 40 plates, made out of height order, so the hits come back unsorted; past the sort's insertion runs of 8
         for (let i = 0; i < 40; i++) {
             const level = (i * 17) % 40;
             rigidBody.create(world, {

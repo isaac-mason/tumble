@@ -48,7 +48,6 @@
 #include "tumble/physics/constraints/six_dof_constraint.h"
 #include "tumble/physics/constraints/slider_constraint.h"
 #include "tumble/physics/constraints/swing_twist_constraint.h"
-#include "tumble/physics/contact_pairs.h"
 #include "tumble/physics/debug.h"
 #include "tumble/physics/events.h"
 #include "tumble/physics/filter.h"

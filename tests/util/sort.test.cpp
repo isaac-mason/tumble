@@ -1,6 +1,5 @@
 #include "test.h"
 #include "test_rng.h"
-#include "tumble/util/alloc.h"
 #include "tumble/util/sort.h"
 
 namespace {
@@ -55,23 +54,11 @@ void test_sort_insertion_is_stable(TestCtx &ctx) {
     CHECK(ctx, items[0].key == 9);
 }
 
-void test_sort_merge_matches_insertion(TestCtx &ctx) {
-    const uint32_t max_count = 700;
-    Item *merged = util::alloc<Item>(max_count);
-    Item *inserted = util::alloc<Item>(max_count);
-    Item *scratch = util::alloc<Item>(max_count);
-    bool ok = true;
-    for (uint32_t round = 0; round < 30; round++) {
-        const uint32_t count = round * 23 + round % 3;
-        fill(merged, count, round + 100, 1 + round * 3);
-        fill(inserted, count, round + 100, 1 + round * 3);
-        sort::merge_sort(merged, merged + count, key_before, scratch);
-        sort::insertion_sort(inserted, inserted + count, key_before);
-        ok = ok && sorted_stably(merged, count);
-        for (uint32_t i = 0; i < count; i++) ok = ok && merged[i].key == inserted[i].key && merged[i].position == inserted[i].position;
+void test_sort_radix_projects_high_and_low_bytes_stably(TestCtx &ctx) {
+    Item items[128], scratch[128];
+    for (uint32_t count = 0; count <= 128; count++) {
+        fill(items, count, count + 1, 19);
+        const auto key = [](const Item &item) { return (uint64_t(item.key / 4) << 56) | (item.key % 4); };
+        CHECK(ctx, sorted_stably(sort::radix_sort_by(items, scratch, count, key), count));
     }
-    CHECK(ctx, ok);
-    util::free(merged, max_count);
-    util::free(inserted, max_count);
-    util::free(scratch, max_count);
 }

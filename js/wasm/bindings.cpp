@@ -36,7 +36,6 @@ TUMBLE_BINDINGS {
     bind::fn(b, BIND(adapters::wasm::init), names("heapBegin"), GROWS);
     bind::fn(b, BIND(adapters::wasm::abi_version));
     bind::fn(b, BIND(adapters::wasm::schema_hash));
-    bind::fn(b, BIND(adapters::wasm::simd_check));
     bind::fn(b, BIND(adapters::wasm::error));
     bind::fn(b, BIND(adapters::wasm::error_clear));
     bind::fn(b, BIND(adapters::wasm::alloc_bytes), names("bytes"), GROWS);
@@ -59,31 +58,24 @@ TUMBLE_BINDINGS {
         .field(FIELD(MassProperties, mass), "kg.")
         .field(FIELD(MassProperties, inertia), "kg m^2, the upper 3x3 of a column-major matrix.");
 
-    VALUE_AS(WorldSettings::Contacts, "ContactsSettings")
-        .field(FIELD(WorldSettings::Contacts, contact_point_preserve_lambda_max_dist_sq));
     VALUE_AS(WorldSettings::Narrowphase, "NarrowphaseSettings")
         .field(FIELD(WorldSettings::Narrowphase, collision_tolerance))
-        .field(FIELD(WorldSettings::Narrowphase, penetration_tolerance))
-        .field(FIELD(WorldSettings::Narrowphase, return_deepest_point))
         .field(FIELD(WorldSettings::Narrowphase, collide_only_with_active_edges))
         .field(FIELD(WorldSettings::Narrowphase, speculative_contact_distance))
-        .field(FIELD(WorldSettings::Narrowphase, manifold_tolerance))
         .field(FIELD(WorldSettings::Narrowphase, collide_with_backfaces))
         .field(FIELD(WorldSettings::Narrowphase, use_manifold_reduction))
         .field(FIELD(WorldSettings::Narrowphase, normal_cos_max_delta_rotation))
-        .field(FIELD(WorldSettings::Narrowphase, use_body_pair_contact_cache))
-        .field(FIELD(WorldSettings::Narrowphase, body_pair_cache_max_delta_position_sq))
-        .field(FIELD(WorldSettings::Narrowphase, body_pair_cache_cos_max_delta_rotation_div_2))
+        .field(FIELD(WorldSettings::Narrowphase, contact_recycle_distance))
         .field(FIELD(WorldSettings::Narrowphase, internal_edge_removal_vertex_tolerance_sq));
     VALUE_AS(WorldSettings::Solver, "SolverSettings")
         .field(FIELD(WorldSettings::Solver, min_velocity_for_restitution))
-        .field(FIELD(WorldSettings::Solver, velocity_iterations))
-        .field(FIELD(WorldSettings::Solver, position_iterations))
+        .field(FIELD(WorldSettings::Solver, relax_passes))
+        .field(FIELD(WorldSettings::Solver, push_passes))
         .field(FIELD(WorldSettings::Solver, warm_starting))
-        .field(FIELD(WorldSettings::Solver, penetration_slop))
-        .field(FIELD(WorldSettings::Solver, baumgarte_factor))
-        .field(FIELD(WorldSettings::Solver, warm_start_impulse_ratio))
-        .field(FIELD(WorldSettings::Solver, max_penetration_distance));
+        .field(FIELD(WorldSettings::Solver, substeps))
+        .field(FIELD(WorldSettings::Solver, contact_hertz))
+        .field(FIELD(WorldSettings::Solver, contact_damping_ratio))
+        .field(FIELD(WorldSettings::Solver, contact_push_max_velocity));
     VALUE_AS(WorldSettings::Sleeping, "SleepingSettings")
         .field(FIELD(WorldSettings::Sleeping, allow_sleeping))
         .field(FIELD(WorldSettings::Sleeping, time_before_sleep))
@@ -91,16 +83,16 @@ TUMBLE_BINDINGS {
     VALUE_AS(WorldSettings::Ccd, "CcdSettings")
         .field(FIELD(WorldSettings::Ccd, linear_cast_threshold))
         .field(FIELD(WorldSettings::Ccd, linear_cast_max_penetration))
-        .field(FIELD(WorldSettings::Ccd, min_velocity_for_restitution));
+        .field(FIELD(WorldSettings::Ccd, max_penetration))
+        .field(FIELD(WorldSettings::Ccd, manifold_tolerance));
     RECORD(WorldSettings)
         .field(FIELD(WorldSettings, gravity), bind::WRITABLE)
         .field(FIELD(WorldSettings, gravity_enabled), bind::WRITABLE)
-        .field(FIELD(WorldSettings, contacts), bind::WRITABLE)
         .field(FIELD(WorldSettings, narrowphase), bind::WRITABLE)
         .field(FIELD(WorldSettings, solver), bind::WRITABLE)
         .field(FIELD(WorldSettings, sleeping), bind::WRITABLE)
         .field(FIELD(WorldSettings, ccd), bind::WRITABLE);
-    RECORD(World).field(FIELD(World, events));
+    RECORD(World);
     RECORD_AS(Shape, "Shape").field(FIELD(Shape, material_id));
 
     bind::fn(b, BIND(adapters::world_settings::create), GROWS);
@@ -111,12 +103,7 @@ TUMBLE_BINDINGS {
 
     bind::fn(b, BIND(adapters::world::create), names("settings"), GROWS);
     bind::fn(b, BIND(adapters::world::destroy));
-    bind::fn(b, BIND(adapters::world::step), names("world", "deltaTime"), GROWS);
-    bind::fn(b, BIND(adapters::world::step_begin), names("world", "deltaTime"), GROWS);
-    bind::fn(b, BIND(adapters::world::find_pairs), names("world"), GROWS);
-    bind::fn(b, BIND(adapters::world::narrowphase), names("world"), GROWS);
-    bind::fn(b, BIND(adapters::world::solve), names("world"), GROWS);
-    bind::fn(b, BIND(adapters::world::step_end), names("world"), GROWS);
+    bind::fn(b, BIND(adapters::world::step), names("world", "deltaTime", "hooks"), GROWS);
     bind::fn(b, BIND(adapters::world::set_materials), names("world", "frictionRestitution", "count"), GROWS);
     bind::fn(b, BIND(adapters::world::get_gravity), names("out", "world"));
     bind::fn(b, BIND(adapters::world::set_gravity), names("world", "gravity"));
@@ -131,13 +118,12 @@ TUMBLE_BINDINGS {
         .field(FIELD(ContactSettings, inv_inertia_scale_2))
         .field(FIELD(ContactSettings, relative_linear_surface_velocity))
         .field(FIELD(ContactSettings, relative_angular_surface_velocity));
-    // a step's events, read and rejected or changed where they lie, in the world's own buffers
+    // a step's pairs and contacts, read where they lie while the listener import runs
     VALUE(PairEvent)
         .field(FIELD(PairEvent, body_id_a))
         .field(FIELD(PairEvent, body_id_b))
         .field(FIELD(PairEvent, user_data_a))
-        .field(FIELD(PairEvent, user_data_b))
-        .field(FIELD(PairEvent, rejected), bind::WRITABLE);
+        .field(FIELD(PairEvent, user_data_b));
     VALUE(ContactEvent)
         .field(FIELD(ContactEvent, body_id_a))
         .field(FIELD(ContactEvent, body_id_b))
@@ -151,21 +137,71 @@ TUMBLE_BINDINGS {
         .field(FIELD(ContactEvent, penetration))
         .field(FIELD(ContactEvent, num_points))
         .field(FIELD(ContactEvent, points_a))
-        .field(FIELD(ContactEvent, points_b))
-        .field(FIELD(ContactEvent, settings), bind::WRITABLE)
-        .field(FIELD(ContactEvent, rejected), bind::WRITABLE)
-        .field(FIELD(ContactEvent, settings_changed), bind::WRITABLE);
+        .field(FIELD(ContactEvent, points_b));
     VALUE(ContactRemovedEvent)
         .field(FIELD(ContactRemovedEvent, body_id_a))
         .field(FIELD(ContactRemovedEvent, body_id_b))
         .field(FIELD(ContactRemovedEvent, sub_shape_id_a))
         .field(FIELD(ContactRemovedEvent, sub_shape_id_b));
-    RECORD(WorldEvents)
-        .field(FIELD(WorldEvents, pairs))
-        .field(FIELD(WorldEvents, contacts_added))
-        .field(FIELD(WorldEvents, contacts_persisted))
-        .field(FIELD(WorldEvents, contacts_removed))
-        .field(FIELD(WorldEvents, woken), "the bodies the last narrowphase woke, whose pairs are not found yet.");
+    VALUE(ContactBeginEvent)
+        .field(FIELD(ContactBeginEvent, body_id_a))
+        .field(FIELD(ContactBeginEvent, body_id_b))
+        .field(FIELD(ContactBeginEvent, sub_shape_id_a))
+        .field(FIELD(ContactBeginEvent, sub_shape_id_b))
+        .field(FIELD(ContactBeginEvent, contact_index));
+    VALUE(ContactEndEvent)
+        .field(FIELD(ContactEndEvent, body_id_a))
+        .field(FIELD(ContactEndEvent, body_id_b))
+        .field(FIELD(ContactEndEvent, sub_shape_id_a))
+        .field(FIELD(ContactEndEvent, sub_shape_id_b));
+    VALUE(BodyContactData)
+        .field(FIELD(BodyContactData, other_body_id))
+        .field(FIELD(BodyContactData, sub_shape_id))
+        .field(FIELD(BodyContactData, other_sub_shape_id))
+        .field(FIELD(BodyContactData, normal))
+        .field(FIELD(BodyContactData, penetration))
+        .field(FIELD(BodyContactData, num_points))
+        .field(FIELD(BodyContactData, points));
+    VALUE(JointEvent)
+        .field(FIELD(JointEvent, constraint_id))
+        .field(FIELD(JointEvent, user_data));
+    bind::fn(b, BIND(adapters::world::contacts_removed_count), names("world"));
+    bind::fn(b, BIND(adapters::world::contacts_removed), names("world"));
+    bind::fn(b, BIND(adapters::world::joint_events_count), names("world"));
+    bind::fn(b, BIND(adapters::world::joint_events), names("world"));
+    bind::fn(b, BIND(adapters::world::contact_begin_events_count), names("world"));
+    bind::fn(b, BIND(adapters::world::contact_begin_events), names("world"));
+    bind::fn(b, BIND(adapters::world::contact_end_events_count), names("world"));
+    bind::fn(b, BIND(adapters::world::contact_end_events), names("world"));
+    bind::constant(b, "CONTACT_EVENT_BODY_ID_A", offsetof(ContactEvent, body_id_a));
+    bind::constant(b, "CONTACT_EVENT_BODY_ID_B", offsetof(ContactEvent, body_id_b));
+    bind::constant(b, "CONTACT_EVENT_USER_DATA_A", offsetof(ContactEvent, user_data_a));
+    bind::constant(b, "CONTACT_EVENT_USER_DATA_B", offsetof(ContactEvent, user_data_b));
+    bind::constant(b, "CONTACT_EVENT_SUB_SHAPE_ID_A", offsetof(ContactEvent, sub_shape_id_a));
+    bind::constant(b, "CONTACT_EVENT_SUB_SHAPE_ID_B", offsetof(ContactEvent, sub_shape_id_b));
+    bind::constant(b, "CONTACT_EVENT_MATERIAL_ID_A", offsetof(ContactEvent, material_id_a));
+    bind::constant(b, "CONTACT_EVENT_MATERIAL_ID_B", offsetof(ContactEvent, material_id_b));
+    bind::constant(b, "CONTACT_EVENT_NORMAL", offsetof(ContactEvent, normal));
+    bind::constant(b, "CONTACT_EVENT_PENETRATION", offsetof(ContactEvent, penetration));
+    bind::constant(b, "CONTACT_EVENT_NUM_POINTS", offsetof(ContactEvent, num_points));
+    bind::constant(b, "CONTACT_EVENT_POINTS_A", offsetof(ContactEvent, points_a));
+    bind::constant(b, "CONTACT_EVENT_POINTS_B", offsetof(ContactEvent, points_b));
+    bind::constant(b, "CONTACT_SETTINGS_COMBINED_FRICTION", offsetof(ContactSettings, combined_friction));
+    bind::constant(b, "CONTACT_SETTINGS_COMBINED_RESTITUTION", offsetof(ContactSettings, combined_restitution));
+    bind::constant(b, "CONTACT_SETTINGS_IS_SENSOR", offsetof(ContactSettings, is_sensor));
+    bind::constant(b, "CONTACT_SETTINGS_INV_MASS_SCALE_1", offsetof(ContactSettings, inv_mass_scale_1));
+    bind::constant(b, "CONTACT_SETTINGS_INV_MASS_SCALE_2", offsetof(ContactSettings, inv_mass_scale_2));
+    bind::constant(b, "CONTACT_SETTINGS_INV_INERTIA_SCALE_1", offsetof(ContactSettings, inv_inertia_scale_1));
+    bind::constant(b, "CONTACT_SETTINGS_INV_INERTIA_SCALE_2", offsetof(ContactSettings, inv_inertia_scale_2));
+    bind::constant(b, "CONTACT_SETTINGS_RELATIVE_LINEAR_SURFACE_VELOCITY", offsetof(ContactSettings, relative_linear_surface_velocity));
+    bind::constant(b, "CONTACT_SETTINGS_RELATIVE_ANGULAR_SURFACE_VELOCITY", offsetof(ContactSettings, relative_angular_surface_velocity));
+    bind::constant(b, "CONTACT_EVENT_POINT_STRIDE", sizeof(Vec3f));
+    bind::enumeration<uint32_t>(b, "ListenerHook")
+        .value("BODY_PAIR_VALIDATE", adapters::world::LISTENER_BODY_PAIR_VALIDATE, "onBodyPairValidate.")
+        .value("CONTACT_VALIDATE", adapters::world::LISTENER_CONTACT_VALIDATE, "onContactValidate.")
+        .value("CONTACT_ADDED", adapters::world::LISTENER_CONTACT_ADDED, "onContactAdded.")
+        .value("CONTACT_PERSISTED", adapters::world::LISTENER_CONTACT_PERSISTED, "onContactPersisted.")
+        .value("CONTACT_REMOVED", adapters::world::LISTENER_CONTACT_REMOVED, "onContactRemoved.");
 
     VALUE_AS(adapters::ActivationEvent, "ActivationEvent")
         .field(FIELD(adapters::ActivationEvent, body))
@@ -193,7 +229,8 @@ TUMBLE_BINDINGS {
     bind::enumeration<uint32_t>(b, "MotionQuality")
         .value("DISCRETE", MotionQuality::DISCRETE, "fast, but can tunnel through thin geometry at high speed.")
         .value("LINEAR_CAST", MotionQuality::LINEAR_CAST,
-               "cast along the velocity so a fast body cannot tunnel; dearer than discrete.");
+               "cast along the velocity so a fast body cannot tunnel; dearer than discrete.")
+        .value("LINEAR_ANGULAR_CAST", MotionQuality::LINEAR_ANGULAR_CAST, "cast along the translation and shortest rotation arc.");
     bind::enumeration<uint32_t>(b, "MaterialCombineMode")
         .doc("how two bodies' friction or restitution combine; when the modes differ the more restrictive wins.")
         .value("AVERAGE", MaterialCombineMode::AVERAGE)
@@ -226,8 +263,6 @@ TUMBLE_BINDINGS {
         .field(FIELD(adapters::BodySettings, angular_damping))
         .field(FIELD(adapters::BodySettings, max_linear_velocity))
         .field(FIELD(adapters::BodySettings, max_angular_velocity))
-        .field(FIELD(adapters::BodySettings, num_velocity_steps_override))
-        .field(FIELD(adapters::BodySettings, num_position_steps_override))
         .field(FIELD(adapters::BodySettings, friction))
         .field(FIELD(adapters::BodySettings, restitution))
         .field(FIELD(adapters::BodySettings, friction_combine_mode))
@@ -237,44 +272,46 @@ TUMBLE_BINDINGS {
         .field(FIELD(adapters::BodySettings, use_manifold_reduction))
         .field(FIELD(adapters::BodySettings, allow_sleeping))
         .field(FIELD(adapters::BodySettings, sensor))
-        .field(FIELD(adapters::BodySettings, enhanced_internal_edge_removal))
         .field(FIELD(adapters::BodySettings, collide_kinematic_vs_non_dynamic))
         .field(FIELD(adapters::BodySettings, observes_contacts))
         .field(FIELD(adapters::BodySettings, mass))
         .field(FIELD(adapters::BodySettings, has_mass_properties))
         .field(FIELD(adapters::BodySettings, mass_properties));
 
-    RECORD(MotionProperties)
-        .field(FIELD(MotionProperties, linear_velocity))
-        .field(FIELD(MotionProperties, angular_velocity))
-        .field(FIELD(MotionProperties, inv_mass));
     // a body found by its id and its fields read where they lie, with no call
     RECORD(RigidBody)
         .id_lookup(&World::bodies, &Bodies::pool, &RigidBody::id, body_id::BODY_INDEX_MASK)
-        .field(FIELD(RigidBody, position))
-        .field(FIELD(RigidBody, quaternion))
-        .field(FIELD(RigidBody, center_of_mass_position))
-        .field(FIELD(RigidBody, user_data), bind::WRITABLE)
+        .field(FIELD(RigidBody, user_data))
         .field(FIELD(RigidBody, shape))
         .field(FIELD(RigidBody, motion_type))
-        .field(FIELD(RigidBody, motion_properties))
-        .field(FIELD(RigidBody, friction), bind::WRITABLE)
-        .field(FIELD(RigidBody, restitution), bind::WRITABLE)
-        .field(FIELD(RigidBody, aabb))
-        .field(FIELD(RigidBody, object_layer))
-        .field(FIELD(RigidBody, active_index));
-    bind::constant(b, "INACTIVE_BODY_INDEX", sleep::INACTIVE_BODY_INDEX, "a body's active index off the active list");
+        .field(FIELD(RigidBody, friction))
+        .field(FIELD(RigidBody, restitution))
+        .field(FIELD(RigidBody, object_layer));
 
     bind::fn(b, BIND(adapters::rigid_body::default_settings), names("out"));
     bind::fn(b, BIND(adapters::rigid_body::create), names("world", "settings"), GROWS);
     bind::fn(b, BIND(adapters::rigid_body::remove), names("world", "body"));
+    bind::fn(b, BIND(adapters::rigid_body::get_position), names("out", "world", "body"));
+    bind::fn(b, BIND(adapters::rigid_body::get_quaternion), names("out", "world", "body"));
+    bind::fn(b, BIND(adapters::rigid_body::get_center_of_mass_position), names("out", "world", "body"));
+    bind::fn(b, BIND(adapters::rigid_body::get_linear_velocity), names("out", "world", "body"));
+    bind::fn(b, BIND(adapters::rigid_body::get_angular_velocity), names("out", "world", "body"));
+    bind::fn(b, BIND(adapters::rigid_body::get_bounds), names("out", "world", "body"));
+    bind::fn(b, BIND(adapters::rigid_body::get_inverse_mass), names("world", "body"));
+    bind::fn(b, BIND(adapters::rigid_body::get_mass), names("world", "body"));
+    bind::fn(b, BIND(adapters::rigid_body::is_sleeping), names("world", "body"));
+    bind::fn(b, BIND(adapters::rigid_body::read_contact_data), names("world", "body", "capacity"));
+    bind::fn(b, BIND(adapters::rigid_body::contact_data), names("world"));
     bind::fn(b, BIND(adapters::rigid_body::get_velocity_at_point), names("out", "world", "body", "point"));
     bind::fn(b, BIND(adapters::rigid_body::get_material), names("world", "body", "subShapeId"));
     bind::fn(b, BIND(adapters::rigid_body::get_surface_normal), names("out", "world", "body", "subShapeId", "position"));
     bind::fn(b, BIND(adapters::rigid_body::get_inverse_inertia), names("out", "world", "body"));
     bind::fn(b, BIND(adapters::rigid_body::get_gravity_factor), names("world", "body"));
     bind::fn(b, BIND(adapters::rigid_body::set_gravity_factor), names("world", "body", "gravityFactor"));
+    bind::fn(b, BIND(adapters::rigid_body::set_friction), names("world", "body", "friction"));
+    bind::fn(b, BIND(adapters::rigid_body::set_restitution), names("world", "body", "restitution"));
     bind::fn(b, BIND(adapters::rigid_body::bodies_share_constraint), names("world", "bodyA", "bodyB"));
+    bind::fn(b, BIND(adapters::rigid_body::set_user_data), names("world", "body", "low", "high"));
     bind::fn(b, BIND(adapters::rigid_body::set_position), names("world", "body", "position", "wake"), GROWS);
     bind::fn(b, BIND(adapters::rigid_body::set_quaternion), names("world", "body", "quaternion", "wake"), GROWS);
     bind::fn(b, BIND(adapters::rigid_body::set_transform), names("world", "body", "position", "quaternion", "wake"), GROWS);
@@ -305,7 +342,6 @@ TUMBLE_BINDINGS {
         .value("TRANSFORMED", ShapeType::TRANSFORMED)
         .value("SCALED", ShapeType::SCALED)
         .value("EMPTY", ShapeType::EMPTY)
-        .value("CYLINDER", ShapeType::CYLINDER)
         .value("OFFSET_CENTER_OF_MASS", ShapeType::OFFSET_CENTER_OF_MASS)
         .value("PLANE", ShapeType::PLANE)
         .value("STATIC_COMPOUND", ShapeType::STATIC_COMPOUND);
@@ -321,17 +357,11 @@ TUMBLE_BINDINGS {
     RECORD_AS(SphereShape, "Sphere").field(FIELD(SphereShape, radius)).field(FIELD(SphereShape, density));
     RECORD_AS(BoxShape, "Box")
         .field(FIELD(BoxShape, half_extents))
-        .field(FIELD(BoxShape, convex_radius))
         .field(FIELD(BoxShape, density));
     RECORD_AS(CapsuleShape, "Capsule")
         .field(FIELD(CapsuleShape, half_height_of_cylinder))
         .field(FIELD(CapsuleShape, radius))
         .field(FIELD(CapsuleShape, density));
-    RECORD_AS(CylinderShape, "Cylinder")
-        .field(FIELD(CylinderShape, half_height))
-        .field(FIELD(CylinderShape, radius))
-        .field(FIELD(CylinderShape, convex_radius))
-        .field(FIELD(CylinderShape, density));
     RECORD_AS(PlaneShape, "Plane").field(FIELD(PlaneShape, plane)).field(FIELD(PlaneShape, half_extent));
     RECORD_AS(ScaledShape, "Scaled").field(FIELD(ScaledShape, shape)).field(FIELD(ScaledShape, scale));
     RECORD_AS(TransformedShape, "Transformed")
@@ -358,8 +388,7 @@ TUMBLE_BINDINGS {
         .field(FIELD(ConvexHullShape::Data, points))
         .field(FIELD(ConvexHullShape::Data, faces))
         .field(FIELD(ConvexHullShape::Data, planes), "a face's: its normal in x, y and z, its constant in w.")
-        .field(FIELD(ConvexHullShape::Data, vertex_indices), "each face's points, counter clockwise seen from outside.")
-        .field(FIELD(ConvexHullShape::Data, convex_radius));
+        .field(FIELD(ConvexHullShape::Data, vertex_indices), "each face's points, counter clockwise seen from outside.");
     RECORD_AS(ConvexHullShape, "ConvexHull").field(FIELD(ConvexHullShape, data)).field(FIELD(ConvexHullShape, density));
 
     VALUE_AS(TriangleMeshShape::Triangle, "TriangleMeshTriangle")
@@ -376,7 +405,6 @@ TUMBLE_BINDINGS {
 
     VALUE_AS(BoxShapeSettings, "BoxSettings")
         .field(FIELD(BoxShapeSettings, half_extents))
-        .field(FIELD(BoxShapeSettings, convex_radius))
         .field(FIELD(BoxShapeSettings, density))
         .field(FIELD(BoxShapeSettings, material_id));
     bind::fn(b, BIND(adapters::box::default_settings), names("out"));
@@ -400,12 +428,11 @@ TUMBLE_BINDINGS {
     VALUE_AS(CylinderShapeSettings, "CylinderSettings")
         .field(FIELD(CylinderShapeSettings, half_height))
         .field(FIELD(CylinderShapeSettings, radius))
-        .field(FIELD(CylinderShapeSettings, convex_radius))
+        .field(FIELD(CylinderShapeSettings, sides))
         .field(FIELD(CylinderShapeSettings, density))
         .field(FIELD(CylinderShapeSettings, material_id));
     bind::fn(b, BIND(adapters::cylinder::default_settings), names("out"));
     bind::fn(b, BIND(adapters::cylinder::create), names("settings"), GROWS);
-    bind::fn(b, BIND(adapters::cylinder::update), names("shape", "settings"));
     VALUE_AS(Plane3f, "Plane3").field(FIELD(Plane3f, normal)).field(FIELD(Plane3f, constant));
     VALUE_AS(PlaneShapeSettings, "PlaneSettings")
         .field(FIELD(PlaneShapeSettings, plane))
@@ -421,24 +448,16 @@ TUMBLE_BINDINGS {
         .value("TOO_FEW_POINTS", ConvexHullShape::BuildResult::TOO_FEW_POINTS, "fewer than 3 points.")
         .value("TOO_FEW_FACES", ConvexHullShape::BuildResult::TOO_FEW_FACES, "the points were nearly coplanar and the hull collapsed.")
         .value("DEGENERATE", ConvexHullShape::BuildResult::DEGENERATE, "the points coincide or lie on a line.")
-        .value("INVALID_CONVEX_RADIUS", ConvexHullShape::BuildResult::INVALID_CONVEX_RADIUS, "a negative convex radius.")
         .value("HULL_ERROR_TOO_LARGE", ConvexHullShape::BuildResult::HULL_ERROR_TOO_LARGE,
                "a point lies outside the built hull by more than 4 * max(coplanar distance, hull tolerance).")
         .value("TOO_MANY_POINTS", ConvexHullShape::BuildResult::TOO_MANY_POINTS,
                "more than 256 vertices survived; a larger hull tolerance gives fewer.")
-        .value("POINT_WITH_TOO_FEW_FACES", ConvexHullShape::BuildResult::POINT_WITH_TOO_FEW_FACES, "a hull vertex on fewer than 2 faces.");
-    bind::enumeration<uint32_t>(b, "BakeSupportAdjacency")
-        .doc("whether a hull keeps its vertex neighbours, for faster support queries on big hulls.")
-        .value("AUTO", ConvexHullShape::BakeSupportAdjacency::AUTO, "when the hull has many vertices.")
-        .value("NEVER", ConvexHullShape::BakeSupportAdjacency::NEVER)
-        .value("ALWAYS", ConvexHullShape::BakeSupportAdjacency::ALWAYS);
+        .value("NOT_A_POLYTOPE", ConvexHullShape::BuildResult::NOT_A_POLYTOPE,
+               "more faces or edges than a polytope holds, or a face edge with no twin.");
     VALUE_AS(adapters::ConvexHullSettings, "ConvexHullSettings")
         .field(FIELD(adapters::ConvexHullSettings, positions), "xyz per point.")
         .field(FIELD(adapters::ConvexHullSettings, num_positions))
-        .field(FIELD(adapters::ConvexHullSettings, convex_radius))
         .field(FIELD(adapters::ConvexHullSettings, hull_tolerance))
-        .field(FIELD(adapters::ConvexHullSettings, max_error_convex_radius))
-        .field(FIELD(adapters::ConvexHullSettings, bake_support_adjacency))
         .field(FIELD(adapters::ConvexHullSettings, density))
         .field(FIELD(adapters::ConvexHullSettings, material_id));
     VALUE_AS(adapters::ConvexHullCreate, "ConvexHullCreate")
@@ -543,14 +562,28 @@ TUMBLE_BINDINGS {
     bind::fn(b, BIND(adapters::constraint::set_enabled), names("world", "constraint", "enabled"));
     bind::fn(b, BIND(adapters::constraint::is_enabled), names("world", "constraint"));
     bind::fn(b, BIND(adapters::constraint::remove), names("world", "constraint"));
+    bind::fn(b, BIND(adapters::constraint::get_constraint_force), names("out", "world", "constraint"));
+    bind::fn(b, BIND(adapters::constraint::get_constraint_torque), names("out", "world", "constraint"));
+    bind::fn(b, BIND(adapters::constraint::set_constraint_tuning), names("world", "constraint", "hertz", "dampingRatio"));
+    bind::fn(b, BIND(adapters::constraint::get_constraint_hertz), names("world", "constraint"));
+    bind::fn(b, BIND(adapters::constraint::get_constraint_damping_ratio), names("world", "constraint"));
+    bind::fn(b, BIND(adapters::constraint::set_force_threshold), names("world", "constraint", "threshold"));
+    bind::fn(b, BIND(adapters::constraint::get_force_threshold), names("world", "constraint"));
+    bind::fn(b, BIND(adapters::constraint::set_torque_threshold), names("world", "constraint", "threshold"));
+    bind::fn(b, BIND(adapters::constraint::get_torque_threshold), names("world", "constraint"));
+    bind::fn(b, BIND(adapters::constraint::set_collide_connected), names("world", "constraint", "collideConnected"));
+    bind::fn(b, BIND(adapters::constraint::get_collide_connected), names("world", "constraint"));
 
     VALUE_AS(PointConstraintSettings, "PointConstraintSettings")
         .field(FIELD(PointConstraintSettings, point_a))
         .field(FIELD(PointConstraintSettings, point_b))
         .field(FIELD(PointConstraintSettings, space))
-        .field(FIELD(PointConstraintSettings, constraint_priority))
-        .field(FIELD(PointConstraintSettings, num_velocity_steps_override))
-        .field(FIELD(PointConstraintSettings, num_position_steps_override));
+        .field(FIELD(PointConstraintSettings, constraint_hertz))
+        .field(FIELD(PointConstraintSettings, constraint_damping_ratio))
+        .field(FIELD(PointConstraintSettings, force_threshold))
+        .field(FIELD(PointConstraintSettings, torque_threshold))
+        .field(FIELD(PointConstraintSettings, user_data))
+        .field(FIELD(PointConstraintSettings, collide_connected));
     bind::fn(b, BIND(adapters::point_constraint::default_settings), names("out"));
     bind::fn(b, BIND(adapters::point_constraint::create), names("world", "bodyA", "bodyB", "settings"), GROWS);
     bind::fn(b, BIND(adapters::point_constraint::get_total_lambda), names("out", "world", "constraint"));
@@ -562,9 +595,12 @@ TUMBLE_BINDINGS {
         .field(FIELD(DistanceConstraintSettings, max_distance))
         .field(FIELD(DistanceConstraintSettings, spring_settings))
         .field(FIELD(DistanceConstraintSettings, space))
-        .field(FIELD(DistanceConstraintSettings, constraint_priority))
-        .field(FIELD(DistanceConstraintSettings, num_velocity_steps_override))
-        .field(FIELD(DistanceConstraintSettings, num_position_steps_override));
+        .field(FIELD(DistanceConstraintSettings, constraint_hertz))
+        .field(FIELD(DistanceConstraintSettings, constraint_damping_ratio))
+        .field(FIELD(DistanceConstraintSettings, force_threshold))
+        .field(FIELD(DistanceConstraintSettings, torque_threshold))
+        .field(FIELD(DistanceConstraintSettings, user_data))
+        .field(FIELD(DistanceConstraintSettings, collide_connected));
     bind::fn(b, BIND(adapters::distance_constraint::default_settings), names("out"));
     bind::fn(b, BIND(adapters::distance_constraint::create), names("world", "bodyA", "bodyB", "settings"), GROWS);
     bind::fn(b, BIND(adapters::distance_constraint::get_total_lambda), names("world", "constraint"));
@@ -584,9 +620,12 @@ TUMBLE_BINDINGS {
         .field(FIELD(HingeConstraintSettings, limits_spring_settings))
         .field(FIELD(HingeConstraintSettings, max_friction_torque))
         .field(FIELD(HingeConstraintSettings, motor_settings))
-        .field(FIELD(HingeConstraintSettings, constraint_priority))
-        .field(FIELD(HingeConstraintSettings, num_velocity_steps_override))
-        .field(FIELD(HingeConstraintSettings, num_position_steps_override));
+        .field(FIELD(HingeConstraintSettings, constraint_hertz))
+        .field(FIELD(HingeConstraintSettings, constraint_damping_ratio))
+        .field(FIELD(HingeConstraintSettings, force_threshold))
+        .field(FIELD(HingeConstraintSettings, torque_threshold))
+        .field(FIELD(HingeConstraintSettings, user_data))
+        .field(FIELD(HingeConstraintSettings, collide_connected));
     bind::fn(b, BIND(adapters::hinge_constraint::default_settings), names("out"));
     bind::fn(b, BIND(adapters::hinge_constraint::create), names("world", "bodyA", "bodyB", "settings"), GROWS);
     bind::fn(b, BIND(adapters::hinge_constraint::set_limits), names("world", "constraint", "min", "max"));
@@ -613,9 +652,12 @@ TUMBLE_BINDINGS {
         .field(FIELD(SliderConstraintSettings, limits_spring_settings))
         .field(FIELD(SliderConstraintSettings, max_friction_force))
         .field(FIELD(SliderConstraintSettings, motor_settings))
-        .field(FIELD(SliderConstraintSettings, constraint_priority))
-        .field(FIELD(SliderConstraintSettings, num_velocity_steps_override))
-        .field(FIELD(SliderConstraintSettings, num_position_steps_override));
+        .field(FIELD(SliderConstraintSettings, constraint_hertz))
+        .field(FIELD(SliderConstraintSettings, constraint_damping_ratio))
+        .field(FIELD(SliderConstraintSettings, force_threshold))
+        .field(FIELD(SliderConstraintSettings, torque_threshold))
+        .field(FIELD(SliderConstraintSettings, user_data))
+        .field(FIELD(SliderConstraintSettings, collide_connected));
     bind::fn(b, BIND(adapters::slider_constraint::default_settings), names("out"));
     bind::fn(b, BIND(adapters::slider_constraint::create), names("world", "bodyA", "bodyB", "settings"), GROWS);
     bind::fn(b, BIND(adapters::slider_constraint::get_current_position), names("world", "constraint"));
@@ -642,9 +684,12 @@ TUMBLE_BINDINGS {
         .field(FIELD(FixedConstraintSettings, axis_y_b))
         .field(FIELD(FixedConstraintSettings, space))
         .field(FIELD(FixedConstraintSettings, auto_detect_point))
-        .field(FIELD(FixedConstraintSettings, constraint_priority))
-        .field(FIELD(FixedConstraintSettings, num_velocity_steps_override))
-        .field(FIELD(FixedConstraintSettings, num_position_steps_override));
+        .field(FIELD(FixedConstraintSettings, constraint_hertz))
+        .field(FIELD(FixedConstraintSettings, constraint_damping_ratio))
+        .field(FIELD(FixedConstraintSettings, force_threshold))
+        .field(FIELD(FixedConstraintSettings, torque_threshold))
+        .field(FIELD(FixedConstraintSettings, user_data))
+        .field(FIELD(FixedConstraintSettings, collide_connected));
     bind::fn(b, BIND(adapters::fixed_constraint::default_settings), names("out"));
     bind::fn(b, BIND(adapters::fixed_constraint::create), names("world", "bodyA", "bodyB", "settings"), GROWS);
     bind::fn(b, BIND(adapters::fixed_constraint::get_total_lambda_position), names("out", "world", "constraint"));
@@ -657,9 +702,12 @@ TUMBLE_BINDINGS {
         .field(FIELD(ConeConstraintSettings, twist_axis_b))
         .field(FIELD(ConeConstraintSettings, half_cone_angle))
         .field(FIELD(ConeConstraintSettings, space))
-        .field(FIELD(ConeConstraintSettings, constraint_priority))
-        .field(FIELD(ConeConstraintSettings, num_velocity_steps_override))
-        .field(FIELD(ConeConstraintSettings, num_position_steps_override));
+        .field(FIELD(ConeConstraintSettings, constraint_hertz))
+        .field(FIELD(ConeConstraintSettings, constraint_damping_ratio))
+        .field(FIELD(ConeConstraintSettings, force_threshold))
+        .field(FIELD(ConeConstraintSettings, torque_threshold))
+        .field(FIELD(ConeConstraintSettings, user_data))
+        .field(FIELD(ConeConstraintSettings, collide_connected));
     bind::fn(b, BIND(adapters::cone_constraint::default_settings), names("out"));
     bind::fn(b, BIND(adapters::cone_constraint::create), names("world", "bodyA", "bodyB", "settings"), GROWS);
     bind::fn(b, BIND(adapters::cone_constraint::set_half_cone_angle), names("world", "constraint", "halfConeAngle"));
@@ -684,9 +732,12 @@ TUMBLE_BINDINGS {
         .field(FIELD(SwingTwistConstraintSettings, max_friction_torque))
         .field(FIELD(SwingTwistConstraintSettings, swing_motor_settings))
         .field(FIELD(SwingTwistConstraintSettings, twist_motor_settings))
-        .field(FIELD(SwingTwistConstraintSettings, constraint_priority))
-        .field(FIELD(SwingTwistConstraintSettings, num_velocity_steps_override))
-        .field(FIELD(SwingTwistConstraintSettings, num_position_steps_override));
+        .field(FIELD(SwingTwistConstraintSettings, constraint_hertz))
+        .field(FIELD(SwingTwistConstraintSettings, constraint_damping_ratio))
+        .field(FIELD(SwingTwistConstraintSettings, force_threshold))
+        .field(FIELD(SwingTwistConstraintSettings, torque_threshold))
+        .field(FIELD(SwingTwistConstraintSettings, user_data))
+        .field(FIELD(SwingTwistConstraintSettings, collide_connected));
     bind::fn(b, BIND(adapters::swing_twist_constraint::default_settings), names("out"));
     bind::fn(b, BIND(adapters::swing_twist_constraint::create), names("world", "bodyA", "bodyB", "settings"), GROWS);
     bind::fn(b, BIND(adapters::swing_twist_constraint::set_normal_half_cone_angle), names("world", "constraint", "angle"));
@@ -724,9 +775,12 @@ TUMBLE_BINDINGS {
         .field(FIELD(SixDOFConstraintSettings, max_friction))
         .field(FIELD(SixDOFConstraintSettings, limits_spring_settings))
         .field(FIELD(SixDOFConstraintSettings, motor_settings))
-        .field(FIELD(SixDOFConstraintSettings, constraint_priority))
-        .field(FIELD(SixDOFConstraintSettings, num_velocity_steps_override))
-        .field(FIELD(SixDOFConstraintSettings, num_position_steps_override));
+        .field(FIELD(SixDOFConstraintSettings, constraint_hertz))
+        .field(FIELD(SixDOFConstraintSettings, constraint_damping_ratio))
+        .field(FIELD(SixDOFConstraintSettings, force_threshold))
+        .field(FIELD(SixDOFConstraintSettings, torque_threshold))
+        .field(FIELD(SixDOFConstraintSettings, user_data))
+        .field(FIELD(SixDOFConstraintSettings, collide_connected));
     bind::fn(b, BIND(adapters::six_dof_constraint::default_settings), names("out"));
     bind::fn(b, BIND(adapters::six_dof_constraint::create), names("world", "bodyA", "bodyB", "settings"), GROWS);
     bind::fn(b, BIND(adapters::six_dof_constraint::set_translation_limits), names("world", "constraint", "limitMin", "limitMax"));
@@ -799,12 +853,10 @@ TUMBLE_BINDINGS {
         .field(FIELD(adapters::CastShapeSettings, collide_with_backfaces_triangles))
         .field(FIELD(adapters::CastShapeSettings, collide_with_backfaces_convex))
         .field(FIELD(adapters::CastShapeSettings, collision_tolerance))
-        .field(FIELD(adapters::CastShapeSettings, penetration_tolerance))
         .field(FIELD(adapters::CastShapeSettings, return_deepest_point))
-        .field(FIELD(adapters::CastShapeSettings, use_shrunken_shape_and_convex_radius))
         .field(FIELD(adapters::CastShapeSettings, collide_only_with_active_edges))
         .field(FIELD(adapters::CastShapeSettings, active_edge_movement_direction))
-        .field(FIELD(adapters::CastShapeSettings, extra_convex_radius));
+        .field(FIELD(adapters::CastShapeSettings, extra_radius));
     VALUE_AS(adapters::CastShapeHit, "CastShapeHit")
         .field(FIELD(adapters::CastShapeHit, status))
         .field(FIELD(adapters::CastShapeHit, fraction))
@@ -826,7 +878,6 @@ TUMBLE_BINDINGS {
     VALUE_AS(adapters::CollideShapeSettings, "CollideShapeSettings")
         .field(FIELD(adapters::CollideShapeSettings, max_separation_distance))
         .field(FIELD(adapters::CollideShapeSettings, collision_tolerance))
-        .field(FIELD(adapters::CollideShapeSettings, penetration_tolerance))
         .field(FIELD(adapters::CollideShapeSettings, collide_with_backfaces))
         .field(FIELD(adapters::CollideShapeSettings, collide_only_with_active_edges))
         .field(FIELD(adapters::CollideShapeSettings, active_edge_movement_direction))
@@ -907,7 +958,6 @@ TUMBLE_BINDINGS {
         .field(FIELD(adapters::KCCSettings, has_supporting_volume_plane))
         .field(FIELD(adapters::KCCSettings, supporting_volume_plane))
         .field(FIELD(adapters::KCCSettings, user_data))
-        .field(FIELD(adapters::KCCSettings, observes_contacts))
         .field(FIELD(adapters::KCCSettings, inner_rigid_body_shape))
         .field(FIELD(adapters::KCCSettings, inner_rigid_body_object_layer));
     VALUE_AS(KCCUpdateSettings, "KCCUpdateSettings")
@@ -1076,27 +1126,4 @@ TUMBLE_BINDINGS {
     bind::fn(b, BIND(adapters::debug::contact_constraints), names("out", "world"), GROWS);
     bind::fn(b, BIND(adapters::debug::joints), names("out", "world", "options"), GROWS);
 
-    VALUE_AS(adapters::ContactPair, "ContactPair")
-        .field(FIELD(adapters::ContactPair, handle))
-        .field(FIELD(adapters::ContactPair, body_a))
-        .field(FIELD(adapters::ContactPair, sub_shape_a))
-        .field(FIELD(adapters::ContactPair, user_data_a))
-        .field(FIELD(adapters::ContactPair, sensor_a))
-        .field(FIELD(adapters::ContactPair, body_b))
-        .field(FIELD(adapters::ContactPair, sub_shape_b))
-        .field(FIELD(adapters::ContactPair, user_data_b))
-        .field(FIELD(adapters::ContactPair, sensor_b))
-        .field(FIELD(adapters::ContactPair, point))
-        .field(FIELD(adapters::ContactPair, normal))
-        .field(FIELD(adapters::ContactPair, penetration_depth))
-        .field(FIELD(adapters::ContactPair, relative_velocity))
-        .field(FIELD(adapters::ContactPair, added));
-    bind::fn(b, BIND(adapters::contact_pairs::begin), names("world"), GROWS);
-    bind::fn(b, BIND(adapters::contact_pairs::record_world_contacts), names("world", "firstAdded", "firstPersisted"), GROWS);
-    bind::fn(b, BIND(adapters::contact_pairs::record_character_contacts), names("world", "character"), GROWS);
-    bind::fn(b, BIND(adapters::contact_pairs::end), names("world"), GROWS);
-    bind::fn(b, BIND(adapters::contact_pairs::active_count), names("world"));
-    bind::fn(b, BIND(adapters::contact_pairs::read_active), names("out", "world", "index"));
-    bind::fn(b, BIND(adapters::contact_pairs::removed_count), names("world"));
-    bind::fn(b, BIND(adapters::contact_pairs::read_removed), names("out", "world", "index"));
 }

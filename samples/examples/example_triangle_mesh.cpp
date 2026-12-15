@@ -18,7 +18,7 @@ static constexpr int KIND_COUNT = 2;
 static struct {
     app::Layers layers;
     Shape *kinds[KIND_COUNT];
-    collections::Array<RigidBody *> bodies;
+    collections::Array<BodyId> bodies;
     int count;
     int respawn_interval_ms;
     float since_respawn_ms;
@@ -43,7 +43,7 @@ static void make_jungle(App &app) {
 }
 
 /** a sphere or a box, dropped somewhere over the middle at any angle */
-static RigidBody *spawn(App &app) {
+static BodyId spawn(App &app) {
     const Float3 axis = {seeded::next(state.random) - 0.5f, seeded::next(state.random) - 0.5f, seeded::next(state.random) - 0.5f};
     RigidBodySettings settings;
     settings.shape = state.kinds[(uint32_t)(seeded::next(state.random) * KIND_COUNT) % KIND_COUNT];
@@ -73,7 +73,7 @@ static void init(App &app) {
     app.world = app::create_world(state.layers);
     make_jungle(app);
     state.kinds[0] = app::keep(app, sphere::create({.radius = 0.5f}));
-    state.kinds[1] = app::keep(app, box::create({.half_extents = vec3f::splat(0.5f), .convex_radius = 0.05f}));
+    state.kinds[1] = app::keep(app, box::create({.half_extents = vec3f::splat(0.5f)}));
     match_count(app);
     app.drawing.grid = false;
     camera::look_at(app.camera, {20.0f, 15.0f, -20.0f}, {0.0f, 5.0f, 0.0f});
@@ -84,7 +84,7 @@ static void step(App &app, float delta_time) {
     state.since_respawn_ms += delta_time * 1000.0f;
     if (state.bodies.length == 0 || state.since_respawn_ms < (float)state.respawn_interval_ms) return;
     state.since_respawn_ms = 0.0f;
-    RigidBody *&oldest = state.bodies[state.respawn_index++ % state.bodies.length];
+    BodyId &oldest = state.bodies[state.respawn_index++ % state.bodies.length];
     rigid_body::remove(*app.world, oldest);
     oldest = spawn(app);
 }

@@ -1,4 +1,5 @@
 #include "test.h"
+#include "tumble/math/simd.h"
 #include "tumble/util/alloc.h"
 #include "tumble/util/error.h"
 #include "wasm/runtime/heap.h"
@@ -11,7 +12,9 @@ void test_instance(TestCtx &ctx) {
     CHECK(ctx, util::error() == Error::OUT_OF_MEMORY);
     util::error_clear();
     CHECK(ctx, runtime::abi_version() == 1);
-    CHECK(ctx, runtime::simd_check() == 14.0f);
+    const float a[3] = {1.0f, 2.0f, 3.0f};
+    const V128 v = v4f::load3(a);
+    CHECK(ctx, v4f::dot3(v, v) == 14.0f);
 
     // init installs the heap as the library's allocator
     CHECK(ctx, runtime::init(heap_begin()));

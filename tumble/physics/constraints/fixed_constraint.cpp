@@ -3,9 +3,10 @@
 #include "tumble/math/mat4f.h"
 #include "tumble/math/quatf.h"
 #include "tumble/math/vec3f.h"
-#include "tumble/physics/body/motion_properties.h"
+#include "tumble/math/vec4f.h"
 #include "tumble/physics/body/motion_type.h"
 #include "tumble/physics/body/rigid_body.h"
+#include "tumble/physics/constraints/joint_rows.h"
 #include "tumble/physics/world.h"
 #include "tumble/util/assert.h"
 
@@ -13,9 +14,9 @@ TUMBLE_NAMESPACE_BEGIN
 
 namespace fixed_constraint {
 
-
-static bool is_body_live(const Bodies &bodies, uint32_t index) {
-    return index < bodies.pool.length && bodies.pool[index] != nullptr && bodies.sequences[index] != bodies::SLOT_FREE;
+static void zero_impulses(FixedConstraint &constraint) {
+    constraint.linear_impulse = vec3f::zero();
+    constraint.angular_impulse = vec3f::zero();
 }
 
 /** creates default fixed constraint */
@@ -24,26 +25,38 @@ static FixedConstraint make_fixed_constraint() {
     constraint.base = constraints::make_constraint_base();
     constraint.local_space_position1 = vec3f::zero();
     constraint.local_space_position2 = vec3f::zero();
-    constraint.inv_initial_orientation = quatf::identity();
-    constraint.point_constraint_part = point_constraint_part::create();
-    constraint.rotation_constraint_part = rotation_euler_constraint_part::create();
+    constraint.local_space_frame1 = quatf::identity();
+    constraint.local_space_frame2 = quatf::identity();
+    constraint.frame_a = quatf::identity();
+    constraint.frame_b = quatf::identity();
+    constraint.anchor_a = vec3f::zero();
+    constraint.anchor_b = vec3f::zero();
+    constraint.delta_center = vec3f::zero();
+    constraint.angular_mass = mat4f::zero();
+    zero_impulses(constraint);
     return constraint;
+}
+
+static Quatf rotation_of_axes_xy(Vec3f axis_x, Vec3f axis_y) {
+    const Vec3f axis_z = vec3f::cross(axis_x, axis_y);
+    return quatf::normalize(quatf::from_mat4(mat4f::make_columns({axis_x.v}, {axis_y.v}, {axis_z.v}, vec4f::make(0.0f, 0.0f, 0.0f, 1.0f))));
 }
 
 /** reset constraint state for pooling reuse */
 static void reset_constraint(FixedConstraint &constraint) {
     constraint.base.enabled = true;
-    constraint.base.sleeping = false;
     constraint.base.pooled = false;
-    rotation_euler_constraint_part::deactivate(constraint.rotation_constraint_part);
-    point_constraint_part::deactivate(constraint.point_constraint_part);
+    zero_impulses(constraint);
 }
 
-ConstraintId create(World &world, RigidBody *body_a, RigidBody *body_b,
+ConstraintId create(World &world, BodyId body_id_a, BodyId body_id_b,
                     const FixedConstraintSettings &settings) {
+    TUMBLE_ASSERT(!world::is_stepping(world));
     Constraints &constraints = world.constraints;
-    TUMBLE_ASSERT(is_body_live(world.bodies, body_a->index) && world.bodies.pool[body_a->index] == body_a);
-    TUMBLE_ASSERT(is_body_live(world.bodies, body_b->index) && world.bodies.pool[body_b->index] == body_b);
+    RigidBody *body_a = bodies::get(world.bodies, body_id_a);
+    RigidBody *body_b = bodies::get(world.bodies, body_id_b);
+    TUMBLE_ASSERT(body_a != nullptr && body_b != nullptr);
+    if (body_a == nullptr || body_b == nullptr) return constraint_id::INVALID_CONSTRAINT_ID;
     Constraints::Pool &pool = constraints::ensure_pool(constraints, ConstraintType::FIXED);
 
     const uint32_t index = constraints::allocate_index(pool);
@@ -57,9 +70,7 @@ ConstraintId create(World &world, RigidBody *body_a, RigidBody *body_b,
     constraint.base.index = index;
     constraint.base.sequence = sequence;
 
-    constraint.base.constraint_priority = settings.constraint_priority;
-    constraint.base.num_velocity_steps_override = settings.num_velocity_steps_override;
-    constraint.base.num_position_steps_override = settings.num_position_steps_override;
+    constraints::apply_settings(constraint.base, settings);
 
     constraint.base.body_index_a = body_a->index;
     constraint.base.body_index_b = body_b->index;
@@ -70,22 +81,22 @@ ConstraintId create(World &world, RigidBody *body_a, RigidBody *body_b,
     const Vec3f axis_x2 = vec3f::normalize(settings.axis_x_b);
     const Vec3f axis_y2 = vec3f::normalize(settings.axis_y_b);
 
-    // initial orientation from the reference axes
-    const Quatf r0 = rotation_euler_constraint_part::get_inv_initial_orientation_xy(axis_x1, axis_y1, axis_x2, axis_y2);
+    const Quatf frame1 = rotation_of_axes_xy(axis_x1, axis_y1);
+    const Quatf frame2 = rotation_of_axes_xy(axis_x2, axis_y2);
 
     if (settings.space == ConstraintSpace::WORLD) {
-        const Quatf inv_quat_a = quatf::conjugate(body_a->quaternion);
-        const Quatf inv_quat_b = quatf::conjugate(body_b->quaternion);
+        const Quatf inv_quat_a = quatf::conjugate(bodies::sim(world.bodies, *body_a).quaternion);
+        const Quatf inv_quat_b = quatf::conjugate(bodies::sim(world.bodies, *body_b).quaternion);
 
         if (settings.auto_detect_point) {
             // if either body is static, anchor on the other body's center of mass.
             // otherwise weight the anchor towards the lighter body (higher inv mass = more influence)
-            const float inv_m1 = body_a->motion_properties.inv_mass;
-            const float inv_m2 = body_b->motion_properties.inv_mass;
+            const float inv_m1 = bodies::sim(world.bodies, *body_a).motion.inv_mass;
+            const float inv_m2 = bodies::sim(world.bodies, *body_b).motion.inv_mass;
             const float total_inv_mass = inv_m1 + inv_m2;
 
-            const Vec3f center_of_mass_a = body_a->center_of_mass_position;
-            const Vec3f center_of_mass_b = body_b->center_of_mass_position;
+            const Vec3f center_of_mass_a = bodies::sim(world.bodies, *body_a).center_of_mass_position;
+            const Vec3f center_of_mass_b = bodies::sim(world.bodies, *body_b).center_of_mass_position;
             Vec3f anchor;
             if (body_a->motion_type == MotionType::STATIC) {
                 anchor = center_of_mass_b;
@@ -102,27 +113,22 @@ ConstraintId create(World &world, RigidBody *body_a, RigidBody *body_b,
             constraint.local_space_position1 = vec3f::transform_quat(vec3f::subtract(anchor, center_of_mass_a), inv_quat_a);
             constraint.local_space_position2 = vec3f::transform_quat(vec3f::subtract(anchor, center_of_mass_b), inv_quat_b);
         } else {
-            constraint.local_space_position1 = vec3f::transform_quat(vec3f::subtract(settings.point_a, body_a->center_of_mass_position), inv_quat_a);
+            constraint.local_space_position1 = vec3f::transform_quat(vec3f::subtract(settings.point_a, bodies::sim(world.bodies, *body_a).center_of_mass_position), inv_quat_a);
 
-            constraint.local_space_position2 = vec3f::transform_quat(vec3f::subtract(settings.point_b, body_b->center_of_mass_position), inv_quat_b);
+            constraint.local_space_position2 = vec3f::transform_quat(vec3f::subtract(settings.point_b, bodies::sim(world.bodies, *body_b).center_of_mass_position), inv_quat_b);
         }
 
-        // the axes were given in world space, so c1 becomes q10^-1 c1 and c2 becomes q20^-1 c2:
-        // r0^-1 = (q20^-1 c2) (q10^-1 c1)^-1 = q20^-1 (c2 c1^-1) q10
-        constraint.inv_initial_orientation = quatf::multiply(quatf::multiply(inv_quat_b, r0), body_a->quaternion);
+        constraint.local_space_frame1 = quatf::multiply(inv_quat_a, frame1);
+        constraint.local_space_frame2 = quatf::multiply(inv_quat_b, frame2);
     } else {
         constraint.local_space_position1 = settings.point_a;
         constraint.local_space_position2 = settings.point_b;
-        constraint.inv_initial_orientation = r0;
+        constraint.local_space_frame1 = frame1;
+        constraint.local_space_frame2 = frame2;
     }
 
-    // track constraint on both bodies
-    const ConstraintId id = constraint.base.id;
-    body_a->constraint_ids.push(id);
-    if (body_a != body_b) body_b->constraint_ids.push(id);
-    constraints::add_to_list(constraints, constraint.base);
-
-    return id;
+    constraints::link(world, constraint.base, *body_a, *body_b);
+    return constraint.base.id;
 }
 
 FixedConstraint *get(World &world, ConstraintId id) {
@@ -130,67 +136,63 @@ FixedConstraint *get(World &world, ConstraintId id) {
     return reinterpret_cast<FixedConstraint *>(constraints::get(world.constraints, id));
 }
 
-void setup_velocity(FixedConstraint &constraint, Bodies &bodies, float delta_time) {
-    (void)delta_time;
-    if (!is_body_live(bodies, constraint.base.body_index_a) || !is_body_live(bodies, constraint.base.body_index_b)) return;
-    RigidBody &body_a = *bodies.pool[constraint.base.body_index_a];
-    RigidBody &body_b = *bodies.pool[constraint.base.body_index_b];
+void prepare(FixedConstraint &constraint, Bodies &bodies, const JointContext &context) {
+    const ConstraintBase &base = constraint.base;
+    const RigidBody &body_a = *bodies.pool[base.body_index_a];
+    const RigidBody &body_b = *bodies.pool[base.body_index_b];
 
-    const Mat4f rotation_a = mat4f::from_quat(body_a.quaternion);
-    const Mat4f rotation_b = mat4f::from_quat(body_b.quaternion);
+    constraint.frame_a = quatf::multiply(bodies::sim(bodies, body_a).quaternion, constraint.local_space_frame1);
+    constraint.frame_b = quatf::multiply(bodies::sim(bodies, body_b).quaternion, constraint.local_space_frame2);
+    constraint.anchor_a = joint_solver::rotate(bodies::sim(bodies, body_a).quaternion, constraint.local_space_position1);
+    constraint.anchor_b = joint_solver::rotate(bodies::sim(bodies, body_b).quaternion, constraint.local_space_position2);
+    constraint.delta_center = vec3f::subtract(bodies::sim(bodies, body_b).center_of_mass_position, bodies::sim(bodies, body_a).center_of_mass_position);
 
-    // rotation (3 DOF, keeps orientations locked)
-    rotation_euler_constraint_part::calculate_constraint_properties(constraint.rotation_constraint_part, body_a, body_b, bodies.step_stamp);
+    constraint.angular_mass = joint_solver::invert_on_turning_axes(mat4f::add(base.inv_inertia_a, base.inv_inertia_b));
 
-    // translation (3 DOF, keeps positions together)
-    point_constraint_part::calculate_constraint_properties(constraint.point_constraint_part, body_a, rotation_a,
-                                                           constraint.local_space_position1, body_b, rotation_b,
-                                                           constraint.local_space_position2, bodies.step_stamp);
+    if (!context.warm_starting) {
+        zero_impulses(constraint);
+    } else if (base.fixed_rotation) {
+        constraint.angular_impulse = vec3f::zero();
+    }
 }
 
-void warm_start_velocity(FixedConstraint &constraint, Bodies &bodies, float warm_start_impulse_ratio) {
-    if (!is_body_live(bodies, constraint.base.body_index_a) || !is_body_live(bodies, constraint.base.body_index_b)) return;
-    RigidBody &body_a = *bodies.pool[constraint.base.body_index_a];
-    RigidBody &body_b = *bodies.pool[constraint.base.body_index_b];
+void warm_start(FixedConstraint &constraint, const JointContext &context) {
+    const ConstraintBase &base = constraint.base;
+    JointVelocities v = joint_solver::load_velocities(context, base.body_a, base.body_b);
+    const Vec3f r_a = joint_solver::rotate(joint_solver::delta(context, base.body_a).rotation, constraint.anchor_a);
+    const Vec3f r_b = joint_solver::rotate(joint_solver::delta(context, base.body_b).rotation, constraint.anchor_b);
 
-    rotation_euler_constraint_part::warm_start(constraint.rotation_constraint_part, body_a, body_b, warm_start_impulse_ratio);
-    point_constraint_part::warm_start(constraint.point_constraint_part, body_a, body_b, warm_start_impulse_ratio);
+    v.linear_a = vec3f::scale_and_add(v.linear_a, constraint.linear_impulse, -base.inv_mass_a);
+    v.angular_a = vec3f::subtract(
+        v.angular_a, mat4f::multiply3x3_vec(base.inv_inertia_a, vec3f::add(vec3f::cross(r_a, constraint.linear_impulse), constraint.angular_impulse)));
+    v.linear_b = vec3f::scale_and_add(v.linear_b, constraint.linear_impulse, base.inv_mass_b);
+    v.angular_b = vec3f::add(
+        v.angular_b, mat4f::multiply3x3_vec(base.inv_inertia_b, vec3f::add(vec3f::cross(r_b, constraint.linear_impulse), constraint.angular_impulse)));
+    joint_solver::store_velocities(context, base.body_a, base.body_b, v);
 }
 
-bool solve_velocity(FixedConstraint &constraint, Bodies &bodies, float delta_time) {
-    (void)delta_time;
-    if (!is_body_live(bodies, constraint.base.body_index_a) || !is_body_live(bodies, constraint.base.body_index_b)) return false;
-    RigidBody &body_a = *bodies.pool[constraint.base.body_index_a];
-    RigidBody &body_b = *bodies.pool[constraint.base.body_index_b];
+void solve(FixedConstraint &constraint, const JointContext &context, bool use_bias) {
+    const ConstraintBase &base = constraint.base;
+    const BodyState &delta_a = joint_solver::delta(context, base.body_a);
+    const BodyState &delta_b = joint_solver::delta(context, base.body_b);
+    JointVelocities v = joint_solver::load_velocities(context, base.body_a, base.body_b);
 
-    // rotation first, so translation is not disturbed by rotation errors
-    const bool rot = rotation_euler_constraint_part::solve_velocity_constraint(constraint.rotation_constraint_part, body_a, body_b);
-    const bool pos = point_constraint_part::solve_velocity_constraint(constraint.point_constraint_part, body_a, body_b);
+    const Quatf quat_a = quatf::multiply(delta_a.rotation, constraint.frame_a);
+    Quatf quat_b = quatf::multiply(delta_b.rotation, constraint.frame_b);
+    if (quatf::dot(quat_a, quat_b) < 0.0f) quat_b = quatf::scale(quat_b, -1.0f);
+    const Quatf relative = joint_solver::inverse_multiply(quat_a, quat_b);
 
-    return rot || pos;
-}
+    if (!base.fixed_rotation) {
+        joint_rows::solve_rotation_lock(v, base, constraint.angular_mass, constraint.angular_impulse, quat_a, relative, quatf::identity(), use_bias);
+    }
 
-bool solve_position(FixedConstraint &constraint, Bodies &bodies, float delta_time, float baumgarte) {
-    (void)delta_time;
-    if (!is_body_live(bodies, constraint.base.body_index_a) || !is_body_live(bodies, constraint.base.body_index_b)) return false;
-    RigidBody &body_a = *bodies.pool[constraint.base.body_index_a];
-    RigidBody &body_b = *bodies.pool[constraint.base.body_index_b];
+    {
+        const Vec3f r_a = joint_solver::rotate(delta_a.rotation, constraint.anchor_a);
+        const Vec3f r_b = joint_solver::rotate(delta_b.rotation, constraint.anchor_b);
+        joint_rows::solve_point_lock(v, base, delta_a, delta_b, r_a, r_b, constraint.delta_center, constraint.linear_impulse, use_bias);
+    }
 
-    rotation_euler_constraint_part::calculate_constraint_properties(constraint.rotation_constraint_part, body_a, body_b,
-                                                                    motion_properties::STEP_STAMP_NONE);
-    const bool rot = rotation_euler_constraint_part::solve_position_constraint(
-        constraint.rotation_constraint_part, body_a, body_b, constraint.inv_initial_orientation, baumgarte);
-
-    // the rotation solve moved the bodies
-    const Mat4f rotation_a = mat4f::from_quat(body_a.quaternion);
-    const Mat4f rotation_b = mat4f::from_quat(body_b.quaternion);
-
-    point_constraint_part::calculate_constraint_properties(constraint.point_constraint_part, body_a, rotation_a,
-                                                           constraint.local_space_position1, body_b, rotation_b,
-                                                           constraint.local_space_position2, motion_properties::STEP_STAMP_NONE);
-    const bool pos = point_constraint_part::solve_position_constraint(constraint.point_constraint_part, body_a, body_b, baumgarte);
-
-    return rot || pos;
+    joint_solver::store_velocities(context, base.body_a, base.body_b, v);
 }
 
 void notify_shape_changed(FixedConstraint &constraint, BodyId body_id, Vec3f delta_com) {
@@ -202,24 +204,15 @@ void notify_shape_changed(FixedConstraint &constraint, BodyId body_id, Vec3f del
         constraint.local_space_position2 = vec3f::subtract(constraint.local_space_position2, delta_com);
 }
 
-void reset_warm_start(FixedConstraint &constraint) {
-    rotation_euler_constraint_part::deactivate(constraint.rotation_constraint_part);
-    point_constraint_part::deactivate(constraint.point_constraint_part);
-}
+void reset_warm_start(FixedConstraint &constraint) { zero_impulses(constraint); }
 
-void get_iteration_overrides(Constraints::IterationOverrides &out, const FixedConstraint &constraint) {
-    out.velocity = constraint.base.num_velocity_steps_override;
-    out.position = constraint.base.num_position_steps_override;
-}
+Vec3f get_total_lambda_position(const FixedConstraint &constraint) { return constraint.linear_impulse; }
 
-void get_sort_fields(Constraints::SortFields &out, const FixedConstraint &constraint) {
-    out.priority = constraint.base.constraint_priority;
-    out.index = constraint.base.list_index;
-}
+Vec3f get_total_lambda_rotation(const FixedConstraint &constraint) { return constraint.angular_impulse; }
 
-Vec3f get_total_lambda_position(const FixedConstraint &constraint) { return constraint.point_constraint_part.total_lambda; }
+Vec3f get_linear_impulse(const FixedConstraint &constraint) { return constraint.linear_impulse; }
 
-Vec3f get_total_lambda_rotation(const FixedConstraint &constraint) { return constraint.rotation_constraint_part.total_lambda; }
+Vec3f get_angular_impulse(const FixedConstraint &constraint) { return constraint.angular_impulse; }
 
 }  // namespace fixed_constraint
 

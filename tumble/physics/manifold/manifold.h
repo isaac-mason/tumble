@@ -62,9 +62,6 @@ inline Vec3f get_world_space_contact_point_on_b(const ContactManifold &m, uint32
 /** a and b change places: points swapped, normal negated, ids swapped */
 void swap_shapes(ContactManifold &m);
 
-/** cuts the manifold to MAX_CONTACT_POINTS, keeping the deepest point and the three that span the most area. the axis is unit */
-void prune_contact_points(ContactManifold &m, Vec3f penetration_axis);
-
 /**
  * the manifold between two supporting faces: the face with 3+ vertices clipped against the other along the
  * penetration axis (face 2 against face 1, the faces swapped when face 2 is an edge), keeping points within

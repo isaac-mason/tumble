@@ -22,38 +22,42 @@ World *create(const WorldSettings &settings) {
     world->contact_constraints = contact_constraints::create();
     world->constraints = constraints::create();
     world->contacts = contacts::create();
-    world->contact_pairs = contact_pairs::create();
     world->islands = islands::create();
     world->ccd = ccd::create();
+    uint32_t &worker_count = world->settings.tasks.worker_count;
+    if (worker_count < 1) worker_count = 1;
+    if (worker_count > MAX_WORKER_COUNT) worker_count = MAX_WORKER_COUNT;
+    world->workers.resize(worker_count);
     world->events = events::create_events();
+    world->step_index = 0;
     world->delta_time = 0.0f;
-    world->previous_time_step = 0.0f;
     return world;
 }
 
 void destroy(World *world) {
+    TUMBLE_ASSERT(!world::is_stepping(*world));
     ccd::clear(world->ccd, world->bodies, world->temp_allocator);
-    islands::release(world->islands, world->temp_allocator);
     util::destroy(world);
 }
 
 void set_materials(World &world, const WorldMaterial *materials, uint32_t count) {
+    TUMBLE_ASSERT(!world::is_stepping(world));
     collections::Array<WorldMaterial> &table = world.contact_constraints.materials;
     table.length = 0;
     table.reserve(count);
     for (uint32_t i = 0; i < count; i++) table.data[i] = materials[i];
     table.length = count;
+    contacts::invalidate_all_recycling(world.contacts);
 }
 
-void step(World &world, float delta_time) {
-    update::step_begin(world, delta_time);
-    do {
-        update::find_pairs(world);
-        update::narrowphase(world);
-    } while (world.events.woken > 0);
-    update::solve(world);
-    update::step_end(world);
+void set_worker_count(World &world, uint32_t count) {
+    TUMBLE_ASSERT(!world::is_stepping(world));
+    TUMBLE_ASSERT(count >= 1 && count <= MAX_WORKER_COUNT);
+    world.workers.resize(count);
+    world.settings.tasks.worker_count = count;
 }
+
+void step(World &world, float delta_time) { update::step(world, delta_time); }
 
 }  // namespace world
 

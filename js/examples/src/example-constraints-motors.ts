@@ -10,7 +10,6 @@ import {
     enableCollision,
     hingeConstraint,
     init,
-    type Listener,
     MotionType,
     MotorState,
     rigidBody,
@@ -39,9 +38,6 @@ const world = createWorld(worldSettings);
 const bodies = createBodies(renderer, world);
 const overlay = createOverlay(renderer, world);
 
-// the windmill's wings turn through its hub, and the slider's box through the target it is joined to
-const listener: Listener = { onBodyPairValidate: (a, b) => !rigidBody.bodiesShareConstraint(world, a, b) };
-
 function addStatic(halfExtents: [number, number, number], position: [number, number, number], color?: string): BodyId {
     const body = rigidBody.create(world, {
         shape: box.create({ halfExtents }),
@@ -60,7 +56,7 @@ addStatic([200, 0.5, 50], [0, -0.5, 0]);
 // at it is batted up against the walls
 const HUB: [number, number, number] = [-20, 10, 0];
 const hub = addStatic([0.25, 0.25, 0.25], HUB, palette.light);
-const wing = (halfExtents: [number, number, number]) => box.create({ halfExtents, convexRadius: 0.05 });
+const wing = (halfExtents: [number, number, number]) => box.create({ halfExtents});
 const across = wing([4, 0.5, 0.5]);
 const upright = wing([0.5, 4, 0.5]);
 const wings = rigidBody.create(world, {
@@ -164,7 +160,7 @@ loop(
     stepTime,
     (deltaTime) => {
         nextMarker();
-        updateWorld(world, listener, deltaTime);
+        updateWorld(world, undefined, deltaTime);
         readBodies(bodies);
     },
     (alpha) => {

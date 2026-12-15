@@ -54,7 +54,7 @@ addModelToScene(renderer, jungle);
 
 const kinds: { shape: Shape; color: string }[] = [
     { shape: sphere.create({ radius: 0.5 }), color: spectrum[1] },
-    { shape: box.create({ halfExtents: [0.5, 0.5, 0.5], convexRadius: 0.05 }), color: spectrum[6] },
+    { shape: box.create({ halfExtents: [0.5, 0.5, 0.5]}), color: spectrum[6] },
 ];
 
 const SPAWN_HEIGHT = 5;

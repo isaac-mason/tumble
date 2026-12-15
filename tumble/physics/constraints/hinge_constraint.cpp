@@ -5,8 +5,8 @@
 #include "tumble/math/scalar.h"
 #include "tumble/math/vec3f.h"
 #include "tumble/math/vec4f.h"
-#include "tumble/physics/body/motion_properties.h"
 #include "tumble/physics/body/rigid_body.h"
+#include "tumble/physics/constraints/joint_rows.h"
 #include "tumble/physics/world.h"
 #include "tumble/util/assert.h"
 
@@ -14,71 +14,53 @@ TUMBLE_NAMESPACE_BEGIN
 
 namespace hinge_constraint {
 
-
-static bool is_body_live(const Bodies &bodies, uint32_t index) {
-    return index < bodies.pool.length && bodies.pool[index] != nullptr && bodies.sequences[index] != bodies::SLOT_FREE;
+static void zero_impulses(HingeConstraint &constraint) {
+    constraint.linear_impulse = vec3f::zero();
+    constraint.perpendicular_impulse_x = 0.0f;
+    constraint.perpendicular_impulse_y = 0.0f;
+    constraint.drive_impulse = 0.0f;
+    constraint.motor_impulse = 0.0f;
+    constraint.lower_impulse = 0.0f;
+    constraint.upper_impulse = 0.0f;
 }
 
-/** creates default hinge constraint */
 static HingeConstraint make_hinge_constraint() {
-    HingeConstraint constraint;
+    HingeConstraint constraint = {};
     constraint.base = constraints::make_constraint_base();
-    constraint.local_space_position1 = vec3f::zero();
-    constraint.local_space_position2 = vec3f::zero();
     constraint.local_space_hinge_axis1 = vec3f::axis_y();
     constraint.local_space_hinge_axis2 = vec3f::axis_y();
     constraint.local_space_normal_axis1 = vec3f::axis_x();
     constraint.local_space_normal_axis2 = vec3f::axis_x();
-    constraint.inv_initial_orientation = quatf::identity();
-    constraint.theta = 0.0f;
-    constraint.world_space_hinge_axis1 = vec3f::zero();
-    constraint.has_limits = false;
+    constraint.local_space_frame1 = quatf::identity();
+    constraint.local_space_frame2 = quatf::identity();
     constraint.limits_min = -scalar::PI;
     constraint.limits_max = scalar::PI;
     constraint.limits_spring_settings = spring_settings::create();
     constraint.motor_state = MotorState::OFF;
-    constraint.target_angular_velocity = 0.0f;
-    constraint.target_angle = 0.0f;
-    constraint.max_friction_torque = 0.0f;
     constraint.motor_settings = motor_settings::create();
-    constraint.point_constraint_part = point_constraint_part::create();
-    constraint.rotation_constraint_part = hinge_rotation_constraint_part::create();
-    constraint.rotation_limits_constraint_part = angle_constraint_part::create();
-    constraint.motor_constraint_part = angle_constraint_part::create();
+    zero_impulses(constraint);
     return constraint;
 }
 
-/** the rotation whose matrix has columns normal, hinge x normal and hinge */
 static Quatf rotation_of_axes_xz(Vec3f normal_axis, Vec3f hinge_axis) {
     const Vec3f y = vec3f::cross(hinge_axis, normal_axis);
-    return quatf::from_mat4(mat4f::make_columns({normal_axis.v}, {y.v}, {hinge_axis.v}, vec4f::make(0.0f, 0.0f, 0.0f, 1.0f)));
+    return quatf::normalize(quatf::from_mat4(mat4f::make_columns({normal_axis.v}, {y.v}, {hinge_axis.v}, vec4f::make(0.0f, 0.0f, 0.0f, 1.0f))));
 }
 
-/** inverse initial orientation for angle tracking, from a normal (x) and hinge (z) axis per body: c2 * c1^-1 */
-static Quatf get_inv_initial_orientation_xz(Vec3f normal_axis1, Vec3f hinge_axis1, Vec3f normal_axis2, Vec3f hinge_axis2) {
-    // if axes are identical, return identity
-    if (vec3f::exact_equals(normal_axis1, normal_axis2) && vec3f::exact_equals(hinge_axis1, hinge_axis2)) return quatf::identity();
-
-    // q2 * conjugate(q1)
-    return quatf::multiply(rotation_of_axes_xz(normal_axis2, hinge_axis2), quatf::conjugate(rotation_of_axes_xz(normal_axis1, hinge_axis1)));
-}
-
-/** reset constraint state for pooling reuse */
 static void reset_constraint(HingeConstraint &constraint) {
     constraint.base.enabled = true;
-    constraint.base.sleeping = false;
     constraint.base.pooled = false;
-    point_constraint_part::deactivate(constraint.point_constraint_part);
-    hinge_rotation_constraint_part::deactivate(constraint.rotation_constraint_part);
-    angle_constraint_part::deactivate(constraint.rotation_limits_constraint_part);
-    angle_constraint_part::deactivate(constraint.motor_constraint_part);
+    zero_impulses(constraint);
 }
 
-ConstraintId create(World &world, RigidBody *body_a, RigidBody *body_b,
+ConstraintId create(World &world, BodyId body_id_a, BodyId body_id_b,
                     const HingeConstraintSettings &settings) {
+    TUMBLE_ASSERT(!world::is_stepping(world));
     Constraints &constraints = world.constraints;
-    TUMBLE_ASSERT(is_body_live(world.bodies, body_a->index) && world.bodies.pool[body_a->index] == body_a);
-    TUMBLE_ASSERT(is_body_live(world.bodies, body_b->index) && world.bodies.pool[body_b->index] == body_b);
+    RigidBody *body_a = bodies::get(world.bodies, body_id_a);
+    RigidBody *body_b = bodies::get(world.bodies, body_id_b);
+    TUMBLE_ASSERT(body_a != nullptr && body_b != nullptr);
+    if (body_a == nullptr || body_b == nullptr) return constraint_id::INVALID_CONSTRAINT_ID;
     Constraints::Pool &pool = constraints::ensure_pool(constraints, ConstraintType::HINGE);
 
     const uint32_t index = constraints::allocate_index(pool);
@@ -92,40 +74,30 @@ ConstraintId create(World &world, RigidBody *body_a, RigidBody *body_b,
     constraint.base.index = index;
     constraint.base.sequence = sequence;
 
-    constraint.base.constraint_priority = settings.constraint_priority;
-    constraint.base.num_velocity_steps_override = settings.num_velocity_steps_override;
-    constraint.base.num_position_steps_override = settings.num_position_steps_override;
+    constraints::apply_settings(constraint.base, settings);
 
     constraint.base.body_index_a = body_a->index;
     constraint.base.body_index_b = body_b->index;
 
-    // normalize axes
     const Vec3f hinge_axis1 = vec3f::normalize(settings.hinge_axis_a);
     const Vec3f hinge_axis2 = vec3f::normalize(settings.hinge_axis_b);
     const Vec3f normal_axis1 = vec3f::normalize(settings.normal_axis_a);
     const Vec3f normal_axis2 = vec3f::normalize(settings.normal_axis_b);
 
-    // inverse of the initial rotation from body 1 to body 2 in body 1 space, from the axes as given
-    const Quatf r0 = get_inv_initial_orientation_xz(normal_axis1, hinge_axis1, normal_axis2, hinge_axis2);
-
     if (settings.space == ConstraintSpace::WORLD) {
-        const Quatf inv_quat_a = quatf::conjugate(body_a->quaternion);
-        const Quatf inv_quat_b = quatf::conjugate(body_b->quaternion);
+        const Quatf inv_quat_a = quatf::conjugate(bodies::sim(world.bodies, *body_a).quaternion);
+        const Quatf inv_quat_b = quatf::conjugate(bodies::sim(world.bodies, *body_b).quaternion);
 
         // transform positions to local space
-        constraint.local_space_position1 = vec3f::transform_quat(vec3f::subtract(settings.point_a, body_a->center_of_mass_position), inv_quat_a);
+        constraint.local_space_position1 = vec3f::transform_quat(vec3f::subtract(settings.point_a, bodies::sim(world.bodies, *body_a).center_of_mass_position), inv_quat_a);
 
-        constraint.local_space_position2 = vec3f::transform_quat(vec3f::subtract(settings.point_b, body_b->center_of_mass_position), inv_quat_b);
+        constraint.local_space_position2 = vec3f::transform_quat(vec3f::subtract(settings.point_b, bodies::sim(world.bodies, *body_b).center_of_mass_position), inv_quat_b);
 
         // transform axes to local space
         constraint.local_space_hinge_axis1 = vec3f::transform_quat(hinge_axis1, inv_quat_a);
         constraint.local_space_hinge_axis2 = vec3f::transform_quat(hinge_axis2, inv_quat_b);
         constraint.local_space_normal_axis1 = vec3f::transform_quat(normal_axis1, inv_quat_a);
         constraint.local_space_normal_axis2 = vec3f::transform_quat(normal_axis2, inv_quat_b);
-
-        // the axes were given in world space, so r0^-1 = q20^-1 (c2 c1^-1) q10: at the initial orientations
-        // diff = q2 * inv_initial_orientation * q1^-1 is then c2 c1^-1
-        constraint.inv_initial_orientation = quatf::multiply(quatf::multiply(inv_quat_b, r0), body_a->quaternion);
     } else {
         constraint.local_space_position1 = settings.point_a;
         constraint.local_space_position2 = settings.point_b;
@@ -133,12 +105,10 @@ ConstraintId create(World &world, RigidBody *body_a, RigidBody *body_b,
         constraint.local_space_hinge_axis2 = hinge_axis2;
         constraint.local_space_normal_axis1 = normal_axis1;
         constraint.local_space_normal_axis2 = normal_axis2;
-
-        // the axes are already relative to the bodies
-        constraint.inv_initial_orientation = r0;
     }
+    constraint.local_space_frame1 = rotation_of_axes_xz(constraint.local_space_normal_axis1, constraint.local_space_hinge_axis1);
+    constraint.local_space_frame2 = rotation_of_axes_xz(constraint.local_space_normal_axis2, constraint.local_space_hinge_axis2);
 
-    // equal limits without a spring should be a fixed constraint
     TUMBLE_ASSERT(settings.limits_min != settings.limits_max || settings.limits_spring_settings.frequency_or_stiffness > 0.0f);
     set_limits(constraint, settings.limits_min, settings.limits_max);
     constraint.limits_spring_settings = settings.limits_spring_settings;
@@ -149,13 +119,8 @@ ConstraintId create(World &world, RigidBody *body_a, RigidBody *body_b,
     constraint.max_friction_torque = settings.max_friction_torque;
     constraint.motor_settings = settings.motor_settings;
 
-    // track constraint on both bodies
-    const ConstraintId id = constraint.base.id;
-    body_a->constraint_ids.push(id);
-    if (body_a != body_b) body_b->constraint_ids.push(id);
-    constraints::add_to_list(constraints, constraint.base);
-
-    return id;
+    constraints::link(world, constraint.base, *body_a, *body_b);
+    return constraint.base.id;
 }
 
 HingeConstraint *get(World &world, ConstraintId id) {
@@ -185,214 +150,212 @@ void set_target_angle(HingeConstraint &constraint, float angle) {
 
 float get_current_angle(const HingeConstraint &constraint) { return constraint.theta; }
 
-/** the world space hinge axis and the current hinge angle theta, when limits, a motor or friction need them */
-static void calculate_a1_and_theta(HingeConstraint &constraint, const RigidBody &body_a, const RigidBody &body_b) {
-    if (!constraint.has_limits && constraint.motor_state == MotorState::OFF && constraint.max_friction_torque <= 0.0f) {
-        return;
+static bool drives_position(const HingeConstraint &constraint) {
+    if (constraint.motor_state == MotorState::POSITION) return spring_settings::has_stiffness(constraint.motor_settings.spring);
+    return constraint.motor_state == MotorState::POSITION_AND_VELOCITY && spring_settings::has_stiffness_or_damping(constraint.motor_settings.spring);
+}
+
+static bool has_motor_row(const HingeConstraint &constraint) {
+    return constraint.motor_state == MotorState::VELOCITY || (constraint.motor_state == MotorState::OFF && constraint.max_friction_torque > 0.0f);
+}
+
+static Quatf relative_rotation(Quatf frame_a, Quatf frame_b) {
+    if (quatf::dot(frame_a, frame_b) < 0.0f) frame_b = quatf::scale(frame_b, -1.0f);
+    return joint_solver::inverse_multiply(frame_a, frame_b);
+}
+
+static Vec3f perpendicular_axis(Quatf frame_a, Quatf relative, Vec3f axis) {
+    const Vec3f relative_vector = quatf::xyz(relative);
+    return vec3f::scale(joint_solver::rotate(frame_a, vec3f::add(vec3f::scale(axis, quatf::w(relative)), vec3f::cross(relative_vector, axis))), 0.5f);
+}
+
+void prepare(HingeConstraint &constraint, Bodies &bodies, const JointContext &context) {
+    const ConstraintBase &base = constraint.base;
+    const RigidBody &body_a = *bodies.pool[base.body_index_a];
+    const RigidBody &body_b = *bodies.pool[base.body_index_b];
+
+    constraint.frame_a = quatf::multiply(bodies::sim(bodies, body_a).quaternion, constraint.local_space_frame1);
+    constraint.frame_b = quatf::multiply(bodies::sim(bodies, body_b).quaternion, constraint.local_space_frame2);
+    constraint.anchor_a = joint_solver::rotate(bodies::sim(bodies, body_a).quaternion, constraint.local_space_position1);
+    constraint.anchor_b = joint_solver::rotate(bodies::sim(bodies, body_b).quaternion, constraint.local_space_position2);
+    constraint.delta_center = vec3f::subtract(bodies::sim(bodies, body_b).center_of_mass_position, bodies::sim(bodies, body_a).center_of_mass_position);
+
+    const Vec3f rotation_axis = joint_solver::rotate(constraint.frame_a, vec3f::axis_z());
+    const float k = vec3f::dot(rotation_axis, mat4f::multiply3x3_vec(mat4f::add(base.inv_inertia_a, base.inv_inertia_b), rotation_axis));
+    constraint.axial_mass = k > 0.0f ? 1.0f / k : 0.0f;
+    constraint.rotation_axis = rotation_axis;
+
+    const Quatf relative = relative_rotation(constraint.frame_a, constraint.frame_b);
+    constraint.perpendicular_axis_x = perpendicular_axis(constraint.frame_a, relative, vec3f::axis_x());
+    constraint.perpendicular_axis_y = perpendicular_axis(constraint.frame_a, relative, vec3f::axis_y());
+    constraint.theta = joint_solver::twist_angle(relative);
+
+    constraint.drive_softness = drives_position(constraint)
+                                    ? joint_solver::spring_softness(constraint.motor_settings.spring, constraint.axial_mass, context.substep_time)
+                                    : Softness{0.0f, 0.0f, 0.0f};
+    constraint.limit_softness = joint_solver::has_spring(constraint.limits_spring_settings)
+                                    ? joint_solver::spring_softness(constraint.limits_spring_settings, constraint.axial_mass, context.substep_time)
+                                    : base.softness;
+
+    if (!drives_position(constraint)) constraint.drive_impulse = 0.0f;
+    if (!has_motor_row(constraint)) constraint.motor_impulse = 0.0f;
+    if (!constraint.has_limits) {
+        constraint.lower_impulse = 0.0f;
+        constraint.upper_impulse = 0.0f;
     }
 
-    const Quatf rotation_a = body_a.quaternion;
-    constraint.world_space_hinge_axis1 = vec3f::transform_quat(constraint.local_space_hinge_axis1, rotation_a);
-
-    // relative rotation in world space: diff = q2 * inv_initial_orientation * q1^-1
-    const Quatf diff =
-        quatf::multiply(quatf::multiply(body_b.quaternion, constraint.inv_initial_orientation), quatf::conjugate(rotation_a));
-
-    // rotation angle about the hinge axis: 2 atan(dot(axis, xyz) / w); atan, not atan2, for the [-pi, pi] range
-    const float axis_dot = vec3f::dot(constraint.world_space_hinge_axis1, quatf::xyz(diff));
-    const float w = quatf::w(diff);
-    constraint.theta = w == 0.0f ? scalar::PI : 2.0f * scalar::atan(axis_dot / w);
-}
-
-/** wrap to [-pi, pi] */
-static float center_angle_around_zero(float angle) {
-    while (angle > scalar::PI) angle -= 2.0f * scalar::PI;
-    while (angle < -scalar::PI) angle += 2.0f * scalar::PI;
-    return angle;
-}
-
-/** the signed angle to the closest limit */
-static float get_smallest_angle_to_limit(const HingeConstraint &constraint) {
-    const float dist_to_min = center_angle_around_zero(constraint.theta - constraint.limits_min);
-    const float dist_to_max = center_angle_around_zero(constraint.theta - constraint.limits_max);
-    return scalar::abs(dist_to_min) < scalar::abs(dist_to_max) ? dist_to_min : dist_to_max;
-}
-
-static bool is_min_limit_closest(const HingeConstraint &constraint) {
-    const float dist_to_min = center_angle_around_zero(constraint.theta - constraint.limits_min);
-    const float dist_to_max = center_angle_around_zero(constraint.theta - constraint.limits_max);
-    return scalar::abs(dist_to_min) < scalar::abs(dist_to_max);
-}
-
-static void calculate_rotation_limits_constraint_properties(HingeConstraint &constraint, RigidBody &body_a, RigidBody &body_b,
-                                                            float delta_time) {
-    // active at or beyond the limits
-    if (constraint.has_limits && (constraint.theta <= constraint.limits_min || constraint.theta >= constraint.limits_max)) {
-        angle_constraint_part::calculate_constraint_properties_with_settings(
-            constraint.rotation_limits_constraint_part, delta_time, body_a, body_b, constraint.world_space_hinge_axis1, 0.0f,
-            get_smallest_angle_to_limit(constraint), constraint.limits_spring_settings);
-    } else {
-        angle_constraint_part::deactivate(constraint.rotation_limits_constraint_part);
-    }
-}
-
-static void calculate_motor_constraint_properties(HingeConstraint &constraint, RigidBody &body_a, RigidBody &body_b,
-                                                  float delta_time) {
-    switch (constraint.motor_state) {
-        case MotorState::OFF:
-            if (constraint.max_friction_torque > 0.0f) {
-                angle_constraint_part::calculate_constraint_properties(constraint.motor_constraint_part, body_a, body_b,
-                                                                       constraint.world_space_hinge_axis1, 0.0f);
-            } else {
-                angle_constraint_part::deactivate(constraint.motor_constraint_part);
-            }
-            break;
-
-        case MotorState::VELOCITY:
-            angle_constraint_part::calculate_constraint_properties(constraint.motor_constraint_part, body_a, body_b,
-                                                                   constraint.world_space_hinge_axis1,
-                                                                   -constraint.target_angular_velocity);
-            break;
-
-        case MotorState::POSITION:
-            if (spring_settings::has_stiffness(constraint.motor_settings.spring)) {
-                angle_constraint_part::calculate_constraint_properties_with_settings_for_motor(
-                    constraint.motor_constraint_part, delta_time, body_a, body_b, constraint.world_space_hinge_axis1, 0.0f,
-                    center_angle_around_zero(constraint.theta - constraint.target_angle), constraint.motor_settings.spring);
-            } else {
-                angle_constraint_part::deactivate(constraint.motor_constraint_part);
-            }
-            break;
-
-        case MotorState::POSITION_AND_VELOCITY:
-            if (spring_settings::has_stiffness_or_damping(constraint.motor_settings.spring)) {
-                angle_constraint_part::calculate_constraint_properties_with_settings_for_motor(
-                    constraint.motor_constraint_part, delta_time, body_a, body_b, constraint.world_space_hinge_axis1,
-                    -constraint.target_angular_velocity, center_angle_around_zero(constraint.theta - constraint.target_angle),
-                    constraint.motor_settings.spring);
-            } else {
-                angle_constraint_part::deactivate(constraint.motor_constraint_part);
-            }
-            break;
+    if (!context.warm_starting) {
+        zero_impulses(constraint);
+    } else if (base.fixed_rotation) {
+        const Vec3f linear_impulse = constraint.linear_impulse;
+        zero_impulses(constraint);
+        constraint.linear_impulse = linear_impulse;
     }
 }
 
-void setup_velocity(HingeConstraint &constraint, Bodies &bodies, float delta_time) {
-    if (!is_body_live(bodies, constraint.base.body_index_a) || !is_body_live(bodies, constraint.base.body_index_b)) return;
-    RigidBody &body_a = *bodies.pool[constraint.base.body_index_a];
-    RigidBody &body_b = *bodies.pool[constraint.base.body_index_b];
+Vec3f get_linear_impulse(const HingeConstraint &constraint) { return constraint.linear_impulse; }
 
-    const Mat4f rotation_a = mat4f::from_quat(body_a.quaternion);
-    const Mat4f rotation_b = mat4f::from_quat(body_b.quaternion);
-
-    const Vec3f world_hinge_axis1 = vec3f::transform_quat(constraint.local_space_hinge_axis1, body_a.quaternion);
-    const Vec3f world_hinge_axis2 = vec3f::transform_quat(constraint.local_space_hinge_axis2, body_b.quaternion);
-
-    point_constraint_part::calculate_constraint_properties(constraint.point_constraint_part, body_a, rotation_a,
-                                                           constraint.local_space_position1, body_b, rotation_b,
-                                                           constraint.local_space_position2, bodies.step_stamp);
-    hinge_rotation_constraint_part::calculate_constraint_properties(constraint.rotation_constraint_part, body_a, body_b,
-                                                                    world_hinge_axis1, world_hinge_axis2, bodies.step_stamp);
-    calculate_a1_and_theta(constraint, body_a, body_b);
-    calculate_rotation_limits_constraint_properties(constraint, body_a, body_b, delta_time);
-    calculate_motor_constraint_properties(constraint, body_a, body_b, delta_time);
+Vec3f get_angular_impulse(const HingeConstraint &constraint) {
+    const float axial_impulse = constraint.drive_impulse + constraint.motor_impulse + constraint.lower_impulse - constraint.upper_impulse;
+    const Vec3f perpendicular_impulse = vec3f::add(vec3f::scale(constraint.perpendicular_axis_x, constraint.perpendicular_impulse_x),
+                                                   vec3f::scale(constraint.perpendicular_axis_y, constraint.perpendicular_impulse_y));
+    return vec3f::scale_and_add(perpendicular_impulse, constraint.rotation_axis, axial_impulse);
 }
 
-void warm_start_velocity(HingeConstraint &constraint, Bodies &bodies, float warm_start_impulse_ratio) {
-    if (!is_body_live(bodies, constraint.base.body_index_a) || !is_body_live(bodies, constraint.base.body_index_b)) return;
-    RigidBody &body_a = *bodies.pool[constraint.base.body_index_a];
-    RigidBody &body_b = *bodies.pool[constraint.base.body_index_b];
+void warm_start(HingeConstraint &constraint, const JointContext &context) {
+    const ConstraintBase &base = constraint.base;
+    JointVelocities v = joint_solver::load_velocities(context, base.body_a, base.body_b);
+    const Vec3f r_a = joint_solver::rotate(joint_solver::delta(context, base.body_a).rotation, constraint.anchor_a);
+    const Vec3f r_b = joint_solver::rotate(joint_solver::delta(context, base.body_b).rotation, constraint.anchor_b);
 
-    angle_constraint_part::warm_start(constraint.motor_constraint_part, body_a, body_b, warm_start_impulse_ratio);
-    point_constraint_part::warm_start(constraint.point_constraint_part, body_a, body_b, warm_start_impulse_ratio);
-    hinge_rotation_constraint_part::warm_start(constraint.rotation_constraint_part, body_a, body_b, warm_start_impulse_ratio);
-    angle_constraint_part::warm_start(constraint.rotation_limits_constraint_part, body_a, body_b, warm_start_impulse_ratio);
+    const Vec3f angular_impulse = get_angular_impulse(constraint);
+
+    v.linear_a = vec3f::scale_and_add(v.linear_a, constraint.linear_impulse, -base.inv_mass_a);
+    v.angular_a = vec3f::subtract(v.angular_a, mat4f::multiply3x3_vec(base.inv_inertia_a, vec3f::add(vec3f::cross(r_a, constraint.linear_impulse), angular_impulse)));
+    v.linear_b = vec3f::scale_and_add(v.linear_b, constraint.linear_impulse, base.inv_mass_b);
+    v.angular_b = vec3f::add(v.angular_b, mat4f::multiply3x3_vec(base.inv_inertia_b, vec3f::add(vec3f::cross(r_b, constraint.linear_impulse), angular_impulse)));
+    joint_solver::store_velocities(context, base.body_a, base.body_b, v);
 }
 
-bool solve_velocity(HingeConstraint &constraint, Bodies &bodies, float delta_time) {
-    if (!is_body_live(bodies, constraint.base.body_index_a) || !is_body_live(bodies, constraint.base.body_index_b)) return false;
-    RigidBody &body_a = *bodies.pool[constraint.base.body_index_a];
-    RigidBody &body_b = *bodies.pool[constraint.base.body_index_b];
+static float solve_limit(float &accumulated, float c, float cdot, float axial_mass, const Softness &softness, bool soft, float inv_substep_time) {
+    float bias = 0.0f;
+    float mass_scale = 1.0f;
+    float impulse_scale = 0.0f;
+    if (c > 0.0f) {
+        bias = c * inv_substep_time;
+    } else if (soft) {
+        bias = softness.bias_rate * c;
+        mass_scale = softness.mass_scale;
+        impulse_scale = softness.impulse_scale;
+    }
+    const float old_impulse = accumulated;
+    const float delta_impulse = scalar::max(-mass_scale * axial_mass * (cdot + bias) - impulse_scale * old_impulse, -old_impulse);
+    accumulated = old_impulse + delta_impulse;
+    return delta_impulse;
+}
 
-    bool motor = false;
-    if (angle_constraint_part::is_active(constraint.motor_constraint_part)) {
-        switch (constraint.motor_state) {
-            case MotorState::OFF: {
-                const float max_lambda = constraint.max_friction_torque * delta_time;
-                motor = angle_constraint_part::solve_velocity_constraint(constraint.motor_constraint_part, body_a, body_b,
-                                                                         constraint.world_space_hinge_axis1, -max_lambda,
-                                                                         max_lambda);
-                break;
-            }
-            case MotorState::VELOCITY:
-            case MotorState::POSITION:
-            case MotorState::POSITION_AND_VELOCITY:
-                motor = angle_constraint_part::solve_velocity_constraint(
-                    constraint.motor_constraint_part, body_a, body_b, constraint.world_space_hinge_axis1,
-                    delta_time * constraint.motor_settings.min_torque_limit, delta_time * constraint.motor_settings.max_torque_limit);
-                break;
+void solve(HingeConstraint &constraint, const JointContext &context, bool use_bias) {
+    const ConstraintBase &base = constraint.base;
+    const BodyState &delta_a = joint_solver::delta(context, base.body_a);
+    const BodyState &delta_b = joint_solver::delta(context, base.body_b);
+    JointVelocities v = joint_solver::load_velocities(context, base.body_a, base.body_b);
+
+    const Quatf quat_a = quatf::multiply(delta_a.rotation, constraint.frame_a);
+    const Quatf relative = relative_rotation(quat_a, quatf::multiply(delta_b.rotation, constraint.frame_b));
+
+    if (!base.fixed_rotation && (drives_position(constraint) || has_motor_row(constraint) || constraint.has_limits)) {
+        const Vec3f axis = constraint.rotation_axis;
+        const Vec3f g_a = mat4f::multiply3x3_vec(base.inv_inertia_a, axis);
+        const Vec3f g_b = mat4f::multiply3x3_vec(base.inv_inertia_b, axis);
+        const float k = vec3f::dot(axis, vec3f::add(g_a, g_b));
+        float axial_cdot = vec3f::dot(vec3f::subtract(v.angular_b, v.angular_a), axis);
+        float axial_impulse = 0.0f;
+        const float min_impulse = constraint.motor_settings.min_torque_limit * context.substep_time;
+        const float max_impulse = constraint.motor_settings.max_torque_limit * context.substep_time;
+
+        if (drives_position(constraint)) {
+            const float c = joint_solver::unwind_angle(joint_solver::twist_angle(relative) - constraint.target_angle);
+            const float target_velocity = constraint.motor_state == MotorState::POSITION_AND_VELOCITY ? constraint.target_angular_velocity : 0.0f;
+            const Softness &softness = constraint.drive_softness;
+            const float old_impulse = constraint.drive_impulse;
+            const float unclamped = old_impulse - softness.mass_scale * constraint.axial_mass * (axial_cdot - target_velocity + softness.bias_rate * c) -
+                                    softness.impulse_scale * old_impulse;
+            constraint.drive_impulse = scalar::min(scalar::max(unclamped, min_impulse), max_impulse);
+            const float delta_impulse = constraint.drive_impulse - old_impulse;
+            axial_cdot += k * delta_impulse;
+            axial_impulse += delta_impulse;
         }
-    }
 
-    const bool pos = point_constraint_part::solve_velocity_constraint(constraint.point_constraint_part, body_a, body_b);
-    const bool rot = hinge_rotation_constraint_part::solve_velocity_constraint(constraint.rotation_constraint_part, body_a, body_b);
-
-    bool limit = false;
-    if (angle_constraint_part::is_active(constraint.rotation_limits_constraint_part)) {
-        float min_lambda;
-        float max_lambda;
-        if (constraint.limits_min == constraint.limits_max) {
-            min_lambda = -scalar::FLOAT_MAX;
-            max_lambda = scalar::FLOAT_MAX;
-        } else if (is_min_limit_closest(constraint)) {
-            min_lambda = 0.0f;
-            max_lambda = scalar::FLOAT_MAX;
-        } else {
-            min_lambda = -scalar::FLOAT_MAX;
-            max_lambda = 0.0f;
+        if (has_motor_row(constraint)) {
+            const bool friction = constraint.motor_state == MotorState::OFF;
+            const float speed = friction ? 0.0f : constraint.target_angular_velocity;
+            const float lower = friction ? -constraint.max_friction_torque * context.substep_time : min_impulse;
+            const float upper = friction ? constraint.max_friction_torque * context.substep_time : max_impulse;
+            const float old_impulse = constraint.motor_impulse;
+            const float delta_impulse = scalar::min(scalar::max(-constraint.axial_mass * (axial_cdot - speed), lower - old_impulse), upper - old_impulse);
+            constraint.motor_impulse = old_impulse + delta_impulse;
+            axial_cdot += k * delta_impulse;
+            axial_impulse += delta_impulse;
         }
-        limit = angle_constraint_part::solve_velocity_constraint(constraint.rotation_limits_constraint_part, body_a, body_b,
-                                                                 constraint.world_space_hinge_axis1, min_lambda, max_lambda);
-    }
 
-    return motor || pos || rot || limit;
-}
-
-bool solve_position(HingeConstraint &constraint, Bodies &bodies, float delta_time, float baumgarte) {
-    if (!is_body_live(bodies, constraint.base.body_index_a) || !is_body_live(bodies, constraint.base.body_index_b)) return false;
-    RigidBody &body_a = *bodies.pool[constraint.base.body_index_a];
-    RigidBody &body_b = *bodies.pool[constraint.base.body_index_b];
-
-    // the motor works on velocities only
-
-    const Mat4f rotation_a = mat4f::from_quat(body_a.quaternion);
-    const Mat4f rotation_b = mat4f::from_quat(body_b.quaternion);
-    point_constraint_part::calculate_constraint_properties(constraint.point_constraint_part, body_a, rotation_a,
-                                                           constraint.local_space_position1, body_b, rotation_b,
-                                                           constraint.local_space_position2, motion_properties::STEP_STAMP_NONE);
-    const bool pos = point_constraint_part::solve_position_constraint(constraint.point_constraint_part, body_a, body_b, baumgarte);
-
-    // the bodies have moved: recalculate the axes
-    const Vec3f world_hinge_axis1 = vec3f::transform_quat(constraint.local_space_hinge_axis1, body_a.quaternion);
-    const Vec3f world_hinge_axis2 = vec3f::transform_quat(constraint.local_space_hinge_axis2, body_b.quaternion);
-    hinge_rotation_constraint_part::calculate_constraint_properties(constraint.rotation_constraint_part, body_a, body_b,
-                                                                    world_hinge_axis1, world_hinge_axis2,
-                                                                    motion_properties::STEP_STAMP_NONE);
-    const bool rot =
-        hinge_rotation_constraint_part::solve_position_constraint(constraint.rotation_constraint_part, body_a, body_b, baumgarte);
-
-    // soft limits have no position solve
-    bool limit = false;
-    if (constraint.has_limits && constraint.limits_spring_settings.frequency_or_stiffness <= 0.0f) {
-        calculate_a1_and_theta(constraint, body_a, body_b);
-        calculate_rotation_limits_constraint_properties(constraint, body_a, body_b, delta_time);
-        if (angle_constraint_part::is_active(constraint.rotation_limits_constraint_part)) {
-            limit = angle_constraint_part::solve_position_constraint(constraint.rotation_limits_constraint_part, body_a, body_b,
-                                                                     get_smallest_angle_to_limit(constraint), baumgarte);
+        if (constraint.has_limits) {
+            const float angle = joint_solver::twist_angle(relative);
+            const bool soft_limit = use_bias || joint_solver::has_spring(constraint.limits_spring_settings);
+            const float lower = solve_limit(constraint.lower_impulse, angle - constraint.limits_min, axial_cdot, constraint.axial_mass,
+                                            constraint.limit_softness, soft_limit, context.inv_substep_time);
+            axial_cdot += k * lower;
+            axial_impulse += lower;
+            const float upper = solve_limit(constraint.upper_impulse, constraint.limits_max - angle, -axial_cdot, constraint.axial_mass,
+                                            constraint.limit_softness, soft_limit, context.inv_substep_time);
+            axial_impulse -= upper;
         }
+
+        v.angular_a = vec3f::scale_and_add(v.angular_a, g_a, -axial_impulse);
+        v.angular_b = vec3f::scale_and_add(v.angular_b, g_b, axial_impulse);
     }
 
-    return pos || rot || limit;
+    if (!base.fixed_rotation) {
+        float bias_x = 0.0f;
+        float bias_y = 0.0f;
+        float mass_scale = 1.0f;
+        float impulse_scale = 0.0f;
+        if (use_bias) {
+            bias_x = base.softness.bias_rate * quatf::x(relative);
+            bias_y = base.softness.bias_rate * quatf::y(relative);
+            mass_scale = base.softness.mass_scale;
+            impulse_scale = base.softness.impulse_scale;
+        }
+
+        const Vec3f axis_x = perpendicular_axis(quat_a, relative, vec3f::axis_x());
+        const Vec3f axis_y = perpendicular_axis(quat_a, relative, vec3f::axis_y());
+        constraint.perpendicular_axis_x = axis_x;
+        constraint.perpendicular_axis_y = axis_y;
+
+        const Mat4f inv_inertia_sum = mat4f::add(base.inv_inertia_a, base.inv_inertia_b);
+        const float kxx = vec3f::dot(axis_x, mat4f::multiply3x3_vec(inv_inertia_sum, axis_x));
+        const float kyy = vec3f::dot(axis_y, mat4f::multiply3x3_vec(inv_inertia_sum, axis_y));
+        const float kxy = vec3f::dot(axis_x, mat4f::multiply3x3_vec(inv_inertia_sum, axis_y));
+
+        const Vec3f relative_angular = vec3f::subtract(v.angular_b, v.angular_a);
+        const joint_solver::Vec2Solve solution =
+            joint_solver::solve2(kxx, kxy, kyy, vec3f::dot(relative_angular, axis_x) + bias_x, vec3f::dot(relative_angular, axis_y) + bias_y);
+        const float delta_x = -mass_scale * solution.x - impulse_scale * constraint.perpendicular_impulse_x;
+        const float delta_y = -mass_scale * solution.y - impulse_scale * constraint.perpendicular_impulse_y;
+        constraint.perpendicular_impulse_x += delta_x;
+        constraint.perpendicular_impulse_y += delta_y;
+
+        const Vec3f angular_impulse = vec3f::add(vec3f::scale(axis_x, delta_x), vec3f::scale(axis_y, delta_y));
+        v.angular_a = vec3f::subtract(v.angular_a, mat4f::multiply3x3_vec(base.inv_inertia_a, angular_impulse));
+        v.angular_b = vec3f::add(v.angular_b, mat4f::multiply3x3_vec(base.inv_inertia_b, angular_impulse));
+    }
+
+    {
+        const Vec3f r_a = joint_solver::rotate(delta_a.rotation, constraint.anchor_a);
+        const Vec3f r_b = joint_solver::rotate(delta_b.rotation, constraint.anchor_b);
+        joint_rows::solve_point_lock(v, base, delta_a, delta_b, r_a, r_b, constraint.delta_center, constraint.linear_impulse, use_bias);
+    }
+
+    joint_solver::store_velocities(context, base.body_a, base.body_b, v);
 }
 
 void notify_shape_changed(HingeConstraint &constraint, BodyId body_id, Vec3f delta_com) {
@@ -404,22 +367,7 @@ void notify_shape_changed(HingeConstraint &constraint, BodyId body_id, Vec3f del
         constraint.local_space_position2 = vec3f::subtract(constraint.local_space_position2, delta_com);
 }
 
-void reset_warm_start(HingeConstraint &constraint) {
-    angle_constraint_part::deactivate(constraint.motor_constraint_part);
-    point_constraint_part::deactivate(constraint.point_constraint_part);
-    hinge_rotation_constraint_part::deactivate(constraint.rotation_constraint_part);
-    angle_constraint_part::deactivate(constraint.rotation_limits_constraint_part);
-}
-
-void get_iteration_overrides(Constraints::IterationOverrides &out, const HingeConstraint &constraint) {
-    out.velocity = constraint.base.num_velocity_steps_override;
-    out.position = constraint.base.num_position_steps_override;
-}
-
-void get_sort_fields(Constraints::SortFields &out, const HingeConstraint &constraint) {
-    out.priority = constraint.base.constraint_priority;
-    out.index = constraint.base.list_index;
-}
+void reset_warm_start(HingeConstraint &constraint) { zero_impulses(constraint); }
 
 }  // namespace hinge_constraint
 

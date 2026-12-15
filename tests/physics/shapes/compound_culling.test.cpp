@@ -54,7 +54,7 @@ static uint32_t collide_visits(const Shape *ball, const Shape *shape) {
 
 void test_compound_culling_ray(TestCtx &ctx) {
     dispatch::init();
-    Ref<Shape> cube = box::create({.half_extents = vec3f::splat(0.5f), .convex_radius = 0.0f});
+    Ref<Shape> cube = box::create({.half_extents = vec3f::splat(0.5f)});
     Ref<Shape> many = row(cube, 8);
 
     // straight down onto the child at the origin: only it is visited

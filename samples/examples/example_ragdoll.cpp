@@ -61,14 +61,14 @@ struct RagdollSettings {
 };
 
 struct Ragdoll {
-    RigidBody *bodies[PART_COUNT];
+    BodyId bodies[PART_COUNT];
 };
 
 static struct {
     app::Layers layers;
     RagdollSettings settings;
     Ragdoll ragdolls[RAGDOLL_COUNT];
-    RigidBody *pointer;
+    BodyId pointer;
     ConstraintId drag;
     bool dragging;
     /** the plane the dragged point moves in, facing the camera as it was when grabbed */
@@ -150,7 +150,7 @@ static RagdollSettings make_settings(float scale, float angle_a, float angle_b, 
  * jolt's ragdoll stabilisation ("stop my constraints from blowing up", oliver strunk): child to parent mass ratios
  * kept within [0.8, 1.2], and each parent's inertia raised towards the sum of its children's
  */
-static void stabilize(Ragdoll &ragdoll, const RagdollSettings &settings) {
+static void stabilize(MassProperties (&properties)[PART_COUNT], const RagdollSettings &settings) {
     constexpr float MIN_MASS_RATIO = 0.8f;
     constexpr float MAX_MASS_RATIO = 1.2f;
     constexpr float MAX_INERTIA_INCREASE = 2.0f;
@@ -168,19 +168,19 @@ static void stabilize(Ragdoll &ragdoll, const RagdollSettings &settings) {
     float mass_ratios[PART_COUNT];
     mass_ratios[chain[0]] = 1.0f;
     float total_mass_ratio = 1.0f;
-    float total_mass = ragdoll.bodies[chain[0]]->mass_properties.mass;
+    float total_mass = properties[chain[0]].mass;
     for (uint32_t i = 1; i < chain_length; i++) {
         const uint32_t part = chain[i];
         const uint32_t parent = settings.parents[part];
-        const float ratio = ragdoll.bodies[part]->mass_properties.mass / ragdoll.bodies[parent]->mass_properties.mass;
+        const float ratio = properties[part].mass / properties[parent].mass;
         mass_ratios[part] = mass_ratios[parent] * fmaxf(MIN_MASS_RATIO, fminf(MAX_MASS_RATIO, ratio));
         total_mass_ratio += mass_ratios[part];
-        total_mass += ragdoll.bodies[part]->mass_properties.mass;
+        total_mass += properties[part].mass;
     }
     const float ratio_to_mass = total_mass / total_mass_ratio;
     for (uint32_t i = 0; i < chain_length; i++) {
         const uint32_t part = chain[i];
-        mass_properties::scale_to_mass(ragdoll.bodies[part]->mass_properties, mass_ratios[part] * ratio_to_mass);
+        mass_properties::scale_to_mass(properties[part], mass_ratios[part] * ratio_to_mass);
     }
 
     Mat4f rotations[PART_COUNT];
@@ -189,7 +189,7 @@ static void stabilize(Ragdoll &ragdoll, const RagdollSettings &settings) {
     bool decomposed[PART_COUNT] = {};
     for (uint32_t i = 0; i < chain_length; i++) {
         const uint32_t part = chain[i];
-        decomposed[part] = motion_properties::decompose_principal_moments_of_inertia(ragdoll.bodies[part]->mass_properties.inertia, rotations[part],
+        decomposed[part] = motion_properties::decompose_principal_moments_of_inertia(properties[part].inertia, rotations[part],
                                                                                      diagonals[part]);
     }
     for (uint32_t i = chain_length - 1; i > 0; i--) {
@@ -208,14 +208,9 @@ static void stabilize(Ragdoll &ragdoll, const RagdollSettings &settings) {
         mat4f::store(elements, inertia);
         elements.m[3] = elements.m[7] = elements.m[11] = elements.m[12] = elements.m[13] = elements.m[14] = 0.0f;
         elements.m[15] = 1.0f;
-        ragdoll.bodies[part]->mass_properties.inertia = mat4f::load(elements);
+        properties[part].inertia = mat4f::load(elements);
     }
 
-    for (uint32_t part = 0; part < PART_COUNT; part++) {
-        RigidBody *body = ragdoll.bodies[part];
-        body->mass_properties_override = RigidBody::MassPropertiesOverride::MASS_AND_INERTIA_PROVIDED;
-        motion_properties::set_mass_properties(body->motion_properties, body->motion_properties.allowed_degrees_of_freedom, body->mass_properties);
-    }
 }
 
 static Vec3f tangent(Vec3f axis) {
@@ -228,8 +223,10 @@ static Vec3f tangent(Vec3f axis) {
 
 static void create_ragdoll(App &app, Ragdoll &out, Shape *const *shapes, Vec3f offset) {
     const RagdollSettings &settings = state.settings;
+    MassProperties properties[PART_COUNT];
+    RigidBodySettings bodies[PART_COUNT];
     for (uint32_t part = 0; part < PART_COUNT; part++) {
-        RigidBodySettings body;
+        RigidBodySettings &body = bodies[part];
         body.shape = shapes[part];
         body.object_layer = state.layers.moving;
         body.motion_type = MotionType::DYNAMIC;
@@ -237,9 +234,13 @@ static void create_ragdoll(App &app, Ragdoll &out, Shape *const *shapes, Vec3f o
         body.linear_damping = 0.05f;
         body.angular_damping = 0.05f;
         body.restitution = 0.0f;
-        out.bodies[part] = rigid_body::create(*app.world, body);
+        shapes::compute_mass_properties(properties[part], shapes[part]);
     }
-    stabilize(out, settings);
+    stabilize(properties, settings);
+    for (uint32_t part = 0; part < PART_COUNT; part++) {
+        bodies[part].mass_properties_override = &properties[part];
+        out.bodies[part] = rigid_body::create(*app.world, bodies[part]);
+    }
     for (int i = 0; i < JOINT_COUNT; i++) {
         const JointSettings &joint = settings.joints[i];
         SwingTwistConstraintSettings constraint;
@@ -276,7 +277,7 @@ static void init(App &app) {
 
     Shape *shapes[PART_COUNT];
     for (uint32_t part = 0; part < PART_COUNT; part++) {
-        shapes[part] = app::keep(app, box::create({.half_extents = vec3f::load(state.settings.parts[part].half_extents), .convex_radius = 0.05f,
+        shapes[part] = app::keep(app, box::create({.half_extents = vec3f::load(state.settings.parts[part].half_extents),
                                                    .density = state.settings.density}));
     }
     for (int i = 0; i < RAGDOLL_COUNT; i++) {
@@ -312,8 +313,8 @@ static void grab(App &app, const Ray &pointer) {
     query::cast_ray(*app.world, state.collector, cast_ray::default_settings(), ray, state.filter);
     const CastRayHit *hit = cast_ray::hit(state.collector);
     if (hit == nullptr) return;
-    RigidBody *body = rigid_body::get(*app.world, hit->body_id_b);
-    if (body == nullptr || body->motion_type != MotionType::DYNAMIC) return;
+    const BodyId body = hit->body_id_b;
+    if (!rigid_body::is_valid(*app.world, body) || rigid_body::get_motion_type(*app.world, body) != MotionType::DYNAMIC) return;
 
     const Float3 point = vec::scale_and_add(pointer.origin, pointer.direction, RAY_LENGTH * hit->fraction);
     state.plane_point = point;
@@ -321,10 +322,9 @@ static void grab(App &app, const Ray &pointer) {
     state.pointer_position = point;
     const Vec3f anchor = vec3f::load(point);
     rigid_body::set_position(*app.world, state.pointer, anchor, false);
-    app::snap(app, *state.pointer);
+    app::snap(app, state.pointer);
     state.drag = distance_constraint::create(*app.world, state.pointer, body,
-                                             {.point_a = anchor, .point_b = anchor, .min_distance = 0.0f, .max_distance = 1.0f,
-                                              .constraint_priority = 100});
+                                             {.point_a = anchor, .point_b = anchor, .min_distance = 0.0f, .max_distance = 1.0f});
     state.dragging = true;
     rigid_body::wake(*app.world, body);
 }
@@ -350,29 +350,10 @@ static void update_frame(App &app, float) {
 
 static void ui(App &) { ImGui::TextUnformatted(state.dragging ? "click to let go" : "click a ragdoll to grab it"); }
 
-/** world::step, rejecting the pairs of bodies a constraint joins: the joined parts of a ragdoll pass through each other */
-static void step_world(App &app, float delta_time) {
-    World &world = *app.world;
-    update::step_begin(world, delta_time);
-    do {
-        const uint32_t first_pair = world.events.pairs.length;
-        update::find_pairs(world);
-        for (uint32_t i = first_pair; i < world.events.pairs.length; i++) {
-            PairEvent &pair = world.events.pairs[i];
-            const RigidBody *body_a = rigid_body::get(world, pair.body_id_a);
-            const RigidBody *body_b = rigid_body::get(world, pair.body_id_b);
-            if (body_a && body_b && rigid_body::bodies_share_constraint(body_a, body_b)) pair.rejected = true;
-        }
-        update::narrowphase(world);
-    } while (world.events.woken > 0);
-    update::solve(world);
-    update::step_end(world);
-}
-
 static void shutdown(App &) {
     state.collector = {};
     state.filter = {};
 }
 
-static const Example EXAMPLE_RAGDOLL = {"Ragdoll", init, step, update_frame, ui, shutdown, step_world};
+static const Example EXAMPLE_RAGDOLL = {"Ragdoll", init, step, update_frame, ui, shutdown, nullptr};
 static const examples::Registration REGISTERED(EXAMPLE_RAGDOLL);

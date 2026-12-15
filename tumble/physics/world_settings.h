@@ -6,39 +6,31 @@
 #include "tumble/math/types.h"
 #include "tumble/math/vec3f.h"
 #include "tumble/physics/layers.h"
+#include "tumble/physics/tasks.h"
 
 TUMBLE_NAMESPACE_BEGIN
 
 struct WorldSettings {
-    struct Contacts {
-        /** squared distance between an old and a new contact point under which the warm start impulse carries over, m2 (1 cm) */
-        float contact_point_preserve_lambda_max_dist_sq = 0.01f * 0.01f;
-    };
-
     struct Narrowphase {
         /** closer than this is colliding (gjk), m */
         float collision_tolerance = 1e-4f;
-        /** epa stops when the squared distance changes by less than this fraction of the depth squared */
-        float penetration_tolerance = 1e-4f;
-        bool return_deepest_point = false;
-        /** only active edges collide, so a mesh's shared edges give no ghost collisions */
+        /** a mesh's contact on an edge or vertex that is not active takes the triangle's normal, so its shared edges give no ghost collisions */
         bool collide_only_with_active_edges = true;
         /** speculative contacts are found within this distance, m (2 cm); too big gives ghost collisions */
         float speculative_contact_distance = 0.02f;
-        /** points within this distance are on one plane when a manifold is built between two faces, m (1 mm) */
-        float manifold_tolerance = 1e-3f;
         /** the simulation's own collides see back facing triangles */
         bool collide_with_backfaces = false;
-        /** manifolds of different sub shapes with similar normals merge; a body can turn it off for itself */
+        /** the triangles of a mesh and the hits of a user shape with similar normals merge into one manifold; a body can turn it off for itself */
         bool use_manifold_reduction = true;
-        /** cos of the largest angle between normals that still merge (5 degrees) */
+        /** cos of the largest angle between normals that still merge, and between a manifold and the last step's that it continues (5 degrees) */
         float normal_cos_max_delta_rotation = 0.996194698f;
-        /** a pair that barely moved reuses last step's manifolds without a narrowphase */
-        bool use_body_pair_contact_cache = true;
-        /** squared change of the relative translation that invalidates the pair cache, m2 (1 mm) */
-        float body_pair_cache_max_delta_position_sq = 1e-6f;
-        /** cos(max angle / 2) of the relative rotation change that invalidates it (1 degree) */
-        float body_pair_cache_cos_max_delta_rotation_div_2 = 0.999847695f;
+        /**
+         * a pair keeps last step's manifolds while neither body has turned 10 degrees since its last narrowphase and
+         * the bodies' relative motion, their turn across their extents included, stays inside this distance, m (5 cm);
+         * a pair it found apart stays apart inside the smaller of this and the speculative distance. 0 runs the narrowphase
+         * every step
+         */
+        float contact_recycle_distance = 0.05f;
         /** squared distance under which two vertices are one for the internal edge removal, m2 */
         float internal_edge_removal_vertex_tolerance_sq = 1e-8f;
     };
@@ -46,17 +38,17 @@ struct WorldSettings {
     struct Solver {
         /** below this relative normal velocity restitution is 0, so things settle, m/s */
         float min_velocity_for_restitution = 1.0f;
-        /** at least 2 for friction, which uses the step before's normal impulse */
-        uint32_t velocity_iterations = 10;
-        uint32_t position_iterations = 2;
+        /** relaxing passes per substep */
+        uint32_t relax_passes = 1;
+        /** biased passes per substep, which push out penetration and joint drift */
+        uint32_t push_passes = 1;
         bool warm_starting = true;
-        /** allowed sinking, m (2 cm), against jitter in stacks */
-        float penetration_slop = 0.02f;
-        /** the fraction of the position error corrected per update */
-        float baumgarte_factor = 0.2f;
-        float warm_start_impulse_ratio = 1.0f;
-        /** the most one position iteration corrects, m (20 cm) */
-        float max_penetration_distance = 0.2f;
+        uint32_t substeps = 4;
+        /** contact stiffness, capped at an eighth of the substep rate */
+        float contact_hertz = 30.0f;
+        float contact_damping_ratio = 10.0f;
+        /** the fastest a biased pass pushes penetrating bodies apart, m/s */
+        float contact_push_max_velocity = 3.0f;
     };
 
     struct Sleeping {
@@ -72,19 +64,36 @@ struct WorldSettings {
         float linear_cast_threshold = 0.05f;
         /** the fraction of the inner radius a cast may penetrate */
         float linear_cast_max_penetration = 0.25f;
-        /** m/s */
-        float min_velocity_for_restitution = 1.0f;
+        /** how far a continuously cast body may end inside what it hits, m (2 cm) */
+        float max_penetration = 0.02f;
+        /** points within this distance are on one plane when a cast's manifold is built between two faces, m (1 mm) */
+        float manifold_tolerance = 1e-3f;
+    };
+
+    struct Tasks {
+        /**
+         * the threads a step spreads its work over, the one that calls it included, at most MAX_WORKER_COUNT. 1 runs all of it
+         * on the calling thread. the results and their order are the same for every count, provided a contact listener's callbacks
+         * are functions of their arguments alone: with more than one worker they may be called from several threads at once
+         */
+        uint32_t worker_count = 1;
+        /** with finish_task, how a step hands work to other threads: with either missing the step runs it all on the calling thread */
+        EnqueueTask enqueue_task = nullptr;
+        FinishTask finish_task = nullptr;
+        /** passed to both callbacks, for the task system's own state */
+        void *user_task_context = nullptr;
     };
 
     Layers layers;
     /** m/s2 */
     Vec3f gravity = vec3f::make(0.0f, -9.81f, 0.0f);
     bool gravity_enabled = true;
-    Contacts contacts;
     Narrowphase narrowphase;
     Solver solver;
     Sleeping sleeping;
     Ccd ccd;
+    Tasks tasks;
+    uint64_t (*clock_ns)() = nullptr;
 };
 
 namespace world_settings {

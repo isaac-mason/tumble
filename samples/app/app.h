@@ -121,14 +121,14 @@ struct LabelStyle {
 void label(const App &app, tumble::Float3 at, const char *text, const LabelStyle &style = {});
 
 /** the body as drawn: from its pose as the last step began to its pose now, by alpha */
-BodyPose pose(const App &app, const tumble::RigidBody &body);
+BodyPose pose(const App &app, tumble::BodyId body);
 /** the body drawn where it is rather than swept there: after moving it other than by stepping (a respawn, a reset) */
-void snap(App &app, const tumble::RigidBody &body);
+void snap(App &app, tumble::BodyId body);
 /** a value an example moves in its steps, from what it was as the last step began to what it is now, by alpha */
 tumble::Float3 blend(const App &app, tumble::Float3 before, tumble::Float3 now);
 tumble::Float4 blend(const App &app, tumble::Float4 before, tumble::Float4 now);
 
-void set_color(App &app, const tumble::RigidBody *body, tumble::Color color);
+void set_color(App &app, tumble::BodyId body, tumble::Color color);
 DrawList &frame(App &app);
 double now_milliseconds();
 

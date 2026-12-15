@@ -4,8 +4,10 @@
 #include "tumble/math/quatf.h"
 #include "tumble/math/scalar.h"
 #include "tumble/math/vec3f.h"
-#include "tumble/physics/body/motion_properties.h"
+#include "tumble/math/vec4f.h"
 #include "tumble/physics/body/rigid_body.h"
+#include "tumble/physics/constraints/joint_rows.h"
+#include "tumble/physics/constraints/constraint_part/swing_twist_constraint_part.h"
 #include "tumble/physics/world.h"
 #include "tumble/util/assert.h"
 
@@ -13,42 +15,43 @@ TUMBLE_NAMESPACE_BEGIN
 
 namespace cone_constraint {
 
-
-static bool is_body_live(const Bodies &bodies, uint32_t index) {
-    return index < bodies.pool.length && bodies.pool[index] != nullptr && bodies.sequences[index] != bodies::SLOT_FREE;
+static void zero_impulses(ConeConstraint &constraint) {
+    constraint.linear_impulse = vec3f::zero();
+    constraint.swing_impulse = 0.0f;
 }
 
-/** creates default cone constraint */
 static ConeConstraint make_cone_constraint() {
-    ConeConstraint constraint;
+    ConeConstraint constraint = {};
     constraint.base = constraints::make_constraint_base();
-    constraint.local_space_position1 = vec3f::zero();
-    constraint.local_space_position2 = vec3f::zero();
     constraint.local_space_twist_axis1 = vec3f::axis_x();
     constraint.local_space_twist_axis2 = vec3f::axis_x();
-    // 0 degrees: no swing allowed by default
+    constraint.local_space_frame1 = quatf::identity();
+    constraint.local_space_frame2 = quatf::identity();
     constraint.cos_half_cone_angle = 1.0f;
-    constraint.world_space_rotation_axis = vec3f::axis_y();
-    constraint.cos_theta = 1.0f;
-    constraint.point_constraint_part = point_constraint_part::create();
-    constraint.angle_constraint_part = angle_constraint_part::create();
+    zero_impulses(constraint);
     return constraint;
 }
 
-/** reset constraint state for pooling reuse */
 static void reset_constraint(ConeConstraint &constraint) {
     constraint.base.enabled = true;
-    constraint.base.sleeping = false;
     constraint.base.pooled = false;
-    point_constraint_part::deactivate(constraint.point_constraint_part);
-    angle_constraint_part::deactivate(constraint.angle_constraint_part);
+    zero_impulses(constraint);
 }
 
-ConstraintId create(World &world, RigidBody *body_a, RigidBody *body_b,
+static Quatf rotation_of_axis_z(Vec3f axis) {
+    const Vec3f x = vec3f::perpendicular(axis);
+    const Vec3f y = vec3f::cross(axis, x);
+    return quatf::normalize(quatf::from_mat4(mat4f::make_columns({x.v}, {y.v}, {axis.v}, vec4f::make(0.0f, 0.0f, 0.0f, 1.0f))));
+}
+
+ConstraintId create(World &world, BodyId body_id_a, BodyId body_id_b,
                     const ConeConstraintSettings &settings) {
+    TUMBLE_ASSERT(!world::is_stepping(world));
     Constraints &constraints = world.constraints;
-    TUMBLE_ASSERT(is_body_live(world.bodies, body_a->index) && world.bodies.pool[body_a->index] == body_a);
-    TUMBLE_ASSERT(is_body_live(world.bodies, body_b->index) && world.bodies.pool[body_b->index] == body_b);
+    RigidBody *body_a = bodies::get(world.bodies, body_id_a);
+    RigidBody *body_b = bodies::get(world.bodies, body_id_b);
+    TUMBLE_ASSERT(body_a != nullptr && body_b != nullptr);
+    if (body_a == nullptr || body_b == nullptr) return constraint_id::INVALID_CONSTRAINT_ID;
     Constraints::Pool &pool = constraints::ensure_pool(constraints, ConstraintType::CONE);
 
     const uint32_t index = constraints::allocate_index(pool);
@@ -62,9 +65,7 @@ ConstraintId create(World &world, RigidBody *body_a, RigidBody *body_b,
     constraint.base.index = index;
     constraint.base.sequence = sequence;
 
-    constraint.base.constraint_priority = settings.constraint_priority;
-    constraint.base.num_velocity_steps_override = settings.num_velocity_steps_override;
-    constraint.base.num_position_steps_override = settings.num_position_steps_override;
+    constraints::apply_settings(constraint.base, settings);
 
     constraint.base.body_index_a = body_a->index;
     constraint.base.body_index_b = body_b->index;
@@ -74,17 +75,14 @@ ConstraintId create(World &world, RigidBody *body_a, RigidBody *body_b,
 
     set_half_cone_angle(constraint, settings.half_cone_angle);
 
-    // the rotation axis starts perpendicular to the twist axis, for when the twist axes align in the first step
-    constraint.world_space_rotation_axis = vec3f::perpendicular(twist_axis1);
-
     if (settings.space == ConstraintSpace::WORLD) {
-        const Quatf inv_quat_a = quatf::conjugate(body_a->quaternion);
-        const Quatf inv_quat_b = quatf::conjugate(body_b->quaternion);
+        const Quatf inv_quat_a = quatf::conjugate(bodies::sim(world.bodies, *body_a).quaternion);
+        const Quatf inv_quat_b = quatf::conjugate(bodies::sim(world.bodies, *body_b).quaternion);
 
         constraint.local_space_position1 =
-            vec3f::transform_quat(vec3f::subtract(settings.point_a, body_a->center_of_mass_position), inv_quat_a);
+            vec3f::transform_quat(vec3f::subtract(settings.point_a, bodies::sim(world.bodies, *body_a).center_of_mass_position), inv_quat_a);
         constraint.local_space_position2 =
-            vec3f::transform_quat(vec3f::subtract(settings.point_b, body_b->center_of_mass_position), inv_quat_b);
+            vec3f::transform_quat(vec3f::subtract(settings.point_b, bodies::sim(world.bodies, *body_b).center_of_mass_position), inv_quat_b);
 
         constraint.local_space_twist_axis1 = vec3f::transform_quat(twist_axis1, inv_quat_a);
         constraint.local_space_twist_axis2 = vec3f::transform_quat(twist_axis2, inv_quat_b);
@@ -93,18 +91,12 @@ ConstraintId create(World &world, RigidBody *body_a, RigidBody *body_b,
         constraint.local_space_position2 = settings.point_b;
         constraint.local_space_twist_axis1 = twist_axis1;
         constraint.local_space_twist_axis2 = twist_axis2;
-
-        // the initial rotation axis came from a body space twist axis: take it to world space
-        constraint.world_space_rotation_axis = vec3f::transform_quat(constraint.world_space_rotation_axis, body_a->quaternion);
     }
+    constraint.local_space_frame1 = rotation_of_axis_z(constraint.local_space_twist_axis1);
+    constraint.local_space_frame2 = rotation_of_axis_z(constraint.local_space_twist_axis2);
 
-    // track constraint on both bodies
-    const ConstraintId id = constraint.base.id;
-    body_a->constraint_ids.push(id);
-    if (body_a != body_b) body_b->constraint_ids.push(id);
-    constraints::add_to_list(constraints, constraint.base);
-
-    return id;
+    constraints::link(world, constraint.base, *body_a, *body_b);
+    return constraint.base.id;
 }
 
 ConeConstraint *get(World &world, ConstraintId id) {
@@ -114,108 +106,110 @@ ConeConstraint *get(World &world, ConstraintId id) {
 
 void set_half_cone_angle(ConeConstraint &constraint, float half_cone_angle) {
     TUMBLE_ASSERT(half_cone_angle >= 0.0f && half_cone_angle <= scalar::PI);
+    constraint.half_cone_angle = half_cone_angle;
     constraint.cos_half_cone_angle = scalar::cos(half_cone_angle);
 }
 
 float get_cos_half_cone_angle(const ConeConstraint &constraint) { return constraint.cos_half_cone_angle; }
 
-float get_half_cone_angle(const ConeConstraint &constraint) { return scalar::acos(constraint.cos_half_cone_angle); }
+float get_half_cone_angle(const ConeConstraint &constraint) { return constraint.half_cone_angle; }
 
-/** whether the cone limit is violated, and if so the angle part set up about the axis that closes the swing */
-static void calculate_rotation_constraint_properties(ConeConstraint &constraint, RigidBody &body_a, RigidBody &body_b) {
-    // twist axes in world space
-    const Vec3f twist1 = vec3f::transform_quat(constraint.local_space_twist_axis1, body_a.quaternion);
-    const Vec3f twist2 = vec3f::transform_quat(constraint.local_space_twist_axis2, body_b.quaternion);
+static bool has_cone_limit(const ConeConstraint &constraint) { return constraint.half_cone_angle < scalar::PI; }
 
-    constraint.cos_theta = vec3f::dot(twist1, twist2);
+void prepare(ConeConstraint &constraint, Bodies &bodies, const JointContext &context) {
+    const ConstraintBase &base = constraint.base;
+    const RigidBody &body_a = *bodies.pool[base.body_index_a];
+    const RigidBody &body_b = *bodies.pool[base.body_index_b];
 
-    if (constraint.cos_theta < constraint.cos_half_cone_angle) {
-        // rotation axis is t2 x t1
-        const Vec3f rotation_axis = vec3f::cross(twist2, twist1);
+    constraint.frame_a = quatf::multiply(bodies::sim(bodies, body_a).quaternion, constraint.local_space_frame1);
+    constraint.frame_b = quatf::multiply(bodies::sim(bodies, body_b).quaternion, constraint.local_space_frame2);
+    constraint.anchor_a = joint_solver::rotate(bodies::sim(bodies, body_a).quaternion, constraint.local_space_position1);
+    constraint.anchor_b = joint_solver::rotate(bodies::sim(bodies, body_b).quaternion, constraint.local_space_position2);
+    constraint.delta_center = vec3f::subtract(bodies::sim(bodies, body_b).center_of_mass_position, bodies::sim(bodies, body_a).center_of_mass_position);
 
-        // twist axes parallel, no axis of their own: keep last step's
-        const float len = vec3f::length(rotation_axis);
-        if (len > 0.0f) constraint.world_space_rotation_axis = vec3f::scale(rotation_axis, 1.0f / len);
+    const Vec3f cone_axis = joint_solver::rotate(constraint.frame_a, vec3f::axis_z());
+    const Vec3f twist_axis = joint_solver::rotate(constraint.frame_b, vec3f::axis_z());
 
-        angle_constraint_part::calculate_constraint_properties(constraint.angle_constraint_part, body_a, body_b,
-                                                               constraint.world_space_rotation_axis);
+    if (has_cone_limit(constraint)) {
+        const Vec3f swing_axis = swing_twist_constraint_part::cone_swing_axis(cone_axis, twist_axis);
+        const float k = vec3f::dot(swing_axis, mat4f::multiply3x3_vec(mat4f::add(base.inv_inertia_a, base.inv_inertia_b), swing_axis));
+        constraint.swing_mass = k > 0.0f ? 1.0f / k : 0.0f;
+        constraint.swing_axis = swing_axis;
     } else {
-        // inside the cone: no angular limit
-        angle_constraint_part::deactivate(constraint.angle_constraint_part);
+        constraint.swing_impulse = 0.0f;
+    }
+
+    if (!context.warm_starting) {
+        zero_impulses(constraint);
+    } else if (base.fixed_rotation) {
+        constraint.swing_impulse = 0.0f;
     }
 }
 
-void setup_velocity(ConeConstraint &constraint, Bodies &bodies, float delta_time) {
-    (void)delta_time;
-    if (!is_body_live(bodies, constraint.base.body_index_a) || !is_body_live(bodies, constraint.base.body_index_b)) return;
-    RigidBody &body_a = *bodies.pool[constraint.base.body_index_a];
-    RigidBody &body_b = *bodies.pool[constraint.base.body_index_b];
+Vec3f get_linear_impulse(const ConeConstraint &constraint) { return constraint.linear_impulse; }
 
-    const Mat4f rotation_a = mat4f::from_quat(body_a.quaternion);
-    const Mat4f rotation_b = mat4f::from_quat(body_b.quaternion);
-    point_constraint_part::calculate_constraint_properties(constraint.point_constraint_part, body_a, rotation_a,
-                                                           constraint.local_space_position1, body_b, rotation_b,
-                                                           constraint.local_space_position2, bodies.step_stamp);
+Vec3f get_angular_impulse(const ConeConstraint &constraint) { return vec3f::scale(constraint.swing_axis, -constraint.swing_impulse); }
 
-    calculate_rotation_constraint_properties(constraint, body_a, body_b);
+void warm_start(ConeConstraint &constraint, const JointContext &context) {
+    const ConstraintBase &base = constraint.base;
+    JointVelocities v = joint_solver::load_velocities(context, base.body_a, base.body_b);
+    const Vec3f r_a = joint_solver::rotate(joint_solver::delta(context, base.body_a).rotation, constraint.anchor_a);
+    const Vec3f r_b = joint_solver::rotate(joint_solver::delta(context, base.body_b).rotation, constraint.anchor_b);
+
+    const Vec3f angular_impulse = get_angular_impulse(constraint);
+
+    v.linear_a = vec3f::scale_and_add(v.linear_a, constraint.linear_impulse, -base.inv_mass_a);
+    v.angular_a = vec3f::subtract(v.angular_a, mat4f::multiply3x3_vec(base.inv_inertia_a, vec3f::add(vec3f::cross(r_a, constraint.linear_impulse), angular_impulse)));
+    v.linear_b = vec3f::scale_and_add(v.linear_b, constraint.linear_impulse, base.inv_mass_b);
+    v.angular_b = vec3f::add(v.angular_b, mat4f::multiply3x3_vec(base.inv_inertia_b, vec3f::add(vec3f::cross(r_b, constraint.linear_impulse), angular_impulse)));
+    joint_solver::store_velocities(context, base.body_a, base.body_b, v);
 }
 
-void warm_start_velocity(ConeConstraint &constraint, Bodies &bodies, float warm_start_impulse_ratio) {
-    if (!is_body_live(bodies, constraint.base.body_index_a) || !is_body_live(bodies, constraint.base.body_index_b)) return;
-    RigidBody &body_a = *bodies.pool[constraint.base.body_index_a];
-    RigidBody &body_b = *bodies.pool[constraint.base.body_index_b];
+void solve(ConeConstraint &constraint, const JointContext &context, bool use_bias) {
+    const ConstraintBase &base = constraint.base;
+    const BodyState &delta_a = joint_solver::delta(context, base.body_a);
+    const BodyState &delta_b = joint_solver::delta(context, base.body_b);
+    JointVelocities v = joint_solver::load_velocities(context, base.body_a, base.body_b);
 
-    point_constraint_part::warm_start(constraint.point_constraint_part, body_a, body_b, warm_start_impulse_ratio);
+    if (!base.fixed_rotation && has_cone_limit(constraint)) {
+        const Quatf quat_a = quatf::multiply(delta_a.rotation, constraint.frame_a);
+        const Quatf quat_b = quatf::multiply(delta_b.rotation, constraint.frame_b);
+        const float swing_angle = joint_solver::swing_angle(joint_solver::inverse_multiply(quat_a, quat_b));
+        const Vec3f swing_axis = constraint.swing_axis;
 
-    if (angle_constraint_part::is_active(constraint.angle_constraint_part)) {
-        angle_constraint_part::warm_start(constraint.angle_constraint_part, body_a, body_b, warm_start_impulse_ratio);
-    }
-}
+        const float c = constraint.half_cone_angle - swing_angle;
+        float bias = 0.0f;
+        float mass_scale = 1.0f;
+        float impulse_scale = 0.0f;
+        if (c > 0.0f) {
+            bias = c * context.inv_substep_time;
+        } else if (use_bias) {
+            bias = base.softness.bias_rate * c;
+            mass_scale = base.softness.mass_scale;
+            impulse_scale = base.softness.impulse_scale;
+        }
 
-bool solve_velocity(ConeConstraint &constraint, Bodies &bodies, float delta_time) {
-    (void)delta_time;
-    if (!is_body_live(bodies, constraint.base.body_index_a) || !is_body_live(bodies, constraint.base.body_index_b)) return false;
-    RigidBody &body_a = *bodies.pool[constraint.base.body_index_a];
-    RigidBody &body_b = *bodies.pool[constraint.base.body_index_b];
+        const float swing_cdot = -vec3f::dot(vec3f::subtract(v.angular_b, v.angular_a), swing_axis);
+        const float old_impulse = constraint.swing_impulse;
+        const float delta_impulse =
+            scalar::max(-mass_scale * constraint.swing_mass * (swing_cdot + bias) - impulse_scale * old_impulse, -old_impulse);
+        constraint.swing_impulse = old_impulse + delta_impulse;
 
-    const bool pos = point_constraint_part::solve_velocity_constraint(constraint.point_constraint_part, body_a, body_b);
-
-    // the limit only pushes the axes back into the cone: lambda >= 0
-    bool rot = false;
-    if (angle_constraint_part::is_active(constraint.angle_constraint_part)) {
-        rot = angle_constraint_part::solve_velocity_constraint(constraint.angle_constraint_part, body_a, body_b,
-                                                               constraint.world_space_rotation_axis, 0.0f, scalar::FLOAT_MAX);
-    }
-
-    return pos || rot;
-}
-
-bool solve_position(ConeConstraint &constraint, Bodies &bodies, float delta_time, float baumgarte) {
-    (void)delta_time;
-    if (!is_body_live(bodies, constraint.base.body_index_a) || !is_body_live(bodies, constraint.base.body_index_b)) return false;
-    RigidBody &body_a = *bodies.pool[constraint.base.body_index_a];
-    RigidBody &body_b = *bodies.pool[constraint.base.body_index_b];
-
-    const Mat4f rotation_a = mat4f::from_quat(body_a.quaternion);
-    const Mat4f rotation_b = mat4f::from_quat(body_b.quaternion);
-    point_constraint_part::calculate_constraint_properties(constraint.point_constraint_part, body_a, rotation_a,
-                                                           constraint.local_space_position1, body_b, rotation_b,
-                                                           constraint.local_space_position2, motion_properties::STEP_STAMP_NONE);
-    const bool pos = point_constraint_part::solve_position_constraint(constraint.point_constraint_part, body_a, body_b, baumgarte);
-
-    calculate_rotation_constraint_properties(constraint, body_a, body_b);
-    bool rot = false;
-    if (angle_constraint_part::is_active(constraint.angle_constraint_part)) {
-        // cos theta - cos half cone angle, negative while violated
-        rot = angle_constraint_part::solve_position_constraint(constraint.angle_constraint_part, body_a, body_b,
-                                                               constraint.cos_theta - constraint.cos_half_cone_angle, baumgarte);
+        const Vec3f angular_impulse = vec3f::scale(swing_axis, -delta_impulse);
+        v.angular_a = vec3f::subtract(v.angular_a, mat4f::multiply3x3_vec(base.inv_inertia_a, angular_impulse));
+        v.angular_b = vec3f::add(v.angular_b, mat4f::multiply3x3_vec(base.inv_inertia_b, angular_impulse));
     }
 
-    return pos || rot;
+    {
+        const Vec3f r_a = joint_solver::rotate(delta_a.rotation, constraint.anchor_a);
+        const Vec3f r_b = joint_solver::rotate(delta_b.rotation, constraint.anchor_b);
+        joint_rows::solve_point_lock(v, base, delta_a, delta_b, r_a, r_b, constraint.delta_center, constraint.linear_impulse, use_bias);
+    }
+
+    joint_solver::store_velocities(context, base.body_a, base.body_b, v);
 }
 
 void notify_shape_changed(ConeConstraint &constraint, BodyId body_id, Vec3f delta_com) {
-    // separate tests, not an else-if: a constraint between a body and itself moves both points
     const uint32_t body_index = body_id::index(body_id);
     if (constraint.base.body_index_a == body_index)
         constraint.local_space_position1 = vec3f::subtract(constraint.local_space_position1, delta_com);
@@ -223,24 +217,11 @@ void notify_shape_changed(ConeConstraint &constraint, BodyId body_id, Vec3f delt
         constraint.local_space_position2 = vec3f::subtract(constraint.local_space_position2, delta_com);
 }
 
-void reset_warm_start(ConeConstraint &constraint) {
-    point_constraint_part::deactivate(constraint.point_constraint_part);
-    angle_constraint_part::deactivate(constraint.angle_constraint_part);
-}
+void reset_warm_start(ConeConstraint &constraint) { zero_impulses(constraint); }
 
-void get_iteration_overrides(Constraints::IterationOverrides &out, const ConeConstraint &constraint) {
-    out.velocity = constraint.base.num_velocity_steps_override;
-    out.position = constraint.base.num_position_steps_override;
-}
+Vec3f get_total_lambda_position(const ConeConstraint &constraint) { return constraint.linear_impulse; }
 
-void get_sort_fields(Constraints::SortFields &out, const ConeConstraint &constraint) {
-    out.priority = constraint.base.constraint_priority;
-    out.index = constraint.base.list_index;
-}
-
-Vec3f get_total_lambda_position(const ConeConstraint &constraint) { return constraint.point_constraint_part.total_lambda; }
-
-float get_total_lambda_rotation(const ConeConstraint &constraint) { return constraint.angle_constraint_part.total_lambda; }
+float get_total_lambda_rotation(const ConeConstraint &constraint) { return constraint.swing_impulse; }
 
 }  // namespace cone_constraint
 

@@ -68,6 +68,9 @@ void update(Shape *shape);
 
 /** the child list of a compound or a static compound */
 const collections::Array<CompoundShape::Child> &children_of(const Shape *shape);
+void get_leaf(ShapeLeaf &leaf, const Shape *shape, uint32_t index);
+/** every child whose bounds meet the box, in the compound's unscaled space */
+void for_each_leaf_index(const Shape *shape, const AABox &bounds, LeafIndexVisitor visit, void *context);
 /** a child's world transform: the parent's scale applies to the child's position and passes on unchanged */
 void child_transform(Transform &out, const Transform &parent, const CompoundShape::Child &child);
 

@@ -1,9 +1,11 @@
+#include "physics/validate_islands.h"
 #include "test.h"
 
 #include "physics/world_test_scene.h"
 #include "test_math.h"
 #include "tumble/math/scalar.h"
 #include "tumble/math/simd.h"
+#include "tumble/physics/islands.h"
 #include "tumble/physics/shapes/convex_hull.h"
 #include "tumble/physics/shapes/triangle_mesh.h"
 #include "tumble/physics/shapes/utils/triangle_mesh_builder.h"
@@ -156,15 +158,12 @@ void hash_pile(Hash &hash) {
     settings = {};
     add_body(scene, make_ground(), MotionType::STATIC, {0.0f, 0.0f, 0.0f});
 
-    // a small hull walks every point; a large one climbs its adjacency
     Vec3f small_points[24];
     Vec3f large_points[60];
     fibonacci_sphere(small_points, 24, 0.5f);
     fibonacci_sphere(large_points, 60, 0.6f);
-    const ConvexHullShapeSettings small_hull = {
-        .positions = small_points, .num_positions = 24, .bake_support_adjacency = ConvexHullShape::BakeSupportAdjacency::NEVER};
-    const ConvexHullShapeSettings large_hull = {
-        .positions = large_points, .num_positions = 60, .bake_support_adjacency = ConvexHullShape::BakeSupportAdjacency::ALWAYS};
+    const ConvexHullShapeSettings small_hull = {.positions = small_points, .num_positions = 24};
+    const ConvexHullShapeSettings large_hull = {.positions = large_points, .num_positions = 60};
 
     for (uint32_t i = 0; i < 20; i++) {
         const Float3 position = {0.09f * (float)(i % 3) - 0.1f, 1.0f + 1.15f * (float)i, 0.05f * (float)(i % 4) - 0.08f};
@@ -183,14 +182,15 @@ void hash_pile(Hash &hash) {
 
     for (uint32_t step = 0; step < 300; step++) {
         step_world(*scene.world);
+        TUMBLE_ASSERT(islands::validate(*scene.world));
         const Bodies &bodies = scene.world->bodies;
         for (uint32_t i = 0; i < bodies.pool.length; i++) {
             const RigidBody *body = bodies.pool[i];
             if (body == nullptr) continue;
-            hash.vec3(body->position);
-            hash.quat(body->quaternion);
-            hash.vec3(body->motion_properties.linear_velocity);
-            hash.vec3(body->motion_properties.angular_velocity);
+            hash.vec3(bodies::sim(bodies, *body).position);
+            hash.quat(bodies::sim(bodies, *body).quaternion);
+            hash.vec3(bodies::linear_velocity(bodies, *body));
+            hash.vec3(bodies::angular_velocity(bodies, *body));
         }
     }
 }
@@ -205,6 +205,6 @@ uint32_t digest() {
 }
 
 /** a change that moves any bit of the primitives or the pile changes this; the runners print the new value */
-constexpr uint32_t PINNED_DIGEST = 0xaebcf3d7u;
+constexpr uint32_t PINNED_DIGEST = 0x68437957u;
 
 void test_digest_matches_the_pin(TestCtx &ctx) { CHECK(ctx, digest() == PINNED_DIGEST); }

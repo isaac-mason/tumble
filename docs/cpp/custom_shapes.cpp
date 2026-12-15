@@ -13,11 +13,13 @@ struct EllipsoidShape : Shape {
     static constexpr ShapeType TYPE = SHAPE_ELLIPSOID;
     Vec3f radii;
     float density;
+    // what it collides as: a hull of points on its surface
+    Ref<Shape> hull;
 };
 /* SNIPPET_END: data */
 
 /* SNIPPET_START: support */
-// gjk and epa see a convex shape only through its support, which is the farthest point in a
+// rays and shape casts see a convex shape through its support, which is the farthest point in a
 // direction. for radii r and a local direction d, it is r^2 d / |r d|, per component
 Vec3f ellipsoid_support(Support &support, Vec3f direction) {
     const Vec3f local = support::to_local_direction(support, direction);
@@ -34,14 +36,21 @@ Vec3f ellipsoid_support(Support &support, Vec3f direction) {
     return support::to_caller_space(support, rounded);
 }
 
-// the shape has no rounding, so both modes give the whole shape
-void ellipsoid_set_support(Support &out, const Shape *shape, SupportFunctionMode, Vec3f scale) {
+// the shape has no core to round, so its radius is 0
+void ellipsoid_set_support(Support &out, const Shape *shape, Vec3f scale) {
     out.get_support = ellipsoid_support;
     out.has_transform = false;
     out.add_radius = 0.0f;
-    out.convex_radius = 0.0f;
+    out.radius = 0.0f;
     out.user.data = shape;
     out.user.scale = scale;
+}
+
+// contacts are made between spheres, capsules and polytopes. the ellipsoid collides as its hull
+bool ellipsoid_geometry(
+        ConvexGeometry &out, const Shape *shape, Vec3f scale, PolytopeScratch &scratch) {
+    const Shape *hull = shapes::as<EllipsoidShape>(shape).hull;
+    return convex::hull_geometry(out, hull, scale, scratch);
 }
 /* SNIPPET_END: support */
 
@@ -129,13 +138,17 @@ void ellipsoid_draw(DebugDraw &out, const Shape *shape, const Transform &transfo
 
 /* SNIPPET_START: def */
 /** frees a shape of the type when the last Ref to it lets go */
-void destroy_ellipsoid(Shape *shape) { shapes::release<EllipsoidShape>(shape); }
+void destroy_ellipsoid(Shape *shape) {
+    shapes::as<EllipsoidShape>(shape).hull = nullptr;
+    shapes::release<EllipsoidShape>(shape);
+}
 
 ShapeDef ellipsoid_def() {
     ShapeDef def = {};
     def.type = SHAPE_ELLIPSOID;
     def.destroy = destroy_ellipsoid;
     def.set_support = ellipsoid_set_support;
+    def.get_convex_geometry = ellipsoid_geometry;
     def.compute_mass_properties = ellipsoid_mass_properties;
     def.get_surface_normal = ellipsoid_surface_normal;
     def.get_supporting_face = ellipsoid_supporting_face;
@@ -155,6 +168,22 @@ Shape *create_ellipsoid(Vec3f radii, float density) {
     if (shape == nullptr) return nullptr;
     shape->radii = radii;
     shape->density = density;
+    // 8 rings of 12 points and the two poles
+    Vec3f points[98];
+    uint32_t count = 0;
+    points[count++] = vec3f::make(0.0f, vec3f::y(radii), 0.0f);
+    points[count++] = vec3f::make(0.0f, -vec3f::y(radii), 0.0f);
+    for (int ring = 1; ring <= 8; ring++) {
+        const float polar = scalar::PI * (float)ring / 9.0f;
+        for (int i = 0; i < 12; i++) {
+            const float azimuth = 2.0f * scalar::PI * (float)i / 12.0f;
+            const float ring_radius = scalar::sin(polar);
+            const Vec3f unit = vec3f::make(ring_radius * scalar::cos(azimuth), scalar::cos(polar),
+                                           ring_radius * scalar::sin(azimuth));
+            points[count++] = vec3f::multiply(unit, radii);
+        }
+    }
+    shape->hull = convex_hull::create({.positions = points, .num_positions = count});
     shape->aabb = aabox::make(vec3f::negate(radii), radii);
     shape->center_of_mass = vec3f::zero();
     shape->volume = 4.0f / 3.0f * scalar::PI * vec3f::x(radii) * vec3f::y(radii) * vec3f::z(radii);
@@ -166,8 +195,8 @@ Shape *create_ellipsoid(Vec3f radii, float density) {
 int main() {
     /* SNIPPET_START: register */
     // register the type next to the built-ins. it then collides with every convex type, mesh and
-    // plane, in compounds and inside wrappers. to replace a generic pair function, such as
-    // ellipsoid against mesh, set your own afterwards
+    // plane, in compounds and inside wrappers. a pair function of your own, set afterwards
+    // with shapes::set_pair_fn, replaces the generic one for a pair of types
     const ShapeDef def = ellipsoid_def();
     dispatch::init(&def, 1);
     /* SNIPPET_END: register */
@@ -189,7 +218,7 @@ int main() {
     /* SNIPPET_START: use */
     // an egg, 0.3 m wide and 0.5 m tall, dropped on its side. it rolls to rest on its long axis
     Ref<Shape> egg_shape = create_ellipsoid(vec3f::make(0.3f, 0.5f, 0.3f), 1000.0f);
-    RigidBody *body = rigid_body::create(*world, {
+    BodyId body = rigid_body::create(*world, {
         .shape = egg_shape,
         .object_layer = moving,
         .motion_type = MotionType::DYNAMIC,
@@ -197,18 +226,19 @@ int main() {
         .quaternion = quatf::make(0.0f, 0.0f, 0.38268343f, 0.92387953f),
     });
     for (int i = 0; i < 300; i++) world::step(*world, 1.0f / 60.0f);
-    printf("the egg rests at y %.2f\n", vec3f::y(body->position));
+    printf("the egg rests at y %.2f\n", vec3f::y(rigid_body::get_position(*world, body)));
     /* SNIPPET_END: use */
     /* HIDE_START */
     // lying on its side, its centre a short radius up (less the penetration slop); its tip no longer up
-    if (vec3f::y(body->position) < 0.26f || vec3f::y(body->position) > 0.32f) return 1;
+    const Vec3f egg_position = rigid_body::get_position(*world, body);
+    if (vec3f::y(egg_position) < 0.26f || vec3f::y(egg_position) > 0.32f) return 1;
     // a point inside it is found by a query, and it draws its rings
     Filter filter = filter::create(world->settings.layers);
     CollidePointCollector inside = collide_point::create_collector(CollectorKind::ALL);
-    query::collide_point(*world, inside, collide_point::default_settings(), body->position, filter);
-    const bool found = inside.hits.length == 1 && inside.hits[0].body_id_b == body->id;
+    query::collide_point(*world, inside, collide_point::default_settings(), egg_position, filter);
+    const bool found = inside.hits.length == 1 && inside.hits[0].body_id_b == body;
     DebugDraw buffers;
-    debug::body(buffers, *body, {});
+    debug::body(buffers, *world, body, {});
     const bool drawn = buffers.line_count == 72;
     if (!found || !drawn) return 1;
     /* HIDE_END */

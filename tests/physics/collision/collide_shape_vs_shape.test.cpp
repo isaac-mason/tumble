@@ -44,8 +44,8 @@ static uint32_t hit_count_at(const Shape *a, const Shape *b, const Float3 &posit
     return count;
 }
 
-static Shape *hull(const Vec3f *positions, uint32_t count, float convex_radius) {
-    return convex_hull::create({.positions = positions, .num_positions = count, .convex_radius = convex_radius});
+static Shape *hull(const Vec3f *positions, uint32_t count) {
+    return convex_hull::create({.positions = positions, .num_positions = count});
 }
 
 void test_collide_shape_vs_shape_default_settings(TestCtx &ctx) {
@@ -91,8 +91,8 @@ void test_collide_shape_vs_shape_box_vs_box(TestCtx &ctx) {
         // the axis points from a to b
         CHECK(ctx, vec3f::x(vec3f::normalize(collector.hits[0].penetration_axis)) > 0.9999f);
     }
-    // b turned 45 degrees about z at x = 0.8: deep enough for epa, which runs on the full boxes, so b's corner reaches
-    // sqrt 2 back along x, the shallowest way out
+    // b turned 45 degrees about z at x = 0.8: deep enough that b's corner reaches sqrt 2 back along x, the shallowest way
+    // out
     Float4 rotation = stored_axis_angle(vec3f::make(0, 0, 1), scalar::PI / 4.0f);
     CHECK_NEAR(ctx, penetration_at(unit, unit, {0.8f, 0, 0}, pose({0, 0, 0}), rotation), 1.0f + scalar::sqrt(2.0f) - 0.8f, 1e-3f);
     // a stretched to x in [-2, 2]
@@ -170,9 +170,9 @@ void test_collide_shape_vs_shape_convex_hulls(TestCtx &ctx) {
     const Vec3f box_points[] = {vec3f::make(-1, -1, -1), vec3f::make(1, -1, -1), vec3f::make(-1, -1, 1), vec3f::make(1, -1, 1),
                                 vec3f::make(-1, 1, -1),  vec3f::make(1, 1, -1),  vec3f::make(-1, 1, 1),  vec3f::make(1, 1, 1)};
     const Vec3f tetrahedron_points[] = {vec3f::make(-1, 0, -1), vec3f::make(0, 0, 1), vec3f::make(1, 0, -1), vec3f::make(0, -1, 0)};
-    Ref<Shape> sharp = hull(box_points, 8, 0.0f);
-    Ref<Shape> rounded = hull(box_points, 8, 0.1f);
-    Ref<Shape> tetrahedron = hull(tetrahedron_points, 4, 0.0f);
+    Ref<Shape> sharp = hull(box_points, 8);
+    Ref<Shape> rounded = hull(box_points, 8);
+    Ref<Shape> tetrahedron = hull(tetrahedron_points, 4);
     CHECK(ctx, sharp != nullptr && rounded != nullptr && tetrahedron != nullptr);
 
     // vs spheres: just into a face, deep into a face, just into an edge, just into a vertex
@@ -216,7 +216,9 @@ void test_collide_shape_vs_shape_cylinders(TestCtx &ctx) {
 
     CHECK_NEAR(ctx, penetration_at(ball, tall, {1.5f, 0, 0}), 0.5f, 1e-3f);
     CHECK_NEAR(ctx, penetration_at(unit, tall, {1.5f, 0, 0}), 0.5f, 1e-3f);
-    CHECK_NEAR(ctx, penetration_at(thin, thin, {0.8f, 0, 0}), 0.2f, 1e-3f);
+    // the prisms' nearest faces lean 1/32 of a turn off the line between them
+    const float lean = scalar::cos(scalar::PI / 16.0f);
+    CHECK_NEAR(ctx, penetration_at(thin, thin, {0.8f, 0, 0}), 0.2f * lean, 1e-3f);
     CHECK(ctx, hit_count_at(thin, thin, {5, 0, 0}) == 0);
 
     ball = nullptr;
@@ -314,20 +316,21 @@ void test_collide_shape_vs_shape_any_collector_early_out(TestCtx &ctx) {
     Ref<Shape> thin = cylinder::create({.half_height = 1.0f, .radius = 0.5f});
     CountingCollector counting;
     init_counting(counting, CollectorKind::ANY);
-    // two upright cylinders of radius 0.5 whose axes are `distance` apart overlap by 1 - distance
+    // two upright 16 sided prisms of radius 0.5 whose axes are `distance` apart overlap by (1 - distance) cos(pi / 16)
+    const float lean = scalar::cos(scalar::PI / 16.0f);
     const auto collide_at = [&](float distance) {
         collide(counting.collector, collide_shape::default_settings(), thin, pose({0, 0, 0}), thin, pose({distance, 0, 0}));
     };
 
     collide_at(0.9f);
     CHECK(ctx, counting.hit_count == 1);
-    CHECK_NEAR(ctx, collide_shape::hit(counting.inner)->penetration, 0.1f, 1e-3f);
+    CHECK_NEAR(ctx, collide_shape::hit(counting.inner)->penetration, 0.1f * lean, 1e-3f);
     CHECK(ctx, collide_shape::should_early_out(counting.collector));
 
     // after the first hit, a deeper candidate is pruned before it reaches the collector
     collide_at(0.5f);
     CHECK(ctx, counting.hit_count == 1);
-    CHECK_NEAR(ctx, collide_shape::hit(counting.inner)->penetration, 0.1f, 1e-3f);
+    CHECK_NEAR(ctx, collide_shape::hit(counting.inner)->penetration, 0.1f * lean, 1e-3f);
 
     thin = nullptr;
 }

@@ -26,6 +26,10 @@ struct Scene {
     uint32_t not_moving;
 };
 
+const Bodies *aabb_source = nullptr;
+
+AABox aabb_of(const RigidBody &body) { return bodies::sim(*aabb_source, body).aabb; }
+
 Scene make_scene() {
     dispatch::init();
     Scene scene = {};
@@ -37,6 +41,7 @@ Scene make_scene() {
     world_settings::enable_collision(settings, scene.moving, scene.moving);
     world_settings::enable_collision(settings, scene.moving, scene.not_moving);
     scene.world = world::create(settings);
+    aabb_source = &scene.world->bodies;
     scene.filter = filter::create(scene.world->settings.layers);
     return scene;
 }
@@ -50,20 +55,20 @@ RigidBody *make_body(World &world, float min_x, float min_y, float min_z, float 
                      uint32_t collision_groups = 0xffffffffu, uint32_t collision_mask = 0xffffffffu) {
     const Vec3f half_extents = vec3f::make((max_x - min_x) * 0.5f, (max_y - min_y) * 0.5f, (max_z - min_z) * 0.5f);
     const Vec3f center = vec3f::make((min_x + max_x) * 0.5f, (min_y + max_y) * 0.5f, (min_z + max_z) * 0.5f);
-    return rigid_body::create(world,
+    return bodies::get(world.bodies, rigid_body::create(world,
                                          {.shape = box::create({.half_extents = half_extents}),
                                           .object_layer = object_layer,
                                           .motion_type = MotionType::DYNAMIC,
                                           .position = center,
                                           .collision_groups = collision_groups,
-                                          .collision_mask = collision_mask});
+                                          .collision_mask = collision_mask}));
 }
 
 constexpr uint32_t MAX_HITS = 32;
 
 /** the bodies visited, in visit order. */
 struct Hits {
-    RigidBody *bodies[MAX_HITS];
+    const RigidBody *bodies[MAX_HITS];
     uint32_t count;
     /** when set, each visit sets the early-out to the body's entry fraction along this ray (a closest-hit collector) */
     const Rayf *closest_along;
@@ -71,13 +76,13 @@ struct Hits {
     bool exit_after_first;
 };
 
-void record_hit(BodyVisitor *visitor, RigidBody *body) {
+void record_hit(BodyVisitor *visitor, const RigidBody *body) {
     Hits *hits = static_cast<Hits *>(visitor->context);
     if (hits->count < MAX_HITS) hits->bodies[hits->count] = body;
     hits->count++;
     if (hits->closest_along != nullptr) {
         const Rayf &ray = *hits->closest_along;
-        visitor->early_out_fraction = (vec3f::x(body->aabb.min) - vec3f::x(ray.origin)) / (vec3f::x(ray.direction) * ray.length);
+        visitor->early_out_fraction = (vec3f::x(aabb_of(*body).min) - vec3f::x(ray.origin)) / (vec3f::x(ray.direction) * ray.length);
     }
     if (hits->exit_after_first) visitor->should_exit = true;
 }
@@ -103,10 +108,11 @@ bool tree_holds(World &world, uint32_t broadphase_layer, const RigidBody *body) 
 }
 
 /** the body's pose and bounds changed without telling the broadphase, so update_body is what publishes them */
-void move_unpublished(RigidBody *body, Vec3f position) {
-    body->position = position;
-    rigid_body::update_center_of_mass_position(body);
-    rigid_body::update_aabb(body);
+void move_unpublished(World &world, RigidBody *body, Vec3f position) {
+    BodySim &sim = bodies::sim(world.bodies, *body);
+    sim.position = position;
+    bodies::update_center_of_mass_position(*body, sim);
+    bodies::update_aabb(*body, sim);
 }
 
 AABox everything() { return aabox::make(vec3f::splat(-100.0f), vec3f::splat(100.0f)); }
@@ -116,7 +122,7 @@ AABox everything() { return aabox::make(vec3f::splat(-100.0f), vec3f::splat(100.
 void test_broadphase_add_to_layer_trees(TestCtx &ctx) {
     Scene scene = make_scene();
     World &world = *scene.world;
-    CHECK(ctx, world.broadphase.trees.length == 2 && world.broadphase.next_tree_to_optimize == 0);
+    CHECK(ctx, world.broadphase.trees.length == 4 && world.broadphase.next_tree_to_optimize == 0);
 
     RigidBody *a = make_body(world, 0, 0, 0, 1, 1, 1, scene.moving);
     RigidBody *b = make_body(world, 2, 0, 0, 3, 1, 1, scene.moving);
@@ -126,7 +132,7 @@ void test_broadphase_add_to_layer_trees(TestCtx &ctx) {
     CHECK(ctx, a->broadphase_layer == (int32_t)scene.broadphase_moving && b->broadphase_layer == (int32_t)scene.broadphase_moving);
     CHECK(ctx, c->broadphase_layer == (int32_t)scene.broadphase_not_moving);
     CHECK(ctx, a->broadphase_node != -1 && b->broadphase_node != -1 && c->broadphase_node != -1);
-    CHECK(ctx, equal_boxes(broadphase::read_fat_bounds(world.broadphase, *c), aabox::expand_by_margin(c->aabb, 0.05f)));
+    CHECK(ctx, equal_boxes(broadphase::read_fat_bounds(world.broadphase, *c), aabox::expand_by_margin(aabb_of(*c), 0.05f)));
     CHECK(ctx, tree_holds(world, scene.broadphase_moving, a) && tree_holds(world, scene.broadphase_moving, b));
     CHECK(ctx, !tree_holds(world, scene.broadphase_moving, c));
     CHECK(ctx, tree_holds(world, scene.broadphase_not_moving, c) && !tree_holds(world, scene.broadphase_not_moving, a));
@@ -140,27 +146,61 @@ void test_broadphase_optimize_round_robin(TestCtx &ctx) {
     make_body(world, 0, 0, 0, 1, 1, 1, scene.moving);
     make_body(world, 2, 0, 0, 3, 1, 1, scene.moving);
     make_body(world, 4, 0, 0, 5, 1, 1, scene.not_moving);
+    make_body(world, 4, 2, 0, 5, 3, 1, scene.not_moving);
     QuadTree &moving_tree = world.broadphase.trees[scene.broadphase_moving];
     QuadTree &not_moving_tree = world.broadphase.trees[scene.broadphase_not_moving];
     CHECK(ctx, moving_tree.dirty && not_moving_tree.dirty);
 
     // one rebuild per call, from the cursor on
-    broadphase::optimize(world.broadphase, world.bodies);
+    broadphase::next_rebuild(world.broadphase, world.bodies).run();
     CHECK(ctx, !moving_tree.dirty && not_moving_tree.dirty && world.broadphase.next_tree_to_optimize == 1);
-    broadphase::optimize(world.broadphase, world.bodies);
-    CHECK(ctx, !moving_tree.dirty && !not_moving_tree.dirty && world.broadphase.next_tree_to_optimize == 0);
+    broadphase::next_rebuild(world.broadphase, world.bodies).run();
+    CHECK(ctx, !moving_tree.dirty && !not_moving_tree.dirty && world.broadphase.next_tree_to_optimize == 2);
 
     // clean trees are left alone
-    broadphase::optimize(world.broadphase, world.bodies);
-    CHECK(ctx, world.broadphase.next_tree_to_optimize == 0);
+    broadphase::next_rebuild(world.broadphase, world.bodies).run();
+    CHECK(ctx, world.broadphase.next_tree_to_optimize == 2);
 
     // the cursor goes first: with it at the not-moving tree, a dirty moving tree waits its turn
     world.broadphase.next_tree_to_optimize = 1;
     make_body(world, 6, 0, 0, 7, 1, 1, scene.moving);
+    make_body(world, 6, 2, 0, 7, 3, 1, scene.moving);
     make_body(world, 8, 0, 0, 9, 1, 1, scene.not_moving);
-    broadphase::optimize(world.broadphase, world.bodies);
-    CHECK(ctx, moving_tree.dirty && !not_moving_tree.dirty && world.broadphase.next_tree_to_optimize == 0);
+    make_body(world, 8, 2, 0, 9, 3, 1, scene.not_moving);
+    broadphase::next_rebuild(world.broadphase, world.bodies).run();
+    CHECK(ctx, moving_tree.dirty && !not_moving_tree.dirty && world.broadphase.next_tree_to_optimize == 2);
 
+    release_scene(scene);
+}
+
+void test_broadphase_add_rebuilds_a_tree_it_doubles(TestCtx &ctx) {
+    Scene scene = make_scene();
+    World &world = *scene.world;
+    QuadTree &tree = world.broadphase.trees[scene.broadphase_not_moving];
+    for (uint32_t i = 0; i < 100; i++) {
+        make_body(world, 2.0f * (float)i, 0, 0, 2.0f * (float)i + 1.0f, 1, 1, scene.not_moving);
+        CHECK(ctx, tree.dirty == (tree.num_bodies <= 2 * tree.num_bodies_at_rebuild && tree.num_bodies != tree.num_bodies_at_rebuild));
+        CHECK(ctx, tree.num_bodies <= 2 * tree.num_bodies_at_rebuild);
+    }
+    CHECK(ctx, tree.num_bodies_at_rebuild == 63);
+    release_scene(scene);
+}
+
+void test_broadphase_finish_additions_rebuilds_all_dirty_layers(TestCtx &ctx) {
+    Scene scene = make_scene();
+    World &world = *scene.world;
+    for (uint32_t i = 0; i < 100; i++) {
+        const float x = 2.0f * (float)i;
+        make_body(world, x, 0, 0, x + 1, 1, 1, scene.not_moving);
+        make_body(world, x, 2, 0, x + 1, 3, 1, scene.moving);
+    }
+    const QuadTree &moving = world.broadphase.trees[scene.broadphase_moving];
+    const QuadTree &still = world.broadphase.trees[scene.broadphase_not_moving];
+    CHECK(ctx, moving.dirty && still.dirty);
+    world::step(world, 0.0f);
+    CHECK(ctx, !moving.dirty && !still.dirty);
+    CHECK(ctx, moving.num_bodies_at_rebuild == 100 && still.num_bodies_at_rebuild == 100);
+    CHECK(ctx, !broadphase::next_rebuild(world.broadphase, world.bodies).tree);
     release_scene(scene);
 }
 
@@ -254,11 +294,11 @@ namespace {
 
 /** a body filter's context: the body it rejects, and the bodies it was asked about. */
 struct RejectOne {
-    const RigidBody *rejected;
+    BodyId rejected;
     uint32_t calls;
 };
 
-bool reject_one(const RigidBody *body, void *context) {
+bool reject_one(BodyId body, void *context) {
     RejectOne *reject = static_cast<RejectOne *>(context);
     reject->calls++;
     return body != reject->rejected;
@@ -275,7 +315,7 @@ void test_broadphase_body_filter(TestCtx &ctx) {
     make_body(world, 0, 10, 0, 1, 11, 1, scene.moving);
 
     // consulted with its context for each body the query reaches, and its rejection holds
-    RejectOne reject = {b, 0};
+    RejectOne reject = {b->id, 0};
     scene.filter.body_filter = reject_one;
     scene.filter.body_filter_context = &reject;
     Hits hits;
@@ -304,16 +344,16 @@ void test_broadphase_update_moved_body(TestCtx &ctx) {
     World &world = *scene.world;
     RigidBody *body = make_body(world, 0, 0, 0, 1, 1, 1, scene.moving);
     make_body(world, 4, 0, 0, 5, 1, 1, scene.moving);
-    broadphase::optimize(world.broadphase, world.bodies);
+    broadphase::next_rebuild(world.broadphase, world.bodies).run();
     Hits hits;
 
     // a move inside the fat margin is no escape
-    move_unpublished(body, vec3f::make(0.52f, 0.5f, 0.5f));
-    CHECK(ctx, !broadphase::update_body(world.broadphase, body));
+    move_unpublished(world, body, vec3f::make(0.52f, 0.5f, 0.5f));
+    CHECK(ctx, !broadphase::update_body(world.broadphase, body, bodies::sim(world.bodies, *body)));
 
     // moved far: an escape, found at its new place and not at its old
-    move_unpublished(body, vec3f::make(20.5f, 0.5f, -7.5f));
-    CHECK(ctx, broadphase::update_body(world.broadphase, body));
+    move_unpublished(world, body, vec3f::make(20.5f, 0.5f, -7.5f));
+    CHECK(ctx, broadphase::update_body(world.broadphase, body, bodies::sim(world.bodies, *body)));
     CHECK(ctx, world.broadphase.trees[scene.broadphase_moving].dirty);
     BodyVisitor visitor = visitor_for(hits);
     broadphase::intersect_point(world.broadphase, world.bodies, vec3f::make(20.5f, 0.5f, -7.5f), scene.filter, visitor);
@@ -326,14 +366,14 @@ void test_broadphase_update_moved_body(TestCtx &ctx) {
     CHECK(ctx, hits.count == 1 && hits.bodies[0] == body);
 
     // still found after the rebuild settles the tree
-    broadphase::optimize(world.broadphase, world.bodies);
+    broadphase::next_rebuild(world.broadphase, world.bodies).run();
     visitor = visitor_for(hits);
     broadphase::intersect_point(world.broadphase, world.bodies, vec3f::make(20.5f, 0.5f, -7.5f), scene.filter, visitor);
     CHECK(ctx, hits.count == 1 && hits.bodies[0] == body);
 
     // a body out of the broadphase has nothing to update
     broadphase::remove_body(world.broadphase, body);
-    CHECK(ctx, !broadphase::update_body(world.broadphase, body));
+    CHECK(ctx, !broadphase::update_body(world.broadphase, body, bodies::sim(world.bodies, *body)));
 
     release_scene(scene);
 }
@@ -383,7 +423,7 @@ void test_broadphase_reinsert_after_layer_change(TestCtx &ctx) {
     RigidBody *body = make_body(world, 0, 0, 0, 1, 1, 1, scene.moving);
     make_body(world, 3, 0, 0, 4, 1, 1, scene.moving);
 
-    rigid_body::set_object_layer(world, body, scene.not_moving);
+    rigid_body::set_object_layer(world, body->id, scene.not_moving);
 
     // moved from the moving tree to the not-moving one
     CHECK(ctx, body->broadphase_layer == (int32_t)scene.broadphase_not_moving);
@@ -442,7 +482,7 @@ void test_broadphase_cast_ray_layers(TestCtx &ctx) {
     visitor = visitor_for(hits);
     broadphase::cast_aabb(world.broadphase, world.bodies, aabox::make(vec3f::make(-0.5f, 4.5f, -0.5f), vec3f::make(0.5f, 5.5f, 0.5f)), vec3f::make(10.0f, 0.0f, 0.0f), scene.filter,
                           visitor);
-    CHECK(ctx, hits.count == 1 && vec3f::y(hits.bodies[0]->aabb.min) == 5.0f);
+    CHECK(ctx, hits.count == 1 && vec3f::y(aabb_of(*hits.bodies[0]).min) == 5.0f);
 
     release_scene(scene);
 }

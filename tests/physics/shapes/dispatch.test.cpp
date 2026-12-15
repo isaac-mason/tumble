@@ -14,9 +14,9 @@
 
 using namespace shapes;
 
-static const ShapeType CONVEX_TYPES[] = {ShapeType::SPHERE, ShapeType::BOX, ShapeType::CAPSULE, ShapeType::CYLINDER};
+static const ShapeType CONVEX_TYPES[] = {ShapeType::SPHERE, ShapeType::BOX, ShapeType::CAPSULE};
 static const ShapeType ALL_TYPES[] = {ShapeType::SPHERE,     ShapeType::BOX,       ShapeType::CAPSULE,    ShapeType::CONVEX_HULL,   ShapeType::TRIANGLE_MESH,
-                                      ShapeType::COMPOUND,   ShapeType::TRANSFORMED, ShapeType::SCALED,   ShapeType::EMPTY,         ShapeType::CYLINDER,
+                                      ShapeType::COMPOUND,   ShapeType::TRANSFORMED, ShapeType::SCALED,   ShapeType::EMPTY,
                                       ShapeType::OFFSET_CENTER_OF_MASS, ShapeType::PLANE, ShapeType::STATIC_COMPOUND};
 
 static const SubShapeIdBuilder NO_SUB_SHAPE = {sub_shape::EMPTY_SUB_SHAPE_ID, 0};
@@ -55,15 +55,14 @@ void test_dispatch_convex_pairs_wired_both_ways(TestCtx &ctx) {
 
 void test_dispatch_specialised_handlers_win(TestCtx &ctx) {
     dispatch::init();
-    // the closed-form pairs: if registration order regresses, the generic handler overwrites them
-    CHECK(ctx, collide_fn(ShapeType::SPHERE, ShapeType::SPHERE) == sphere::collide_sphere_vs_sphere);
-    CHECK(ctx, collide_fn(ShapeType::SPHERE, ShapeType::BOX) == box::collide_sphere_vs_box);
-    CHECK(ctx, collide_fn(ShapeType::BOX, ShapeType::SPHERE) == collide_shape::reversed_collide_shape_vs_shape<box::collide_sphere_vs_box>);
-    // the pairs without a specialisation resolve to the generic handler
+    // every convex pair is the convex manifold, the closed-form ones in it
+    CHECK(ctx, collide_fn(ShapeType::SPHERE, ShapeType::SPHERE) == convex::collide_convex_vs_convex);
+    CHECK(ctx, collide_fn(ShapeType::SPHERE, ShapeType::BOX) == convex::collide_convex_vs_convex);
+    CHECK(ctx, collide_fn(ShapeType::BOX, ShapeType::SPHERE) == convex::collide_convex_vs_convex);
     CHECK(ctx, collide_fn(ShapeType::BOX, ShapeType::BOX) == convex::collide_convex_vs_convex);
-    CHECK(ctx, collide_fn(ShapeType::CAPSULE, ShapeType::CYLINDER) == convex::collide_convex_vs_convex);
+    CHECK(ctx, collide_fn(ShapeType::CAPSULE, ShapeType::CONVEX_HULL) == convex::collide_convex_vs_convex);
     CHECK(ctx, collide_fn(ShapeType::SPHERE, ShapeType::CAPSULE) == convex::collide_convex_vs_convex);
-    CHECK(ctx, collide_fn(ShapeType::CYLINDER, ShapeType::SPHERE) == convex::collide_convex_vs_convex);
+    CHECK(ctx, collide_fn(ShapeType::CONVEX_HULL, ShapeType::SPHERE) == convex::collide_convex_vs_convex);
 }
 
 void test_dispatch_empty_has_no_pairs(TestCtx &ctx) {
@@ -126,8 +125,7 @@ void test_dispatch_init_is_idempotent(TestCtx &ctx) {
     set_collide_shape_fn(ShapeType::SPHERE, ShapeType::SPHERE, marker);
     dispatch::init();
     CHECK(ctx, collide_fn(ShapeType::EMPTY, ShapeType::PLANE) == nullptr);
-    CHECK(ctx, collide_fn(ShapeType::SPHERE, ShapeType::SPHERE) == sphere::collide_sphere_vs_sphere);
-    CHECK(ctx, collide_fn(ShapeType::SPHERE, ShapeType::BOX) == box::collide_sphere_vs_box);
+    CHECK(ctx, collide_fn(ShapeType::SPHERE, ShapeType::SPHERE) == convex::collide_convex_vs_convex);
     CHECK(ctx, shape_defs[shape_type_index(ShapeType::PLANE)].set_support == nullptr);
 }
 
@@ -246,7 +244,7 @@ void test_dispatch_box_vs_box(TestCtx &ctx) {
     Ref<Shape> a = box::create({.half_extents = vec3f::splat(1.0f)});
     Ref<Shape> b = box::create({.half_extents = vec3f::splat(0.5f)});
 
-    // b 0.25 into a's +y face, past the convex radii so the cores overlap and epa runs, through the generic convex handler
+    // b 0.25 into a's +y face, through the generic convex handler
     CollideShapeCollector collector = collide_shape::create_collector(CollectorKind::ALL);
     collide(collector, collide_shape::default_settings(), a, pose({0, 0, 0}), b, pose({0.25f, 1.25f, 0.125f}));
     CHECK(ctx, collector.hits.length == 1);

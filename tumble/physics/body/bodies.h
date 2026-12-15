@@ -5,6 +5,7 @@
 #include "tumble/config.h"
 #include "tumble/physics/body/body_activation.h"
 #include "tumble/physics/body/body_id.h"
+#include "tumble/physics/body/solver_set.h"
 #include "tumble/util/collections.h"
 #include "tumble/util/ref.h"
 
@@ -30,25 +31,17 @@ struct Bodies {
     collections::Array<uint8_t> slot_sequences;
     /** pool of freed body indices for reuse */
     collections::Array<uint32_t> free_indices;
-    /**
-     * active body indices (body index values), maintained incrementally via swap-remove. its length
-     * tracks the pool's, so the first active_body_count entries can always take one more.
-     */
-    collections::Array<uint32_t> active_body_indices;
-    /** current count of active bodies */
-    uint32_t active_body_count = 0;
-    collections::Array<uint32_t> deactivated_body_indices;
-    /**
-     * incremented once at the start of every world step. keys the per-step memos on bodies
-     * (motion_properties.world_inverse_inertia_stamp); never equals STEP_STAMP_NONE.
-     */
-    uint32_t step_stamp = 0;
+    /** the solver sets holding every body's sim: the static, disabled and awake sets, then the sleeping sets */
+    SolverSets sets;
+    collections::Array<uint32_t> awake_indices;
+    collections::Array<uint32_t> woken_body_indices;
     /** the empty shape removed bodies hold, so a free slot keeps no reference to a shape it was given. made on first remove */
     Ref<Shape> pooled_body_shape;
-    /** told of every change to the active list (sleep::wake and sleep::sleep); null for none. the caller's */
+    /** told of every body joining or leaving the awake set (sleep::wake and sleep::sleep); null for none. the caller's */
     BodyActivationListener *activation_listener = nullptr;
 
-    Bodies() = default;
+    /** the three fixed solver sets, empty */
+    Bodies();
     // the pool owns its bodies through plain pointers: a copy would free them twice
     Bodies(const Bodies &) = delete;
     Bodies &operator=(const Bodies &) = delete;
@@ -67,6 +60,10 @@ BodyId add_slot(Bodies &bodies);
 
 /** frees the slot `id` holds, so it and every copy of it stop resolving. false if `id` is stale. */
 bool remove_slot(Bodies &bodies, BodyId id);
+
+inline bool is_live_index(const Bodies &bodies, uint32_t index) {
+    return index < bodies.pool.length && bodies.pool[index] != nullptr && bodies.sequences[index] != bodies::SLOT_FREE;
+}
 
 /** whether `id` names a slot that is held, by the sequence it was handed out with. */
 bool is_valid(const Bodies &bodies, BodyId id);

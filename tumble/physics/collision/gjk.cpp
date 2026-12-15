@@ -1,8 +1,8 @@
 #include "tumble/physics/collision/gjk.h"
 
 #include "tumble/math/scalar.h"
-#include "tumble/math/simd.h"
 #include "tumble/math/vec3f.h"
+#include "tumble/physics/collision/triangle_region.h"
 #include "tumble/physics/collision/closest_points.h"
 #include "tumble/util/assert.h"
 
@@ -51,135 +51,12 @@ void compute_closest_point_on_triangle(GjkClosestPoints::Result &out, Vec3f in_a
     const float normal_length_squared = vec3f::dot(n, n);
 
     if (normal_length_squared < 1.0e-10f) {
-        // degenerate, fallback to vertices and edges
-        uint32_t closest_set = 0b0100;
-        Vec3f closest = in_c;
-        float best_distance_squared = vec3f::dot(in_c, in_c);
-
-        if (!must_include_c) {
-            // try vertex a
-            const float a_length_squared = vec3f::dot(in_a, in_a);
-            if (a_length_squared < best_distance_squared) {
-                closest_set = 0b0001;
-                closest = in_a;
-                best_distance_squared = a_length_squared;
-            }
-
-            // try vertex b
-            const float b_length_squared = vec3f::dot(in_b, in_b);
-            if (b_length_squared < best_distance_squared) {
-                closest_set = 0b0010;
-                closest = in_b;
-                best_distance_squared = b_length_squared;
-            }
-        }
-
-        // edge ac
-        const float ac_length_squared = vec3f::dot(ac, ac);
-        if (ac_length_squared > squared_tolerance) {
-            const float v = scalar::clamp(-vec3f::dot(a, ac) / ac_length_squared, 0.0f, 1.0f);
-            const Vec3f q = vec3f::scale_and_add(a, ac, v);
-            const float distance_squared = vec3f::dot(q, q);
-            if (distance_squared < best_distance_squared) {
-                closest_set = 0b0101;
-                closest = q;
-                best_distance_squared = distance_squared;
-            }
-        }
-
-        // edge bc
-        const float bc_length_squared = vec3f::dot(in_bc, in_bc);
-        if (bc_length_squared > squared_tolerance) {
-            const float v = scalar::clamp(-vec3f::dot(in_b, in_bc) / bc_length_squared, 0.0f, 1.0f);
-            const Vec3f q = vec3f::scale_and_add(in_b, in_bc, v);
-            const float distance_squared = vec3f::dot(q, q);
-            if (distance_squared < best_distance_squared) {
-                closest_set = 0b0110;
-                closest = q;
-                best_distance_squared = distance_squared;
-            }
-        }
-
-        if (!must_include_c) {
-            // edge ab
-            const Vec3f in_ab = vec3f::subtract(in_b, in_a);
-            const float ab_length_squared = vec3f::dot(in_ab, in_ab);
-            if (ab_length_squared > squared_tolerance) {
-                const float v = scalar::clamp(-vec3f::dot(in_a, in_ab) / ab_length_squared, 0.0f, 1.0f);
-                const Vec3f q = vec3f::scale_and_add(in_a, in_ab, v);
-                const float distance_squared = vec3f::dot(q, q);
-                if (distance_squared < best_distance_squared) {
-                    closest_set = 0b0011;
-                    closest = q;
-                }
-            }
-        }
-
-        out.point_set = closest_set;
-        out.point = closest;
+        out.point_set = triangle::closest_degenerate(out.point, in_a, in_b, in_c, a, ac, must_include_c, squared_tolerance);
         return;
     }
 
-    // check if p in vertex region outside a
-    const Vec3f ap = vec3f::negate(a);
-    const float d1 = vec3f::dot(ab, ap);
-    const float d2 = vec3f::dot(ac, ap);
-    if (d1 <= 0.0f && d2 <= 0.0f) {
-        out.point_set = swap_ac ? 0b0100 : 0b0001;
-        out.point = a;
-        return;
-    }
-
-    // check if p in vertex region outside b
-    const Vec3f bp = vec3f::negate(in_b);
-    const float d3 = vec3f::dot(ab, bp);
-    const float d4 = vec3f::dot(ac, bp);
-    if (d3 >= 0.0f && d4 <= d3) {
-        out.point_set = 0b0010;
-        out.point = in_b;
-        return;
-    }
-
-    // check if p in edge region of ab
-    if (d1 * d4 <= d3 * d2 && d1 >= 0.0f && d3 <= 0.0f) {
-        const float v = d1 / (d1 - d3);
-        out.point_set = swap_ac ? 0b0110 : 0b0011;
-        out.point = vec3f::scale_and_add(a, ab, v);
-        return;
-    }
-
-    // check if p in vertex region outside c
-    const Vec3f cp = vec3f::negate(c);
-    const float d5 = vec3f::dot(ab, cp);
-    const float d6 = vec3f::dot(ac, cp);
-    if (d6 >= 0.0f && d5 <= d6) {
-        out.point_set = swap_ac ? 0b0001 : 0b0100;
-        out.point = c;
-        return;
-    }
-
-    // check if p in edge region of ac
-    if (d5 * d2 <= d1 * d6 && d2 >= 0.0f && d6 <= 0.0f) {
-        const float w = d2 / (d2 - d6);
-        out.point_set = 0b0101;
-        out.point = vec3f::scale_and_add(a, ac, w);
-        return;
-    }
-
-    // check if p in edge region of bc
-    const float diff_d4_d3 = d4 - d3;
-    const float diff_d5_d6 = d5 - d6;
-    if (d3 * d6 <= d5 * d4 && diff_d4_d3 >= 0.0f && diff_d5_d6 >= 0.0f) {
-        const float w = diff_d4_d3 / (diff_d4_d3 + diff_d5_d6);
-        out.point_set = swap_ac ? 0b0011 : 0b0110;
-        out.point = vec3f::scale_and_add(in_b, vec3f::subtract(c, in_b), w);
-        return;
-    }
-
-    // p inside face region
-    out.point_set = 0b0111;
-    const Vec3f sum = vec3f::add(vec3f::add(a, in_b), c);
-    out.point = vec3f::scale(n, vec3f::dot(sum, n) / (3.0f * normal_length_squared));
+    const uint32_t mask = triangle::closest_region(out.point, a, in_b, c, ab, ac, n, normal_length_squared);
+    out.point_set = swap_ac ? ((mask & triangle::VERTEX_A) << 2) | (mask & triangle::VERTEX_B) | ((mask & triangle::VERTEX_C) >> 2) : mask;
 }
 
 void compute_closest_point_on_tetrahedron(GjkClosestPoints::Result &out, Vec3f in_a, Vec3f in_b, Vec3f in_c, Vec3f in_d,
@@ -286,7 +163,6 @@ void compute_closest_point_on_tetrahedron(GjkClosestPoints::Result &out, Vec3f i
     }
 }
 
-static constexpr float GJK_TOLERANCE = 1e-5f;
 static constexpr uint32_t GJK_MAX_ITERATIONS = 100;
 
 struct ClosestPointToSimplexResult {
@@ -368,7 +244,7 @@ static bool compute_closest_point_to_simplex(ClosestPointToSimplexResult &result
         }
         case 4: {
             // tetrahedron
-            compute_closest_point_on_tetrahedron(closest, y[0], y[1], y[2], y[3], last_point_part_of_closest, 1e-5f);
+            compute_closest_point_on_tetrahedron(closest, y[0], y[1], y[2], y[3], last_point_part_of_closest, scalar::FLOAT_EPSILON);
             break;
         }
         default: {
@@ -402,6 +278,23 @@ static inline Vec3f weighted_sum_2(const Vec3f *points, float u, float v) {
 /** u * points[0] + v * points[1] + w * points[2] */
 static inline Vec3f weighted_sum_3(const Vec3f *points, float u, float v, float w) {
     return vec3f::scale_and_add(weighted_sum_2(points, u, v), points[2], w);
+}
+
+static inline void witnesses(Vec3f &a, Vec3f &b, const Simplex &simplex, bool need_a) {
+    if (simplex.size == 1) {
+        if (need_a) a = simplex.p[0];
+        b = simplex.q[0];
+    } else if (simplex.size == 2) {
+        BarycentricCoordinatesResult bary;
+        closest_points::compute_barycentric_coordinates_2d(bary, simplex.y[0], simplex.y[1], 1e-10f);
+        if (need_a) a = weighted_sum_2(simplex.p, bary.u, bary.v);
+        b = weighted_sum_2(simplex.q, bary.u, bary.v);
+    } else {
+        BarycentricCoordinatesResult bary;
+        closest_points::compute_barycentric_coordinates_3d(bary, simplex.y[0], simplex.y[1], simplex.y[2], 1e-10f);
+        if (need_a) a = weighted_sum_3(simplex.p, bary.u, bary.v, bary.w);
+        b = weighted_sum_3(simplex.q, bary.u, bary.v, bary.w);
+    }
 }
 
 void cast_ray(GjkCastRayResult &out, Vec3f ray_origin, Vec3f ray_direction, float tolerance, Support &support,
@@ -518,16 +411,15 @@ void cast_ray(GjkCastRayResult &out, Vec3f ray_origin, Vec3f ray_direction, floa
 }
 
 void cast_shape(GjkCastShapeResult &out, const Mat4f &transform_a_to_b, Support &shape_a_support,
-                Support &shape_b_support, Vec3f displacement, float tolerance, float convex_radius_a,
-                float convex_radius_b, float max_lambda) {
-    // calculate how close a and b (without their convex radius) need to be to each other in order for us to consider this a collision
+                Support &shape_b_support, Vec3f displacement, float tolerance, float radius_a,
+                float radius_b, float max_lambda) {
+    // calculate how close a and b (without their radii) need to be to each other in order for us to consider this a collision
     float squared_tolerance = tolerance * tolerance;
-    const float sum_convex_radius = convex_radius_a + convex_radius_b;
+    const float sum_radius = radius_a + radius_b;
 
     // apply the a->b transform to shape a's support.
-    // clear any add_radius left on a from a prior epa fold (a is reused across a cast loop, e.g. mesh
-    // triangles), so the gjk pass sees a's bare core: its radius enters via `sum_convex_radius` below.
-    // b keeps its add_radius: callers may pass a genuinely inflated b (e.g. the kcc padded polygon).
+    // a's add_radius is cleared (a is reused across a cast loop, e.g. mesh triangles): its radius enters via `sum_radius`
+    // below. b keeps its add_radius: callers may pass a genuinely inflated b (e.g. the kcc padded polygon).
     shape_a_support.has_transform = true;
     shape_a_support.transform = transform_a_to_b;
     shape_a_support.add_radius = 0.0f;
@@ -552,6 +444,7 @@ void cast_shape(GjkCastShapeResult &out, const Mat4f &transform_a_to_b, Support 
     // keeps track of separating axis of the previous iteration.
     // initialized at zero as we don't know if our first v is actually a separating axis.
     Vec3f prev_v = vec3f::zero();
+    Vec3f advance_axis = vec3f::zero();
 
     uint32_t iterations = 0;
     while (iterations < GJK_MAX_ITERATIONS) {
@@ -567,14 +460,14 @@ void cast_shape(GjkCastShapeResult &out, const Mat4f &transform_a_to_b, Support 
 
         // difference from article to this code:
         //
-        // we did not include the convex radius in p and q in order to be able to calculate a good separating axis at the end of the algorithm.
-        // however when moving forward along displacement we do need to take this into account so that we keep a and b separated by the sum of their convex radii.
+        // we did not include the radii in p and q in order to be able to calculate a good separating axis at the end of the algorithm.
+        // however when moving forward along displacement we do need to take this into account so that we keep a and b separated by the sum of their radii.
         //
-        // from p we have to subtract: convex_radius_a * v / |v|
-        // to q we have to add: convex_radius_b * v / |v|
-        // this means that to w we have to add: -(convex_radius_a + convex_radius_b) * v / |v|
-        // so to v . w we have to add: v . (-(convex_radius_a + convex_radius_b) * v / |v|) = -(convex_radius_a + convex_radius_b) * |v|
-        const float v_dot_w = vec3f::dot(v, w) - sum_convex_radius * scalar::sqrt(vec3f::squared_length(v));
+        // from p we have to subtract: radius_a * v / |v|
+        // to q we have to add: radius_b * v / |v|
+        // this means that to w we have to add: -(radius_a + radius_b) * v / |v|
+        // so to v . w we have to add: v . (-(radius_a + radius_b) * v / |v|) = -(radius_a + radius_b) * |v|
+        const float v_dot_w = vec3f::dot(v, w) - sum_radius * scalar::sqrt(vec3f::squared_length(v));
 
         if (v_dot_w > 0.0f) {
             // if ray and normal are in the same direction, we've passed a and there's no collision
@@ -587,6 +480,7 @@ void cast_shape(GjkCastShapeResult &out, const Mat4f &transform_a_to_b, Support 
             }
 
             // update the lower bound for lambda
+            advance_axis = vec3f::negate(v);
             const float delta = v_dot_w / v_dot_r;
             const float old_lambda = lambda;
             lambda -= delta;
@@ -607,8 +501,8 @@ void cast_shape(GjkCastShapeResult &out, const Mat4f &transform_a_to_b, Support 
             v_len_sq = scalar::FLOAT_MAX;
 
             // now that we've moved, we know that a and b are not intersecting at lambda = 0, so we can update our tolerance to stop iterating
-            // as soon as a and b are convex_radius_a + convex_radius_b apart
-            squared_tolerance = tolerance + sum_convex_radius;
+            // as soon as a and b are radius_a + radius_b apart
+            squared_tolerance = tolerance + sum_radius;
             squared_tolerance = squared_tolerance * squared_tolerance;
 
             // we allow rebuilding the simplex once after x changes because the simplex was built for another x and numerical round off builds
@@ -678,49 +572,32 @@ void cast_shape(GjkCastShapeResult &out, const Mat4f &transform_a_to_b, Support 
     out.point_a = vec3f::zero();
     out.point_b = vec3f::zero();
 
-    const Vec3f radius_b_offset = vec3f::scale(normalized_v, convex_radius_b);
-    const Vec3f radius_a_offset = vec3f::scale(normalized_v, -convex_radius_a);
-
-    switch (simplex.size) {
-        case 1: {
-            out.point_b = vec3f::add(simplex.q[0], radius_b_offset);
-            out.point_a = lambda > 0.0f ? out.point_b : vec3f::add(simplex.p[0], radius_a_offset);
-            break;
-        }
-        case 2: {
-            BarycentricCoordinatesResult bary;
-            closest_points::compute_barycentric_coordinates_2d(bary, simplex.y[0], simplex.y[1], 1e-10f);
-
-            out.point_b = vec3f::add(weighted_sum_2(simplex.q, bary.u, bary.v), radius_b_offset);
-            out.point_a = lambda > 0.0f ? out.point_b : vec3f::add(weighted_sum_2(simplex.p, bary.u, bary.v), radius_a_offset);
-            break;
-        }
-        case 3:
-        case 4: {
-            BarycentricCoordinatesResult bary;
-            closest_points::compute_barycentric_coordinates_3d(bary, simplex.y[0], simplex.y[1], simplex.y[2], 1e-10f);
-
-            out.point_b = vec3f::add(weighted_sum_3(simplex.q, bary.u, bary.v, bary.w), radius_b_offset);
-            out.point_a = lambda > 0.0f ? out.point_b : vec3f::add(weighted_sum_3(simplex.p, bary.u, bary.v, bary.w), radius_a_offset);
-            break;
-        }
+    if (simplex.size != 0) {
+        witnesses(out.point_a, out.point_b, simplex, lambda <= 0.0f);
+        out.point_b = vec3f::scale_and_add(out.point_b, normalized_v, radius_b);
+        out.point_a = lambda > 0.0f ? out.point_b : vec3f::scale_and_add(out.point_a, normalized_v, -radius_a);
     }
 
-    // store results; epa continues from the simplex when the cast starts intersecting
+    // store results
     simplex::copy(out.simplex, simplex);
     out.lambda = lambda;
     out.hit = true;
 
-    // use current v if we have convex radius, otherwise use previous v as approximation
-    // (when there's no convex radius, the current v might be inaccurate due to numerical rounding)
-    out.separating_axis = vec3f::negate(sum_convex_radius > 0.0f ? v : prev_v);
+    // use current v if we have a radius, otherwise use previous v as approximation
+    // (when there is no radius, the current v might be inaccurate due to numerical rounding)
+    out.separating_axis = vec3f::negate(sum_radius > 0.0f ? v : prev_v);
+    // At impact the simplex can collapse and its rounded axis can point away from the target.
+    // The last plane that advanced lambda was approached along the cast.
+    if (lambda > 0.0f && vec3f::dot(out.separating_axis, displacement) <= 0.0f) out.separating_axis = advance_axis;
 }
 
 void closest_points(GjkClosestPoints &out, Support &support_a, Support &support_b, float tolerance,
-                    Vec3f direction, float max_distance_squared) {
+                    Vec3f direction, float max_distance_squared, const Simplex *start) {
     const float squared_tolerance = tolerance * tolerance;
 
-    Simplex simplex = {};
+    Simplex simplex;
+    simplex.size = 0;
+    if (start != nullptr) simplex::copy(simplex, *start);
 
     // v and its length^2
     ClosestPointToSimplexResult closest_point_to_simplex;
@@ -732,10 +609,23 @@ void closest_points(GjkClosestPoints &out, Support &support_a, Support &support_
     float previous_squared_distance = scalar::FLOAT_MAX;
 
     uint32_t iterations = 0;
+    if (simplex.size > 0) {
+        compute_closest_point_to_simplex(closest_point_to_simplex, previous_squared_distance, false, simplex);
+        if (closest_point_to_simplex.point_set != 0xf) update_point_set_ypq(simplex, closest_point_to_simplex.point_set);
+        if (closest_point_to_simplex.point_set == 0xf || closest_point_to_simplex.squared_distance <= squared_tolerance) {
+            closest_point_to_simplex.point = vec3f::zero();
+            closest_point_to_simplex.squared_distance = 0.0f;
+            iterations = GJK_MAX_ITERATIONS;
+        } else {
+            previous_squared_distance = closest_point_to_simplex.squared_distance;
+            closest_point_to_simplex.point = vec3f::negate(closest_point_to_simplex.point);
+        }
+    }
+
     while (iterations++ < GJK_MAX_ITERATIONS) {
         // get support points for shape a and b in the direction of v
-        const Vec3f p = support_a.get_support(support_a, closest_point_to_simplex.point);
-        const Vec3f q = support_b.get_support(support_b, vec3f::negate(closest_point_to_simplex.point));
+        const Vec3f p = support::evaluate(support_a, closest_point_to_simplex.point);
+        const Vec3f q = support::evaluate(support_b, vec3f::negate(closest_point_to_simplex.point));
 
         // get support point of the minkowski sum a - b of v
         const Vec3f w = vec3f::subtract(p, q);
@@ -746,6 +636,7 @@ void closest_points(GjkClosestPoints &out, Support &support_a, Support &support_
         if (dot < 0.0f && dot * dot > closest_point_to_simplex.squared_distance * max_distance_squared) {
             out.squared_distance = scalar::FLOAT_MAX;
             out.penetration_axis = closest_point_to_simplex.point;
+            simplex::copy(out.simplex, simplex);
             return;
         }
 
@@ -779,26 +670,7 @@ void closest_points(GjkClosestPoints &out, Support &support_a, Support &support_
             break;
         }
 
-        // if v is very small compared to the length of y, we also consider this a collision
-        float y_max_length_squared = 0.0f;
-        for (uint32_t i = 0; i < simplex.size; i++) y_max_length_squared = scalar::max(y_max_length_squared, vec3f::squared_length(simplex.y[i]));
-
-        if (closest_point_to_simplex.squared_distance <= GJK_TOLERANCE * y_max_length_squared) {
-            closest_point_to_simplex.point = vec3f::zero();
-            closest_point_to_simplex.squared_distance = 0.0f;
-            break;
-        }
-
-        // the next separation axis to test is the negative of the closest point of the minkowski sum to the origin
-        // note: this must be done before terminating as converged since the separating axis is -v
         closest_point_to_simplex.point = vec3f::negate(closest_point_to_simplex.point);
-
-        // if the squared length of v is not changing enough, we've converged and there is no collision
-        if (previous_squared_distance - closest_point_to_simplex.squared_distance <= GJK_TOLERANCE * previous_squared_distance) {
-            // v is a separating axis
-            break;
-        }
-
         previous_squared_distance = closest_point_to_simplex.squared_distance;
     }
 
@@ -815,41 +687,49 @@ void closest_points(GjkClosestPoints &out, Support &support_a, Support &support_
         return;
     }
 
-    switch (simplex.size) {
-        case 1: {
-            // single point in simplex
-            out.point_a = simplex.p[0];
-            out.point_b = simplex.q[0];
-            break;
-        }
-        case 2: {
-            // line segment in simplex
-            BarycentricCoordinatesResult bary;
-            closest_points::compute_barycentric_coordinates_2d(bary, simplex.y[0], simplex.y[1], 1e-10f);
-
-            out.point_a = weighted_sum_2(simplex.p, bary.u, bary.v);
-            out.point_b = weighted_sum_2(simplex.q, bary.u, bary.v);
-            break;
-        }
-        case 3: {
-            // triangle in simplex
-            BarycentricCoordinatesResult bary;
-            closest_points::compute_barycentric_coordinates_3d(bary, simplex.y[0], simplex.y[1], simplex.y[2], 1e-10f);
-
-            out.point_a = weighted_sum_3(simplex.p, bary.u, bary.v, bary.w);
-            out.point_b = weighted_sum_3(simplex.q, bary.u, bary.v, bary.w);
-            break;
-        }
-        default: {
-            // for a full simplex (4 points = tetrahedron), the origin is inside the minkowski difference
-            // in this case, point_a and point_b remain at zero (as initialized)
-            break;
-        }
-    }
+    if (simplex.size < 4) witnesses(out.point_a, out.point_b, simplex, true);
 
     // store the separating axis / penetration axis
     out.penetration_axis = closest_point_to_simplex.point;
     out.squared_distance = closest_point_to_simplex.squared_distance;
+}
+
+static float simplex_metric(const Simplex &simplex) {
+    const Vec3f *y = simplex.y;
+    switch (simplex.size) {
+        case 2:
+            return vec3f::distance(y[0], y[1]);
+        case 3:
+            return vec3f::length(vec3f::cross(vec3f::subtract(y[1], y[0]), vec3f::subtract(y[2], y[0]))) / 2.0f;
+        case 4:
+            return vec3f::dot(vec3f::cross(vec3f::subtract(y[1], y[0]), vec3f::subtract(y[2], y[0])), vec3f::subtract(y[3], y[0])) / 6.0f;
+        default:
+            return 0.0f;
+    }
+}
+
+void restore_cache(Simplex &out_simplex, const GjkCache &cache, const Mat4f &transform_b_in_a) {
+    out_simplex.size = cache.size;
+    for (uint32_t i = 0; i < cache.size; i++) {
+        out_simplex.p[i] = vec3f::load(cache.points_a[i]);
+        out_simplex.q[i] = vec3f::transform_mat4(vec3f::load(cache.points_b[i]), transform_b_in_a);
+        out_simplex.y[i] = vec3f::subtract(out_simplex.p[i], out_simplex.q[i]);
+    }
+
+    if (out_simplex.size > 1) {
+        const float metric = simplex_metric(out_simplex);
+        if (2.0f * cache.metric < metric || metric < 0.5f * cache.metric || metric < scalar::FLOAT_EPSILON) out_simplex.size = 0;
+    }
+}
+
+void store_cache(GjkCache &cache, const Simplex &simplex, const Mat4f &transform_b_in_a) {
+    const Vec3f translation = mat4f::get_translation(transform_b_in_a);
+    cache.size = simplex.size;
+    for (uint32_t i = 0; i < simplex.size; i++) {
+        vec3f::store(cache.points_a[i], simplex.p[i]);
+        vec3f::store(cache.points_b[i], mat4f::multiply3x3_transposed_vec(transform_b_in_a, vec3f::subtract(simplex.q[i], translation)));
+    }
+    cache.metric = simplex_metric(simplex);
 }
 
 }  // namespace gjk

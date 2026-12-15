@@ -122,4 +122,20 @@ void swap_triangles(TriangleMeshShape::Data &data, uint32_t index_a, uint32_t in
 
 }  // namespace triangle_mesh_data
 
+namespace triangle_mesh {
+
+inline void get_leaf(ShapeLeaf &leaf, const Shape *shape, uint32_t index) {
+    const auto &data = *shapes::as<TriangleMeshShape>(shape).data;
+    const auto &triangle = data.triangles[index];
+    leaf.kind = ShapeLeaf::Kind::TRIANGLE;
+    leaf.index = index;
+    leaf.count = data.triangle_count;
+    leaf.corners[0] = data.positions[triangle.index_a];
+    leaf.corners[1] = data.positions[triangle.index_b];
+    leaf.corners[2] = data.positions[triangle.index_c];
+    leaf.active_edges = triangle.active_edges;
+}
+
+}
+
 TUMBLE_NAMESPACE_END

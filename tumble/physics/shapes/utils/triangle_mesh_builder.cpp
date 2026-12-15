@@ -48,26 +48,6 @@ static inline uint32_t hash_of(const TriangleKey &key) {
     return combine(combine(combine(mix(key.a), key.b), key.c), (uint32_t)key.material_id);
 }
 
-/** an undirected edge: its two vertex indices, lowest first */
-struct EdgeKey {
-    uint32_t lo, hi;
-    bool operator==(const EdgeKey &o) const { return lo == o.lo && hi == o.hi; }
-};
-
-static inline uint32_t hash_of(const EdgeKey &key) { return combine(mix(key.lo), key.hi); }
-
-/**
- * an edge's triangle references: up to 2 inline. when a 3rd
- * triangle uses the edge, it is marked non-manifold immediately without storing more references.
- */
-struct EdgeRefs {
-    uint32_t count;
-    /** packed (tri_idx << 3 | edge_bit) */
-    uint32_t tri0;
-    /** packed (tri_idx << 3 | edge_bit) */
-    uint32_t tri1;
-};
-
 /** Math.round: halves round up, and -0 becomes 0 so it welds with 0 */
 static inline float round_half_up(float x) {
     float rounded = scalar::floor(x);
@@ -99,33 +79,6 @@ static void deduplicate_vertices(collections::Array<Float3> &out_positions, coll
     }
 }
 
-/**
- * compute a unique key for an edge, independent of its direction.
- */
-static inline EdgeKey edge_key(uint32_t ia, uint32_t ib) { return ia < ib ? EdgeKey{ia, ib} : EdgeKey{ib, ia}; }
-
-/** process an edge during the build phase */
-static void process_edge(TriangleMeshShape::Data &data, collections::Map<EdgeKey, EdgeRefs> &edge_map, uint32_t ia, uint32_t ib, uint32_t tri_idx,
-                         uint32_t edge_bit) {
-    const EdgeKey key = edge_key(ia, ib);
-    EdgeRefs *refs = edge_map.get(key);
-
-    if (refs == nullptr) {
-        // first triangle using this edge
-        edge_map.set(key, {1, (tri_idx << 3) | edge_bit, 0});
-        return;
-    }
-    if (refs->count == 1) {
-        // second triangle: store it
-        refs->tri1 = (tri_idx << 3) | edge_bit;
-        refs->count = 2;
-    } else {
-        // third or more triangle: non-manifold edge, mark as active immediately without storing the reference
-        data.triangles[tri_idx].active_edges |= edge_bit;
-        refs->count++;
-    }
-}
-
 /*
  * compute which edges are "active" (sharp) based on dihedral angles.
  *
@@ -143,51 +96,82 @@ static void compute_active_edges(TriangleMeshShape::Data &data, float cos_thresh
     // early exit: if threshold is negative, all edges remain active
     if (cos_threshold < 0.0f) return;
 
-    // build edge-to-triangles map
-    collections::Map<EdgeKey, EdgeRefs> edge_map = {};
-
-    // phase 1: build - collect edges and mark non-manifold edges immediately
+    const uint32_t edge_count = data.triangle_count * 3;
+    collections::Array<uint32_t> bucket_start;
+    bucket_start.reserve(data.vertex_count + 1);
+    bucket_start.length = data.vertex_count + 1;
+    util::zero(bucket_start.data, bucket_start.length * sizeof(uint32_t));
     for (uint32_t tri_idx = 0; tri_idx < data.triangle_count; tri_idx++) {
         const TriangleMeshShape::Triangle &triangle = data.triangles[tri_idx];
+        bucket_start[scalar::min(triangle.index_a, triangle.index_b) + 1]++;
+        bucket_start[scalar::min(triangle.index_b, triangle.index_c) + 1]++;
+        bucket_start[scalar::min(triangle.index_c, triangle.index_a) + 1]++;
+    }
+    for (uint32_t v = 0; v < data.vertex_count; v++) bucket_start[v + 1] += bucket_start[v];
 
-        // process three edges: AB (bit 0), BC (bit 1), CA (bit 2)
-        process_edge(data, edge_map, triangle.index_a, triangle.index_b, tri_idx, 0b001);
-        process_edge(data, edge_map, triangle.index_b, triangle.index_c, tri_idx, 0b010);
-        process_edge(data, edge_map, triangle.index_c, triangle.index_a, tri_idx, 0b100);
+    collections::Array<uint32_t> bucket_fill;
+    bucket_fill.reserve(data.vertex_count);
+    bucket_fill.length = data.vertex_count;
+    util::copy(bucket_fill.data, bucket_start.data, data.vertex_count * sizeof(uint32_t));
+    collections::Array<uint32_t> other_vertex;
+    collections::Array<uint32_t> edge_ref;
+    other_vertex.reserve(edge_count);
+    other_vertex.length = edge_count;
+    edge_ref.reserve(edge_count);
+    edge_ref.length = edge_count;
+    const auto bucket = [&](uint32_t ia, uint32_t ib, uint32_t ref) {
+        const uint32_t at = bucket_fill[scalar::min(ia, ib)]++;
+        other_vertex[at] = scalar::max(ia, ib);
+        edge_ref[at] = ref;
+    };
+    for (uint32_t tri_idx = 0; tri_idx < data.triangle_count; tri_idx++) {
+        const TriangleMeshShape::Triangle &triangle = data.triangles[tri_idx];
+        bucket(triangle.index_a, triangle.index_b, (tri_idx << 3) | 0b001);
+        bucket(triangle.index_b, triangle.index_c, (tri_idx << 3) | 0b010);
+        bucket(triangle.index_c, triangle.index_a, (tri_idx << 3) | 0b100);
     }
 
-    // phase 2: process - check manifold edges for smoothness
-    for (uint32_t slot = 0; slot < edge_map.capacity; slot++) {
-        if (!edge_map.slots[slot].used) continue;
-        const EdgeRefs &refs = edge_map.slots[slot].value;
+    // only manifold edges (exactly 2 triangles share this edge) are checked; boundary edges (count 1) and non-manifold
+    // edges (count > 2) remain active
+    constexpr uint32_t COUNTED = 0xffffffffu;
+    for (uint32_t v = 0; v < data.vertex_count; v++) {
+        const uint32_t bucket_end = bucket_start[v + 1];
+        for (uint32_t i = bucket_start[v]; i < bucket_end; i++) {
+            const uint32_t other = other_vertex[i];
+            if (other == COUNTED) continue;
+            uint32_t count = 1;
+            uint32_t second = i;
+            for (uint32_t j = i + 1; j < bucket_end; j++) {
+                if (other_vertex[j] != other) continue;
+                if (count == 1) second = j;
+                count++;
+                other_vertex[j] = COUNTED;
+            }
+            if (count != 2) continue;
 
-        // only process manifold edges (exactly 2 triangles share this edge); boundary edges
-        // (count 1) and non-manifold edges (count > 2) remain active
-        if (refs.count != 2) continue;
+            // unpack triangle indices and edge masks
+            const uint32_t tri_idx0 = edge_ref[i] >> 3;
+            const uint32_t edge_mask0 = edge_ref[i] & 0b111;
+            const uint32_t tri_idx1 = edge_ref[second] >> 3;
+            const uint32_t edge_mask1 = edge_ref[second] & 0b111;
 
-        // unpack triangle indices and edge masks
-        const uint32_t tri_idx0 = refs.tri0 >> 3;
-        const uint32_t edge_mask0 = refs.tri0 & 0b111;
-        const uint32_t tri_idx1 = refs.tri1 >> 3;
-        const uint32_t edge_mask1 = refs.tri1 & 0b111;
+            TriangleMeshShape::Triangle &triangle0 = data.triangles[tri_idx0];
+            TriangleMeshShape::Triangle &triangle1 = data.triangles[tri_idx1];
 
-        TriangleMeshShape::Triangle &triangle0 = data.triangles[tri_idx0];
-        TriangleMeshShape::Triangle &triangle1 = data.triangles[tri_idx1];
+            // edge direction as wound by the first triangle: AB (bit 0), BC (bit 1), CA (bit 2)
+            const uint32_t edge_start_index =
+                edge_mask0 == 0b001 ? triangle0.index_a : edge_mask0 == 0b010 ? triangle0.index_b : triangle0.index_c;
+            const uint32_t edge_end_index =
+                edge_mask0 == 0b001 ? triangle0.index_b : edge_mask0 == 0b010 ? triangle0.index_c : triangle0.index_a;
+            const Vec3f edge_direction =
+                vec3f::subtract(vec3f::load(data.positions[edge_end_index]), vec3f::load(data.positions[edge_start_index]));
 
-        // edge direction as wound by the first triangle: AB (bit 0), BC (bit 1), CA (bit 2)
-        const uint32_t edge_start_index =
-            edge_mask0 == 0b001 ? triangle0.index_a : edge_mask0 == 0b010 ? triangle0.index_b : triangle0.index_c;
-        const uint32_t edge_end_index =
-            edge_mask0 == 0b001 ? triangle0.index_b : edge_mask0 == 0b010 ? triangle0.index_c : triangle0.index_a;
-        const Vec3f edge_direction = vec3f::subtract(vec3f::load(data.positions[edge_end_index]), vec3f::load(data.positions[edge_start_index]));
-
-        // concave edges are never active, convex edges are active past the threshold angle
-        if (!active_edges::is_edge_active(vec3f::load(triangle0.normal), vec3f::load(triangle1.normal), edge_direction, cos_threshold)) {
-            // mark edge as inactive in both triangles
-            triangle0.active_edges &= ~edge_mask0;
-            triangle1.active_edges &= ~edge_mask1;
+            // concave edges are never active, convex edges are active past the threshold angle
+            if (!active_edges::is_edge_active(vec3f::load(triangle0.normal), vec3f::load(triangle1.normal), edge_direction, cos_threshold)) {
+                triangle0.active_edges &= ~edge_mask0;
+                triangle1.active_edges &= ~edge_mask1;
+            }
         }
-        // else: sharp convex edge, edges remain active (initialized to 0b111)
     }
 }
 

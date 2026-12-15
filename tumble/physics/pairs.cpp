@@ -1,22 +1,24 @@
 #include "tumble/physics/pairs.h"
 
 #include "tumble/math/aabox.h"
-#include "tumble/math/quatf.h"
 #include "tumble/math/vec3f.h"
 #include "tumble/physics/body/sleep.h"
+#include "tumble/physics/constraints/constraints.h"
 #include "tumble/physics/contacts.h"
 #include "tumble/physics/filter.h"
+#include "tumble/physics/islands.h"
+#include "tumble/physics/parallel_for.h"
+#include "tumble/physics/shapes/convex.h"
+#include "tumble/physics/shapes/shapes.h"
+#include "tumble/physics/world.h"
+#include "tumble/util/bits.h"
+#include "tumble/util/sort.h"
 
 TUMBLE_NAMESPACE_BEGIN
 
 namespace pairs {
 
-
-Pairs create() {
-    Pairs pairs = {};
-    pairs.record_count = 0;
-    return pairs;
-}
+Pairs create() { return {}; }
 
 void mark_moved(Pairs &pairs, RigidBody &body) {
     if (body.in_move_set) return;
@@ -24,45 +26,62 @@ void mark_moved(Pairs &pairs, RigidBody &body) {
     body.in_move_set = true;
 }
 
-/** the edge an edge key names: its record's links on its side */
-static Pairs::Edge &edge_of(Pairs &pairs, int32_t key) { return pairs.records[(uint32_t)get_pair_edge_record(key)].edges[get_pair_edge_side(key)]; }
-
-// whether two bodies can ever collide given their motion types, sensor roles, and the kinematic-vs-non-dynamic opt-in
-// (independent of position, layer and group). two non-dynamic bodies (static-static, static-kinematic without opt-in,
-// ...) never can. shared by pair discovery (skip creating a dead record) and emission (skip reporting) so the two can't
-// drift.
-static bool bodies_can_collide(const RigidBody &a, const RigidBody &b) {
-    return a.collide_kinematic_vs_non_dynamic || b.collide_kinematic_vs_non_dynamic || a.motion_type == MotionType::DYNAMIC ||
-           b.motion_type == MotionType::DYNAMIC || (a.motion_type == MotionType::KINEMATIC && b.sensor) || (b.motion_type == MotionType::KINEMATIC && a.sensor);
+void rediscover(World &world, RigidBody &body) {
+    broadphase::mark_body_moved(world.broadphase, &body);
+    mark_moved(world.pairs, body);
 }
 
-/**
- * the emission predicate for the sweep: whether a persistent record emits an (active_body, other_body) narrowphase
- * pair this step. layers, groups, the shared bodies_can_collide gate, and the active_index dedup.
- */
-static bool should_report_pair(const Layers &layers, const RigidBody &active_body, const RigidBody &other_body) {
-    // self-collision + deduplication: report only when active_body.active_index < other_body.active_index. sleeping and
-    // static bodies have INACTIVE_BODY_INDEX (the max value), so an active body always reports pairs with them; two
-    // active bodies report exactly once. bodies are woken only after the pair loop, so the active list is frozen while
-    // querying.
-    if (active_body.active_index >= other_body.active_index) return false;
+enum SweepBodyFlags : uint32_t {
+    SWEEP_BODY_MOVED = 1u << 0,
+    SWEEP_BODY_OUT_OF_BROADPHASE = 1u << 1,
+    SWEEP_BODY_DYNAMIC = 1u << 2,
+    SWEEP_BODY_KINEMATIC = 1u << 3,
+    SWEEP_BODY_SENSOR = 1u << 4,
+    SWEEP_BODY_COLLIDES_KINEMATIC_VS_NON_DYNAMIC = 1u << 5,
+};
 
-    // motion type / sensor gate
-    if (!bodies_can_collide(active_body, other_body)) return false;
+static bool bodies_can_collide(uint32_t flags_a, uint32_t flags_b) {
+    if ((flags_a | flags_b) & (SWEEP_BODY_COLLIDES_KINEMATIC_VS_NON_DYNAMIC | SWEEP_BODY_DYNAMIC)) return true;
+    return ((flags_a & SWEEP_BODY_KINEMATIC) && (flags_b & SWEEP_BODY_SENSOR)) || ((flags_b & SWEEP_BODY_KINEMATIC) && (flags_a & SWEEP_BODY_SENSOR));
+}
 
-    // object layer pair table
-    if (!layers::object_layer_collides_with_object_layer(layers, active_body.object_layer, other_body.object_layer)) return false;
+static uint32_t collide_flags(const RigidBody &body) {
+    return (body.motion_type == MotionType::DYNAMIC ? SWEEP_BODY_DYNAMIC : 0u) | (body.motion_type == MotionType::KINEMATIC ? SWEEP_BODY_KINEMATIC : 0u) |
+           (body.sensor ? SWEEP_BODY_SENSOR : 0u) | (body.collide_kinematic_vs_non_dynamic ? SWEEP_BODY_COLLIDES_KINEMATIC_VS_NON_DYNAMIC : 0u);
+}
 
-    // collision group / mask
-    if (!filter::should_pair_collide(active_body.collision_groups, active_body.collision_mask, other_body.collision_groups,
-                                     other_body.collision_mask)) {
-        return false;
+bool can_collide(const World &world, const RigidBody &a, const RigidBody &b) {
+    return bodies_can_collide(collide_flags(a), collide_flags(b)) &&
+           layers::object_layer_collides_with_object_layer(world.settings.layers, a.object_layer, b.object_layer) &&
+           filter::should_pair_collide(a.collision_groups, a.collision_mask, b.collision_groups, b.collision_mask) &&
+           constraints::should_bodies_collide(world.constraints, a, b);
+}
+
+static Vec3f load_padded(const Float3 &a) {
+    return {v4f::load4(&a.x)};
+}
+
+static SweepBody sweep_body(const RigidBody &body, const BodySim &sim) {
+    SweepBody record;
+    record.body_index = body.index;
+    record.flags = collide_flags(body) | (body.in_move_set ? SWEEP_BODY_MOVED : 0u);
+    if (body.broadphase_layer == -1) {
+        record.aabb_min = record.aabb_max = record.position = {};
+        record.convex_reach = -1.0f;
+        record.flags |= SWEEP_BODY_OUT_OF_BROADPHASE;
+    } else {
+        vec3f::store(record.aabb_min, sim.aabb.min);
+        vec3f::store(record.aabb_max, sim.aabb.max);
+        vec3f::store(record.position, sim.position);
+        record.convex_reach = sim.convex_reach;
     }
-
-    return true;
+    record.collision_groups = body.collision_groups;
+    record.collision_mask = body.collision_mask;
+    record.object_layer = body.object_layer;
+    record.shape_type_index = shapes::shape_type_index(body.shape->type);
+    return record;
 }
 
-/** the sweep's keep test: body a's fat leaf grown by the speculative distance against body b's */
 static bool fat_leaves_overlap(const Broadphase &broadphase, const RigidBody &body_a, const RigidBody &body_b,
                                float speculative_contact_distance) {
     const AABox fat_a = broadphase::read_fat_bounds(broadphase, body_a);
@@ -72,366 +91,307 @@ static bool fat_leaves_overlap(const Broadphase &broadphase, const RigidBody &bo
     return aabox::intersects(aabox::expand_by_margin(fat_a, speculative_contact_distance), fat_b);
 }
 
-/** the emission's tight test: the more active body's box grown by the speculative distance against the other's */
-static bool overlaps_for_narrowphase(const RigidBody &more_active, const RigidBody &less_active, float speculative_contact_distance) {
-    return aabox::intersects(aabox::expand_by_margin(more_active.aabb, speculative_contact_distance), less_active.aabb);
+struct PairQuery {
+    collections::Array<uint64_t> &keys;
+    const World &world;
+    static constexpr uint32_t PREFETCH_DISTANCE = 4;
+    BodyPairKey pending[PREFETCH_DISTANCE] = {};
+    uint32_t next = 0;
+};
+
+static void probe_pair(PairQuery &query, BodyPairKey key) {
+    const World &world = query.world;
+    if (key.value == 0 || world.contacts.pair_contacts.get(key) != nullptr) return;
+    const RigidBody &body = *world.bodies.pool[(uint32_t)(key.value >> 32)];
+    const RigidBody &other = *world.bodies.pool[(uint32_t)key.value];
+    if (can_collide(world, body, other)) query.keys.push(key.value);
 }
 
-/** link a record's edge at the head of the body's intrusive pair list */
-static void link_pair_edge(Pairs &pairs, int32_t record, int32_t side, RigidBody &body) {
-    Pairs::Edge &edge = pairs.records[(uint32_t)record].edges[side];
-    edge.prev = INVALID_PAIR_KEY;
-    edge.next = body.head_pair_key;
+static void visit_pair(void *context, uint32_t a, uint32_t b) {
+    auto &query = *static_cast<PairQuery *>(context);
+    const BodyPairKey key = contacts::pair_key(a, b);
+    const auto &map = query.world.contacts.pair_contacts;
+    if (map.capacity != 0) __builtin_prefetch(&map.slots[hash_of(key) & (map.capacity - 1)]);
+    const uint32_t index = query.next++ % PairQuery::PREFETCH_DISTANCE;
+    const BodyPairKey previous = query.pending[index];
+    query.pending[index] = key;
+    probe_pair(query, previous);
+}
 
-    if (body.head_pair_key != INVALID_PAIR_KEY) {
-        edge_of(pairs, body.head_pair_key).prev = pair_edge_key(record, side);
+static void finish_query(PairQuery &query) {
+    for (const BodyPairKey key : query.pending) probe_pair(query, key);
+}
+
+static void build_sweep_bodies(World &world, uint32_t begin, uint32_t end) {
+    const Bodies &bodies = world.bodies;
+    const BodySim *sims = bodies::awake_sims(bodies).data;
+    SweepBody *records = world.pairs.sweep_bodies.data;
+    for (uint32_t i = begin; i < end; i++) {
+        if (i + 4 < end) {
+            const BodySim &sim = sims[i + 4];
+            __builtin_prefetch(&sim.aabb);
+            __builtin_prefetch(bodies.pool[sim.body_index]);
+            __builtin_prefetch(&bodies.pool[sim.body_index]->broadphase_node);
+        }
+        records[i] = sweep_body(*bodies.pool[sims[i].body_index], sims[i]);
     }
-
-    body.head_pair_key = pair_edge_key(record, side);
-    body.pair_count++;
 }
 
-/** unlink a record's edge from its body's pair list, updating neighbours and the body's head */
-static void unlink_pair_edge(Pairs &pairs, Bodies &bodies, int32_t record, int32_t side) {
-    Pairs::Record &pair_record = pairs.records[(uint32_t)record];
-    Pairs::Edge &edge = pair_record.edges[side];
-    const int32_t prev_key = edge.prev;
-    const int32_t next_key = edge.next;
+struct DiscoverContext {
+    World *world;
+    float margin;
+    uint32_t record_block;
+};
 
-    RigidBody &body = *bodies.pool[(uint32_t)pair_record.body_index[side]];
-    body.pair_count--;
-    if (prev_key == INVALID_PAIR_KEY) {
-        // this edge was the head: update the body's head pointer
-        body.head_pair_key = next_key;
-    } else {
-        edge_of(pairs, prev_key).next = next_key;
+static void discover_walks(uint32_t begin, uint32_t end, uint32_t worker_index, void *context) {
+    auto &discover = *static_cast<DiscoverContext *>(context);
+    World &world = *discover.world;
+    PairQuery query = {world.workers[worker_index].pairs.new_keys, world};
+    quad_tree::PairVisitor visitor = {visit_pair, &query};
+    const uint32_t walks = world.pairs.walks.length;
+    for (uint32_t walk = begin; walk < end && walk < walks; walk++) quad_tree::run_pair_walk(visitor, world.pairs.walks[walk], discover.margin);
+    finish_query(query);
+    if (end > walks) {
+        const uint32_t first = begin > walks ? (begin - walks) * discover.record_block : 0;
+        const uint32_t last = (end - walks) * discover.record_block;
+        const uint32_t count = world.pairs.sweep_bodies.length;
+        build_sweep_bodies(world, first, last < count ? last : count);
     }
+}
 
-    if (next_key != INVALID_PAIR_KEY) {
-        edge_of(pairs, next_key).prev = prev_key;
+static void plan_discovery(Pairs &pairs, const Broadphase &broadphase, const Layers &layers, float margin) {
+    collections::Array<PairWalk> &walks = pairs.walk_parts;
+    walks.length = 0;
+    const uint32_t layer_count = broadphase.layer_count;
+    for (uint32_t layer_a = 0; layer_a < layer_count; layer_a++) {
+        for (uint32_t layer_b = layer_a; layer_b < layer_count; layer_b++) {
+            if (!layers::broadphase_layer_collides_with_broadphase_layer(layers, layer_a, layer_b)) continue;
+            if (layer_a == layer_b) {
+                quad_tree::plan_moved_pairs(walks, broadphase.trees[layer_a]);
+            } else {
+                quad_tree::plan_moved_pairs(walks, broadphase.trees[layer_a], broadphase.trees[layer_b], margin);
+                quad_tree::plan_moved_pairs(walks, broadphase.trees[layer_b], broadphase.trees[broadphase::static_tree_index(broadphase, layer_a)], margin);
+            }
+            quad_tree::plan_moved_pairs(walks, broadphase.trees[layer_a], broadphase.trees[broadphase::static_tree_index(broadphase, layer_b)], margin);
+        }
     }
-
-    edge.prev = INVALID_PAIR_KEY;
-    edge.next = INVALID_PAIR_KEY;
 }
 
-/** room for `needed`, at least doubling when it has to grow */
-template <typename T>
-static void reserve_doubling(collections::Array<T> &vec, uint32_t needed) {
-    if (needed <= vec.capacity) return;
-    vec.reserve(needed > vec.capacity * 2 ? needed : vec.capacity * 2);
-}
-
-/** a new record slot at the end of every per-record array */
-static void grow_record_slots(Pairs &pairs) {
-    const uint32_t record_slots = pairs.records.length + 1;
-    reserve_doubling(pairs.records, record_slots);
-    reserve_doubling(pairs.pose_cache, record_slots);
-    reserve_doubling(pairs.first_contact, record_slots);
-    reserve_doubling(pairs.sweep_stamps, record_slots);
-    pairs.records.push({{INVALID_PAIR_KEY, INVALID_PAIR_KEY}, {{INVALID_PAIR_KEY, INVALID_PAIR_KEY}, {INVALID_PAIR_KEY, INVALID_PAIR_KEY}}});
-    pairs.pose_cache.push({});
-    pairs.first_contact.push(contacts::INVALID_CONTACT_KEY);
-    pairs.sweep_stamps.push(0);
-}
-
-int32_t add_pair_record(Pairs &pairs, RigidBody &body_a, RigidBody &body_b) {
-    int32_t record;
-    if (pairs.free_records.length > 0) {
-        record = pairs.free_records[pairs.free_records.length - 1];
-        pairs.free_records.length--;
-    } else {
-        record = (int32_t)pairs.records.length;
-        grow_record_slots(pairs);
+static void collect_jobs(World &world, float margin, uint32_t workers) {
+    Pairs &pairs = world.pairs;
+    PairQuery query = {world.workers[0].pairs.new_keys, world};
+    quad_tree::PairVisitor visitor = {visit_pair, &query};
+    const uint32_t target = 8 * workers;
+    auto &pending = pairs.walk_parts;
+    pairs.walks.length = 0;
+    while (pending.length != 0) {
+        const PairWalk walk = pending.data[--pending.length];
+        const uint32_t total = walk.tree_a->num_bodies + (walk.tree_a == walk.tree_b ? 0 : walk.tree_b->num_bodies);
+        if (quad_tree::pair_walk_leaf_count(walk) <= total / target) {
+            pairs.walks.push(walk);
+        } else {
+            quad_tree::split_pair_walk(pending, visitor, walk, margin);
+        }
     }
+    finish_query(query);
+}
 
-    pairs.records[(uint32_t)record].body_index[0] = (int32_t)body_a.index;
-    pairs.records[(uint32_t)record].body_index[1] = (int32_t)body_b.index;
+void discover_pairs(World &world, float margin) {
+    world.pairs.colliding_pairs.length = 0;
+    Pairs &pairs = world.pairs;
+    const uint32_t workers = task_dispatch::worker_count(world);
+    for (uint32_t w = 0; w < workers; w++) world.workers[w].pairs.new_keys.length = 0;
+    plan_discovery(pairs, world.broadphase, world.settings.layers, margin);
 
-    // link each edge at the head of its body's pair list
-    link_pair_edge(pairs, record, 0, body_a);
-    link_pair_edge(pairs, record, 1, body_b);
+    collect_jobs(world, margin, workers);
+    const uint32_t awake_count = bodies::awake_count(world.bodies);
+    pairs.sweep_bodies.reserve(awake_count);
+    pairs.sweep_bodies.length = awake_count;
+    const auto blocks = parallel_for_detail::layout(world, awake_count, 1);
+    DiscoverContext discover = {&world, margin, blocks.size};
+    parallel_for_blocks(world, discover_walks, pairs.walks.length + blocks.count, &discover);
 
-    // a fresh record has no last-narrowphase pose and no contacts yet
-    pairs.pose_cache[(uint32_t)record].valid = false;
-    pairs.first_contact[(uint32_t)record] = contacts::INVALID_CONTACT_KEY;
-    pairs.sweep_stamps[(uint32_t)record] = 0;
-    pairs.record_count++;
+    collections::Array<uint64_t> &keys = pairs.new_pair_keys;
+    keys.length = 0;
+    for (uint32_t w = 0; w < workers; w++) {
+        const collections::Array<uint64_t> &made = world.workers[w].pairs.new_keys;
+        keys.reserve(keys.length + made.length);
+        for (uint32_t i = 0; i < made.length; i++) keys.data[keys.length++] = made.data[i];
+    }
+    for (uint32_t i = 0; i < world.broadphase.trees.length; i++) quad_tree::clear_moved(world.broadphase.trees[i]);
+}
 
+void add_found_pairs(Pairs &pairs, Contacts &contacts, Bodies &bodies) {
+    collections::Array<uint64_t> &keys = pairs.new_pair_keys;
+    const uint32_t count = keys.length;
+    if (count == 0) return;
+    pairs.new_pair_scratch.reserve(count);
+    const uint64_t *sorted = sort::radix_sort_by(keys.data, pairs.new_pair_scratch.data, count, [](uint64_t key) { return key; });
+    for (uint32_t i = 0; i < count; i++) {
+        if (i > 0 && sorted[i] == sorted[i - 1]) continue;
+        RigidBody &body = *bodies.pool[(uint32_t)(sorted[i] >> 32)];
+        RigidBody &other = *bodies.pool[(uint32_t)sorted[i]];
+        contacts::create_contact(contacts, body, other);
+    }
+}
+
+static void activate_contacts(Contacts &contacts, const RigidBody &body) {
+    int32_t key = body.head_pair_key;
+    while (key != contacts::INVALID_CONTACT_KEY) {
+        const uint32_t slot = (uint32_t)contacts::edge_contact(key);
+        contacts.awake_contacts[slot / 32] |= 1u << (slot & 31);
+        key = contacts.contacts[slot].edges[contacts::edge_side(key)].next;
+    }
+}
+
+static void gather_awake_words(World &world) {
+    Bodies &bodies = world.bodies;
+    Contacts &contacts = world.contacts;
+    Pairs &pairs = world.pairs;
+    for (uint32_t i = 0; i < bodies.woken_body_indices.length; i++) {
+        activate_contacts(contacts, *bodies.pool[bodies.woken_body_indices[i]]);
+    }
+    bodies.woken_body_indices.length = 0;
+    for (uint32_t i = 0; i < pairs.moved.length; i++) {
+        const RigidBody &body = *bodies.pool[pairs.moved[i]];
+        if (!bodies::is_active(body)) activate_contacts(contacts, body);
+    }
+    pairs.changes.resize(contacts.awake_contacts.length);
+    pairs.awake_words.length = 0;
+    for (uint32_t word = 0; word < contacts.awake_contacts.length; word++) {
+        if (contacts.awake_contacts[word] != 0) pairs.awake_words.push(word);
+    }
+}
+
+[[gnu::noinline]] static const SweepBody &inactive_record(SweepBody &record, const Bodies &bodies, uint32_t index) {
+    const RigidBody &body = *bodies.pool[index];
+    record = sweep_body(body, bodies::sim(bodies, body));
     return record;
 }
 
-/**
- * destroys the record: its contact chain first (so a live contact always has a live record listing it), then both
- * edges unlinked from their bodies' lists and the slot back on the freelist. record indices are stable. the chain's
- * removals are reported to `events` now, or queued for the next step's flush when `queue_events` is set (body removal).
- */
-static void remove_pair_record_at(Pairs &pairs, Contacts &contacts, Bodies &bodies, int32_t record,
-                                  WorldEvents &events, bool queue_events) {
-    contacts::destroy_pair_chain(contacts, pairs, record, events, queue_events);
-
-    unlink_pair_edge(pairs, bodies, record, 0);
-    unlink_pair_edge(pairs, bodies, record, 1);
-
-    // body_index[0] == INVALID_PAIR_KEY marks a free slot
-    pairs.records[(uint32_t)record].body_index[0] = INVALID_PAIR_KEY;
-    pairs.free_records.push(record);
-    pairs.record_count--;
+static uint32_t out_of_reach(const SweepBody &body_a, const SweepBody &body_b, float speculative_contact_distance) {
+    const float distance = (body_a.flags | body_b.flags) & SWEEP_BODY_SENSOR ? 0.0f : speculative_contact_distance;
+    const float reach = body_a.convex_reach + body_b.convex_reach + distance;
+    return uint32_t(body_a.convex_reach >= 0.0f) & uint32_t(body_b.convex_reach >= 0.0f) &
+           uint32_t(shapes::pair_table[body_a.shape_type_index][body_b.shape_type_index] == convex::collide_pair_convex_vs_convex) &
+           uint32_t(vec3f::squared_length(vec3f::subtract(load_padded(body_b.position), load_padded(body_a.position))) > reach * reach);
 }
 
-void set_cache(Pairs &pairs, int32_t record, Vec3f delta_position, Quatf delta_rotation) {
-    Pairs::PoseCache &cache = pairs.pose_cache[(uint32_t)record];
-    cache.valid = true;
-    vec3f::store(cache.delta_position, delta_position);
-    quatf::store(cache.delta_rotation, delta_rotation);
-}
-
-int32_t find_pair_record(const Pairs &pairs, const RigidBody &body_a, const RigidBody &body_b) {
-    const bool walk_a = body_a.pair_count <= body_b.pair_count;
-    const RigidBody &walked = walk_a ? body_a : body_b;
-    const int32_t other_index = (int32_t)(walk_a ? body_b : body_a).index;
-    int32_t edge_key = walked.head_pair_key;
-    while (edge_key != INVALID_PAIR_KEY) {
-        const int32_t record = get_pair_edge_record(edge_key);
-        const int32_t side = get_pair_edge_side(edge_key);
-        const Pairs::Record &pair_record = pairs.records[(uint32_t)record];
-        if (pair_record.body_index[1 - side] == other_index) return record;
-        edge_key = pair_record.edges[side].next;
+static void sweep_words(SweepOutput &out, World &world, float distance, uint32_t begin, uint32_t end) {
+    Contacts &contacts = world.contacts;
+    const Bodies &bodies = world.bodies;
+    const Layers &layers = world.settings.layers;
+    const SweepBody *records = world.pairs.sweep_bodies.data;
+    const uint32_t *indices = bodies.awake_indices.data;
+    out.emitted.reserve(32 * (end - begin));
+    uint32_t count = 0;
+    for (uint32_t i = begin; i < end; i++) {
+        const uint32_t word = world.pairs.awake_words[i];
+        uint32_t awake = contacts.awake_contacts[word];
+        Pairs::ContactChanges changes = {};
+        for (uint32_t pending = awake; pending != 0; pending &= pending - 1) {
+            const uint32_t lane = bits::count_trailing_zeros(pending);
+            const uint32_t mask = 1u << lane;
+            const uint32_t slot = 32 * word + lane;
+            if (slot + 4 < contacts.contacts.length) {
+                const uint64_t ahead = contacts.contact_bodies[slot + 4];
+                if (ahead != contacts::FREE_CONTACT_BODIES) {
+                    const uint32_t ahead_a = indices[(uint32_t)ahead];
+                    const uint32_t ahead_b = indices[(uint32_t)(ahead >> 32)];
+                    if (ahead_a != sleep::INACTIVE_BODY_INDEX) __builtin_prefetch(records + ahead_a);
+                    if (ahead_b != sleep::INACTIVE_BODY_INDEX) __builtin_prefetch(records + ahead_b);
+                }
+            }
+            const uint64_t pair = contacts.contact_bodies[slot];
+            const uint32_t index_a = (uint32_t)pair;
+            const uint32_t index_b = (uint32_t)(pair >> 32);
+            const uint32_t active_a = indices[index_a];
+            const uint32_t active_b = indices[index_b];
+            SweepBody inactive_a, inactive_b;
+            const SweepBody &a = active_a != sleep::INACTIVE_BODY_INDEX ? records[active_a] : inactive_record(inactive_a, bodies, index_a);
+            const SweepBody &b = active_b != sleep::INACTIVE_BODY_INDEX ? records[active_b] : inactive_record(inactive_b, bodies, index_b);
+            const bool asleep = (active_a & active_b) == sleep::INACTIVE_BODY_INDEX;
+            const bool moved = ((a.flags | b.flags) & SWEEP_BODY_MOVED) != 0;
+            if (asleep) {
+                awake &= ~mask;
+                if (!moved) continue;
+            }
+            if ((a.flags | b.flags) & SWEEP_BODY_OUT_OF_BROADPHASE) {
+                changes.destroy |= mask;
+                continue;
+            }
+            const bool a_first = active_a <= active_b;
+            const SweepBody &first = a_first ? a : b;
+            const SweepBody &second = a_first ? b : a;
+            const AABox box_a = {load_padded(first.aabb_min), load_padded(first.aabb_max)};
+            const AABox box_b = {load_padded(second.aabb_min), load_padded(second.aabb_max)};
+            const bool overlap = aabox::intersects(aabox::expand_by_margin(box_a, distance), box_b);
+            if (!overlap && moved && !fat_leaves_overlap(world.broadphase, *bodies.pool[index_a], *bodies.pool[index_b], distance)) {
+                changes.destroy |= mask;
+                continue;
+            }
+            const uint32_t reported = uint32_t(overlap) & uint32_t(!asleep) & uint32_t(bodies_can_collide(a.flags, b.flags)) &
+                uint32_t(layers.object_layer_pairs[first.object_layer * layers.object_layers + second.object_layer] == 1) &
+                uint32_t(filter::should_pair_collide(a.collision_groups, a.collision_mask, b.collision_groups, b.collision_mask));
+            const bool has_manifolds = contacts.contact_has_manifolds[slot] != 0;
+            const bool linked = contacts.contact_islands[slot].island != islands::NONE;
+            const uint32_t clear = ~(reported | (uint32_t(asleep) & uint32_t(overlap))) & (uint32_t(has_manifolds) | uint32_t(linked));
+            changes.clear |= clear << lane;
+            out.emitted.data[count] = {first.body_index, second.body_index, (int32_t)slot};
+            count += reported & ~(uint32_t(!has_manifolds) & out_of_reach(a, b, distance));
+        }
+        contacts.awake_contacts[word] = awake;
+        world.pairs.changes[word] = changes;
     }
-    return INVALID_PAIR_KEY;
+    out.emitted.length = count;
 }
 
-void invalidate_body_cache(Pairs &pairs, const RigidBody &body) {
-    int32_t edge_key = body.head_pair_key;
-    while (edge_key != INVALID_PAIR_KEY) {
-        const int32_t record = get_pair_edge_record(edge_key);
-        pairs.pose_cache[(uint32_t)record].valid = false;
-        edge_key = pairs.records[(uint32_t)record].edges[get_pair_edge_side(edge_key)].next;
+void sweep_pairs(World &world, float speculative_contact_distance) {
+    Pairs &pairs = world.pairs;
+    gather_awake_words(world);
+    auto outputs = parallel_for_outputs(world.sweep_outputs, world, pairs.awake_words.length, 1,
+        [&](SweepOutput &out, uint32_t begin, uint32_t end, uint32_t) { sweep_words(out, world, speculative_contact_distance, begin, end); });
+    pairs.colliding_pairs.swap(outputs[0].emitted);
+    for (uint32_t b = 1; b < outputs.length; b++) {
+        const auto &emitted = outputs[b].emitted;
+        pairs.colliding_pairs.reserve(pairs.colliding_pairs.length + emitted.length);
+        for (uint32_t i = 0; i < emitted.length; i++) pairs.colliding_pairs.data[pairs.colliding_pairs.length++] = emitted.data[i];
     }
+    for (uint32_t i = 0; i < pairs.moved.length; i++) world.bodies.pool[pairs.moved[i]]->in_move_set = false;
+    pairs.moved.length = 0;
 }
 
-void purge_body_pairs(Pairs &pairs, Contacts &contacts, Bodies &bodies, RigidBody &body, WorldEvents &events) {
-    int32_t edge_key = body.head_pair_key;
-    while (edge_key != INVALID_PAIR_KEY) {
-        const int32_t record = get_pair_edge_record(edge_key);
-        const int32_t side = get_pair_edge_side(edge_key);
-
-        // save the next key before destroying (the unlink clears this record's edges)
-        edge_key = pairs.records[(uint32_t)record].edges[side].next;
-
-        remove_pair_record_at(pairs, contacts, bodies, record, events, true);
-    }
-}
-
-/**
- * discovery visitor state: fat-aabb query candidates for a moved body become persistent pair records. no semantics
- * beyond the static object-layer prune: sleeping, kinematic and mask gates are applied at emission in the sweep, so
- * the persistent set stays valid when those flags change later. discovery never emits.
- */
-struct PairDiscovery {
-    const Layers *layers;
-    Pairs *pairs;
-    RigidBody *moved_body;
-};
-
-static void stamp_pair_partners(Pairs &pairs, Bodies &bodies, const RigidBody &body) {
-    pairs.pair_discovery_stamp++;
-    int32_t edge_key = body.head_pair_key;
-    while (edge_key != INVALID_PAIR_KEY) {
-        const int32_t side = get_pair_edge_side(edge_key);
-        const Pairs::Record &pair_record = pairs.records[(uint32_t)get_pair_edge_record(edge_key)];
-        bodies.pool[(uint32_t)pair_record.body_index[1 - side]]->pair_discovery_stamp = pairs.pair_discovery_stamp;
-        edge_key = pair_record.edges[side].next;
-    }
-}
-
-static void visit_pair_discovery(BodyVisitor *visitor, RigidBody *other_body) {
-    PairDiscovery &discovery = *static_cast<PairDiscovery *>(visitor->context);
-    RigidBody &moved_body = *discovery.moved_body;
-
-    if (other_body->index == moved_body.index) return;
-
-    // motion-type gate: two bodies that can't drive a collision (e.g. static-static) never need a persistent record,
-    // emission would only reject it. skipping it here keeps the sweep off dead slots. a later motion type change
-    // re-marks the body moved, so the pair is (re)discovered once a dynamic partner exists.
-    if (!bodies_can_collide(moved_body, *other_body)) return;
-
-    // static prune only: the object-layer pair table (a layer change marks the body moved for rediscovery, and the
-    // sweep re-applies the table at emission, so stale records never emit)
-    if (!layers::object_layer_collides_with_object_layer(*discovery.layers, moved_body.object_layer, other_body->object_layer)) return;
-
-    if (other_body->pair_discovery_stamp == discovery.pairs->pair_discovery_stamp) return;
-
-    add_pair_record(*discovery.pairs, moved_body, *other_body);
-}
-
-/**
- * the single emission point: every pair the narrowphase consumes is written here, with its event. the event orders
- * the bodies lower motion type first, then lower id, so the caller sees a pair the same way round every step; colliding_pairs
- * keeps the more active body first.
- */
-static void emit_colliding_pair(Pairs &pairs, const RigidBody &more_active, const RigidBody &less_active, int32_t record,
-                                WorldEvents &events) {
-    const RigidBody *sorted_a = &more_active;
-    const RigidBody *sorted_b = &less_active;
-    if (sorted_a->motion_type > sorted_b->motion_type || (sorted_a->motion_type == sorted_b->motion_type && sorted_b->id < sorted_a->id)) {
-        sorted_a = &less_active;
-        sorted_b = &more_active;
-    }
-    pairs.colliding_pairs.push({more_active.index, less_active.index, record});
-
-    events.pairs.push({sorted_a->index, sorted_b->index, sorted_a->id, sorted_b->id, sorted_a->user_data, sorted_b->user_data, record, false});
-}
-
-/** the pairs of one body woken after the sweep */
-static void emit_woken_body_pairs(Pairs &pairs, Broadphase &broadphase, const Layers &layers, Bodies &bodies,
-                                  const RigidBody &body, float speculative_contact_distance, WorldEvents &events) {
-    if (body.broadphase_layer == -1) return;
-
-    int32_t key = body.head_pair_key;
-    while (key != INVALID_PAIR_KEY) {
-        const int32_t record = get_pair_edge_record(key);
-        const int32_t side = get_pair_edge_side(key);
-        const Pairs::Record &pair_record = pairs.records[(uint32_t)record];
-        key = pair_record.edges[side].next;
-        const RigidBody &other = *bodies.pool[(uint32_t)pair_record.body_index[1 - side]];
-
-        // the sweep's tests, the field compares first: most of a woken body's partners were awake at the sweep and
-        // reported the pair then. the record's own order for the fat leaves, as the sweep keeps it
-        if (other.broadphase_layer == -1 || !should_report_pair(layers, body, other)) continue;
-        const RigidBody &body_a = side == 0 ? body : other;
-        const RigidBody &body_b = side == 0 ? other : body;
-        if (fat_leaves_overlap(broadphase, body_a, body_b, speculative_contact_distance) &&
-            overlaps_for_narrowphase(body, other, speculative_contact_distance)) {
-            emit_colliding_pair(pairs, body, other, record, events);
+void apply_contact_changes(World &world) {
+    Pairs &pairs = world.pairs;
+    Contacts &contacts = world.contacts;
+    uint32_t read = 0;
+    for (uint32_t i = 0; i < pairs.awake_words.length; i++) {
+        const uint32_t word = pairs.awake_words[i];
+        const auto &changes = pairs.changes[word];
+        uint32_t pending = changes.destroy | changes.clear | changes.stopped | changes.ends;
+        while (pending != 0) {
+            const uint32_t lane = bits::count_trailing_zeros(pending);
+            const uint32_t mask = 1u << lane;
+            const uint32_t slot = 32 * word + lane;
+            pending &= pending - 1;
+            if (changes.destroy & mask) {
+                contacts::destroy_contact(contacts, world.bodies, world.islands, (int32_t)slot, world.events, false);
+                continue;
+            }
+            if ((changes.stopped | changes.clear) & mask) islands::unlink_contact(world.islands, contacts, (int32_t)slot);
+            if (changes.clear & mask) contacts::clear_manifolds(world.events.contact_ends, contacts, contacts.contacts[slot], world.events, false);
+            while (read < pairs.end_slots.length && pairs.end_slots[read] == slot) world.events.contact_ends.push(pairs.stale_ends[read++]);
         }
     }
-}
-
-[[gnu::always_inline]] static inline void sweep_record(Pairs &pairs, Contacts &contacts, const Broadphase &broadphase, const Layers &layers,
-                                                       Bodies &bodies, float speculative_contact_distance, WorldEvents &events, int32_t record) {
-    const uint32_t slot = (uint32_t)record;
-    const Pairs::Record &pair_record = pairs.records[slot];
-
-    RigidBody &body_a = *bodies.pool[(uint32_t)pair_record.body_index[0]];
-    RigidBody &body_b = *bodies.pool[(uint32_t)pair_record.body_index[1]];
-
-    if (body_a.active_index == sleep::INACTIVE_BODY_INDEX && body_b.active_index == sleep::INACTIVE_BODY_INDEX && !body_a.in_move_set &&
-        !body_b.in_move_set && pairs.first_contact[slot] == contacts::INVALID_CONTACT_KEY) {
-        return;
-    }
-
-    if (body_a.broadphase_layer == -1 || body_b.broadphase_layer == -1 ||
-        !fat_leaves_overlap(broadphase, body_a, body_b, speculative_contact_distance)) {
-        remove_pair_record_at(pairs, contacts, bodies, record, events, false);
-        return;
-    }
-
-    const RigidBody &more_active = body_a.active_index <= body_b.active_index ? body_a : body_b;
-    const RigidBody &less_active = &more_active == &body_a ? body_b : body_a;
-
-    bool emitted = false;
-    if (overlaps_for_narrowphase(more_active, less_active, speculative_contact_distance) && should_report_pair(layers, more_active, less_active)) {
-        emit_colliding_pair(pairs, more_active, less_active, record, events);
-        emitted = true;
-    }
-
-    if (!emitted && pairs.first_contact[slot] != contacts::INVALID_CONTACT_KEY) {
-        contacts::destroy_pair_chain(contacts, pairs, record, events, false);
-    }
-}
-
-static void sweep_body_records(Pairs &pairs, Contacts &contacts, const Broadphase &broadphase, const Layers &layers, Bodies &bodies,
-                               float speculative_contact_distance, WorldEvents &events, uint32_t body_index) {
-    if (bodies.sequences[body_index] == bodies::SLOT_FREE) return;
-    int32_t key = bodies.pool[body_index]->head_pair_key;
-    while (key != INVALID_PAIR_KEY) {
-        const int32_t record = get_pair_edge_record(key);
-        key = pairs.records[(uint32_t)record].edges[get_pair_edge_side(key)].next;
-        if (pairs.sweep_stamps[(uint32_t)record] == pairs.sweep_stamp) continue;
-        pairs.sweep_stamps[(uint32_t)record] = pairs.sweep_stamp;
-        sweep_record(pairs, contacts, broadphase, layers, bodies, speculative_contact_distance, events, record);
-    }
-}
-
-void find_colliding_pairs(Pairs &pairs, Contacts &contacts, Broadphase &broadphase, const Layers &layers,
-                          Bodies &bodies, float speculative_contact_distance, WorldEvents &events) {
-    pairs.swept = true;
-    pairs.narrowphase_index = 0;
-
-    pairs.colliding_pairs.length = 0;
-
-    // (a) discovery: moved bodies query the trees with their fat leaf aabb (expanded by the speculative distance) and
-    // register new persistent pairs. runs before the sweep so pairs discovered this step emit through the same single
-    // point this same step.
-    collections::Array<uint32_t> &moved = pairs.moved;
-    PairDiscovery discovery = {&layers, &pairs, nullptr};
-    for (uint32_t i = 0; i < moved.length; i++) {
-        RigidBody *body = bodies.pool[moved[i]];
-
-        // guard against bodies removed (and not reused) after being marked this step
-        if (bodies.sequences[moved[i]] == bodies::SLOT_FREE || body->broadphase_layer == -1) continue;
-
-        const uint32_t object_layer = body->object_layer;
-        const uint32_t body_broadphase_layer = (uint32_t)body->broadphase_layer;
-
-        // fat leaf aabb expanded by the speculative distance: the discovery reach
-        const AABox expanded_fat_aabb = aabox::expand_by_margin(broadphase::read_fat_bounds(broadphase, *body), speculative_contact_distance);
-
-        stamp_pair_partners(pairs, bodies, *body);
-
-        for (uint32_t other_broadphase_layer = 0; other_broadphase_layer < broadphase.trees.length; other_broadphase_layer++) {
-            if (!layers::object_layer_collides_with_broadphase_layer(layers, object_layer, other_broadphase_layer)) continue;
-            if (!layers::broadphase_layer_collides_with_broadphase_layer(layers, body_broadphase_layer, other_broadphase_layer)) continue;
-
-            discovery.moved_body = body;
-            BodyVisitor visitor = body_visitor::create(visit_pair_discovery, &discovery);
-            broadphase::intersect_fat_leaves(broadphase, bodies, other_broadphase_layer, expanded_fat_aabb, visitor);
+    for (uint32_t i = 0; i < pairs.awake_words.length; i++) {
+        const uint32_t word = pairs.awake_words[i];
+        for (uint32_t pending = pairs.changes[word].started; pending != 0; pending &= pending - 1) {
+            islands::link_contact(world, (int32_t)(32 * word + bits::count_trailing_zeros(pending)));
         }
     }
-
-    // moved flags stay set through the sweep: the step-invariant skip below reads them. the discovery batch is consumed
-    // (flags cleared, entries dequeued) after the sweep.
-    const uint32_t discovered_count = moved.length;
-
-    collections::Array<uint32_t> &deactivated = bodies.deactivated_body_indices;
-    uint32_t swept_edge_count = 0;
-    for (uint32_t i = 0; i < bodies.active_body_count; i++) swept_edge_count += bodies.pool[bodies.active_body_indices[i]]->pair_count;
-    for (uint32_t i = 0; i < discovered_count; i++) swept_edge_count += bodies.pool[moved[i]]->pair_count;
-    for (uint32_t i = 0; i < deactivated.length; i++) swept_edge_count += bodies.pool[deactivated[i]]->pair_count;
-    if (swept_edge_count < pairs.record_count) {
-        pairs.sweep_stamp++;
-        for (uint32_t i = 0; i < bodies.active_body_count; i++) {
-            sweep_body_records(pairs, contacts, broadphase, layers, bodies, speculative_contact_distance, events, bodies.active_body_indices[i]);
-        }
-        for (uint32_t i = 0; i < discovered_count; i++) {
-            sweep_body_records(pairs, contacts, broadphase, layers, bodies, speculative_contact_distance, events, moved[i]);
-        }
-        for (uint32_t i = 0; i < deactivated.length; i++) {
-            sweep_body_records(pairs, contacts, broadphase, layers, bodies, speculative_contact_distance, events, deactivated[i]);
-        }
-    } else {
-        const uint32_t num_slots = pairs.records.length;
-        for (uint32_t slot = 0; slot < num_slots; slot++) {
-            if (pairs.records[slot].body_index[0] == INVALID_PAIR_KEY) continue;
-            sweep_record(pairs, contacts, broadphase, layers, bodies, speculative_contact_distance, events, (int32_t)slot);
-        }
-    }
-    deactivated.length = 0;
-
-    // consume the move set: clear the discovery batch's flags and dequeue it
-    for (uint32_t i = 0; i < discovered_count; i++) bodies.pool[moved[i]]->in_move_set = false;
-    moved.length = 0;
-
-    pairs.active_read_index = bodies.active_body_count;
-}
-
-void find_woken_body_pairs(Pairs &pairs, Broadphase &broadphase, const Layers &layers, Bodies &bodies,
-                           float speculative_contact_distance, WorldEvents &events) {
-    while (pairs.active_read_index < bodies.active_body_count) {
-        const RigidBody &woken = *bodies.pool[bodies.active_body_indices[pairs.active_read_index++]];
-        emit_woken_body_pairs(pairs, broadphase, layers, bodies, woken, speculative_contact_distance, events);
-    }
+    TUMBLE_ASSERT(read == pairs.stale_ends.length);
+    pairs.stale_ends.length = 0;
+    pairs.end_slots.length = 0;
 }
 
 }  // namespace pairs

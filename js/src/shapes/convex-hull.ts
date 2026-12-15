@@ -3,7 +3,6 @@ import * as Low from '../generated/tumble.js';
 import type { Vec3 } from '../math.js';
 import { defaultsOf } from '../settings.js';
 import {
-    type BakeSupportAdjacency,
     ConvexHullBuildError,
     type ConvexHullBuildResult,
     type Density,
@@ -15,12 +14,8 @@ import {
 export type ConvexHullShapeSettings = {
     /** xyz per point, interior points allowed */
     positions: ArrayLike<number>;
-    convexRadius?: number;
     /** points may lie this far outside the hull; bigger gives fewer vertices */
     hullTolerance?: number;
-    /** how far a vertex may shift at a sharp edge when the hull is shrunk by the convex radius */
-    maxErrorConvexRadius?: number;
-    bakeSupportAdjacency?: BakeSupportAdjacency;
 } & Density &
     Material;
 
@@ -36,10 +31,7 @@ export function create(settings: ConvexHullShapeSettings): Shape {
         Low.ConvexHull.create(hullCreate, {
             positions: copy.f32(settings.positions),
             numPositions: settings.positions.length / 3,
-            convexRadius: settings.convexRadius ?? defaults.convexRadius,
             hullTolerance: settings.hullTolerance ?? defaults.hullTolerance,
-            maxErrorConvexRadius: settings.maxErrorConvexRadius ?? defaults.maxErrorConvexRadius,
-            bakeSupportAdjacency: settings.bakeSupportAdjacency ?? defaults.bakeSupportAdjacency,
             density: settings.density ?? defaults.density,
             materialId: settings.materialId ?? defaults.materialId,
         });
@@ -56,11 +48,6 @@ function dataOf(shape: Shape): Low.ConvexHullData {
 
 const _face = Low.ConvexHullFace.create();
 const _plane: Low.Planef = [0, 0, 0, 0];
-
-/** as built: reduced to fit the hull's size and maxErrorConvexRadius */
-export function getConvexRadius(shape: Shape): number {
-    return Low.ConvexHullData.convexRadius(dataOf(shape));
-}
 
 export function getDensity(shape: Shape): number {
     return Low.ConvexHull.density(shape as number as Low.ConvexHull);

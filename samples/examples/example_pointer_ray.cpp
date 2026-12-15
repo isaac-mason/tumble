@@ -17,7 +17,7 @@ static constexpr float PI = 3.14159265f;
 
 /** a static body pulsing in and out along its direction from the centre, turned by hand each step */
 struct Orbiter {
-    RigidBody *body;
+    BodyId body;
     Float3 radial_direction;
     float min_radius;
     float max_radius;
@@ -101,7 +101,7 @@ static void step(App &app, float delta_time) {
         const float radius = orbiter.min_radius + (sinf(t) + 1.0f) * 0.5f * (orbiter.max_radius - orbiter.min_radius);
         const Vec3f position = vec3f::scale(vec3f::load(orbiter.radial_direction), radius);
 
-        Quatf quaternion = orbiter.body->quaternion;
+        Quatf quaternion = rigid_body::get_quaternion(*app.world, orbiter.body);
         const Vec3f angular_velocity = vec3f::load(orbiter.angular_velocity);
         const float speed = vec3f::length(angular_velocity);
         if (speed > 1e-6f) {

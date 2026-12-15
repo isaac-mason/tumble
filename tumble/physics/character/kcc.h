@@ -137,26 +137,26 @@ struct KCC {
     };
 
     /**
-     * the character's callbacks, each optional, as Jolt's CharacterContactListener: how it treats the bodies it meets.
-     * kcc_policy::listener makes one from per body data. a body given to a callback is live; normals point away from the
+     * optional callbacks control how the character treats the bodies it meets.
+     * kcc_policy::listener makes one from per body data. a body given to a callback is live (its id resolves); normals point away from the
      * character, into the body
      */
     struct Listener {
         /** the body's velocities as the character sees them, before collision detection: a conveyor belt's surface */
-        void (*on_adjust_body_velocity)(const KCC &character, const RigidBody &body, Vec3f &io_linear_velocity,
+        void (*on_adjust_body_velocity)(const KCC &character, BodyId body_id, Vec3f &io_linear_velocity,
                                         Vec3f &io_angular_velocity, void *context);
         /** false: the character passes through the contact */
-        bool (*on_contact_validate)(const KCC &character, const RigidBody &body, SubShapeId sub_shape_id,
+        bool (*on_contact_validate)(const KCC &character, BodyId body_id, SubShapeId sub_shape_id,
                                     Vec3f contact_position, Vec3f contact_normal, void *context);
         /** first met this frame and not touching last frame; the settings start true and are the callback's to change */
-        void (*on_contact_added)(const KCC &character, const RigidBody &body, SubShapeId sub_shape_id,
+        void (*on_contact_added)(const KCC &character, BodyId body_id, SubShapeId sub_shape_id,
                                  Vec3f contact_position, Vec3f contact_normal, ContactSettings &io_settings, void *context);
         /** first met this frame and touching last frame too */
-        void (*on_contact_persisted)(const KCC &character, const RigidBody &body, SubShapeId sub_shape_id,
+        void (*on_contact_persisted)(const KCC &character, BodyId body_id, SubShapeId sub_shape_id,
                                      Vec3f contact_position, Vec3f contact_normal, ContactSettings &io_settings,
                                      void *context);
         /** the character's velocity as the solve leaves it against the contact, the callback's to change */
-        void (*on_contact_solve)(const KCC &character, const RigidBody &body, SubShapeId sub_shape_id,
+        void (*on_contact_solve)(const KCC &character, BodyId body_id, SubShapeId sub_shape_id,
                                  Vec3f contact_position, Vec3f contact_normal, Vec3f contact_velocity, Vec3f character_velocity,
                                  Vec3f &io_new_character_velocity, void *context);
         /** touching last frame, not at the end of this one; by id, as the body may have been removed */
@@ -204,7 +204,6 @@ struct KCC {
     GroundInfo ground;
 
     uint64_t user_data;
-    bool observes_contacts;
 
     /** INVALID_BODY_ID until add */
     BodyId inner_rigid_body_id;
@@ -284,8 +283,6 @@ struct KCCSettings {
 
     /** carried by the inner body */
     uint64_t user_data = 0;
-    /** carried by the inner body: the character's contacts become contact pairs (contact_pairs::record_character_contacts) */
-    bool observes_contacts = false;
 
     /** the character's presence in the world, null for none; held by the character */
     Shape *inner_rigid_body_shape = nullptr;
@@ -312,9 +309,8 @@ void release_ref(const KCC *character);
 namespace kcc {
 
 /**
- * a character, held by the Refs to it as jolt's CharacterVirtual is: the last to let go frees it, removing its inner
- * body from the world it was added to, which must outlive it while it is there. with an inner body, the world sees it
- * only once added
+ * releasing the last Ref frees the character and removes its inner body. the world must outlive
+ * the character while the inner body is in it. the world sees the inner body only once added
  */
 KCC *create(const KCCSettings &settings, Vec3f position, Quatf quaternion);
 
@@ -337,7 +333,7 @@ void set_position(World &world, KCC &character, Vec3f position);
 void set_quaternion(World &world, KCC &character, Quatf quaternion);
 
 /** from the ground body, its rotation and the listener's adjustment included */
-void update_ground_velocity(World &world, KCC &character, const KCC::Listener *listener);
+void update_ground_velocity(const World &world, KCC &character, const KCC::Listener *listener);
 
 /** the contacts and the ground state where the character is now; for after a teleport */
 void refresh_contacts(World &world, KCC &character, const Filter &filter, const KCC::Listener *listener);
@@ -383,7 +379,7 @@ void update(World &world, KCC &character, float delta_time, Vec3f gravity, const
  * active edges), sorted by body and sub shape, the padding taken off their distances, and of each pair of opposing
  * contacts on one body the shallower discarded
  */
-void collide(World &world, KCC &character, Vec3f position, Vec3f movement_direction, const Filter &filter,
+void collide(const World &world, KCC &character, Vec3f position, Vec3f movement_direction, const Filter &filter,
              const KCC::Listener *listener);
 
 /**
@@ -395,7 +391,7 @@ float solve(World &world, KCC &character, Vec3f &io_velocity, float delta_time, 
             Vec3f &out_displacement);
 
 /** the first contact sweeping by the displacement from a position, past the discarded contacts: true, with it in out */
-bool cast(KCC::Contact &out, World &world, KCC &character, Vec3f position, Vec3f displacement, const Filter &filter,
+bool cast(KCC::Contact &out, const World &world, KCC &character, Vec3f position, Vec3f displacement, const Filter &filter,
           const KCC::Listener *listener);
 
 /** the ground from the contacts, flagging those near enough as touching unless moving away (with the velocity check) */

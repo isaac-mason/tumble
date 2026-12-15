@@ -17,7 +17,6 @@ import {
     emptyShape,
     enableCollision,
     init,
-    type Listener,
     type MassProperties,
     MotionType,
     rigidBody,
@@ -249,7 +248,7 @@ function skeleton(): { parts: Part[]; joints: Joint[] } {
 }
 
 const { parts, joints } = skeleton();
-const shapes: Shape[] = parts.map(({ halfExtents }) => box.create({ halfExtents, convexRadius: 0.05, density: SCALE }));
+const shapes: Shape[] = parts.map(({ halfExtents }) => box.create({ halfExtents, density: SCALE }));
 
 /**
  * jolt's ragdoll stabilisation ("stop my constraints from blowing up", oliver strunk): each child's mass kept within
@@ -306,9 +305,6 @@ function tangent(axis: Vec3): Vec3 {
     if (ay <= az) return vec3.normalize([0, 0, 0], [z, 0, -x]);
     return vec3.normalize([0, 0, 0], [-y, x, 0]);
 }
-
-// the joined parts overlap at their joints, so the pairs a constraint joins are kept from colliding
-const listener: Listener = { onBodyPairValidate: (a, b) => !rigidBody.bodiesShareConstraint(world, a, b) };
 
 function createRagdoll(offset: Vec3, color: string): void {
     const ragdoll = parts.map((part, i) => {
@@ -383,7 +379,6 @@ renderer.canvas.addEventListener('pointerdown', (event) => {
         pointB: held,
         minDistance: 0,
         maxDistance: 1,
-        constraintPriority: 100,
     });
     rigidBody.wake(world, body);
     renderer.controls.enabled = false;
@@ -415,7 +410,7 @@ const heldColor = debugColor(palette.light);
 loop(
     stepTime,
     (deltaTime) => {
-        updateWorld(world, listener, deltaTime);
+        updateWorld(world, undefined, deltaTime);
         readBodies(bodies);
     },
     (alpha) => {

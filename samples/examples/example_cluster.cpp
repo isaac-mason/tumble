@@ -16,8 +16,8 @@ static constexpr float POINTER_RADIUS = 5.0f;
 
 static struct {
     app::Layers layers;
-    RigidBody *spheres[COUNT];
-    RigidBody *pointer;
+    BodyId spheres[COUNT];
+    BodyId pointer;
     Float3 pointer_position;
     Random random;
 } state;
@@ -80,10 +80,9 @@ static void step(App &app, float delta_time) {
     const Vec3f centre = held ? vec3f::load(state.pointer_position) : vec3f::zero();
     const float intensity = held ? 0.3f : 0.2f;
     for (int i = 0; i < COUNT; i++) {
-        RigidBody *body = state.spheres[i];
-        const Vec3f pull = vec3f::scale(vec3f::subtract(centre, body->position), intensity);
-        Vec3f &velocity = body->motion_properties.linear_velocity;
-        velocity = vec3f::add(velocity, pull);
+        const BodyId body = state.spheres[i];
+        const Vec3f pull = vec3f::scale(vec3f::subtract(centre, rigid_body::get_position(*app.world, body)), intensity);
+        rigid_body::set_linear_velocity(*app.world, body, vec3f::add(rigid_body::get_linear_velocity(*app.world, body), pull));
     }
 }
 

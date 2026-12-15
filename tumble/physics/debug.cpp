@@ -6,6 +6,7 @@
 #include "tumble/math/transform.h"
 #include "tumble/math/vec3f.h"
 #include "tumble/physics/body/bodies.h"
+#include "tumble/util/assert.h"
 #include "tumble/physics/body/motion_type.h"
 #include "tumble/physics/character/kcc.h"
 #include "tumble/physics/constraints/cone_constraint.h"
@@ -21,7 +22,6 @@
 #include "tumble/physics/shapes/capsule.h"
 #include "tumble/physics/shapes/compound.h"
 #include "tumble/physics/shapes/convex_hull.h"
-#include "tumble/physics/shapes/cylinder.h"
 #include "tumble/physics/shapes/offset_center_of_mass.h"
 #include "tumble/physics/shapes/plane.h"
 #include "tumble/physics/shapes/scaled.h"
@@ -136,11 +136,11 @@ static Color body_color(const RigidBody &body, DebugDraw::BodyColorMode mode) {
         }
 
         case DebugDraw::BodyColorMode::SLEEPING:
-            return rigid_body::is_sleeping(body) ? SOFT_BLUE : SOFT_RED;
+            return bodies::is_sleeping(body) ? SOFT_BLUE : SOFT_RED;
 
         case DebugDraw::BodyColorMode::ISLAND: {
-            if (body.island_index < 0) return color::WHITE;
-            return hsl_to_color(golden_hash_mod((uint64_t)body.island_index, 360) / 360.0f, 0.8f, 0.6f);
+            if (body.island.island == islands::NONE) return color::WHITE;
+            return hsl_to_color(golden_hash_mod((uint64_t)body.island.island, 360) / 360.0f, 0.8f, 0.6f);
         }
     }
     return color::WHITE;
@@ -248,30 +248,6 @@ static void draw_capsule(DebugDraw &out, const Shape *shape, const Transform &tr
     }
 }
 
-static void draw_cylinder(DebugDraw &out, const Shape *shape, const Transform &transform, Color color) {
-    // cylinder scales radius by x/z (uniform) and half-height by y
-    const CylinderShape &cylinder = shapes::as<CylinderShape>(shape);
-    const float radius = cylinder.radius * vec3f::x(transform.scale);
-    const float half_height = cylinder.half_height * vec3f::y(transform.scale);
-    Vec3f axis = vec3f::transform_quat(vec3f::make(0.0f, 1.0f, 0.0f), transform.quaternion);
-    Vec3f u, v;
-    perpendicular_axes(u, v, axis);
-    Vec3f top = vec3f::scale_and_add(transform.position, axis, half_height);
-    Vec3f bottom = vec3f::scale_and_add(transform.position, axis, -half_height);
-    push_circle(out, top, u, v, radius, 32, color);
-    push_circle(out, bottom, u, v, radius, 32, color);
-    Vec3f sides[4];
-    sides[0] = u;
-    sides[1] = vec3f::negate(u);
-    sides[2] = v;
-    sides[3] = vec3f::negate(v);
-    for (uint32_t i = 0; i < 4; i++) {
-        Vec3f from = vec3f::scale_and_add(top, sides[i], radius);
-        Vec3f to = vec3f::scale_and_add(bottom, sides[i], radius);
-        push_line(out, from, to, color);
-    }
-}
-
 static void draw_plane(DebugDraw &out, const Shape *shape, const Transform &transform, Color color) {
     // infinite plane: draw a grid (sized by half_extent) in the plane's local frame, then transform every point into
     // world space by the node transform
@@ -339,9 +315,6 @@ static void draw_shape(DebugDraw &out, const Shape *shape, const Transform &tran
             break;
         case ShapeType::CAPSULE:
             draw_capsule(out, shape, transform, color);
-            break;
-        case ShapeType::CYLINDER:
-            draw_cylinder(out, shape, transform, color);
             break;
         case ShapeType::PLANE:
             draw_plane(out, shape, transform, color);
@@ -411,15 +384,16 @@ static void push_velocity(DebugDraw &out, Vec3f origin, Vec3f velocity, float le
 }
 
 /** shape and velocity arrows for one body */
-static void draw_body_lines(DebugDraw &out, const RigidBody &body, Color color, bool show_linear_velocity,
+static void draw_body_lines(DebugDraw &out, const Bodies &pool, const RigidBody &body, Color color, bool show_linear_velocity,
                             bool show_angular_velocity) {
-    draw_shape(out, body.shape, transform::make(body.position, body.quaternion), color);
+    const BodySim &sim = bodies::sim(pool, body);
+    draw_shape(out, body.shape, transform::make(sim.position, sim.quaternion), color);
     if (body.motion_type == MotionType::STATIC) return;
     if (show_linear_velocity) {
-        push_velocity(out, body.center_of_mass_position, body.motion_properties.linear_velocity, 1.0f, 5.0f, VELOCITY_LINEAR_COLOR);
+        push_velocity(out, sim.center_of_mass_position, bodies::linear_velocity(pool, body), 1.0f, 5.0f, VELOCITY_LINEAR_COLOR);
     }
     if (show_angular_velocity) {
-        push_velocity(out, body.center_of_mass_position, body.motion_properties.angular_velocity, 0.5f, 3.0f, VELOCITY_ANGULAR_COLOR);
+        push_velocity(out, sim.center_of_mass_position, bodies::angular_velocity(pool, body), 0.5f, 3.0f, VELOCITY_ANGULAR_COLOR);
     }
 }
 
@@ -430,17 +404,23 @@ static const RigidBody *live_body(const Bodies &pool, uint32_t index) {
 }
 
 void bodies(DebugDraw &out, const World &world, const DebugDraw::BodiesOptions &options) {
+    TUMBLE_ASSERT(!world::is_stepping(world));
     for (uint32_t i = 0; i < world.bodies.pool.length; i++) {
         const RigidBody *body = live_body(world.bodies, i);
         if (body == nullptr) continue;
         if (body->object_layer < 32 && (options.excluded_object_layers & (1u << body->object_layer)) != 0) continue;
-        draw_body_lines(out, *body, body_color(*body, options.color_mode), options.show_linear_velocity, options.show_angular_velocity);
+        draw_body_lines(out, world.bodies, *body, body_color(*body, options.color_mode), options.show_linear_velocity, options.show_angular_velocity);
     }
 }
 
-void body(DebugDraw &out, const RigidBody &body, const DebugDraw::BodyOptions &options) {
+void body(DebugDraw &out, const World &world, BodyId body_id, const DebugDraw::BodyOptions &options) {
+    TUMBLE_ASSERT(!world::is_stepping(world));
+    const RigidBody *found = bodies::get(world.bodies, body_id);
+    TUMBLE_ASSERT(found != nullptr);
+    if (found == nullptr) return;
+    const RigidBody &body = *found;
     const Color color = options.has_color ? options.color : body_color(body, options.color_mode);
-    draw_body_lines(out, body, color, options.show_linear_velocity, options.show_angular_velocity);
+    draw_body_lines(out, world.bodies, body, color, options.show_linear_velocity, options.show_angular_velocity);
 }
 
 void shape(DebugDraw &out, const Shape *shape, Vec3f position, Quatf quaternion, const DebugDraw::ShapeOptions &options) {
@@ -448,15 +428,17 @@ void shape(DebugDraw &out, const Shape *shape, Vec3f position, Quatf quaternion,
 }
 
 void contacts(DebugDraw &out, const World &world) {
-    const ContactConstraints &manifolds = world.contact_constraints;
-    for (uint32_t i = 0; i < manifolds.count; i++) {
-        const ContactConstraints::Constraint &constraint = manifolds.pool[i];
-        for (uint32_t j = 0; j < constraint.num_contact_points; j++) {
-            const Vec3f a = vec3f::load(constraint.contact_points[j].position_a);
+    TUMBLE_ASSERT(!world::is_stepping(world));
+    const ContactConstraints &constraints = world.contact_constraints;
+    for (uint32_t i = 0; i < constraints.rows.length; i++) {
+        const Contacts::Contact &contact = contact_constraints::contact_of(constraints, world.contacts, i);
+        const Manifold &manifold = contact_constraints::manifold_of(constraints, world.contacts, i);
+        for (uint32_t j = 0; j < manifold.point_count; j++) {
+            const Vec3f a = contact_constraints::world_point_a(contact, manifold.points[j], world.bodies);
             // cross at contact point a, red
             push_cross(out, a, 0.05f, color::RED);
             // normal line from contact point a, magenta
-            Vec3f tip = vec3f::scale_and_add(a, vec3f::load(constraint.normal), 0.15f);
+            Vec3f tip = vec3f::scale_and_add(a, vec3f::load(manifold.normal), 0.15f);
             push_line(out, a, tip, color::PURPLE);
         }
     }
@@ -475,39 +457,42 @@ void character_contacts(DebugDraw &out, const KCC &character) {
 }
 
 void contact_constraints(DebugDraw &out, const World &world) {
-    const ContactConstraints &manifolds = world.contact_constraints;
+    TUMBLE_ASSERT(!world::is_stepping(world));
+    const ContactConstraints &constraints = world.contact_constraints;
     const Color edge_color = color::make(204, 204, 0);
-    for (uint32_t i = 0; i < manifolds.count; i++) {
-        const ContactConstraints::Constraint &constraint = manifolds.pool[i];
-        if (constraint.num_contact_points == 0) continue;
+    for (uint32_t i = 0; i < constraints.rows.length; i++) {
+        const Contacts::Contact &contact = contact_constraints::contact_of(constraints, world.contacts, i);
+        const Manifold &manifold = contact_constraints::manifold_of(constraints, world.contacts, i);
+        if (manifold.point_count == 0) continue;
 
-        const bool manifold_impulse = constraint.friction_constraint_1.total_lambda != 0.0f ||
-                                      constraint.friction_constraint_2.total_lambda != 0.0f ||
-                                      constraint.angular_friction_constraint.total_lambda != 0.0f;
-        for (uint32_t j = 0; j < constraint.num_contact_points; j++) {
-            const ContactConstraints::WorldContactPoint &point = constraint.contact_points[j];
-            const bool has_impulse = manifold_impulse || point.normal_constraint.total_lambda != 0.0f;
+        const bool manifold_impulse = manifold.friction_impulse_1 != 0.0f || manifold.friction_impulse_2 != 0.0f || manifold.twist_impulse != 0.0f;
+        for (uint32_t j = 0; j < manifold.point_count; j++) {
+            const ContactPoint &point = manifold.points[j];
+            const bool has_impulse = manifold_impulse || point.normal_impulse != 0.0f;
             const float size = has_impulse ? 0.04f : 0.02f;
             // point a cyan, point b magenta, bright if active
-            push_cross(out, vec3f::load(point.position_a), size, has_impulse ? color::CYAN : color::make(0, 102, 153));
-            push_cross(out, vec3f::load(point.position_b), size, has_impulse ? color::PURPLE : DARK_PURPLE);
+            const Vec3f point_a = contact_constraints::world_point_a(contact, point, world.bodies);
+            push_cross(out, point_a, size, has_impulse ? color::CYAN : color::make(0, 102, 153));
+            push_cross(out, contact_constraints::world_point_b(contact, point, world.bodies), size, has_impulse ? color::PURPLE : DARK_PURPLE);
             // edge between consecutive a points, yellow
-            if (j > 0) push_line(out, vec3f::load(constraint.contact_points[j - 1].position_a), vec3f::load(point.position_a), edge_color);
+            if (j > 0) push_line(out, contact_constraints::world_point_a(contact, manifold.points[j - 1], world.bodies), point_a, edge_color);
         }
 
         // close loop if 3+ points
-        if (constraint.num_contact_points > 2) {
-            push_line(out, vec3f::load(constraint.contact_points[constraint.num_contact_points - 1].position_a), vec3f::load(constraint.contact_points[0].position_a),
-                      edge_color);
+        if (manifold.point_count > 2) {
+            push_line(out, contact_constraints::world_point_a(contact, manifold.points[manifold.point_count - 1], world.bodies),
+                      contact_constraints::world_point_a(contact, manifold.points[0], world.bodies), edge_color);
         }
 
-        const Vec3f first = vec3f::load(constraint.contact_points[0].position_a);
+        const Vec3f normal = vec3f::load(manifold.normal);
+        const Vec3f tangent_1 = vec3f::normalized_perpendicular(normal);
+        const Vec3f first = contact_constraints::world_point_a(contact, manifold.points[0], world.bodies);
         Vec3f tip;
         // normal arrow from first point, magenta
-        push_line(out, first, (tip = vec3f::scale_and_add(first, vec3f::load(constraint.normal), 0.3f)), color::PURPLE);
+        push_line(out, first, (tip = vec3f::scale_and_add(first, normal, 0.3f)), color::PURPLE);
         // tangent 1 green, tangent 2 blue
-        push_line(out, first, (tip = vec3f::scale_and_add(first, vec3f::load(constraint.tangent_1), 0.2f)), color::GREEN);
-        push_line(out, first, (tip = vec3f::scale_and_add(first, vec3f::load(constraint.tangent_2), 0.2f)), color::make(0, 102, 255));
+        push_line(out, first, (tip = vec3f::scale_and_add(first, tangent_1, 0.2f)), color::GREEN);
+        push_line(out, first, (tip = vec3f::scale_and_add(first, vec3f::cross(normal, tangent_1), 0.2f)), color::make(0, 102, 255));
     }
 }
 
@@ -573,8 +558,10 @@ static bool constraint_transforms(BodyTransform &out_a, BodyTransform &out_b, co
     const RigidBody *body_a = live_body(pool, base.body_index_a);
     const RigidBody *body_b = live_body(pool, base.body_index_b);
     if (body_a == nullptr || body_b == nullptr) return false;
-    out_a = {body_a->center_of_mass_position, body_a->quaternion};
-    out_b = {body_b->center_of_mass_position, body_b->quaternion};
+    const BodySim &sim_a = bodies::sim(pool, *body_a);
+    const BodySim &sim_b = bodies::sim(pool, *body_b);
+    out_a = {sim_a.center_of_mass_position, sim_a.quaternion};
+    out_b = {sim_b.center_of_mass_position, sim_b.quaternion};
     return true;
 }
 
@@ -770,6 +757,7 @@ static void draw_pool(DebugDraw &out, const World &world, ConstraintType type, c
 }
 
 void joints(DebugDraw &out, const World &world, const DebugDraw::JointsOptions &options) {
+    TUMBLE_ASSERT(!world::is_stepping(world));
     draw_pool<HingeConstraint>(out, world, ConstraintType::HINGE, options, draw_hinge);
     draw_pool<SwingTwistConstraint>(out, world, ConstraintType::SWING_TWIST, options, draw_swing_twist);
     draw_pool<DistanceConstraint>(out, world, ConstraintType::DISTANCE, options, draw_distance);

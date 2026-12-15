@@ -23,8 +23,8 @@ function expectHalfConeAngle(angle: number): void {
 
 /** a point on each body held together, the twist axes kept within a cone; twisting about them stays free */
 export function create(world: World, bodyA: BodyId, bodyB: BodyId, settings: ConeConstraintSettings = {}): ConstraintId {
-    expectCommon(settings);
     const native = over(coneDefaults(), settings);
+    expectCommon(native);
     expectHalfConeAngle(native.halfConeAngle);
     Low.errorClear();
     return created(Low.ConeConstraint.create(world, bodyA, bodyB, native));

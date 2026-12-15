@@ -49,6 +49,9 @@ void cast_ray(CastRayCollector &collector, const CastRaySettings &settings, cons
 void collide_point(CollidePointCollector &collector, const CollidePointSettings &settings, Vec3f point,
                    const Shape *shape_b, const SubShapeIdBuilder &sub_shape_id_b, const Transform &transform_b);
 
+/** every child whose leaf in the bvh meets the box, in the compound's unscaled space */
+void for_each_leaf_index(const Shape *shape, const AABox &bounds, LeafIndexVisitor visit, void *context);
+
 /** a's children whose bounds overlap b's, against b through the collide table */
 void collide_static_compound_vs_shape(CollideShapeCollector &collector, const CollideShapeSettings &settings,
                                       const Shape *shape_a, const SubShapeIdBuilder &sub_shape_id_a,

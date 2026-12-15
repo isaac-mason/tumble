@@ -43,11 +43,18 @@ export type MotorSettings = {
 export type Common = {
     /** WORLD (the default), or LOCAL: relative to each body's centre of mass and orientation */
     space?: ConstraintSpace;
-    /** an integer in [0, 2^32), solved in ascending order, so the highest is solved last and is most likely to hold */
-    constraintPriority?: number;
-    /** 0 (the default) takes the world's iteration counts */
-    numVelocityStepsOverride?: number;
-    numPositionStepsOverride?: number;
+    /** hertz, 60 by default: how stiffly it holds, capped at a quarter of the substep rate */
+    constraintHertz?: number;
+    /** 2 by default; 1 is critically damped */
+    constraintDampingRatio?: number;
+    /** N: a joint event each step its force reaches this; none by default, and 0 reports each step it is awake */
+    forceThreshold?: number;
+    /** N m: a joint event each step its torque reaches this; none by default */
+    torqueThreshold?: number;
+    /** given back with its joint events */
+    userData?: number;
+    /** whether the two bodies collide with each other; false (the default) makes no pair between them */
+    collideConnected?: boolean;
 };
 
 /** float pi, the bound the C++ holds angles to */
@@ -117,13 +124,25 @@ export function expectAxis(axis: number, count: number): void {
     expect(Number.isInteger(axis) && axis >= 0 && axis < count, `an axis is an integer in [0, ${count})`);
 }
 
-/** a priority is an integer in [0, 2^32), as jolt's uint32 */
-export function expectCommon(settings: Common): void {
-    const priority = settings.constraintPriority;
-    expect(
-        priority === undefined || (Number.isInteger(priority) && priority >= 0 && priority <= 0xffffffff),
-        'constraintPriority is an integer in [0, 2^32)',
-    );
+export function expectTuning(hertz: number, dampingRatio: number): void {
+    expect(hertz >= 0 && Number.isFinite(hertz), 'a constraint hertz is finite and at least 0');
+    expect(dampingRatio >= 0 && Number.isFinite(dampingRatio), 'a constraint damping ratio is finite and at least 0');
+}
+
+export function expectThreshold(threshold: number): void {
+    expect(threshold >= 0, 'a force or torque threshold is at least 0');
+}
+
+/** what every type's settings are held to */
+export function expectCommon(settings: {
+    constraintHertz: number;
+    constraintDampingRatio: number;
+    forceThreshold: number;
+    torqueThreshold: number;
+}): void {
+    expectTuning(settings.constraintHertz, settings.constraintDampingRatio);
+    expectThreshold(settings.forceThreshold);
+    expectThreshold(settings.torqueThreshold);
 }
 
 export function created(id: ConstraintId): ConstraintId {

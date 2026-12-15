@@ -1,3 +1,4 @@
+#include "physics/shapes/bvh_stats.h"
 #include "tumble/physics/shapes/static_compound.h"
 
 #include "tumble/math/mat4f.h"
@@ -142,11 +143,19 @@ void test_static_compound_bvh_structure(TestCtx &ctx) {
     Ref<Shape> shape = make_static(row, 10);
     const collections::Array<BvhNode> &tree = compound_data(shape).bvh;
 
-    const StaticCompoundBvhStats stats = static_compound_bvh::stats(tree.data, tree.length);
+    const BvhStats stats = bvh_stats(tree.data, tree.length);
     CHECK(ctx, stats.node_count == tree.length);
     CHECK(ctx, stats.leaf_count > 0);
     CHECK(ctx, stats.max_depth > 0);
     CHECK(ctx, stats.total_children == 10);
+
+    uint32_t visited = 0;
+    shapes::for_each_leaf(shape, shape->aabb, [&](const ShapeLeaf &leaf) {
+        CHECK(ctx, leaf.index == visited && leaf.count == 10 && leaf.shape == s);
+        CHECK(ctx, leaf.position.x == children_of(shape)[visited].position.x);
+        return ++visited < 7;
+    });
+    CHECK(ctx, visited == 7);
 
     // every leaf's children lie inside the leaf's bounds, and every node inside its parent's
     for (uint32_t node = 0; node < tree.length; node++) {
@@ -174,12 +183,12 @@ void test_static_compound_bvh_structure(TestCtx &ctx) {
             for (uint32_t z = 0; z < 5; z++) lattice[x * 25 + y * 5 + z] = {vec3f::make((float)x * 3, (float)y * 3, (float)z * 3), quatf::identity(), s};
     Ref<Shape> cube = make_static(lattice, 125);
     const collections::Array<BvhNode> &cube_tree = compound_data(cube).bvh;
-    const StaticCompoundBvhStats cube_stats = static_compound_bvh::stats(cube_tree.data, cube_tree.length);
+    const BvhStats cube_stats = bvh_stats(cube_tree.data, cube_tree.length);
     CHECK(ctx, cube_stats.total_children == 125);
     CHECK(ctx, cube_stats.max_depth >= 3 && cube_stats.max_depth <= 20);
 
     // an empty tree
-    const StaticCompoundBvhStats none = static_compound_bvh::stats(nullptr, 0);
+    const BvhStats none = bvh_stats(nullptr, 0);
     CHECK(ctx, none.node_count == 0 && none.total_children == 0);
 
     shape = nullptr;
@@ -200,7 +209,7 @@ void test_static_compound_update(TestCtx &ctx) {
     static_compound::update(shape);
     CHECK(ctx, compound_data(shape).bvh.length >= original_nodes);
     CHECK_NEAR(ctx, vec3f::x(shape->aabb.max), 11.0f, 1e-5f);
-    CHECK(ctx, static_compound_bvh::stats(compound_data(shape).bvh.data, compound_data(shape).bvh.length).total_children == 2);
+    CHECK(ctx, bvh_stats(compound_data(shape).bvh.data, compound_data(shape).bvh.length).total_children == 2);
 
     shape = nullptr;
     s = nullptr;
@@ -312,8 +321,7 @@ static Shape *make_grid(Shape *box_shape) {
 
 void test_static_compound_dispatch_wiring(TestCtx &ctx) {
     dispatch::init();
-    const ShapeType others[] = {ShapeType::SPHERE, ShapeType::BOX, ShapeType::CAPSULE, ShapeType::CONVEX_HULL,
-                                        ShapeType::CYLINDER, ShapeType::STATIC_COMPOUND};
+    const ShapeType others[] = {ShapeType::SPHERE, ShapeType::BOX, ShapeType::CAPSULE, ShapeType::CONVEX_HULL, ShapeType::STATIC_COMPOUND};
     for (ShapeType t : others) {
         if (t != ShapeType::STATIC_COMPOUND) {
             CHECK(ctx, shapes::collide_fn(ShapeType::STATIC_COMPOUND, t) == static_compound::collide_static_compound_vs_shape);
@@ -335,7 +343,7 @@ void test_static_compound_dispatch_wiring(TestCtx &ctx) {
 
 void test_static_compound_grid_cast_sphere(TestCtx &ctx) {
     dispatch::init();
-    Ref<Shape> b = box::create({.half_extents = vec3f::splat(0.5f), .convex_radius = 0.0f});
+    Ref<Shape> b = box::create({.half_extents = vec3f::splat(0.5f)});
     Ref<Shape> grid = make_grid(b);
     Ref<Shape> s = sphere::create({.radius = 0.25f});
     const CastShapeSettings settings = cast_shape::default_settings();
@@ -717,7 +725,7 @@ static bool box_contains(const Box3f &outer, const Box3f &inner) {
 
 void test_static_compound_bvh_bounds_exact(TestCtx &ctx) {
     dispatch::init();
-    Ref<Shape> b = box::create({.half_extents = vec3f::make(0.21f, 0.07f, 0.13f), .convex_radius = 0.0f});
+    Ref<Shape> b = box::create({.half_extents = vec3f::make(0.21f, 0.07f, 0.13f)});
     CompoundShapeSettings::Child children[64];
     for (uint32_t i = 0; i < 64; i++) {
         children[i] = {vec3f::make((float)i * 0.1f + 0.37f, (float)(i % 7) * 0.13f - 0.3f, (float)(i % 5) * 0.29f + 0.01f), quatf::identity(), b};

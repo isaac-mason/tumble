@@ -6,8 +6,6 @@
 #include "tumble/math/types.h"
 #include "tumble/math/vec3f.h"
 #include "tumble/physics/body/motion_type.h"
-#include "tumble/physics/body/rigid_body.h"
-#include "tumble/physics/body/rigid_body_step.h"
 
 TUMBLE_NAMESPACE_BEGIN
 
@@ -35,8 +33,6 @@ inline void deactivate(ContactConstraintPart &part) {
     part.effective_mass = 0.0f;
     part.total_lambda = 0.0f;
 }
-
-inline bool is_active(const ContactConstraintPart &part) { return part.effective_mass != 0.0f; }
 
 /** body a takes -lambda along the axis, body b +lambda; true when lambda is not 0 */
 template <MotionType TYPE_A, MotionType TYPE_B>
@@ -93,15 +89,6 @@ inline void calculate_constraint_properties(ContactConstraintPart &part, float i
     }
 }
 
-/** scale the previous step's impulse by warm_start_ratio (dt_new / dt_old) and apply it; true when it was not 0 */
-template <MotionType TYPE_A, MotionType TYPE_B>
-inline bool warm_start(ContactConstraintPart &part, Vec3f &linear_velocity_a, Vec3f &angular_velocity_a, Vec3f &linear_velocity_b,
-                       Vec3f &angular_velocity_b, float inv_mass_a, float inv_mass_b, Vec3f axis, float warm_start_ratio) {
-    part.total_lambda *= warm_start_ratio;
-    return apply_velocity_step<TYPE_A, TYPE_B>(part, linear_velocity_a, angular_velocity_a, linear_velocity_b, angular_velocity_b,
-                                               inv_mass_a, inv_mass_b, axis, part.total_lambda);
-}
-
 /** the total lambda the part would reach, unclamped, from the jacobian times the velocities */
 template <MotionType TYPE_A, MotionType TYPE_B>
 inline float solve_velocity_constraint_get_total_lambda(const ContactConstraintPart &part, Vec3f linear_velocity_a, Vec3f angular_velocity_a,
@@ -150,29 +137,6 @@ inline bool solve_velocity_constraint(ContactConstraintPart &part, Vec3f &linear
     return solve_velocity_constraint_apply_lambda<TYPE_A, TYPE_B>(part, linear_velocity_a, angular_velocity_a, linear_velocity_b,
                                                                   angular_velocity_b, inv_mass_a, inv_mass_b, axis,
                                                                   scalar::min(scalar::max(total_lambda, min_lambda), max_lambda));
-}
-
-/**
- * baumgarte stabilization: c is the separation (negative when penetrating). the euler velocity step and the position
- * step are folded together and the velocity change discarded, so the correction adds no momentum (catto, "modeling and
- * solving constraints", gdc 2007). true if a correction was applied.
- */
-template <MotionType TYPE_A, MotionType TYPE_B>
-inline bool solve_position_constraint(const ContactConstraintPart &part, RigidBody &body_a, float inv_mass_a,
-                                      RigidBody &body_b, float inv_mass_b, Vec3f axis, float c, float baumgarte) {
-    if (c == 0.0f || !is_active(part)) return false;
-
-    // lambda = -K^-1 * beta * C / dt, and the position step multiplies by dt again
-    const float lambda = -part.effective_mass * baumgarte * c;
-    if constexpr (TYPE_A == MotionType::DYNAMIC) {
-        rigid_body_step::sub_position_step(&body_a, vec3f::scale(axis, lambda * inv_mass_a));
-        rigid_body_step::sub_rotation_step(&body_a, vec3f::scale(vec3f::load(part.inv_i1_r1_plus_u_x_axis), lambda));
-    }
-    if constexpr (TYPE_B == MotionType::DYNAMIC) {
-        rigid_body_step::add_position_step(&body_b, vec3f::scale(axis, lambda * inv_mass_b));
-        rigid_body_step::add_rotation_step(&body_b, vec3f::scale(vec3f::load(part.inv_i2_r2_x_axis), lambda));
-    }
-    return true;
 }
 
 }  // namespace contact_constraint_part

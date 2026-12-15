@@ -363,13 +363,13 @@ void test_scaled_sphere_and_box_vs_sphere(TestCtx &ctx) {
 
 void test_scaled_dispatch_rows(TestCtx &ctx) {
     dispatch::init();
-    CHECK(ctx, shapes::collide_fn(ShapeType::SCALED, ShapeType::BOX) == scaled::collide_scaled_vs_shape);
-    CHECK(ctx, shapes::collide_fn(ShapeType::BOX, ShapeType::SCALED) == scaled::collide_shape_vs_scaled);
+    CHECK(ctx, shapes::collide_fn(ShapeType::SCALED, ShapeType::BOX) == scaled::collide_scaled_vs_shape<CollideShapeCollector>);
+    CHECK(ctx, shapes::collide_fn(ShapeType::BOX, ShapeType::SCALED) == scaled::collide_shape_vs_scaled<CollideShapeCollector>);
     CHECK(ctx, shapes::cast_fn(ShapeType::SCALED, ShapeType::PLANE) == scaled::cast_scaled_vs_shape);
     CHECK(ctx, shapes::cast_fn(ShapeType::TRIANGLE_MESH, ShapeType::SCALED) == scaled::cast_shape_vs_scaled);
     // a later wrapper than the transformed shape: scaled peels first where the two meet
-    CHECK(ctx, shapes::collide_fn(ShapeType::TRANSFORMED, ShapeType::SCALED) == scaled::collide_shape_vs_scaled);
-    CHECK(ctx, shapes::collide_fn(ShapeType::SCALED, ShapeType::TRANSFORMED) == scaled::collide_scaled_vs_shape);
+    CHECK(ctx, shapes::collide_fn(ShapeType::TRANSFORMED, ShapeType::SCALED) == scaled::collide_shape_vs_scaled<CollideShapeCollector>);
+    CHECK(ctx, shapes::collide_fn(ShapeType::SCALED, ShapeType::TRANSFORMED) == scaled::collide_scaled_vs_shape<CollideShapeCollector>);
     CHECK(ctx, shapes::cast_fn(ShapeType::SCALED, ShapeType::EMPTY) == nullptr);
 }
 

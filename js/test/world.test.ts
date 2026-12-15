@@ -4,6 +4,8 @@ import {
     type ContactEvent,
     type ContactRemovedEvent,
     createWorldSettings,
+    getContactBeginEventCount,
+    getContactEndEventCount,
     getGravity,
     init,
     type Listener,
@@ -23,8 +25,9 @@ describe('world settings', () => {
         await init();
         const settings = createWorldSettings();
         expect(settings.gravity).toEqual([0, expect.closeTo(-9.81, 5), 0]);
-        expect(settings.solver.velocityIterations).toBe(10);
-        expect(settings.solver.penetrationSlop).toBeCloseTo(0.02, 6);
+        expect(settings.solver.relaxPasses).toBe(1);
+        expect(settings.solver.substeps).toBe(4);
+        expect(settings.ccd.maxPenetration).toBeCloseTo(0.02, 6);
         expect(settings.sleeping.allowSleeping).toBe(true);
         expect(settings.narrowphase.speculativeContactDistance).toBeCloseTo(0.02, 6);
     });
@@ -50,6 +53,52 @@ describe('world settings', () => {
 });
 
 describe('the step', () => {
+    test('empty, removal-only and read-only contact hooks preserve motion and buffered events', async () => {
+        async function run(listener?: Listener) {
+            const scene = await makeScene();
+            const { world } = scene;
+            const ball = sphere.create({ radius: 0.5 });
+            const body = rigidBody.create(world, {
+                shape: ball,
+                objectLayer: scene.moving,
+                motionType: MotionType.DYNAMIC,
+                position: [0, 0.6, 0],
+                observesContacts: true,
+            });
+            const trace: number[][] = [];
+            const position: Vec3 = [0, 0, 0];
+            const velocity: Vec3 = [0, 0, 0];
+            for (let i = 0; i < 20; i++) {
+                updateWorld(world, listener, 1 / 60);
+                rigidBody.getPosition(position, world, body);
+                rigidBody.getLinearVelocity(velocity, world, body);
+                trace.push([...position, ...velocity, getContactBeginEventCount(world), getContactEndEventCount(world)]);
+            }
+            rigidBody.remove(world, body);
+            updateWorld(world, listener, 1 / 60);
+            const ends = getContactEndEventCount(world);
+            releaseScene(scene);
+            releaseShape(ball);
+            return { trace, ends };
+        }
+
+        const baseline = await run();
+        expect(baseline.ends).toBe(1);
+        expect(await run({})).toEqual(baseline);
+        let removed = 0;
+        expect(await run({ onContactRemoved: () => removed++ })).toEqual(baseline);
+        expect(removed).toBe(1);
+        let added = 0;
+        let persisted = 0;
+        const edits = await run({
+            onContactAdded: () => added++,
+            onContactPersisted: () => persisted++,
+        });
+        expect(edits).toEqual(baseline);
+        expect(added).toBe(1);
+        expect(persisted).toBeGreaterThan(0);
+    });
+
     test('a listener rejects and changes: a rejected pair passes through, a contact with no restitution does not bounce', async () => {
         const scene = await makeScene();
         const { world } = scene;

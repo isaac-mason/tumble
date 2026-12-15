@@ -45,16 +45,16 @@ static struct {
     int shape_type;
     bool crouched;
     Vec3f desired_velocity;
-    RigidBody *lava;
-    RigidBody *conveyor;
+    BodyId lava;
+    BodyId conveyor;
     /** the input asks to move: the character may slide on walkable slopes */
     bool allow_sliding;
     bool in_lava;
     /** where the character's body was drawn last frame: the camera follows it on from there */
     Float3 followed;
-    RigidBody *spinning;
-    RigidBody *sliding;
-    RigidBody *diagonal;
+    BodyId spinning;
+    BodyId sliding;
+    BodyId diagonal;
     uint32_t steps;
     bool walk_stairs;
     bool stick_to_floor;
@@ -72,7 +72,7 @@ static Float3 stored(Vec3f v) {
     return out;
 }
 
-static RigidBody *add_static(App &app, Shape *shape, Vec3f position, Quatf quaternion = quatf::identity()) {
+static BodyId add_static(App &app, Shape *shape, Vec3f position, Quatf quaternion = quatf::identity()) {
     RigidBodySettings settings;
     settings.shape = shape;
     settings.object_layer = state.layers.not_moving;
@@ -82,7 +82,7 @@ static RigidBody *add_static(App &app, Shape *shape, Vec3f position, Quatf quate
     return rigid_body::create(*app.world, settings);
 }
 
-static RigidBody *add_moving(App &app, Shape *shape, Vec3f position, MotionType motion) {
+static BodyId add_moving(App &app, Shape *shape, Vec3f position, MotionType motion) {
     RigidBodySettings settings;
     settings.shape = shape;
     settings.object_layer = state.layers.moving;
@@ -128,8 +128,8 @@ static void make_character(App &app) {
     state.crouched = false;
     state.desired_velocity = vec3f::zero();
     kcc::add(*app.world, *state.character);
-    app::set_color(app, rigid_body::get(*app.world, state.character->inner_rigid_body_id), color::make(242, 191, 77));
-    state.followed = stored(rigid_body::get(*app.world, state.character->inner_rigid_body_id)->position);
+    app::set_color(app, state.character->inner_rigid_body_id, color::make(242, 191, 77));
+    state.followed = stored(rigid_body::get_position(*app.world, state.character->inner_rigid_body_id));
 }
 
 static void release_character(App &app) {
@@ -243,13 +243,13 @@ static void make_level(App &app) {
     hung.position = vec3f::make(center_x, center_y, center_z);
     hung.linear_damping = 0.5f;
     hung.angular_damping = 0.5f;
-    RigidBody *platform = rigid_body::create(*app.world, hung);
+    BodyId platform = rigid_body::create(*app.world, hung);
     Shape *nothing = app::keep(app, empty::create());
     const float corners[4][2] = {{-1, -1}, {1, -1}, {-1, 1}, {1, 1}};
     for (const float *corner : corners) {
         const float anchor_x = center_x + corner[0] * half_x, anchor_z = center_z + corner[1] * half_z;
         const Vec3f anchor_at = vec3f::make(anchor_x, 12, anchor_z);
-        RigidBody *anchor = add_static(app, nothing, anchor_at);
+        BodyId anchor = add_static(app, nothing, anchor_at);
         DistanceConstraintSettings spring;
         spring.point_a = anchor_at;
         spring.point_b = vec3f::make(anchor_x, center_y + half_y, anchor_z);
@@ -262,17 +262,17 @@ static void make_level(App &app) {
 
 // crashcat's listener: the conveyor's surface, the lava, and no sliding while standing still
 
-static void on_adjust_body_velocity(const KCC &, const RigidBody &body, Vec3f &io_linear_velocity, Vec3f &, void *) {
+static void on_adjust_body_velocity(const KCC &, BodyId body, Vec3f &io_linear_velocity, Vec3f &, void *) {
     // the belt seems to move: 5 m/s along x
-    if (body.id == state.conveyor->id) io_linear_velocity = vec3f::add(io_linear_velocity, vec3f::make(5.0f, 0.0f, 0.0f));
+    if (body == state.conveyor) io_linear_velocity = vec3f::add(io_linear_velocity, vec3f::make(5.0f, 0.0f, 0.0f));
 }
 
-static bool on_contact_validate(const KCC &, const RigidBody &body, SubShapeId, Vec3f, Vec3f, void *) {
-    if (body.id == state.lava->id) state.in_lava = true;
+static bool on_contact_validate(const KCC &, BodyId body, SubShapeId, Vec3f, Vec3f, void *) {
+    if (body == state.lava) state.in_lava = true;
     return true;
 }
 
-static void on_contact_solve(const KCC &character, const RigidBody &, SubShapeId, Vec3f, Vec3f contact_normal,
+static void on_contact_solve(const KCC &character, BodyId, SubShapeId, Vec3f, Vec3f contact_normal,
                              Vec3f contact_velocity, Vec3f, Vec3f &io_new_character_velocity, void *) {
     if (!state.allow_sliding && vec3f::squared_length(contact_velocity) < 1e-6f && !kcc::is_slope_too_steep(character, contact_normal)) {
         io_new_character_velocity = vec3f::zero();
@@ -307,13 +307,12 @@ static void set_crouched(App &app, bool crouched) {
 
 static void move_platforms(App &app, float delta_time) {
     const float time = (float)state.steps * delta_time;
-    RigidBody *spinning = state.spinning;
-    const Quatf turned = quatf::multiply(spinning->quaternion, quatf::set_axis_angle(vec3f::axis_y(), delta_time));
-    rigid_body::move_kinematic(*app.world, spinning, spinning->position, turned, delta_time);
+    const Quatf turned = quatf::multiply(rigid_body::get_quaternion(*app.world, state.spinning), quatf::set_axis_angle(vec3f::axis_y(), delta_time));
+    rigid_body::move_kinematic(*app.world, state.spinning, rigid_body::get_position(*app.world, state.spinning), turned, delta_time);
     const float slide = sinf(time * 0.15f * 2 * PI) * 8;
-    rigid_body::move_kinematic(*app.world, state.sliding, vec3f::make(20 + slide, 2, -5), state.sliding->quaternion, delta_time);
+    rigid_body::move_kinematic(*app.world, state.sliding, vec3f::make(20 + slide, 2, -5), rigid_body::get_quaternion(*app.world, state.sliding), delta_time);
     const float phase = time * 0.12f * 2 * PI;
-    rigid_body::move_kinematic(*app.world, state.diagonal, vec3f::make(20 + sinf(phase) * 6, 3 + sinf(phase * 2) * 2, 5), state.diagonal->quaternion,
+    rigid_body::move_kinematic(*app.world, state.diagonal, vec3f::make(20 + sinf(phase) * 6, 3 + sinf(phase * 2) * 2, 5), rigid_body::get_quaternion(*app.world, state.diagonal),
                                delta_time);
 }
 
@@ -378,9 +377,9 @@ static void step(App &app, float delta_time) {
     kcc::update(*app.world, character, delta_time, vec3f::load(GRAVITY), state.update_settings, &state.listener, state.filter);
     if (respawned) {
         // drawn at the spawn, not swept back across the level, the camera with it
-        const RigidBody &body = *rigid_body::get(*app.world, character.inner_rigid_body_id);
+        const BodyId body = character.inner_rigid_body_id;
         app::snap(app, body);
-        state.followed = stored(body.position);
+        state.followed = stored(rigid_body::get_position(*app.world, body));
         app.camera.target = SPAWN;
     }
 
@@ -390,7 +389,7 @@ static void step(App &app, float delta_time) {
 static void update(App &app, float) {
     const KCC &character = *state.character;
     // the camera follows where the character is drawn, keeping the turn and pan it was given
-    const Float3 drawn = app::pose(app, *rigid_body::get(*app.world, character.inner_rigid_body_id)).position;
+    const Float3 drawn = app::pose(app, character.inner_rigid_body_id).position;
     app.camera.target = vec::add(app.camera.target, vec::subtract(drawn, state.followed));
     state.followed = drawn;
 

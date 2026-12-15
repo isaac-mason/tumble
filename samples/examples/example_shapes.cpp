@@ -31,7 +31,7 @@ struct Kind {
 }  // namespace
 
 struct Spawned {
-    RigidBody *body;
+    BodyId body;
 };
 
 static struct {
@@ -50,7 +50,7 @@ static Color hex(uint32_t rgb) { return color::make((rgb >> 16) & 255, (rgb >> 8
 static void make_kinds(App &app) {
     Shape *ball = app::keep(app, sphere::create({.radius = 0.5f}));
     state.kinds[0] = {ball, hex(0xff6b6b)};
-    state.kinds[1] = {app::keep(app, box::create({.half_extents = vec3f::splat(0.5f), .convex_radius = 0.05f})), hex(0x4ecdc4)};
+    state.kinds[1] = {app::keep(app, box::create({.half_extents = vec3f::splat(0.5f)})), hex(0x4ecdc4)};
     state.kinds[2] = {app::keep(app, capsule::create({.half_height_of_cylinder = 1.0f, .radius = 1.0f})), hex(0xdfe6e9)};
     state.kinds[3] = {app::keep(app, cylinder::create({.half_height = 0.75f, .radius = 0.5f})), hex(0x74b9ff)};
 
@@ -64,8 +64,8 @@ static void make_kinds(App &app) {
     state.kinds[4] = {app::keep(app, compound::create({.children = dumbbell, .num_children = 3})), hex(0x95e1d3)};
 
     // two rails and four rungs, built once into a static compound's tree
-    Shape *rail = app::keep(app, box::create({.half_extents = vec3f::make(0.1f, 1.5f, 0.1f), .convex_radius = 0.05f}));
-    Shape *rung = app::keep(app, box::create({.half_extents = vec3f::make(0.6f, 0.1f, 0.1f), .convex_radius = 0.05f}));
+    Shape *rail = app::keep(app, box::create({.half_extents = vec3f::make(0.1f, 1.5f, 0.1f)}));
+    Shape *rung = app::keep(app, box::create({.half_extents = vec3f::make(0.6f, 0.1f, 0.1f)}));
     CompoundShapeSettings::Child ladder[6] = {
         {.position = vec3f::make(-0.5f, 0.0f, 0.0f), .quaternion = quatf::identity(), .shape = rail},
         {.position = vec3f::make(0.5f, 0.0f, 0.0f), .quaternion = quatf::identity(), .shape = rail},
@@ -74,8 +74,8 @@ static void make_kinds(App &app) {
     state.kinds[5] = {app::keep(app, static_compound::create({.children = ladder, .num_children = 6})), hex(0x95e1d3)};
 
     // a handle, and a heavy head raised by a transformed shape rather than by the compound's child pose
-    Shape *handle = app::keep(app, box::create({.half_extents = vec3f::make(0.2f, 1.5f, 0.2f), .convex_radius = 0.05f}));
-    Shape *head_box = app::keep(app, box::create({.half_extents = vec3f::make(0.8f, 0.3f, 0.3f), .convex_radius = 0.05f, .density = 10000.0f}));
+    Shape *handle = app::keep(app, box::create({.half_extents = vec3f::make(0.2f, 1.5f, 0.2f)}));
+    Shape *head_box = app::keep(app, box::create({.half_extents = vec3f::make(0.8f, 0.3f, 0.3f), .density = 10000.0f}));
     Shape *head = app::keep(app, transformed::create({.shape = head_box, .position = vec3f::make(0.0f, 1.5f, 0.0f), .quaternion = quatf::identity()}));
     const CompoundShapeSettings::Child hammer[] = {
         {.position = vec3f::make(0.0f, 0.0f, 0.0f), .quaternion = quatf::identity(), .shape = handle},
@@ -86,10 +86,10 @@ static void make_kinds(App &app) {
     // a square base and an apex over it
     const Vec3f pyramid[] = {vec3f::make(-0.5f, 0.0f, -0.5f), vec3f::make(0.5f, 0.0f, -0.5f), vec3f::make(0.5f, 0.0f, 0.5f), vec3f::make(-0.5f, 0.0f, 0.5f),
                              vec3f::make(0.0f, 1.0f, 0.0f)};
-    state.kinds[7] = {app::keep(app, convex_hull::create({.positions = pyramid, .num_positions = 5, .convex_radius = 0.05f})), hex(0x9b59b6)};
+    state.kinds[7] = {app::keep(app, convex_hull::create({.positions = pyramid, .num_positions = 5})), hex(0x9b59b6)};
 }
 
-static RigidBody *spawn(App &app, float restitution) {
+static BodyId spawn(App &app, float restitution) {
     const Kind &kind = state.kinds[(uint32_t)(seeded::next(state.random) * KIND_COUNT) % KIND_COUNT];
     const Float3 axis = {seeded::next(state.random) - 0.5f, seeded::next(state.random) - 0.5f, seeded::next(state.random) - 0.5f};
     RigidBodySettings settings;
@@ -102,7 +102,7 @@ static RigidBody *spawn(App &app, float restitution) {
     settings.quaternion = quatf::set_axis_angle(vec3f::normalize(vec3f::load(axis)), seeded::next(state.random) * 2.0f * scalar::PI);
     settings.restitution = restitution;
     settings.friction = 0.5f;
-    RigidBody *body = rigid_body::create(*app.world, settings);
+    BodyId body = rigid_body::create(*app.world, settings);
     app::set_color(app, body, kind.color);
     return body;
 }

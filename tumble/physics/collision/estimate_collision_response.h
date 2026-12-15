@@ -42,7 +42,7 @@ inline CollisionEstimationResult create_result() {
  * bodies colliding, not when more collide at once, as it knows only this contact. restitution applies only above
  * min_velocity_for_restitution along the normal; with 1 iteration no friction is calculated
  */
-void estimate_collision_response(CollisionEstimationResult &result, const RigidBody &body_1, const RigidBody &body_2,
+void estimate_collision_response(CollisionEstimationResult &result, const Bodies &bodies, const RigidBody &body_1, const RigidBody &body_2,
                                  const ContactManifold &manifold, const ContactSettings &settings,
                                  float min_velocity_for_restitution = 1.0f, uint32_t num_iterations = 10);
 

@@ -1,0 +1,76 @@
+name: pages-next
+
+on:
+    push:
+        branches: [next]
+    workflow_dispatch:
+
+permissions:
+    contents: read
+
+jobs:
+    test:
+        runs-on: ubuntu-latest
+        timeout-minutes: 45
+        steps:
+            - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+              with:
+                  persist-credentials: false
+
+            - uses: pnpm/action-setup@0ebf47130e4866e96fce0953f49152a61190b271
+              with:
+                  version: 10.30.3
+
+            - uses: actions/setup-node@820762786026740c76f36085b0efc47a31fe5020
+              with:
+                  node-version: 24
+                  package-manager-cache: false
+
+            - name: tools
+              run: sudo apt-get install -y ninja-build zstd
+
+            - uses: actions/cache@v4
+              with:
+                  path: ~/.cache/tumble/wasm-toolchain
+                  key: wasm-toolchain-${{ hashFiles('js/wasm/toolchain/scripts/toolchain-pins.sh') }}
+
+            - name: test
+              run: sh scripts/test.sh
+
+            - name: bindings match what is committed
+              run: |
+                  git diff --exit-code -- js/src/generated js/wasm/generated || {
+                      echo "the committed bindings are not what the sources build: rebuild and commit them" >&2
+                      exit 1
+                  }
+
+    native:
+        strategy:
+            fail-fast: false
+            matrix:
+                os: [ubuntu-24.04-arm, macos-latest]
+        runs-on: ${{ matrix.os }}
+        timeout-minutes: 30
+        steps:
+            - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+              with:
+                  persist-credentials: false
+
+            - uses: actions/setup-node@820762786026740c76f36085b0efc47a31fe5020
+              with:
+                  node-version: 24
+                  package-manager-cache: false
+
+            - name: tools
+              run: |
+                  if [ "$RUNNER_OS" = Linux ]; then sudo apt-get install -y ninja-build clang g++; else brew install ninja; fi
+
+            - name: test
+              run: sh scripts/test-native.sh
+
+    pages:
+        needs: [test, native]
+        permissions:
+            pages: write
+            id-token: write
+        uses: ./.github/workflows/pages.yml

@@ -25,11 +25,11 @@ namespace {
 constexpr Float4 IDENTITY = {0.0f, 0.0f, 0.0f, 1.0f};
 
 // the ts's tessellation: a sphere is 5 circles of 32 segments; a capsule 2 circles, 8 sides and 12 arcs of 16; a
-// cylinder 2 circles and 4 sides; a plane 11 lines each way
+// cylinder a 16 sided prism's face rings; a plane 11 lines each way
 constexpr uint32_t SPHERE_LINES = 5 * 32;
 constexpr uint32_t BOX_LINES = 12;
 constexpr uint32_t CAPSULE_LINES = 2 * 32 + 8 + 12 * 16;
-constexpr uint32_t CYLINDER_LINES = 2 * 32 + 4;
+constexpr uint32_t CYLINDER_LINES = 16 * 4 + 2 * 16;
 constexpr uint32_t PLANE_LINES = 2 * 11;
 // a cube hull's 6 quads
 constexpr uint32_t CUBE_HULL_LINES = 6 * 4;
@@ -235,9 +235,9 @@ void test_debug_bodies_one_of_each_shape(TestCtx &ctx) {
     add_body(scene, cylinder::create({.half_height = 0.5f, .radius = 0.5f}), MotionType::DYNAMIC, {9.0f, 5.0f, 0.0f});
     add_body(scene, make_cube_hull(), MotionType::DYNAMIC, {12.0f, 5.0f, 0.0f});
     add_body(scene, compound::create({.children = children, .num_children = 2}), MotionType::DYNAMIC, {15.0f, 5.0f, 0.0f});
-    RigidBody *kinematic =
+    const BodyId kinematic =
         rigid_body::create(*scene.world, body_settings(box_shape, scene.moving, MotionType::KINEMATIC, {18.0f, 5.0f, 0.0f}));
-    RigidBody *removed = add_body(scene, sphere_shape, MotionType::DYNAMIC, {21.0f, 5.0f, 0.0f});
+    const BodyId removed = add_body(scene, sphere_shape, MotionType::DYNAMIC, {21.0f, 5.0f, 0.0f});
     rigid_body::remove(*scene.world, removed);
 
     const uint32_t expected = PLANE_LINES + QUAD_MESH_LINES + BOX_LINES + SPHERE_LINES + CAPSULE_LINES + CYLINDER_LINES +
@@ -264,7 +264,7 @@ void test_debug_bodies_one_of_each_shape(TestCtx &ctx) {
 
     // body() with an explicit colour
     debug::clear(buffers);
-    debug::body(buffers, *kinematic, {.has_color = true, .color = color::make(26, 51, 77)});
+    debug::body(buffers, *scene.world, kinematic, {.has_color = true, .color = color::make(26, 51, 77)});
     CHECK(ctx, buffers.line_count == BOX_LINES);
     CHECK(ctx, same_color(vertex_color(buffers, 0), color::make(26, 51, 77)));
 
@@ -275,15 +275,15 @@ void test_debug_body_colour_modes(TestCtx &ctx) {
     WorldScene scene = make_world_scene(ctx);
     DebugDraw buffers;
     Shape *box_shape = box::create({.half_extents = vec3f::splat(0.5f)});
-    RigidBody *ground = add_body(scene, box_shape, MotionType::STATIC, {0.0f, -5.0f, 0.0f});
-    RigidBody *dynamic = add_body(scene, box_shape, MotionType::DYNAMIC, {0.0f, 5.0f, 0.0f});
+    const BodyId ground = add_body(scene, box_shape, MotionType::STATIC, {0.0f, -5.0f, 0.0f});
+    const BodyId dynamic = add_body(scene, box_shape, MotionType::DYNAMIC, {0.0f, 5.0f, 0.0f});
 
     // instance: a static body is a grey, a moving one saturated
-    debug::body(buffers, *ground, {.color_mode = DebugDraw::BodyColorMode::INSTANCE});
+    debug::body(buffers, *scene.world, ground, {.color_mode = DebugDraw::BodyColorMode::INSTANCE});
     const Color grey = vertex_color(buffers, 0);
     CHECK(ctx, grey.r == grey.g && grey.g == grey.b && grey.r >= 56 && grey.r <= 108);
     debug::clear(buffers);
-    debug::body(buffers, *dynamic, {.color_mode = DebugDraw::BodyColorMode::INSTANCE});
+    debug::body(buffers, *scene.world, dynamic, {.color_mode = DebugDraw::BodyColorMode::INSTANCE});
     const Color hued = vertex_color(buffers, 0);
     // s 0.7, l 0.6: the brightest channel 0.88 (224), the dimmest 0.32 (82)
     const int brightest = hued.r > hued.g ? (hued.r > hued.b ? hued.r : hued.b) : (hued.g > hued.b ? hued.g : hued.b);
@@ -292,17 +292,17 @@ void test_debug_body_colour_modes(TestCtx &ctx) {
 
     // sleeping: awake red, asleep blue
     debug::clear(buffers);
-    debug::body(buffers, *dynamic, {.color_mode = DebugDraw::BodyColorMode::SLEEPING});
+    debug::body(buffers, *scene.world, dynamic, {.color_mode = DebugDraw::BodyColorMode::SLEEPING});
     CHECK(ctx, same_color(vertex_color(buffers, 0), color::make(255, 51, 51)));
     rigid_body::sleep(*scene.world, dynamic);
     debug::clear(buffers);
-    debug::body(buffers, *dynamic, {.color_mode = DebugDraw::BodyColorMode::SLEEPING});
+    debug::body(buffers, *scene.world, dynamic, {.color_mode = DebugDraw::BodyColorMode::SLEEPING});
     CHECK(ctx, same_color(vertex_color(buffers, 0), color::make(51, 51, 255)));
 
     // island: a body in no island is white
     debug::clear(buffers);
-    debug::body(buffers, *ground, {.color_mode = DebugDraw::BodyColorMode::ISLAND});
-    CHECK(ctx, ground->island_index == -1);
+    debug::body(buffers, *scene.world, ground, {.color_mode = DebugDraw::BodyColorMode::ISLAND});
+    CHECK(ctx, bodies::get(scene.world->bodies, ground)->island.island == islands::NONE);
     CHECK(ctx, same_color(vertex_color(buffers, 0), color::WHITE));
 
     release_world_scene(scene);
@@ -311,11 +311,11 @@ void test_debug_body_colour_modes(TestCtx &ctx) {
 void test_debug_body_velocities(TestCtx &ctx) {
     WorldScene scene = make_world_scene(ctx);
     DebugDraw buffers;
-    RigidBody *body = add_body(scene, box::create({.half_extents = vec3f::splat(0.5f)}), MotionType::DYNAMIC, {0.0f, 5.0f, 0.0f});
+    const BodyId body = add_body(scene, box::create({.half_extents = vec3f::splat(0.5f)}), MotionType::DYNAMIC, {0.0f, 5.0f, 0.0f});
     rigid_body::set_linear_velocity(*scene.world, body, vec3f::make(3.0f, 0.0f, 0.0f));
     rigid_body::set_angular_velocity(*scene.world, body, vec3f::make(0.0f, 8.0f, 0.0f));
 
-    debug::body(buffers, *body, {.show_linear_velocity = true, .show_angular_velocity = true});
+    debug::body(buffers, *scene.world, body, {.show_linear_velocity = true, .show_angular_velocity = true});
     CHECK(ctx, buffers.line_count == BOX_LINES + 2);
     // linear: from the centre of mass along the velocity, its magnitude long (under the 5 cap), yellow
     CHECK(ctx, near3(vertex_position(buffers, BOX_LINES * 2), 0.0f, 5.0f, 0.0f, 1e-5f));
@@ -329,7 +329,7 @@ void test_debug_body_velocities(TestCtx &ctx) {
     rigid_body::set_linear_velocity(*scene.world, body, vec3f::make(0.0f, 0.0f, 0.0f));
     rigid_body::set_angular_velocity(*scene.world, body, vec3f::make(0.0f, 0.0f, 0.0f));
     debug::clear(buffers);
-    debug::body(buffers, *body, {.show_linear_velocity = true, .show_angular_velocity = true});
+    debug::body(buffers, *scene.world, body, {.show_linear_velocity = true, .show_angular_velocity = true});
     CHECK(ctx, buffers.line_count == BOX_LINES);
 
     release_world_scene(scene);
@@ -342,13 +342,14 @@ void test_debug_contacts_of_a_resting_box(TestCtx &ctx) {
     add_body(scene, box::create({.half_extents = vec3f::splat(0.5f)}), MotionType::DYNAMIC, {0.0f, 0.5f, 0.0f});
     for (uint32_t i = 0; i < 10; i++) step_world(*scene.world);
 
-    CHECK(ctx, scene.world->contact_constraints.count == 1);
-    if (scene.world->contact_constraints.count != 1) {
+    CHECK(ctx, scene.world->contact_constraints.rows.length == 1);
+    if (scene.world->contact_constraints.rows.length != 1) {
         release_world_scene(scene);
         return;
     }
-    const ContactConstraints::Constraint &constraint = scene.world->contact_constraints.pool[0];
-    CHECK(ctx, constraint.num_contact_points == 4);
+    const Contacts::Contact &contact = contact_constraints::contact_of(scene.world->contact_constraints, scene.world->contacts, 0);
+    const Manifold &constraint = contact_constraints::manifold_of(scene.world->contact_constraints, scene.world->contacts, 0);
+    CHECK(ctx, constraint.point_count == 4);
     CHECK_NEAR(ctx, scalar::abs(constraint.normal.y), 1.0f, 1e-4f);
 
     // a cross and a normal per point
@@ -359,7 +360,9 @@ void test_debug_contacts_of_a_resting_box(TestCtx &ctx) {
         const Float3 from = vertex_position(buffers, normal_line * 2);
         const Float3 to = vertex_position(buffers, normal_line * 2 + 1);
         // from point a on the box's bottom face corner, 0.15 along the normal, magenta
-        CHECK(ctx, near3(from, constraint.contact_points[j].position_a, 0.0f));
+        Float3 point_a;
+        vec3f::store(point_a, contact_constraints::world_point_a(contact, constraint.points[j], scene.world->bodies));
+        CHECK(ctx, near3(from, point_a, 0.0f));
         CHECK_NEAR(ctx, scalar::abs(from.x), 0.5f, 1e-2f);
         CHECK_NEAR(ctx, scalar::abs(from.z), 0.5f, 1e-2f);
         CHECK_NEAR(ctx, to.y - from.y, 0.15f * constraint.normal.y, 1e-5f);
@@ -380,8 +383,8 @@ void test_debug_joints_hinge(TestCtx &ctx) {
     WorldScene scene = make_world_scene(ctx);
     DebugDraw buffers;
     Shape *box_shape = box::create({.half_extents = vec3f::splat(0.5f)});
-    RigidBody *a = add_body(scene, box_shape, MotionType::STATIC, {0.0f, 0.0f, 0.0f});
-    RigidBody *b = add_body(scene, box_shape, MotionType::DYNAMIC, {1.0f, 0.0f, 0.0f});
+    const BodyId a = add_body(scene, box_shape, MotionType::STATIC, {0.0f, 0.0f, 0.0f});
+    const BodyId b = add_body(scene, box_shape, MotionType::DYNAMIC, {1.0f, 0.0f, 0.0f});
     HingeConstraintSettings settings;
     settings.point_a = settings.point_b = vec3f::make(0.5f, 0.0f, 0.0f);
     hinge_constraint::create(*scene.world, a, b, settings);
@@ -427,8 +430,8 @@ void test_debug_joints_point_and_distance(TestCtx &ctx) {
     WorldScene scene = make_world_scene(ctx);
     DebugDraw buffers;
     Shape *box_shape = box::create({.half_extents = vec3f::splat(0.5f)});
-    RigidBody *a = add_body(scene, box_shape, MotionType::STATIC, {0.0f, 0.0f, 0.0f});
-    RigidBody *b = add_body(scene, box_shape, MotionType::DYNAMIC, {2.0f, 0.0f, 0.0f});
+    const BodyId a = add_body(scene, box_shape, MotionType::STATIC, {0.0f, 0.0f, 0.0f});
+    const BodyId b = add_body(scene, box_shape, MotionType::DYNAMIC, {2.0f, 0.0f, 0.0f});
 
     // point: two crosses and the line between
     point_constraint::create(*scene.world, a, b, {.point_a = vec3f::make(0.5f, 0.0f, 0.0f), .point_b = vec3f::make(1.5f, 0.0f, 0.0f)});
@@ -489,7 +492,7 @@ void test_debug_contacts_draw_each_manifold_point_with_its_normal(TestCtx &ctx) 
     add_body(scene, box::create({.half_extents = vec3f::splat(0.5f)}), MotionType::DYNAMIC, {0.0f, 0.99f, 0.0f});
     step_world(*scene.world);
     uint32_t points = 0;
-    for (uint32_t i = 0; i < scene.world->contact_constraints.count; i++) points += scene.world->contact_constraints.pool[i].num_contact_points;
+    for (uint32_t i = 0; i < scene.world->contact_constraints.rows.length; i++) points += contact_constraints::manifold_of(scene.world->contact_constraints, scene.world->contacts, i).point_count;
     CHECK(ctx, points == 4);
     DebugDraw buffers;
     debug::contacts(buffers, *scene.world);

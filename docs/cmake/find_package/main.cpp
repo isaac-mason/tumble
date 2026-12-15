@@ -21,7 +21,7 @@ int main() {
     });
 
     Ref<Shape> ball_shape = sphere::create({.radius = 0.5f});
-    RigidBody *ball = rigid_body::create(*world, {
+    BodyId ball = rigid_body::create(*world, {
         .shape = ball_shape,
         .object_layer = layer,
         .motion_type = MotionType::DYNAMIC,
@@ -29,7 +29,7 @@ int main() {
     });
 
     for (int i = 0; i < 120; i++) world::step(*world, 1.0f / 60.0f);
-    const float height = vec3f::y(ball->position);
+    const float height = vec3f::y(rigid_body::get_position(*world, ball));
 
     world::destroy(world);
     ball_shape = nullptr;

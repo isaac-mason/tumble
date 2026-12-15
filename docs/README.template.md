@@ -13,7 +13,7 @@ tumble is a 3D physics engine in C++, built for games and simulations. It comes 
 - a character controller that walks up slopes and stairs, slides along walls and rides moving bodies
 - ray, point, overlap, sweep and bounds queries, with collision filtering
 - a step you can run phase by phase, reading, rejecting and changing its contacts in between
-- contact pairs that track only the contacts you care about
+- begin and end events for the contacts you care about
 - deterministic: the same steps give the same results natively and in WebAssembly, with or without SIMD
 - C++20 with no dependencies: no standard library, no exceptions and no RTTI
 - all memory through one allocator that you can replace
@@ -21,7 +21,22 @@ tumble is a 3D physics engine in C++, built for games and simulations. It comes 
 
 **Threads**
 
-A world is stepped on one thread. tumble does not use threads inside a step yet. It mainly targets WebAssembly, for deployment to game portals, where threads need SharedArrayBuffer and many portals do not support it. See [Threads](#threads).
+A step can spread its work over threads through your task system, or through the optional native pool, with the same results for any thread count. The tumble.js WebAssembly build steps on one thread: threads there need SharedArrayBuffer, which many game portals do not support. See [Threads](#threads).
+
+**Demos**
+
+Try these multithreaded C++ demos in a browser with WebGPU.
+
+| [Grocery][Grocery] | [Destruction][Destruction] |
+| --- | --- |
+| [![Grocery](./website/public/demos/grocery.jpg)][Grocery] | [![Destruction](./website/public/demos/destruction.jpg)][Destruction] |
+| [Wizard][Wizard] | [Racing][Racing] |
+| [![Wizard](./website/public/demos/wizard.jpg)][Wizard] | [![Racing](./website/public/demos/racing.jpg)][Racing] |
+
+[Grocery]: https://isaac-mason.github.io/tumble/next/demos/grocery/
+[Destruction]: https://isaac-mason.github.io/tumble/next/demos/destruction/
+[Wizard]: https://isaac-mason.github.io/tumble/next/demos/wizard/
+[Racing]: https://isaac-mason.github.io/tumble/next/demos/racing/
 
 **Samples**
 
@@ -82,18 +97,32 @@ flush-to-zero or denormals-are-zero in the thread that steps. Results then diffe
 
 ### Threads
 
-A world is stepped on one thread.
+A step runs on the thread that calls `world::step`, and on as many others as `WorldSettings::tasks` gives it. Hand it
+your engine's task system through `enqueue_task` and `finish_task`, or link `tumble::thread_pool` for a ready-made one:
 
-Safe:
+<Snippet source="./cpp/threads.cpp" select="pool" />
 
-- one world per thread
-- ray casts, shape casts and other queries on one world from several threads, between steps
+<Snippet source="./cpp/threads.cpp" select="pool-free" />
 
-Not safe:
+The results, and the order of the begin and end events, are the same for every thread count. A step blocks in
+`finish_task` until the work it handed out is done, so call it from a thread that your task system does not need, or
+from one whose `finish_task` runs other tasks while it waits, as the pool's does.
 
-- writing to a world from several threads
-- reading or writing a world while it steps
-- creating or destroying worlds from several threads at once, without a lock
+`world::step` needs exclusive access to its world until it returns. tumble takes no locks. Keep other threads out of
+that world, even for reads. Callbacks run as part of the step and can read their arguments under the [event rules](#events).
+Debug builds assert on spatial queries and world changes during a step.
+
+Between steps:
+
+- any number of threads may query one world at once
+- a change to a world needs every other thread out of it
+- each world is separate: different worlds may step at once, on one pool or several
+
+<Snippet source="./cpp/threads.cpp" select="readers" />
+
+If other threads must use a world that may be stepping, put one lock around the step and around their use of it:
+
+<Snippet source="./cpp/threads.cpp" select="mutex" />
 
 An allocator you set must be thread-safe.
 
@@ -111,14 +140,14 @@ The rest of this guide leaves out the includes, `using namespace tumble;` and th
 ## Conventions
 
 - Everything is in `namespace tumble`.
-- Types are directly in `tumble`, such as `RigidBody`, `Shape` and `BoxShapeSettings`. A type that is part of another
+- Types are directly in `tumble`, such as `BodyId`, `Shape` and `BoxShapeSettings`. A type that is part of another
   is nested in it, such as `KCC::ContactEvent` and `ConvexHullShape::BuildResult`.
 - Functions and constants are in a namespace per subject, named after its header. For example, `rigid_body::create` is
   in `tumble/physics/body/rigid_body.h`.
 - Enums are scoped, such as `MotionType::DYNAMIC` and `ShapeType::BOX`.
-- A function that changes a world takes the world first: `rigid_body::set_position(world, body, ...)`.
+- A function that changes a world takes the world first, then the body's id: `rigid_body::set_position(world, body, ...)`.
 - Vectors, rotations and matrices are SIMD register types: `Vec3f`, `Quatf`, `Mat4f`, `AABox`, `Plane` and
-  `Transform`. Functions take them, and bodies, shapes and settings hold them, as in Jolt.
+  `Transform`. Functions take them, and bodies, shapes and settings hold them.
 - Make them with functions like `vec3f::make`, `vec3f::splat` and `quatf::set_axis_angle`. Read a component with
   `vec3f::x` and the like.
 - Settings structs work with designated initializers, which C++20 requires in declaration order.
@@ -136,8 +165,9 @@ The rest of this guide leaves out the includes, `using namespace tumble;` and th
 
 These headers are tumble's API. The rest are internals. They can change without notice, and you never need them:
 
-- **The world:** `world.h`, `world_settings.h`, `layers.h`, `filter.h`, `update.h`, `events.h`, `contact_pairs.h` and
-  `debug.h`. `update.h` has the phases of a step, which you can run yourself.
+- **The world:** `world.h`, `world_settings.h`, `layers.h`, `filter.h`, `events.h` and
+  `debug.h`. `events.h` has the contact listener a step tells of its pairs and contacts, and the begin and end events
+  `world.h` reads.
 - **Bodies:** `body/rigid_body.h`, `body/body_id.h`, `body/motion_type.h`, `body/dof.h`, `body/mass_properties.h` and
   `body/sub_shape.h`. You can read a body's fields. Change them only through `rigid_body` functions, which keep the
   broadphase, the pairs and the sleep state up to date.
@@ -184,7 +214,7 @@ error word and traps. In a browser, the wasm instance cannot be used after that,
 else in tumble can fail for lack of memory, so nothing checks for it.
 
 The only other error is a full pool. `rigid_body::create` and the constraint `create` functions then set
-`Error::QUOTA` and return null or an invalid id. The first error stays set until you call `util::error_clear()`.
+`Error::QUOTA` and return an invalid id. The first error stays set until you call `util::error_clear()`.
 
 ## The world
 
@@ -207,52 +237,100 @@ most games. `world::create` copies the settings, so you can free them right afte
 
 <Snippet source="./cpp/world.cpp" select="settings" />
 
+Set the optional `WorldSettings::clock_ns` callback to a monotonic nanosecond clock readable from any worker.
+After each step, `world::get_profile(world)` reports stage durations and total elapsed nanoseconds.
+
 ### Stepping
+
+After adding bodies in bulk, call `world::step(world, 0.0f)` to rebuild all dirty broadphase trees before running queries. This leaves the bodies in place and preserves accumulated forces.
 
 `world::step(world, delta_time)` advances the world by one step. Step by a fixed time, and catch up a few steps when a
 frame runs long. Then the simulation does not depend on the frame rate:
 
 <Snippet source="./cpp/world.cpp" select="fixed-step" />
 
-A resting body can sink into the body below by up to `settings.solver.penetration_slop`, which is 2 cm. This keeps
-stacks from jittering.
+Each step runs `settings.solver.substeps` substeps, 4 by default. Contacts are soft springs: `contact_hertz` and
+`contact_damping_ratio` set how stiff they are, and overlapping bodies are pushed apart at no more than
+`contact_push_max_velocity`. More substeps make stacks and joint chains stiffer, at a cost.
 
 ### Events
 
-There are no callbacks. A step runs in phases. Between two phases, you read what the last phase found in
-`world.events`. You can reject or change an event on the event itself, and the next phase reads that. `world::step`
-runs all the phases and changes nothing. To reject or change events, run the phases yourself:
+A step tells a `ContactListener` of its pairs and contacts as it finds them, through `world::set_contact_listener`.
+Every callback is optional.
 
-<Snippet source="./cpp/world.cpp" select="phases" />
+<Snippet source="./cpp/world.cpp" select="listener" />
 
-- After `find_pairs`, `events.pairs` holds the pairs of bodies whose bounds overlap. Set a pair's `rejected` to drop it
-  before the narrowphase.
-- After `narrowphase`, `events.contacts_added` and `events.contacts_persisted` hold its contacts, each with its manifold
-  and combined material. Set a contact's `rejected` to drop it before the solve. `events::change_contact` returns its
-  settings to change how it is solved.
-- A rejected contact is not recorded in contact pairs.
-- After `narrowphase`, `events.woken` counts the bodies its contacts woke. While it is above zero, find their pairs and
-  run the narrowphase again.
+- `on_body_pair_validate` hears each pair of bodies whose bounds overlap and whose shapes can reach each other, before
+  the narrowphase. Return false to drop the pair for this step and remove its contacts.
+- `on_contact_validate` hears each contact the narrowphase makes or keeps, with its manifold. Return false to drop it
+  from this step's solve.
+- `on_contact_added` fires the first time a manifold passes validation. Later accepted steps call
+  `on_contact_persisted`. Both callbacks can change the settings used to solve the contact.
+- `on_contact_removed` runs during the step when collision processing removes a previously accepted manifold.
+  Removals between steps arrive at the start of the next positive-duration step. Either body may already be gone.
+  Rejecting a contact for one step skips that solve and preserves its lifetime while the sub shapes still touch.
 
-The conveyor belt sample changes its contacts' surface velocities between the phases:
+`PairEvent` orders bodies by motion type (static, kinematic, dynamic), then by body ID. Contact callbacks and buffered
+events put the lower body ID first. Match a contact across steps by both body IDs and both sub-shape IDs.
+When mesh triangles merge into one manifold, the first triangle in the group supplies its sub-shape ID and material.
+A change of representative starts a new contact.
+
+During a linear cast, pair and contact validation receive `contact_index` equal to `-1`. A cast can validate several
+candidates and report only its winning contact. Added and persisted callbacks and buffered begin events receive the
+pair's assigned index. This index can be reused after the step.
+
+Inside a callback, read only the supplied arguments. `PairEvent` and `ContactEvent` include `user_data_a` and
+`user_data_b`. You may also call `rigid_body::get_user_data` for a live body ID supplied to the callback.
+Only edit the supplied `ContactSettings`. Do not read other world state, run spatial queries, change the world or
+step it again. Copy any event data you need later.
+
+Workers can call the listener concurrently. Calls for one pair stay in order, while calls for different pairs can
+interleave. Make the listener thread-safe and base its decisions on the supplied data so worker count cannot affect
+results or the order of begin and end events. The conveyor belt sample changes its contacts' surface velocities.
+
+Linear and angular surface velocities affect friction during the discrete contact solve. A continuous collision
+still runs the listener, but its impact impulse ignores both surface velocities. If the bodies remain in contact,
+the next discrete solve can apply the conveyor effect.
 
 <ExamplesTable ids="example_conveyor_belt" />
 
-After a step, the events describe what it did:
+A listener can keep what it hears for after the step:
 
 <Snippet source="./cpp/world.cpp" select="events" />
 
-`contacts_removed` also holds the contacts of bodies removed since the last step. So a removal's events arrive with the
-next step.
+A body removed between steps has its contacts reported removed by the next step.
+
+#### Begin and end events
+
+The listener decides and reacts during the step. To react to the contacts of a few bodies after it, set
+`observes_contacts` on them. Each manifold of a pair of sub shapes touching, where either body observes, gives one begin
+event when the listener keeps it and one end event when it is gone. A manifold that lasts gives no more events:
+
+<Snippet source="./cpp/contacts.cpp" select="observe" />
+
+`world::contact_begin_events` and `world::contact_end_events` hold the last step's events until the next step. A body
+removed, or a contact dropped, between steps has its end events in the next step's list. A body asleep keeps its
+manifolds, so sleeping and waking give none.
+
+<Snippet source="./cpp/contacts.cpp" select="events" />
+
+The events name the bodies and sub shapes, and the end events can name bodies that are gone. For what a body touches
+now, `rigid_body::get_contact_data` writes its touching manifolds into your array: the other body, both sub shapes, the
+normal, the deepest penetration and the world points.
+
+<Snippet source="./cpp/contacts.cpp" select="data" />
+
+A character's contacts are in its `contact_events`.
 
 ### Active bodies
 
 The active list holds the dynamic and kinematic bodies that are awake. Read it with `world::get_num_active_bodies` and
-`world::get_active_bodies`. Entries are indices into `bodies.pool`, valid until the list next changes. After a step, the
-list names every body the step moved, except those it put to sleep.
+`world::get_active_body`, which gives the id of the body at a place in the list, valid until the list next changes. After a
+step, the list names every body the step moved, except those it put to sleep.
 
 An activation listener hears each body join or leave the list. It hears changes from the step, and from calls such as
-`rigid_body::wake`, as they happen:
+`rigid_body::wake`, as they happen. During a step, read only the supplied body ID and user data. To process changes
+after the step, attach a recorder and flush it once `world::step` returns.
 
 <Snippet source="./cpp/world.cpp" select="activation" />
 
@@ -264,12 +342,15 @@ An activation listener hears each body join or leave the list. It hears changes 
 
 <Snippet source="./cpp/bodies.cpp" select="create" />
 
-A body pointer stays valid while the body exists. Its id is safe to keep after that. `rigid_body::get` returns null for
-a removed body's id, even after its slot is reused.
+A body is named by its `BodyId`, which is safe to keep. `rigid_body::is_valid` is false for a removed body's id, even
+after its slot is reused.
 
 ### Motion types
 
 <Snippet source="./cpp/bodies.cpp" select="motion-types" />
+
+Changing a body's motion type ends its current contacts. The next positive-duration step reports the removals and
+checks for overlaps even if the body hasn't moved. A pair that still touches can end and begin again in that step.
 
 ### Position and rotation
 
@@ -318,6 +399,28 @@ A triangle mesh has no volume, so it has no mass. A dynamic body with a mesh sha
 
 ### Continuous collision detection
 
+Choose a motion quality when you create a body. Only awake, non-sensor dynamic bodies cast.
+
+- `DISCRETE` (default) costs least. It checks contacts at each step and can miss a thin wall between steps.
+- `LINEAR_CAST` applies the full turn, then sweeps along the displacement. Use it for a fast ball. By default it
+  casts when the centre travels more than 5% of the shape's inner radius. Spin alone never triggers it.
+- `LINEAR_ANGULAR_CAST` sweeps translation and rotation together. It costs more. Use it when a rotor or a thrown plank can
+  hit something with its tip even if its centre barely moves. The speed and travel tests include rotation and
+  use half the inner radius as the travel threshold.
+
+`LINEAR_ANGULAR_CAST` supports spheres, capsules, boxes and convex hulls, including shapes with a scale, a transform or
+an offset centre of mass. Compounds of these shapes test fast children individually. Fixed planes and triangle
+meshes can be targets. Unsupported movers fall back to linear casting.
+
+When both bodies cast, only the one with the lower body ID checks the pair. It can miss a moving target if its
+sweep misses the target's starting bounds.
+
+A linear-angular hit stops the turn and translation at impact. A linear hit allows additional travel along the contact
+normal, limited by `settings.ccd.max_penetration` and a fraction of the inner radius (2 cm and 25% by default).
+
+A listener can reject a candidate during validation to let the cast keep searching. Turning the selected contact into
+a sensor cancels the response and lets the body travel the full step without checking for a farther obstacle.
+
 <Snippet source="./cpp/bodies.cpp" select="ccd" />
 
 <ExamplesTable ids="example_continuous_collision_detection" />
@@ -339,7 +442,10 @@ A triangle mesh has no volume, so it has no mass. A dynamic body with a mesh sha
 `world::set_materials` gives the world a table of materials. A shape's or a triangle's `material_id` picks one. On that
 side of a contact, the material replaces the body's friction and restitution.
 
-A query hit names the part it hit with a sub shape id. `rigid_body::get_material(body, hit.sub_shape_id)` returns that
+A body's friction and restitution change through `rigid_body::set_friction`, `set_restitution` and the combine mode
+setters. Its resting contacts take the new values on the next step.
+
+A query hit names the part it hit with a sub shape id. `rigid_body::get_material(world, body, hit.sub_shape_id)` returns that
 part's material id.
 
 <ExamplesTable ids="example_friction,example_restitution" />
@@ -358,6 +464,9 @@ part's material id.
 
 <Snippet source="./cpp/bodies.cpp" select="layer" />
 
+Changing a body's layer immediately drops contacts the new layer excludes. Losing a supporting contact wakes the
+bodies it connected. The next positive-duration step reports the removals and checks for newly allowed pairs.
+
 ## Shapes
 
 Each shape type has a `create` function. Any number of bodies can share a shape.
@@ -374,7 +483,8 @@ A shape's geometry is centred on its origin. The body's pose places it in the wo
 
 <Snippet source="./cpp/shapes.cpp" select="convex" />
 
-A box's or a cylinder's `convex_radius` rounds its edges a little. This makes collisions faster and steadier.
+Boxes and hulls are sharp. A cylinder is made as a convex hull, a prism of 16 sides unless you pick another number
+from 3 to 32. It rolls a little bumpily; a capsule or a sphere rolls smoothly.
 
 ### Convex hulls
 
@@ -400,6 +510,16 @@ Use meshes for static bodies. A mesh is hollow. It has no volume, no inside and 
 
 <ExamplesTable ids="example_static_compound_shapes" />
 
+### Smooth floors
+
+A body sliding across the seam between two shapes can catch on the edge where they meet. Within one mesh, heightfield or
+container, internal edges are removed and bodies slide over seams as over one surface. Between separate bodies they are
+not, so build a floor or a wall as one shape, not as many bodies placed edge to edge.
+
+Use a mesh, heightfield or container that lists only exposed faces for a surface boxes slide over. Convex children of a
+compound have their internal edges removed for rolling and sliding round shapes, but a box sliding flat across the seam
+between two box children can still meet the next child's side face.
+
 ### Decorators
 
 <Snippet source="./cpp/shapes.cpp" select="decorators" />
@@ -411,21 +531,6 @@ Use meshes for static bodies. A mesh is hollow. It has no volume, no inside and 
 ### Freeing shapes
 
 <Snippet source="./cpp/shapes.cpp" select="freeing" />
-
-## Contact pairs
-
-Events report every contact in every step. Contact pairs track only the contacts you care about, across frames.
-
-Each pair is two body parts in contact. It has a stable handle while the contact lasts, and is marked added, persisted
-or removed each frame. A frame can cover several world steps and the character moves between them.
-
-<Snippet source="./cpp/contacts.cpp" select="observe" />
-
-<Snippet source="./cpp/contacts.cpp" select="frame" />
-
-<Snippet source="./cpp/contacts.cpp" select="read" />
-
-A removed pair's handle can be reused once the next frame begins.
 
 ## Queries
 
@@ -542,13 +647,41 @@ A spring with `frequency_or_stiffness` above 0 makes a limit or a distance soft.
 
 <ExamplesTable ids="example_constraint_motors,example_hinge_motor" />
 
+### Forces and breaking
+
+`constraints::get_constraint_force(world.constraints, id)` is the force a constraint held body `b` with in the last
+step, in N and world space. `get_constraint_torque` is its torque in N m, not counting the torque of that force about
+the anchor.
+
+A constraint with a `force_threshold` or `torque_threshold` adds a `JointEvent` to `world.events.joints` in each step
+its force or torque reaches the threshold. A threshold of 0 reports the constraint in every step it is awake. A
+sleeping constraint reports nothing. `constraints::set_force_threshold` and `set_torque_threshold` change them later.
+
+<Snippet source="./cpp/constraints.cpp" select="breaking" />
+
+`constraint_hertz` and `constraint_damping_ratio` set how stiffly a constraint holds, 60 and 2 by default.
+`constraints::set_constraint_tuning` changes them. A lower hertz lets the constraint stretch, which can calm a heavy
+chain.
+
+### Joined bodies colliding
+
+Two bodies a constraint joins do not collide with each other. No pair is made between them, and creating the
+constraint drops the contacts they had. Set `collide_connected = true` in its settings to let them collide.
+`constraints::set_collide_connected(world, id, on)` changes it later: off drops their contacts at once, and on finds
+them again in the next step. While any constraint between two bodies has it off, they do not collide. Removing that
+constraint lets them collide again.
+
+<Snippet source="./cpp/constraints.cpp" select="collide-connected" />
+
+<Snippet source="./cpp/constraints.cpp" select="collide-connected-off" />
+
 ## Character controller
 
 `kcc` moves a character through the world with sweeps. It walks up slopes and stairs, slides along walls, sticks to the
 floor going down, and stands on moving bodies.
 
 A character is not a rigid body. It can have an optional inner body. This is a kinematic body that follows the
-character, so other bodies, queries and contact pairs can see it.
+character, so other bodies and queries can see it.
 
 <Snippet source="./cpp/character.cpp" select="create" />
 
@@ -612,8 +745,6 @@ the ground check skip discarded contacts.
 
 <Snippet source="./cpp/character.cpp" select="events" />
 
-<Snippet source="./cpp/character.cpp" select="contacts" />
-
 <Snippet source="./cpp/character.cpp" select="remove" />
 
 ## Custom shapes
@@ -631,7 +762,8 @@ This example is an ellipsoid:
 
 <Snippet source="./cpp/custom_shapes.cpp" select="data" />
 
-A convex type only needs a support function. With it, gjk and epa collide the type with every other convex shape.
+A convex type gives a support function, which rays and shape casts use, and the geometry it collides as: a sphere, a capsule
+or a polytope. With them it collides with every other convex shape, mesh and plane.
 
 <Snippet source="./cpp/custom_shapes.cpp" select="support" />
 
@@ -647,8 +779,25 @@ The voxel sample is a custom shape over a grid of cells:
 
 <ExamplesTable ids="example_voxel_custom_shape" />
 
-A type that is not convex leaves `set_support` null. It sets its own pair functions with `shapes::set_collide_shape_fn`
-and `shapes::set_cast_shape_fn`, after `dispatch::init`.
+A type that is not convex leaves `set_support` null and is a container: it lists its leaves, and the engine collides each
+leaf near the other shape. A leaf is a triangle, a quad cell face or a convex child shape, with a stable sub shape id and,
+for triangles, which edges are active. Every leaf of one container gives the same sub shape id count. Internal edges are
+removed, so a body slides over the seams between triangle and quad leaves without catching, as it does over a triangle mesh.
+
+Implement both hooks on `ShapeDef` for a container.
+
+- `for_each_leaf_index(shape, bounds, visit, context)` calls `visit(context, index)` once for each candidate in strictly
+  increasing index order. Include every leaf that might meet the box in unscaled local space. Stop when the visitor returns false.
+- `get_leaf(out, shape, index)` fills a `ShapeLeaf` with that index, the common count, its kind and the geometry for that kind.
+  Indices may have gaps and must stay below the count.
+
+The engine caches candidate indices and collision state between steps. It fetches geometry by index whenever it collides
+the pair. Keep each index bound to the same leaf until you notify the engine of a shape change with `rigid_body::set_shape`.
+Set `skips_pair_cache` for containers that change without that notification.
+
+A pair function of your own, set with `shapes::set_pair_fn`, replaces the generic one for a pair of types. `shapes::set_collide_shape_fn` and `shapes::set_cast_shape_fn` replace the
+query and cast functions only. Call them after `dispatch::init`. A container with no override of its own is queried and
+swept through its leaves.
 
 A contact's material comes from its shape's `get_material`, for the contact's sub shape id. Hits carry no material.
 `rigid_body::get_material` returns a hit's material. So a type made of parts with their own materials, such as the
@@ -657,6 +806,9 @@ cells of a grid, picks the material by sub shape id.
 Some types use sub shape ids that name state you keep between steps, such as a pool of hits you clear each step. Such a
 type sets `skips_pair_cache`. Normally, a pair that barely moved reuses the last step's contacts, which would name state
 you have cleared. With the flag set, the type's pairs always collide again.
+
+Each distinct pair of sub shape ids can produce a separate manifold for the same body pair. The solver uses the
+manifolds the shape reports to build the contact rows.
 
 ## Debug drawing
 
@@ -687,9 +839,9 @@ To keep results the same:
 
 ## Acknowledgements
 
-tumble stands on the shoulders of giants, many ideas and implementations were drawn from existing open source work:
+tumble draws on open source work by these authors and contributors.
 
-- JoltPhysics: https://github.com/jrouwe/joltphysics (narrowphase, solver, broadphase structure)
-- Box2D: https://github.com/erincatto/box2d (contact management)
-- three-mesh-bvh: https://github.com/gkjohnson/three-mesh-bvh (referenced for triangle mesh bvh)
-- crashcat: https://github.com/isaac-mason/crashcat/ (tumble started as crashcat.cpp!)
+- [Jorrit Rouwe](https://github.com/jrouwe) and contributors for the narrowphase, solver and broadphase structure
+- [Erin Catto](https://github.com/erincatto) and contributors for contact management
+- [three-mesh-bvh](https://github.com/gkjohnson/three-mesh-bvh) for the triangle mesh BVH
+- [Isaac Mason](https://github.com/isaac-mason) for the earlier JavaScript implementation

@@ -50,7 +50,7 @@ static struct {
     app::Layers layers;
     collections::Array<Chunk *> chunks;
     Kind kinds[KIND_COUNT];
-    collections::Array<RigidBody *> spawned;
+    collections::Array<BodyId> spawned;
     int count;
     int respawn_steps;
     int steps;
@@ -232,7 +232,7 @@ static void make_terrain() {
 static void make_kinds(App &app) {
     Shape *ball = app::keep(app, sphere::create({.radius = 0.5f}));
     state.kinds[0] = {ball, hex(0xff6b6b)};
-    state.kinds[1] = {app::keep(app, box::create({.half_extents = vec3f::splat(0.5f), .convex_radius = 0.05f})), hex(0x4ecdc4)};
+    state.kinds[1] = {app::keep(app, box::create({.half_extents = vec3f::splat(0.5f)})), hex(0x4ecdc4)};
     state.kinds[2] = {app::keep(app, capsule::create({.half_height_of_cylinder = 1.0f, .radius = 1.0f})), hex(0xdfe6e9)};
 
     Shape *bar = app::keep(app, capsule::create({.half_height_of_cylinder = 0.8f, .radius = 0.3f}));
@@ -243,8 +243,8 @@ static void make_kinds(App &app) {
     };
     state.kinds[3] = {app::keep(app, compound::create({.children = dumbbell, .num_children = 3})), hex(0x95e1d3)};
 
-    Shape *handle = app::keep(app, box::create({.half_extents = vec3f::make(0.2f, 1.5f, 0.2f), .convex_radius = 0.05f}));
-    Shape *head_box = app::keep(app, box::create({.half_extents = vec3f::make(0.8f, 0.3f, 0.3f), .convex_radius = 0.05f, .density = 10000.0f}));
+    Shape *handle = app::keep(app, box::create({.half_extents = vec3f::make(0.2f, 1.5f, 0.2f)}));
+    Shape *head_box = app::keep(app, box::create({.half_extents = vec3f::make(0.8f, 0.3f, 0.3f), .density = 10000.0f}));
     Shape *head = app::keep(app, transformed::create({.shape = head_box, .position = vec3f::make(0.0f, 1.5f, 0.0f), .quaternion = quatf::identity()}));
     const CompoundShapeSettings::Child hammer[] = {
         {.position = vec3f::make(0.0f, 0.0f, 0.0f), .quaternion = quatf::identity(), .shape = handle},
@@ -254,10 +254,10 @@ static void make_kinds(App &app) {
 
     const Vec3f pyramid[] = {vec3f::make(-0.5f, 0.0f, -0.5f), vec3f::make(0.5f, 0.0f, -0.5f), vec3f::make(0.5f, 0.0f, 0.5f), vec3f::make(-0.5f, 0.0f, 0.5f),
                              vec3f::make(0.0f, 1.0f, 0.0f)};
-    state.kinds[5] = {app::keep(app, convex_hull::create({.positions = pyramid, .num_positions = 5, .convex_radius = 0.05f})), hex(0x9b59b6)};
+    state.kinds[5] = {app::keep(app, convex_hull::create({.positions = pyramid, .num_positions = 5})), hex(0x9b59b6)};
 }
 
-static RigidBody *spawn(App &app, float restitution) {
+static BodyId spawn(App &app, float restitution) {
     const Kind &kind = state.kinds[(uint32_t)(seeded::next(state.random) * KIND_COUNT) % KIND_COUNT];
     RigidBodySettings settings;
     settings.shape = kind.shape;
@@ -270,7 +270,7 @@ static RigidBody *spawn(App &app, float restitution) {
     settings.quaternion = quatf::set_axis_angle(vec3f::normalize(vec3f::load(axis)), seeded::next(state.random) * 2.0f * scalar::PI);
     settings.restitution = restitution;
     settings.friction = 0.5f;
-    RigidBody *body = rigid_body::create(*app.world, settings);
+    BodyId body = rigid_body::create(*app.world, settings);
     app::set_color(app, body, kind.color);
     return body;
 }
@@ -301,7 +301,7 @@ static void step(App &app, float) {
     // round robin: the oldest body goes, a new one of any kind drops in
     if (++state.steps < state.respawn_steps || state.spawned.length == 0) return;
     state.steps = 0;
-    RigidBody *&oldest = state.spawned[state.next_respawn++ % state.spawned.length];
+    BodyId &oldest = state.spawned[state.next_respawn++ % state.spawned.length];
     rigid_body::remove(*app.world, oldest);
     oldest = spawn(app, 0.3f);
 }

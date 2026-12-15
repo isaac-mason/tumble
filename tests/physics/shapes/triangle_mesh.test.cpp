@@ -1,4 +1,5 @@
 #include "tumble/physics/shapes/triangle_mesh.h"
+#include "physics/shapes/bvh_stats.h"
 #include "tumble/math/aabox.h"
 
 #include "tumble/math/quatf.h"
@@ -11,6 +12,7 @@
 #include "tumble/physics/shapes/dispatch.h"
 #include "tumble/physics/shapes/sphere.h"
 #include "tumble/physics/shapes/utils/triangle_mesh_builder.h"
+#include "tumble/physics/shapes/utils/triangle_mesh_bvh.h"
 #include "test.h"
 #include "test_math.h"
 #include "tumble/util/alloc.h"
@@ -258,7 +260,7 @@ void test_triangle_mesh_dispatch_wiring(TestCtx &ctx) {
     CHECK(ctx, mesh_def.get_inner_radius == shapes::default_get_inner_radius);
 
     const ShapeType mesh_type = ShapeType::TRIANGLE_MESH;
-    const ShapeType convex_types[] = {ShapeType::BOX, ShapeType::CAPSULE, ShapeType::CONVEX_HULL, ShapeType::CYLINDER};
+    const ShapeType convex_types[] = {ShapeType::BOX, ShapeType::CAPSULE, ShapeType::CONVEX_HULL};
     for (ShapeType t : convex_types) {
         CHECK(ctx, shapes::collide_fn(t, mesh_type) == triangle_mesh::collide_convex_vs_triangle_mesh);
         CHECK(ctx, shapes::collide_fn(mesh_type, t) ==
@@ -266,10 +268,8 @@ void test_triangle_mesh_dispatch_wiring(TestCtx &ctx) {
         CHECK(ctx, shapes::cast_fn(t, mesh_type) == triangle_mesh::cast_convex_vs_triangle_mesh);
         CHECK(ctx, shapes::cast_fn(mesh_type, t) == cast_shape::reversed_cast_shape_vs_shape<triangle_mesh::cast_convex_vs_triangle_mesh>);
     }
-    // the sphere takes the closed-form paths
-    CHECK(ctx, shapes::collide_fn(ShapeType::SPHERE, mesh_type) == triangle_mesh::collide_sphere_vs_triangle_mesh);
-    CHECK(ctx, shapes::collide_fn(mesh_type, ShapeType::SPHERE) ==
-                   collide_shape::reversed_collide_shape_vs_shape<triangle_mesh::collide_sphere_vs_triangle_mesh>);
+    // the sphere collides as every convex does and sweeps by its closed form
+    CHECK(ctx, shapes::collide_fn(ShapeType::SPHERE, mesh_type) == triangle_mesh::collide_convex_vs_triangle_mesh);
     CHECK(ctx, shapes::cast_fn(ShapeType::SPHERE, mesh_type) == triangle_mesh::cast_sphere_vs_triangle_mesh);
     CHECK(ctx, shapes::cast_fn(mesh_type, ShapeType::SPHERE) ==
                    cast_shape::reversed_cast_shape_vs_shape<triangle_mesh::cast_sphere_vs_triangle_mesh>);
@@ -497,10 +497,11 @@ void test_triangle_mesh_sphere_resting_on_quad(TestCtx &ctx) {
     CHECK(ctx, shapes::get_shape_material(ball, hit.sub_shape_id_a) == 1 && shapes::get_shape_material(quad, hit.sub_shape_id_b) == 8);
 
     // next to the diagonal (0.14 from it): the other triangle is touched at its diagonal edge too. with active
-    // edges (the default) that inactive edge gives the face normal, so no contact pushes sideways
+    // edges (the default) that inactive edge is met only by the other triangle's face, which the ball is not over, so
+    // the one contact is the face's and none pushes sideways
     collide_shape::reset(collector);
     collide(collector, settings, ball, pose({1.4f, 0.4f, 1.2f}), quad, pose({0, 0, 0}));
-    CHECK(ctx, collector.hits.length == 2);
+    CHECK(ctx, collector.hits.length == 1);
     CHECK_NEAR(ctx, deepest_penetration(collector), 0.1f, 1e-5f);
     for (uint32_t i = 0; i < collector.hits.length; i++) CHECK(ctx, near3(unit(collector.hits[i].penetration_axis), 0, -1, 0, 1e-5f));
 
@@ -599,6 +600,21 @@ void test_triangle_mesh_sphere_collide_features(TestCtx &ctx) {
     drop(tri);
 }
 
+void test_triangle_mesh_plank_back_face_tolerance(TestCtx &ctx) {
+    dispatch::init();
+    Ref<Shape> tri = mesh(TRIANGLE_POSITIONS, TRIANGLE_INDICES);
+    Ref<Shape> plank = box::create({.half_extents = vec3f::make(2.0f, 0.2f, 0.05f)});
+    const CollideShapeSettings settings = collide_shape::default_settings();
+    CollideShapeCollector collector = collide_shape::create_collector(CollectorKind::ALL);
+    collide(collector, settings, plank, pose({-1.5f, 0.25f, -0.005f}), tri, pose({0, 0, 0}));
+    CHECK(ctx, collector.hits.length == 1);
+    collide_shape::reset(collector);
+    collide(collector, settings, plank, pose({-1.5f, 0.25f, -0.006f}), tri, pose({0, 0, 0}));
+    CHECK(ctx, collector.hits.length == 0);
+    plank = nullptr;
+    drop(tri);
+}
+
 void test_triangle_mesh_convex_collide(TestCtx &ctx) {
     dispatch::init();
     Ref<Shape> tri = mesh(BIG_TRIANGLE_POSITIONS, TRIANGLE_INDICES);
@@ -606,7 +622,7 @@ void test_triangle_mesh_convex_collide(TestCtx &ctx) {
     CollideShapeCollector collector = collide_shape::create_collector(CollectorKind::ALL);
 
     // a box 0.3 into the face from above: the axis down into the triangle
-    Ref<Shape> cube = box::create({.half_extents = vec3f::splat(0.5f), .convex_radius = 0.0f, .material_id = 6});
+    Ref<Shape> cube = box::create({.half_extents = vec3f::splat(0.5f), .material_id = 6});
     collide(collector, settings, cube, pose({0.5f, 0.5f, 0.2f}), tri, pose({0, 0, 0}));
     CHECK(ctx, collector.hits.length == 1);
     CHECK_NEAR(ctx, collector.hits[0].penetration, 0.3f, 1e-4f);
@@ -628,7 +644,7 @@ void test_triangle_mesh_convex_collide(TestCtx &ctx) {
     collide(collector, settings, small, pose({10, 10, 10}), tri, pose({0, 0, 0}));
     CHECK(ctx, collector.hits.length == 0);
 
-    // deep: a box sunk to its centre needs epa
+    // deep: a box sunk to its centre is found by the face
     collide_shape::reset(collector);
     collide(collector, settings, cube, pose({0.5f, 0.5f, 0.0f}), tri, pose({0, 0, 0}));
     CHECK(ctx, collector.hits.length == 1);
@@ -676,7 +692,7 @@ void test_triangle_mesh_convex_collide(TestCtx &ctx) {
 void test_triangle_mesh_box_sliding_on_grid(TestCtx &ctx) {
     dispatch::init();
     Ref<Shape> floor = grid(6, 1.0f);
-    Ref<Shape> crate = box::create({.half_extents = vec3f::splat(0.3f), .convex_radius = 0.0f});
+    Ref<Shape> crate = box::create({.half_extents = vec3f::splat(0.3f)});
     const Float3 slide = {1, 0, 0};
 
     // active edges with no movement hint (the default), with the slide as the hint, and off
@@ -749,6 +765,25 @@ void test_triangle_mesh_box_sliding_on_grid(TestCtx &ctx) {
 
     crate = nullptr;
     drop(floor);
+}
+
+// The thin box reaches this sloped mesh face on step 52 of mesh_drop.
+void test_triangle_mesh_thin_box_cast_axis(TestCtx &ctx) {
+    dispatch::init();
+    const float vertices[] = {-34, 0.452254385f, 3, -34, 0.452254623f, 2, -35, 6.42469672e-7f, 2};
+    const uint32_t indices[] = {0, 1, 2};
+    Ref<Shape> floor = mesh(vertices, indices);
+    Ref<Shape> box_shape = box::create({.half_extents = vec3f::make(0.02f, 0.2f, 0.04f)});
+    const Transform start = pose({-34.319046f, 0.433465481f, 2.67575073f}, {-0.629246414f, 0.59764123f, -0.255053103f, 0.426405758f});
+    const Float3 travel = {-0.0157521293f, -0.161429137f, 0.00337992515f};
+    CastShapeCollector closest = cast_shape::create_collector(CollectorKind::CLOSEST);
+    cast(closest, cast_shape::default_settings(), box_shape, start, travel, floor, pose({0, 0, 0}));
+    CHECK(ctx, closest.has_hit);
+    if (closest.has_hit) {
+        const CastShapeHit &hit = *cast_shape::hit(closest);
+        CHECK_NEAR(ctx, hit.fraction, 0.227f, 0.001f);
+        CHECK(ctx, vec3f::dot(hit.penetration_axis, vec3f::load(travel)) > 0.0f);
+    }
 }
 
 void test_triangle_mesh_active_edges_ported(TestCtx &ctx) {
@@ -958,7 +993,7 @@ void test_triangle_mesh_convex_cast(TestCtx &ctx) {
     const CastShapeSettings settings = cast_shape::default_settings();
     CastShapeCollector collector = cast_shape::create_collector(CollectorKind::ALL);
     Ref<Shape> down = mesh(TRIANGLE_POSITIONS, TRIANGLE_INDICES_FLIPPED);
-    Ref<Shape> cube = box::create({.half_extents = vec3f::splat(0.5f), .convex_radius = 0.0f, .material_id = 3});
+    Ref<Shape> cube = box::create({.half_extents = vec3f::splat(0.5f), .material_id = 3});
 
     // up from z = -2 by 2.5 into the face: its top at -1.5 meets z = 0 after 1.5 of 2.5
     cast(collector, settings, cube, pose({0.25f, 0.25f, -2}), {0, 0, 2.5f}, down, pose({0, 0, 0}));
@@ -1017,6 +1052,20 @@ void test_triangle_mesh_convex_cast(TestCtx &ctx) {
     drop(quad);
 }
 
+void test_triangle_mesh_convex_cast_mirrored_grid(TestCtx &ctx) {
+    dispatch::init();
+    Ref<Shape> floor = grid(8, 1.0f);
+    Ref<Shape> plank = box::create({.half_extents = vec3f::make(2.0f, 0.1f, 0.1f)});
+    const Transform target = pose({17, 1, 3}, {0, 0, 0, 1}, {-2, 1, 0.5f});
+    const Transform start = pose({-1, 5, 5}, stored_axis_angle(vec3f::make(0, 1, 0), scalar::PI / 4.0f));
+    CastShapeSettings settings = cast_shape::default_settings();
+    settings.extra_radius = 0.1f;
+    CastShapeCollector collector = cast_shape::create_collector(CollectorKind::ALL);
+    cast(collector, settings, plank, start, {12, -4, 0}, floor, target);
+    CHECK(ctx, collector.hits.length > 2);
+    CHECK_NEAR(ctx, first_fraction(collector), 0.95f, 1e-3f);
+}
+
 void test_triangle_mesh_closest_cast_orders_overlaps(TestCtx &ctx) {
     dispatch::init();
     CastShapeSettings deepest = cast_shape::default_settings();
@@ -1028,7 +1077,7 @@ void test_triangle_mesh_closest_cast_orders_overlaps(TestCtx &ctx) {
     const uint32_t indices[12] = {0, 1, 2, 0, 2, 3, 4, 5, 6, 4, 6, 7};
     Ref<Shape> meshes[2] = {mesh(left_first, indices), mesh(right_first, indices)};
     Ref<Shape> ball = sphere::create({.radius = 0.5f});
-    Ref<Shape> crate = box::create({.half_extents = vec3f::make(0.25f, 0.5f, 0.25f), .convex_radius = 0.0f});
+    Ref<Shape> crate = box::create({.half_extents = vec3f::make(0.25f, 0.5f, 0.25f)});
 
     for (Shape *m : meshes) {
         // a radius 0.5 sphere at (0, 0.4) starts 0.1 into the left quad and 0.4 into the right: the deeper wins
@@ -1128,7 +1177,7 @@ void test_triangle_mesh_scaled_poses(TestCtx &ctx) {
     CollideShapeSettings faces = settings;
     faces.collect_faces = true;
     Ref<Shape> tri = mesh(TRIANGLE_POSITIONS, TRIANGLE_INDICES);
-    Ref<Shape> sharp = box::create({.half_extents = vec3f::splat(0.5f), .convex_radius = 0.0f});
+    Ref<Shape> sharp = box::create({.half_extents = vec3f::splat(0.5f)});
     collide_shape::reset(collector);
     collide(collector, faces, sharp, pose({1, 1, 0.4f}), tri, pose({0, 0, 0}, identity, {2, 3, 1}));
     CHECK(ctx, collector.hits.length > 0 && collector.hits[0].face_b.num_vertices == 3);
@@ -1157,7 +1206,7 @@ void test_triangle_mesh_reversed_pairs(TestCtx &ctx) {
     const int32_t materials[2] = {5, 5};
     Ref<Shape> quad = mesh(positions, indices, materials);
     Ref<Shape> ball = sphere::create({.radius = 0.5f, .material_id = 1});
-    Ref<Shape> crate = box::create({.half_extents = vec3f::splat(0.5f), .convex_radius = 0.0f, .material_id = 2});
+    Ref<Shape> crate = box::create({.half_extents = vec3f::splat(0.5f), .material_id = 2});
 
     // the mesh as a against a sphere 0.1 into it: the axis moves the sphere (b) out, up
     CollideShapeCollector collector = collide_shape::create_collector(CollectorKind::ALL);
@@ -1243,7 +1292,7 @@ void test_triangle_mesh_mirrored_faces(TestCtx &ctx) {
     // mirrored in x the quad spans x in [-1, 0] and still faces +y; the triangle face each hit reports must too
     Ref<Shape> quad = mesh(QUAD_POSITIONS, QUAD_INDICES);
     const Transform mirrored = pose({0, 0, 0}, {0, 0, 0, 1}, {-1, 1, 1});
-    Ref<Shape> crate = box::create({.half_extents = vec3f::splat(0.25f), .convex_radius = 0.0f});
+    Ref<Shape> crate = box::create({.half_extents = vec3f::splat(0.25f)});
     Ref<Shape> ball = sphere::create({.radius = 0.25f});
 
     CastShapeSettings cast_settings = cast_shape::default_settings();
@@ -1340,4 +1389,62 @@ void test_triangle_mesh_material(TestCtx &ctx) {
     ray_cast(collector, RAY_FRONT, painted, pose({0, 0, 0}), {0.3f, 3, 0.1f}, {0, -1, 0}, 4);
     CHECK(ctx, collector.has_hit && shapes::get_shape_material(painted, collector.hits[0].sub_shape_id) == 4);
     drop(painted);
+}
+
+void test_mesh_deepest_box_cast_reports_surface_witnesses(TestCtx &ctx) {
+    dispatch::init();
+    Ref<Shape> land = grid(2,2);
+    Ref<Shape> crate = box::create({.half_extents = vec3f::make(.25f,.2578125f,.25f)});
+    CastShapeSettings settings = cast_shape::default_settings();
+    settings.return_deepest_point = true;
+    auto collector = cast_shape::create_collector(CollectorKind::CLOSEST);
+    cast(collector, settings, crate, pose({1.25f,.25f,1.25f}), {0,-1,0}, land, pose({0,0,0}));
+    const auto *hit = cast_shape::hit(collector);
+    CHECK(ctx, hit != nullptr);
+    if (hit) {
+        CHECK_NEAR(ctx, vec3f::y(hit->point_a), -.0078125f, 1e-7f);
+        CHECK_NEAR(ctx, vec3f::y(hit->point_b), 0, 1e-7f);
+    }
+}
+
+void test_triangle_mesh_unbalanced_tree_visits_every_triangle(TestCtx &ctx) {
+    dispatch::init();
+    constexpr uint32_t count = 144;
+    float positions[9 * count] = {};
+    uint32_t indices[3 * count];
+    float distance = 2.0f;
+    for (uint32_t i = 0; i < count; i++) {
+        const uint32_t axis = i % 3;
+        for (uint32_t j = 0; j < 3; j++) {
+            indices[3 * i + j] = 3 * i + j;
+            positions[9 * i + 3 * j + axis] = distance;
+        }
+        positions[9 * i + 3 + (axis + 1) % 3] = 1.0f;
+        positions[9 * i + 6 + (axis + 2) % 3] = 1.0f;
+        if (axis == 2) distance *= 2.25f;
+    }
+    const AABox bounds = {vec3f::zero(), vec3f::splat(distance)};
+    auto check_tree = [&](const Shape *shape) {
+        const auto &data = mesh_data(shape);
+        CHECK(ctx, bvh_stats(data.nodes, data.node_count).max_depth <= triangle_mesh_bvh::MAX_DEPTH);
+        uint32_t visited = 0;
+        shapes::for_each_leaf(shape, bounds, [&](const ShapeLeaf &leaf) {
+            CHECK(ctx, leaf.index == visited && leaf.count == count);
+            ++visited;
+            return true;
+        });
+        CHECK(ctx, visited == count);
+    };
+    Ref<Shape> shape = mesh(positions, indices);
+    check_tree(shape);
+
+    TriangleMeshShapeSettings settings;
+    settings.positions = positions;
+    settings.num_positions = 3 * count;
+    settings.indices = indices;
+    settings.num_indices = 3 * count;
+    settings.bvh_split_strategy = TriangleMeshShape::BvhSplitStrategy::SAH;
+    settings.bvh_max_leaf_tris = 2;
+    Ref<Shape> binned = triangle_mesh::create(settings);
+    check_tree(binned);
 }

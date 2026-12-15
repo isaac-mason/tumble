@@ -161,10 +161,10 @@ rigidBody.getPosition(at, world, lift);
 check(Math.abs(at[1] - 2.5) < 1e-4, 'lifted');
 
 /* SNIPPET_START: ccd */
-// a fast body can jump over a thin wall between two steps. this one moves 5 m a step. linear cast stops that
+// sweep the ball along its path to the wall
 const wallShape = box.create({ halfExtents: [0.05, 2, 2] });
 rigidBody.create(world, { shape: wallShape, objectLayer: notMoving, motionType: MotionType.STATIC, position: [20, 2, 0] });
-const bullet = rigidBody.create(world, {
+const fastBall = rigidBody.create(world, {
     shape: ballShape,
     objectLayer: moving,
     motionType: MotionType.DYNAMIC,
@@ -172,7 +172,19 @@ const bullet = rigidBody.create(world, {
     motionQuality: MotionQuality.LINEAR_CAST,
     gravityFactor: 0,
 });
-rigidBody.setLinearVelocity(world, bullet, [300, 0, 0]);
+rigidBody.setLinearVelocity(world, fastBall, [300, 0, 0]);
+
+// the tip can reach the floor in one step just by turning
+const plankShape = box.create({ halfExtents: [2, 0.05, 0.2] });
+const plank = rigidBody.create(world, {
+    shape: plankShape,
+    objectLayer: moving,
+    motionType: MotionType.DYNAMIC,
+    position: [25, 0.6, 0],
+    motionQuality: MotionQuality.LINEAR_ANGULAR_CAST,
+    gravityFactor: 0,
+});
+rigidBody.setAngularVelocity(world, plank, [0, 0, 30]);
 /* SNIPPET_END: ccd */
 const tunneller = rigidBody.create(world, {
     shape: ballShape,
@@ -182,8 +194,12 @@ const tunneller = rigidBody.create(world, {
     gravityFactor: 0,
 });
 rigidBody.setLinearVelocity(world, tunneller, [300, 0, 0]);
-steps(3);
-rigidBody.getPosition(at, world, bullet);
+steps(1);
+rigidBody.getAngularVelocity(at, world, plank);
+check(at[2] < 29, 'the swept tip hit the floor');
+rigidBody.remove(world, plank);
+steps(2);
+rigidBody.getPosition(at, world, fastBall);
 check(at[0] < 20, 'the linear cast stopped at the wall');
 rigidBody.getPosition(at, world, tunneller);
 check(at[0] > 20, 'the discrete body went through');
@@ -266,6 +282,6 @@ rigidBody.setObjectLayer(world, crate, notMoving);
 check(rigidBody.getObjectLayer(world, crate) === notMoving, 'relayered');
 
 destroyWorld(world);
-for (const shape of [floorShape, crateShape, wallShape, groupedFloor, zoneShape]) releaseShape(shape);
+for (const shape of [floorShape, crateShape, wallShape, plankShape, groupedFloor, zoneShape]) releaseShape(shape);
 releaseShape(ballShape);
 releaseShape(lump);

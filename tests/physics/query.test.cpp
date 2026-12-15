@@ -7,9 +7,9 @@
 namespace {
 
 /** a 2 m static box at the origin */
-WorldScene make_box_scene(TestCtx &ctx, RigidBody **out_box = nullptr) {
+WorldScene make_box_scene(TestCtx &ctx, BodyId *out_box = nullptr) {
     WorldScene scene = make_world_scene(ctx);
-    RigidBody *box_body = add_body(scene, box::create({.half_extents = vec3f::splat(1.0f)}), MotionType::STATIC, {0.0f, 0.0f, 0.0f});
+    BodyId box_body = add_body(scene, box::create({.half_extents = vec3f::splat(1.0f)}), MotionType::STATIC, {0.0f, 0.0f, 0.0f});
     if (out_box != nullptr) *out_box = box_body;
     return scene;
 }
@@ -18,7 +18,7 @@ WorldScene make_box_scene(TestCtx &ctx, RigidBody **out_box = nullptr) {
 
 
 void test_query_cast_ray_hits_box(TestCtx &ctx) {
-    RigidBody *box_body;
+    BodyId box_body;
     WorldScene scene = make_box_scene(ctx, &box_body);
     Filter query_filter = filter::create(scene.world->settings.layers);
     CastRayCollector collector = cast_ray::create_collector(CollectorKind::ALL);
@@ -27,7 +27,7 @@ void test_query_cast_ray_hits_box(TestCtx &ctx) {
     if (collector.hits.length == 1) {
         // the face at x = -1, 4 m along a 10 m ray, on the box's body
         CHECK_NEAR(ctx, collector.hits[0].fraction, 0.4f, 1e-5f);
-        CHECK(ctx, collector.hits[0].body_id_b == box_body->id);
+        CHECK(ctx, collector.hits[0].body_id_b == box_body);
     }
     release_world_scene(scene);
 }
@@ -43,13 +43,13 @@ void test_query_cast_ray_misses_box(TestCtx &ctx) {
 
 void test_query_cast_ray_closest_of_two_bodies(TestCtx &ctx) {
     WorldScene scene = make_box_scene(ctx);
-    RigidBody *near_box = add_body(scene, box::create({.half_extents = vec3f::splat(0.5f)}), MotionType::STATIC, {-3.0f, 0.0f, 0.0f});
+    BodyId near_box = add_body(scene, box::create({.half_extents = vec3f::splat(0.5f)}), MotionType::STATIC, {-3.0f, 0.0f, 0.0f});
     Filter query_filter = filter::create(scene.world->settings.layers);
     CastRayCollector collector = cast_ray::create_collector(CollectorKind::CLOSEST);
     query::cast_ray(*scene.world, collector, cast_ray::default_settings(), Rayf{vec3f::make(-5.0f, 0.0f, 0.0f), vec3f::make(1.0f, 0.0f, 0.0f), 10.0f}, query_filter);
     CHECK(ctx, collector.has_hit);
     if (collector.has_hit) {
-        CHECK(ctx, collector.hits[0].body_id_b == near_box->id);
+        CHECK(ctx, collector.hits[0].body_id_b == near_box);
         CHECK_NEAR(ctx, collector.hits[0].fraction, 0.15f, 1e-5f);
     }
     // a filter without the static layer sees nothing
@@ -99,7 +99,7 @@ void check_closest_reports_deeper_start_overlap(TestCtx &ctx, bool right_first) 
         slabs[1] = first;
     }
     for (uint32_t i = 0; i < 2; i++) {
-        add_body(scene, box::create({.half_extents = vec3f::make(1.0f, 0.5f, 1.0f), .convex_radius = 0.0f}), MotionType::STATIC, slabs[i]);
+        add_body(scene, box::create({.half_extents = vec3f::make(1.0f, 0.5f, 1.0f)}), MotionType::STATIC, slabs[i]);
     }
     Filter query_filter = filter::create(scene.world->settings.layers);
     CastShapeCollector collector = cast_shape::create_collector(CollectorKind::CLOSEST);
@@ -123,13 +123,13 @@ void test_query_cast_shape_closest_deeper_start_overlap_left_first(TestCtx &ctx)
 void test_query_cast_shape_closest_deeper_start_overlap_right_first(TestCtx &ctx) { check_closest_reports_deeper_start_overlap(ctx, true); }
 
 void test_query_collide_point_inside_and_outside(TestCtx &ctx) {
-    RigidBody *box_body;
+    BodyId box_body;
     WorldScene scene = make_box_scene(ctx, &box_body);
     Filter query_filter = filter::create(scene.world->settings.layers);
     CollidePointCollector collector = collide_point::create_collector(CollectorKind::ALL);
     query::collide_point(*scene.world, collector, collide_point::default_settings(), vec3f::make(0.5f, 0.5f, 0.5f), query_filter);
     CHECK(ctx, collector.hits.length == 1);
-    if (collector.hits.length == 1) CHECK(ctx, collector.hits[0].body_id_b == box_body->id);
+    if (collector.hits.length == 1) CHECK(ctx, collector.hits[0].body_id_b == box_body);
 
     collide_point::reset(collector);
     query::collide_point(*scene.world, collector, collide_point::default_settings(), vec3f::make(5.0f, 5.0f, 5.0f), query_filter);
@@ -138,7 +138,7 @@ void test_query_collide_point_inside_and_outside(TestCtx &ctx) {
 }
 
 void test_query_collide_shape_overlap_and_apart(TestCtx &ctx) {
-    RigidBody *box_body;
+    BodyId box_body;
     WorldScene scene = make_box_scene(ctx, &box_body);
     Filter query_filter = filter::create(scene.world->settings.layers);
     CollideShapeCollector collector = collide_shape::create_collector(CollectorKind::ALL);
@@ -149,7 +149,7 @@ void test_query_collide_shape_overlap_and_apart(TestCtx &ctx) {
     CHECK(ctx, collector.hits.length == 1);
     if (collector.hits.length == 1) {
         CHECK_NEAR(ctx, collector.hits[0].penetration, 0.5f, 1e-4f);
-        CHECK(ctx, collector.hits[0].body_id_b == box_body->id);
+        CHECK(ctx, collector.hits[0].body_id_b == box_body);
     }
 
     collide_shape::reset(collector);
@@ -185,9 +185,9 @@ void log_body_end(CollideShapeCollector &collector) { static_cast<BodyLog *>(col
 }  // namespace
 
 void test_query_collide_shape_tells_collector_each_body(TestCtx &ctx) {
-    RigidBody *box_body;
+    BodyId box_body;
     WorldScene scene = make_box_scene(ctx, &box_body);
-    RigidBody *other = add_body(scene, box::create({.half_extents = vec3f::splat(1.0f)}), MotionType::STATIC, {3.0f, 0.0f, 0.0f});
+    BodyId other = add_body(scene, box::create({.half_extents = vec3f::splat(1.0f)}), MotionType::STATIC, {3.0f, 0.0f, 0.0f});
     Filter query_filter = filter::create(scene.world->settings.layers);
     BodyLog log = {};
     CollideShapeCollector collector = collide_shape::create_collector(CollectorKind::ALL);
@@ -199,7 +199,7 @@ void test_query_collide_shape_tells_collector_each_body(TestCtx &ctx) {
     query::collide_shape_with_internal_edge_removal(*scene.world, collector, collide_shape::default_settings(), sphere::create({.radius = 1.0f}),
                                                     pose({1.5f, 0.0f, 0.0f}), query_filter);
     CHECK(ctx, log.num_begun == 2 && log.num_ended == 2);
-    CHECK(ctx, (log.begun[0] == box_body->id && log.begun[1] == other->id) || (log.begun[0] == other->id && log.begun[1] == box_body->id));
+    CHECK(ctx, (log.begun[0] == box_body && log.begun[1] == other) || (log.begun[0] == other && log.begun[1] == box_body));
     CHECK(ctx, collector.hits.length == 2);
     for (uint32_t i = 0; i < collector.hits.length; i++) CHECK_NEAR(ctx, collector.hits[i].penetration, 0.5f, 1e-4f);
     release_world_scene(scene);

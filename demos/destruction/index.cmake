@@ -1,0 +1,5 @@
+file(SHA256 destruction.js script)
+file(SHA256 destruction.wasm wasm)
+string(SHA256 hash "${script}${wasm}")
+string(SUBSTRING "${hash}" 0 20 version)
+configure_file("${CMAKE_CURRENT_LIST_DIR}/index.html" index.html @ONLY)

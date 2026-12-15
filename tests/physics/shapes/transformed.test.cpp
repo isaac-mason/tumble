@@ -437,7 +437,7 @@ void test_transformed_scaled_compound_rotated_child(TestCtx &ctx) {
     // (2, 1, 1) scale, the whole moved to (10, 0, 0). the box's frame sees the scale as (1, 2, 1): half extents
     // (1, 4, 0.5), turned to (4, 1, 0.5) about its centre at (10 + 2, 0, 0), so it spans x over [8, 16], y over [-1, 1].
     // passing the parent's scale through unrotated would give (2, 2, 0.5) about 12, x over [10, 14]
-    Ref<Shape> b = box::create({.half_extents = vec3f::make(1, 2, 0.5f), .convex_radius = 0.0f});
+    Ref<Shape> b = box::create({.half_extents = vec3f::make(1, 2, 0.5f)});
     Ref<Shape> turned = transformed::create({.shape = b, .position = vec3f::zero(), .quaternion = axis_angle(vec3f::axis_z(), scalar::PI * 0.5f)});
     Ref<Shape> other = sphere::create({.radius = 0.25f});
     const CompoundShapeSettings::Child children[] = {{vec3f::make(-20, 0, 0), quatf::identity(), other}, {vec3f::make(1, 0, 0), quatf::identity(), turned}};
@@ -508,16 +508,16 @@ void test_transformed_scaled_compound_rotated_child(TestCtx &ctx) {
 void test_transformed_dispatch_rows(TestCtx &ctx) {
     dispatch::init();
     // the wrapper peels against every shape but the empty one, both ways
-    CHECK(ctx, shapes::collide_fn(ShapeType::TRANSFORMED, ShapeType::SPHERE) == transformed::collide_transformed_vs_shape);
-    CHECK(ctx, shapes::collide_fn(ShapeType::SPHERE, ShapeType::TRANSFORMED) == transformed::collide_shape_vs_transformed);
+    CHECK(ctx, shapes::collide_fn(ShapeType::TRANSFORMED, ShapeType::SPHERE) == transformed::collide_transformed_vs_shape<CollideShapeCollector>);
+    CHECK(ctx, shapes::collide_fn(ShapeType::SPHERE, ShapeType::TRANSFORMED) == transformed::collide_shape_vs_transformed<CollideShapeCollector>);
     CHECK(ctx, shapes::cast_fn(ShapeType::TRANSFORMED, ShapeType::TRIANGLE_MESH) == transformed::cast_transformed_vs_shape);
     CHECK(ctx, shapes::cast_fn(ShapeType::PLANE, ShapeType::TRANSFORMED) == transformed::cast_shape_vs_transformed);
     // against itself the second write of the pair wins, b peeled first
-    CHECK(ctx, shapes::collide_fn(ShapeType::TRANSFORMED, ShapeType::TRANSFORMED) == transformed::collide_shape_vs_transformed);
+    CHECK(ctx, shapes::collide_fn(ShapeType::TRANSFORMED, ShapeType::TRANSFORMED) == transformed::collide_shape_vs_transformed<CollideShapeCollector>);
     // over the compound's rows, under the static compound's, under a later wrapper's
-    CHECK(ctx, shapes::collide_fn(ShapeType::COMPOUND, ShapeType::TRANSFORMED) == transformed::collide_shape_vs_transformed);
-    CHECK(ctx, shapes::collide_fn(ShapeType::TRANSFORMED, ShapeType::STATIC_COMPOUND) != transformed::collide_transformed_vs_shape);
-    CHECK(ctx, shapes::collide_fn(ShapeType::TRANSFORMED, ShapeType::SCALED) != transformed::collide_transformed_vs_shape);
+    CHECK(ctx, shapes::collide_fn(ShapeType::COMPOUND, ShapeType::TRANSFORMED) == transformed::collide_shape_vs_transformed<CollideShapeCollector>);
+    CHECK(ctx, shapes::collide_fn(ShapeType::TRANSFORMED, ShapeType::STATIC_COMPOUND) != transformed::collide_transformed_vs_shape<CollideShapeCollector>);
+    CHECK(ctx, shapes::collide_fn(ShapeType::TRANSFORMED, ShapeType::SCALED) != transformed::collide_transformed_vs_shape<CollideShapeCollector>);
     CHECK(ctx, shapes::collide_fn(ShapeType::TRANSFORMED, ShapeType::EMPTY) == nullptr);
 }
 

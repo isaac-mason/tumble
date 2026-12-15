@@ -7,12 +7,13 @@
 #include "tumble/physics/constraints/fixed_constraint.h"
 #include "tumble/physics/constraints/hinge_constraint.h"
 #include "tumble/physics/constraints/point_constraint.h"
+#include "tumble/physics/update.h"
 #include "test.h"
 
 
-static bool has_id(const RigidBody *body, ConstraintId id) {
-    for (uint32_t i = 0; i < body->constraint_ids.length; i++) {
-        if (body->constraint_ids[i] == id) return true;
+static bool has_id(const ConstraintScene &scene, BodyId body, ConstraintId id) {
+    for (uint32_t i = 0; i < bodies::get(scene.world->bodies, body)->constraint_ids.length; i++) {
+        if (bodies::get(scene.world->bodies, body)->constraint_ids[i] == id) return true;
     }
     return false;
 }
@@ -34,22 +35,22 @@ void test_constraints_pools(TestCtx &ctx) {
     CHECK(ctx, &constraints::ensure_pool(scene.world->constraints, ConstraintType::POINT) == &points);
 
     // records of different types in one world; growing a pool keeps earlier records intact
-    RigidBody *a = add_body(scene, MotionType::DYNAMIC, {0.0f, 0.0f, 0.0f});
-    RigidBody *b = add_body(scene, MotionType::DYNAMIC, {1.0f, 0.0f, 0.0f});
+    BodyId a = add_body(scene, MotionType::DYNAMIC, {0.0f, 0.0f, 0.0f});
+    BodyId b = add_body(scene, MotionType::DYNAMIC, {1.0f, 0.0f, 0.0f});
     ConstraintId ids[20];
     for (uint32_t i = 0; i < 20; i++) {
-        ids[i] = point_constraint::create(*scene.world, a, b, {.constraint_priority = i});
+        ids[i] = point_constraint::create(*scene.world, a, b, {});
     }
     const ConstraintId fixed = fixed_constraint::create(*scene.world, a, b, {});
     CHECK(ctx, points.count == 20 && scene.world->constraints.pools[(uint32_t)ConstraintType::FIXED].count == 1);
     bool intact = true;
     for (uint32_t i = 0; i < 20; i++) {
         const ConstraintBase *base = constraints::get(scene.world->constraints, ids[i]);
-        intact = intact && base != nullptr && base->index == i && base->constraint_priority == i && base->id == ids[i];
+        intact = intact && base != nullptr && base->index == i && base->id == ids[i];
     }
     CHECK(ctx, intact);
     CHECK(ctx, constraint_id::index(fixed) == 0 && constraints::get(scene.world->constraints, fixed)->id == fixed);
-    CHECK(ctx, a->constraint_ids.length == 21 && b->constraint_ids.length == 21);
+    CHECK(ctx, bodies::get(scene.world->bodies, a)->constraint_ids.length == 21 && bodies::get(scene.world->bodies, b)->constraint_ids.length == 21);
 
     // an unknown index, a pool never used, a wrong sequence: nothing
     CHECK(ctx, constraints::get(scene.world->constraints, constraint_id::ser(20, ConstraintType::POINT, 20)) == nullptr);
@@ -60,8 +61,8 @@ void test_constraints_pools(TestCtx &ctx) {
 
 void test_constraints_pool_caps_at_the_id_index_range(TestCtx &ctx) {
     ConstraintScene scene = make_constraint_scene();
-    RigidBody *a = add_body(scene, MotionType::DYNAMIC, {0.0f, 0.0f, 0.0f});
-    RigidBody *b = add_body(scene, MotionType::DYNAMIC, {1.0f, 0.0f, 0.0f});
+    BodyId a = add_body(scene, MotionType::DYNAMIC, {0.0f, 0.0f, 0.0f});
+    BodyId b = add_body(scene, MotionType::DYNAMIC, {1.0f, 0.0f, 0.0f});
     const ConstraintId live = point_constraint::create(*scene.world, a, b, {});
     Constraints::Pool &points = scene.world->constraints.pools[(uint32_t)ConstraintType::POINT];
     // a pool already holding every index the id has room for: the next record is refused, not wrapped onto index 0
@@ -75,31 +76,31 @@ void test_constraints_pool_caps_at_the_id_index_range(TestCtx &ctx) {
     CHECK(ctx, util::error() == Error::QUOTA);
     util::error_clear();
     points.count = count;
-    CHECK(ctx, constraints::get(scene.world->constraints, live) != nullptr && a->constraint_ids.length == 1);
+    CHECK(ctx, constraints::get(scene.world->constraints, live) != nullptr && bodies::get(scene.world->bodies, a)->constraint_ids.length == 1);
     release_constraint_scene(scene);
 }
 
 void test_constraints_remove_by_id(TestCtx &ctx) {
     ConstraintScene scene = make_constraint_scene();
-    RigidBody *a = add_body(scene, MotionType::DYNAMIC, {0.0f, 0.0f, 0.0f});
-    RigidBody *b = add_body(scene, MotionType::DYNAMIC, {1.0f, 0.0f, 0.0f});
-    RigidBody *c = add_body(scene, MotionType::DYNAMIC, {2.0f, 0.0f, 0.0f});
+    BodyId a = add_body(scene, MotionType::DYNAMIC, {0.0f, 0.0f, 0.0f});
+    BodyId b = add_body(scene, MotionType::DYNAMIC, {1.0f, 0.0f, 0.0f});
+    BodyId c = add_body(scene, MotionType::DYNAMIC, {2.0f, 0.0f, 0.0f});
     const ConstraintId ab = distance_constraint::create(*scene.world, a, b, {});
     const ConstraintId bc = cone_constraint::create(*scene.world, b, c, {});
     // a body constrained to itself is tracked once
     const ConstraintId aa = point_constraint::create(*scene.world, a, a, {});
-    CHECK(ctx, a->constraint_ids.length == 2 && b->constraint_ids.length == 2 && c->constraint_ids.length == 1);
+    CHECK(ctx, bodies::get(scene.world->bodies, a)->constraint_ids.length == 2 && bodies::get(scene.world->bodies, b)->constraint_ids.length == 2 && bodies::get(scene.world->bodies, c)->constraint_ids.length == 1);
 
     CHECK(ctx, constraints::remove(*scene.world, ab));
     CHECK(ctx, constraints::get(scene.world->constraints, ab) == nullptr);
-    CHECK(ctx, !has_id(a, ab) && !has_id(b, ab) && has_id(b, bc) && has_id(a, aa));
+    CHECK(ctx, !has_id(scene, a, ab) && !has_id(scene, b, ab) && has_id(scene, b, bc) && has_id(scene, a, aa));
     CHECK(ctx, scene.world->constraints.pools[(uint32_t)ConstraintType::DISTANCE].free_indices.length == 1);
     // removing again is a no-op
     CHECK(ctx, !constraints::remove(*scene.world, ab));
     CHECK(ctx, scene.world->constraints.pools[(uint32_t)ConstraintType::DISTANCE].free_indices.length == 1);
 
     CHECK(ctx, constraints::remove(*scene.world, aa));
-    CHECK(ctx, a->constraint_ids.length == 0);
+    CHECK(ctx, bodies::get(scene.world->bodies, a)->constraint_ids.length == 0);
 
     // the slot comes back with a fresh sequence
     const ConstraintId again = distance_constraint::create(*scene.world, a, c, {});
@@ -110,8 +111,8 @@ void test_constraints_remove_by_id(TestCtx &ctx) {
 
 void test_constraints_sequence_per_slot(TestCtx &ctx) {
     ConstraintScene scene = make_constraint_scene();
-    RigidBody *a = add_body(scene, MotionType::DYNAMIC, {0.0f, 0.0f, 0.0f});
-    RigidBody *b = add_body(scene, MotionType::DYNAMIC, {1.0f, 0.0f, 0.0f});
+    BodyId a = add_body(scene, MotionType::DYNAMIC, {0.0f, 0.0f, 0.0f});
+    BodyId b = add_body(scene, MotionType::DYNAMIC, {1.0f, 0.0f, 0.0f});
     const ConstraintId kept = point_constraint::create(*scene.world, a, b, {});
     ConstraintId churned = point_constraint::create(*scene.world, a, b, {});
     const uint32_t churned_index = constraint_id::index(churned);
@@ -141,8 +142,8 @@ void test_constraints_sequence_per_slot(TestCtx &ctx) {
 
 void test_constraints_destroy_body_constraints(TestCtx &ctx) {
     ConstraintScene scene = make_constraint_scene();
-    RigidBody *hub = add_body(scene, MotionType::DYNAMIC, {0.0f, 0.0f, 0.0f});
-    RigidBody *spokes[3];
+    BodyId hub = add_body(scene, MotionType::DYNAMIC, {0.0f, 0.0f, 0.0f});
+    BodyId spokes[3];
     ConstraintId ids[3];
     for (uint32_t i = 0; i < 3; i++) {
         spokes[i] = add_body(scene, MotionType::DYNAMIC, {(float)i + 1.0f, 0.0f, 0.0f});
@@ -150,156 +151,122 @@ void test_constraints_destroy_body_constraints(TestCtx &ctx) {
     }
     const ConstraintId between = fixed_constraint::create(*scene.world, spokes[0], spokes[1], {});
 
-    constraints::destroy_body_constraints(scene.world->constraints, scene.world->bodies, *hub);
-    CHECK(ctx, hub->constraint_ids.length == 0);
+    constraints::destroy_body_constraints(*scene.world, *bodies::get(scene.world->bodies, hub));
+    CHECK(ctx, bodies::get(scene.world->bodies, hub)->constraint_ids.length == 0);
     for (uint32_t i = 0; i < 3; i++) {
         CHECK(ctx, constraints::get(scene.world->constraints, ids[i]) == nullptr);
-        CHECK(ctx, !has_id(spokes[i], ids[i]));
+        CHECK(ctx, !has_id(scene, spokes[i], ids[i]));
     }
     // a constraint between two other bodies is untouched
     CHECK(ctx, constraints::get(scene.world->constraints, between) != nullptr);
-    CHECK(ctx, spokes[0]->constraint_ids.length == 1 && spokes[1]->constraint_ids.length == 1 && spokes[2]->constraint_ids.length == 0);
+    CHECK(ctx, bodies::get(scene.world->bodies, spokes[0])->constraint_ids.length == 1 && bodies::get(scene.world->bodies, spokes[1])->constraint_ids.length == 1 && bodies::get(scene.world->bodies, spokes[2])->constraint_ids.length == 0);
     release_constraint_scene(scene);
 }
 
-void test_constraints_overrides_and_sort(TestCtx &ctx) {
+void test_constraints_awake_joint_removal(TestCtx &ctx) {
     ConstraintScene scene = make_constraint_scene();
-    RigidBody *a = add_body(scene, MotionType::DYNAMIC, {0.0f, 0.0f, 0.0f});
-    RigidBody *b = add_body(scene, MotionType::DYNAMIC, {1.0f, 0.0f, 0.0f});
-    const ConstraintId p0 = point_constraint::create(*scene.world, a, b, {.constraint_priority = 3});
-    const ConstraintId p1 = point_constraint::create(*scene.world, a, b, {.constraint_priority = 1});
-    const ConstraintId d0 = distance_constraint::create(
-        *scene.world, a, b,
-        {.constraint_priority = 2, .num_velocity_steps_override = 12, .num_position_steps_override = 4});
-    const ConstraintId f0 = fixed_constraint::create(*scene.world, a, b, {.constraint_priority = 3});
-    const ConstraintId c0 = cone_constraint::create(*scene.world, a, b, {.constraint_priority = 0});
-    const ConstraintId p2 = point_constraint::create(*scene.world, a, b, {.constraint_priority = 1});
+    BodyId a = add_body(scene, MotionType::DYNAMIC, {0.0f, 0.0f, 0.0f});
+    BodyId b = add_body(scene, MotionType::DYNAMIC, {1.0f, 0.0f, 0.0f});
+    const ConstraintId p0 = point_constraint::create(*scene.world, a, b, {});
+    const ConstraintId p1 = point_constraint::create(*scene.world, a, b, {});
+    const ConstraintId d0 = distance_constraint::create(*scene.world, a, b, {});
+    const ConstraintId f0 = fixed_constraint::create(*scene.world, a, b, {});
+    const ConstraintId c0 = cone_constraint::create(*scene.world, a, b, {});
+    const ConstraintId p2 = point_constraint::create(*scene.world, a, b, {});
 
-    Constraints::IterationOverrides overrides;
-    constraints::get_constraint_iteration_overrides(overrides, scene.world->constraints, d0);
-    CHECK(ctx, overrides.velocity == 12 && overrides.position == 4);
-    constraints::get_constraint_iteration_overrides(overrides, scene.world->constraints, p0);
-    CHECK(ctx, overrides.velocity == 0 && overrides.position == 0);
-    // a type with no pool reads zeros
-    overrides = {5, 5};
-    constraints::get_constraint_iteration_overrides(overrides, scene.world->constraints, constraint_id::ser(0, ConstraintType::USER_1, 0));
-    CHECK(ctx, overrides.velocity == 0 && overrides.position == 0);
+    const auto &joints = scene.world->bodies.sets.sets[solver_set::AWAKE].joints;
+    CHECK(ctx, joints.length == 6 && joints[0] == p0 && joints[1] == p1 && joints[2] == d0 && joints[3] == f0 && joints[4] == c0 && joints[5] == p2);
+    CHECK(ctx, constraints::get(scene.world->constraints, p2)->local_index == 5);
 
-    // the index is the place in the list of every constraint, across types, as jolt's constraint index
-    Constraints::SortFields fields;
-    constraints::get_constraint_sort_fields(fields, scene.world->constraints, p2);
-    CHECK(ctx, fields.priority == 1 && fields.index == 5);
-
-    // lower priority first (the highest is solved last, so most likely satisfied), then by index, whatever the types:
-    // p0 was made before f0, so it goes first
-    collections::Array<ConstraintId> ids = {};
-    ids.push(f0);
-    ids.push(p0);
-    ids.push(p2);
-    ids.push(d0);
-    ids.push(c0);
-    ids.push(p1);
-    constraints::sort_constraint_ids(scene.world->constraints, ids);
-    CHECK(ctx, ids[0] == c0 && ids[1] == p1 && ids[2] == p2 && ids[3] == d0 && ids[4] == p0 && ids[5] == f0);
-    ids.release();
-
-    // a removal moves the last constraint into the gap, as jolt's
     constraints::remove(*scene.world, p1);
-    constraints::get_constraint_sort_fields(fields, scene.world->constraints, p2);
-    CHECK(ctx, fields.index == 1 && scene.world->constraints.list.length == 5 && scene.world->constraints.list[1] == p2);
+    CHECK(ctx, constraints::get(scene.world->constraints, p2)->local_index == 1 && joints.length == 5 && joints[1] == p2);
     // and a body's removal takes its constraints out too
     rigid_body::remove(*scene.world, a);
-    CHECK(ctx, scene.world->constraints.list.length == 0);
+    CHECK(ctx, joints.length == 0);
     release_constraint_scene(scene);
 }
 
-// an island solves its constraints in creation order at equal priority, whatever their types, as jolt's
-void test_constraints_island_solves_in_creation_order_across_types(TestCtx &ctx) {
+void test_constraints_island_tracks_joints_across_types(TestCtx &ctx) {
     ConstraintScene scene = make_constraint_scene();
-    RigidBody *a = add_body(scene, MotionType::DYNAMIC, {0.0f, 0.0f, 0.0f});
-    RigidBody *b = add_body(scene, MotionType::DYNAMIC, {1.0f, 0.0f, 0.0f});
-    RigidBody *c = add_body(scene, MotionType::DYNAMIC, {2.0f, 0.0f, 0.0f});
+    BodyId a = add_body(scene, MotionType::DYNAMIC, {0.0f, 0.0f, 0.0f});
+    BodyId b = add_body(scene, MotionType::DYNAMIC, {1.0f, 0.0f, 0.0f});
+    BodyId c = add_body(scene, MotionType::DYNAMIC, {2.0f, 0.0f, 0.0f});
     const ConstraintId hinge = hinge_constraint::create(*scene.world, a, b, {.point_a = vec3f::make(0.5f, 0.0f, 0.0f), .point_b = vec3f::make(0.5f, 0.0f, 0.0f)});
     const ConstraintId point = point_constraint::create(*scene.world, b, c, {.point_a = vec3f::make(1.5f, 0.0f, 0.0f), .point_b = vec3f::make(1.5f, 0.0f, 0.0f)});
     const ConstraintId distance = distance_constraint::create(*scene.world, a, c, {});
     world::step(*scene.world, 1.0f / 60.0f);
 
-    CHECK(ctx, scene.world->islands.islands.length == 1);
-    const collections::Span<ConstraintId> ids = islands::constraints_of(scene.world->islands, scene.world->islands.islands[0]);
-    CHECK(ctx, ids.length == 3 && ids[0] == hinge && ids[1] == point && ids[2] == distance);
+    const SolverSet &awake = scene.world->bodies.sets.sets[solver_set::AWAKE];
+    CHECK(ctx, awake.islands.length == 1);
+    CHECK(ctx, awake.joints.length == 3 && awake.joints[0] == hinge && awake.joints[1] == point && awake.joints[2] == distance);
+    const Island &island = scene.world->islands.list[awake.islands[0]];
+    CHECK(ctx, island.bodies.count == 3 && island.joints.count == 3 && island.joints.head == hinge && island.joints.tail == distance);
     release_constraint_scene(scene);
 }
 
-void test_constraints_sleeping_and_disabled(TestCtx &ctx) {
+// a joint sleeps and wakes with its island, between the awake set's joints and the sleeping set's
+void test_constraints_sleep_and_wake_with_their_island(TestCtx &ctx) {
     ConstraintScene scene = make_constraint_scene();
-    RigidBody *a = add_body(scene, MotionType::DYNAMIC, {0.0f, 0.0f, 0.0f});
-    RigidBody *b = add_body(scene, MotionType::DYNAMIC, {1.0f, 0.0f, 0.0f});
-    RigidBody *c = add_body(scene, MotionType::DYNAMIC, {2.0f, 0.0f, 0.0f});
+    BodyId a = add_body(scene, MotionType::DYNAMIC, {0.0f, 0.0f, 0.0f});
+    BodyId b = add_body(scene, MotionType::DYNAMIC, {1.0f, 0.0f, 0.0f});
+    BodyId c = add_body(scene, MotionType::DYNAMIC, {5.0f, 0.0f, 0.0f});
+    BodyId anchor = add_body(scene, MotionType::STATIC, {5.0f, 5.0f, 0.0f});
     const ConstraintId ab = point_constraint::create(*scene.world, a, b, {});
-    const ConstraintId bc = point_constraint::create(*scene.world, b, c, {});
-    const ConstraintId ac = point_constraint::create(*scene.world, a, c, {});
+    const ConstraintId lone = point_constraint::create(*scene.world, anchor, c, {});
+    SolverSets &sets = scene.world->bodies.sets;
+    CHECK(ctx, sets.sets[solver_set::AWAKE].joints.length == 2 && sets.sets[solver_set::AWAKE].islands.length == 2);
 
-    // sleeping only when both bodies sleep
+    // the jointed bodies are one island: sleeping one sleeps both and the joint, leaving c's joint awake
     rigid_body::sleep(*scene.world, a);
-    rigid_body::sleep(*scene.world, b);
-    constraints::update_sleeping(scene.world->constraints, scene.world->bodies);
-    CHECK(ctx, constraints::get(scene.world->constraints, ab)->sleeping);
-    CHECK(ctx, !constraints::get(scene.world->constraints, bc)->sleeping);
-    CHECK(ctx, !constraints::get(scene.world->constraints, ac)->sleeping);
+    const ConstraintBase &joint = *constraints::get(scene.world->constraints, ab);
+    CHECK(ctx, rigid_body::is_sleeping(*scene.world, a) && rigid_body::is_sleeping(*scene.world, b) && !rigid_body::is_sleeping(*scene.world, c));
+    CHECK(ctx, joint.set_index >= solver_set::FIRST_SLEEPING && joint.set_index == bodies::get(scene.world->bodies, a)->set_index);
+    CHECK(ctx, sets.sets[solver_set::AWAKE].joints.length == 1 && sets.sets[solver_set::AWAKE].joints[0] == lone);
+    CHECK(ctx, sets.sets[joint.set_index].joints.length == 1 && sets.sets[joint.set_index].joints[0] == ab);
 
-    // setup skips sleeping and disabled constraints, so their parts stay inactive
-    constraints::get(scene.world->constraints, ac)->enabled = false;
-    constraints::setup_velocity_constraints(scene.world->constraints, scene.world->bodies, 1.0f / 60.0f);
-    CHECK(ctx, !point_constraint_part::is_active(point_constraint::get(*scene.world, ab)->point_constraint_part));
-    CHECK(ctx, point_constraint_part::is_active(point_constraint::get(*scene.world, bc)->point_constraint_part));
-    CHECK(ctx, !point_constraint_part::is_active(point_constraint::get(*scene.world, ac)->point_constraint_part));
+    rigid_body::wake(*scene.world, b);
+    CHECK(ctx, !rigid_body::is_sleeping(*scene.world, a) && !rigid_body::is_sleeping(*scene.world, b));
+    CHECK(ctx, joint.set_index == solver_set::AWAKE && sets.sets[solver_set::AWAKE].joints.length == 2);
 
-    // warm start likewise: only bc's impulse reaches the bodies
-    point_constraint::get(*scene.world, ab)->point_constraint_part.total_lambda = vec3f::make(1.0f, 0.0f, 0.0f);
-    point_constraint::get(*scene.world, bc)->point_constraint_part.total_lambda = vec3f::make(0.0f, 1.0f, 0.0f);
-    collections::Array<ConstraintId> all = {};
-    all.push(ab);
-    all.push(bc);
-    all.push(ac);
-    constraints::warm_start_velocity_constraints(scene.world->constraints, scene.world->bodies, all, 1.0f);
-    all.release();
-    CHECK(ctx, vec3f::x(a->motion_properties.linear_velocity) == 0.0f && vec3f::y(a->motion_properties.linear_velocity) == 0.0f);
-    CHECK(ctx, vec3f::y(b->motion_properties.linear_velocity) != 0.0f && vec3f::x(b->motion_properties.linear_velocity) == 0.0f);
+    // a joint made to a sleeping body wakes it
+    rigid_body::sleep(*scene.world, c);
+    CHECK(ctx, rigid_body::is_sleeping(*scene.world, c));
+    point_constraint::create(*scene.world, a, c, {});
+    CHECK(ctx, !rigid_body::is_sleeping(*scene.world, c));
+    CHECK(ctx, sets.sets[solver_set::AWAKE].islands.length == 1);
     release_constraint_scene(scene);
 }
 
 void test_constraints_island_solve(TestCtx &ctx) {
     // a chain of three balls hung from a static pivot by point constraints, solved through the island loops
     ConstraintScene scene = make_constraint_scene();
-    RigidBody *pivot = add_body(scene, MotionType::STATIC, {0.0f, 10.0f, 0.0f});
-    RigidBody *links[3];
-    RigidBody *previous = pivot;
+    BodyId pivot = add_body(scene, MotionType::STATIC, {0.0f, 10.0f, 0.0f});
+    BodyId links[3];
+    BodyId previous = pivot;
     for (uint32_t i = 0; i < 3; i++) {
         links[i] = add_body(scene, MotionType::DYNAMIC, {(float)i + 1.0f, 10.0f, 0.0f});
         const Vec3f joint = vec3f::make((float)i + 0.5f, 10.0f, 0.0f);
         scene.ids.push(point_constraint::create(*scene.world, previous, links[i], {.point_a = joint, .point_b = joint}));
         previous = links[i];
     }
-    constraints::sort_constraint_ids(scene.world->constraints, scene.ids);
 
     const float dt = 1.0f / 60.0f;
-    for (int i = 0; i < 60; i++) step_constraint_scene(scene, dt, vec3f::make(0.0f, -9.81f, 0.0f));
+    float lowest = 10.0f;
+    for (int i = 0; i < 60; i++) {
+        step_constraint_scene(scene, dt, vec3f::make(0.0f, -9.81f, 0.0f));
+        lowest = scalar::min(lowest, vec3f::y(rigid_body::get_center_of_mass_position(*scene.world, links[2])));
+    }
 
     // every joint holds and the chain has fallen from horizontal
     float worst = 0.0f;
     for (uint32_t i = 0; i < 3; i++) {
         const PointConstraint *joint = point_constraint::get(*scene.world, scene.ids[i]);
-        const RigidBody *body_a = scene.world->bodies.pool[joint->base.body_index_a];
-        const RigidBody *body_b = scene.world->bodies.pool[joint->base.body_index_b];
-        worst = scalar::max(worst, vec3f::distance(world_point(body_a, joint->local_space_position1),
-                                                   world_point(body_b, joint->local_space_position2)));
+        BodyId body_a = scene.world->bodies.pool[joint->base.body_index_a]->id;
+        BodyId body_b = scene.world->bodies.pool[joint->base.body_index_b]->id;
+        worst = scalar::max(worst, vec3f::distance(world_point(scene, body_a, joint->local_space_position1),
+                                                   world_point(scene, body_b, joint->local_space_position2)));
     }
     CHECK(ctx, worst < 2e-2f);
-    CHECK(ctx, vec3f::y(links[2]->center_of_mass_position) < 8.0f);
-
-    // an empty island applies nothing
-    collections::Array<ConstraintId> none = {};
-    CHECK(ctx, !constraints::solve_velocity_constraints_for_island(scene.world->constraints, scene.world->bodies, none, dt));
-    CHECK(ctx, !constraints::solve_position_constraints_for_island(scene.world->constraints, scene.world->bodies, none, 0.2f, dt));
+    CHECK(ctx, lowest < 8.0f);
     release_constraint_scene(scene);
 }

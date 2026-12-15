@@ -6,17 +6,14 @@
 #include "tumble/math/types.h"
 #include "tumble/physics/body/body_id.h"
 #include "tumble/physics/body/sub_shape.h"
+#include "tumble/physics/constraints/constraint_id.h"
 #include "tumble/physics/constraints/contact_settings.h"
 #include "tumble/physics/manifold/manifold.h"
 #include "tumble/util/collections.h"
 
 TUMBLE_NAMESPACE_BEGIN
 
-// instead of listener callbacks: a phase of the step (update.h) appends events, and the caller reads them before the
-// next phase. the caller may reject a pair or a contact, or change a contact's settings, on the event itself, and the
-// next phase reads that. the buffers never drop an entry
-
-/** a pair the broadphase found this step; the caller may reject it before the narrowphase */
+/** two bodies whose bounds overlap and whose shapes can reach each other, before the narrowphase: a lower motion type first, then a lower id */
 struct PairEvent {
     uint32_t body_index_a;
     uint32_t body_index_b;
@@ -24,17 +21,12 @@ struct PairEvent {
     BodyId body_id_b;
     uint64_t user_data_a;
     uint64_t user_data_b;
-    /** the persistent pair record, stable for the step */
-    int32_t pair_record;
-    /** set it before the narrowphase to skip the pair: it gets no contacts, and the ones it had are gone */
-    bool rejected;
+    int32_t contact_index;
 };
 
-/** a contact the narrowphase added or kept this step, with its manifold */
+/** a contact the narrowphase made or kept, with its manifold */
 struct ContactEvent {
     int32_t contact_index;
-    /** -1 for a contact that made no constraint */
-    int32_t constraint_index;
     uint32_t body_index_a;
     uint32_t body_index_b;
     BodyId body_id_a;
@@ -52,15 +44,6 @@ struct ContactEvent {
     /** world space */
     Vec3f points_a[manifold::MAX_CONTACT_POINTS];
     Vec3f points_b[manifold::MAX_CONTACT_POINTS];
-    /**
-     * what the constraint was built from: the combined material, no scales, no surface velocity. change it before the solve
-     * through events::change_contact
-     */
-    ContactSettings settings;
-    /** set it before the solve to drop the contact */
-    bool rejected;
-    /** set by events::change_contact: the solve rebuilds the constraint from settings */
-    bool settings_changed;
 };
 
 /** a contact that was there last step and is gone; the bodies may be gone too */
@@ -71,19 +54,66 @@ struct ContactRemovedEvent {
     SubShapeId sub_shape_id_b;
 };
 
+/** a manifold of a body observing contacts that began touching: new, and kept by the listener */
+struct ContactBeginEvent {
+    BodyId body_id_a;
+    BodyId body_id_b;
+    SubShapeId sub_shape_id_a;
+    SubShapeId sub_shape_id_b;
+    int32_t contact_index;
+};
+
+/** a manifold reported in a begin event that is gone; the bodies may be gone too */
+struct ContactEndEvent {
+    BodyId body_id_a;
+    BodyId body_id_b;
+    SubShapeId sub_shape_id_a;
+    SubShapeId sub_shape_id_b;
+};
+
+/** a joint whose constraint force or torque reached its threshold this step */
+struct JointEvent {
+    ConstraintId constraint_id;
+    uint64_t user_data;
+};
+
+struct ContactListener;
+/** false and the pair does not collide this step: no contacts, and the ones it had are removed */
+typedef bool (*OnBodyPairValidate)(ContactListener &listener, const PairEvent &pair);
+/** false drops the contact from this step's solve; called before on_contact_added or on_contact_persisted */
+typedef bool (*OnContactValidate)(ContactListener &listener, const ContactEvent &contact);
+/** the settings are what its constraint is built from: the combined material, no scales, no surface velocity */
+typedef void (*OnContactAdded)(ContactListener &listener, const ContactEvent &contact, ContactSettings &settings);
+typedef void (*OnContactPersisted)(ContactListener &listener, const ContactEvent &contact, ContactSettings &settings);
+/** the bodies may be gone; a removed body's contacts are reported by the next step */
+typedef void (*OnContactRemoved)(ContactListener &listener, const ContactRemovedEvent &removed);
+
+/**
+ * callbacks run inside the step. read only the arguments and user data for supplied live body ids.
+ * only the supplied contact settings may be edited. no spatial queries or world changes. any callback may be null.
+ *
+ * with more than one worker the callbacks may be called from several threads at once, so they must be thread-safe. the
+ * calls for one pair come in their order, but calls for different pairs come in none. what a callback returns and the
+ * settings it sets must depend only on its arguments, and then the step's results, and the begin and end events, which
+ * are buffered and kept in pair order, are the same for every worker count
+ */
+struct ContactListener {
+    OnBodyPairValidate on_body_pair_validate = nullptr;
+    OnContactValidate on_contact_validate = nullptr;
+    OnContactAdded on_contact_added = nullptr;
+    OnContactPersisted on_contact_persisted = nullptr;
+    OnContactRemoved on_contact_removed = nullptr;
+    void *context = nullptr;
+};
+
 struct WorldEvents {
-    /** by find_pairs */
-    collections::Array<PairEvent> pairs;
-    /** by narrowphase */
-    collections::Array<ContactEvent> contacts_added;
-    collections::Array<ContactEvent> contacts_persisted;
-    /** by step_end: this step's removals, and the ones queued by bodies removed since the step before */
-    collections::Array<ContactRemovedEvent> contacts_removed;
-    /**
-     * by narrowphase: the bodies its contacts woke, whose pairs are not found yet. while it is above zero the caller runs
-     * find_pairs, may reject the pairs it appended, and runs narrowphase again
-     */
-    uint32_t woken;
+    ContactListener *listener;
+    /** by the solve, in the solve's order */
+    collections::Array<JointEvent> joints;
+    /** manifolds that began touching this step, one side observing contacts, in the order the narrowphase kept them */
+    collections::Array<ContactBeginEvent> contact_begins;
+    /** manifolds that stopped, as the listener hears them removed, and the ones removed since the last step */
+    collections::Array<ContactEndEvent> contact_ends;
 };
 
 namespace events {
@@ -93,10 +123,19 @@ inline WorldEvents create_events() {
     return e;
 }
 
-/** the contact's settings, to change before the solve, which rebuilds its constraint from them */
-inline ContactSettings &change_contact(ContactEvent &contact) {
-    contact.settings_changed = true;
-    return contact.settings;
+inline bool reports_contacts(const WorldEvents &events) {
+    const ContactListener *listener = events.listener;
+    return listener != nullptr && (listener->on_contact_validate != nullptr || listener->on_contact_added != nullptr ||
+                                   listener->on_contact_persisted != nullptr);
+}
+
+/** false when the listener rejects the contact; the settings as its added or persisted hook left them */
+inline bool report_contact(WorldEvents &events, bool persisted, const ContactEvent &contact, ContactSettings &settings, bool validate = true) {
+    ContactListener &listener = *events.listener;
+    if (validate && listener.on_contact_validate != nullptr && !listener.on_contact_validate(listener, contact)) return false;
+    const OnContactAdded hook = persisted ? listener.on_contact_persisted : listener.on_contact_added;
+    if (hook != nullptr) hook(listener, contact, settings);
+    return true;
 }
 
 }  // namespace events

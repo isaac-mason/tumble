@@ -3,7 +3,6 @@
 #include <stdint.h>
 
 #include "tumble/config.h"
-#include "tumble/math/simd.h"
 #include "tumble/math/types.h"
 #include "tumble/physics/body/bodies.h"
 #include "tumble/physics/broadphase/body_visitor.h"
@@ -22,12 +21,6 @@ struct QuadTree {
     /** a body's index, or a node's index with quad_tree::IS_NODE set */
     using NodeId = uint32_t;
 
-      // namespace quad_tree
-
-    /**
-     * four children, their bounds per axis so a test against all four is one 4-wide compare per bound. 124 bytes of
-     * fields, aligned to 16 so every node's bounds load as whole lanes
-     */
     struct alignas(16) Node {
         /** bounds of the four children, per axis; an empty child is inverted at quad_tree::LARGE_FLOAT */
         float bounds_min_x[4];
@@ -40,7 +33,11 @@ struct QuadTree {
         NodeId child_node_id[4];
         uint32_t parent_node_index;
         /** this part of the tree changed since the last rebuild; if not, a rebuild grafts it as one unit */
-        uint32_t is_changed;
+        uint32_t is_changed : 1;
+        uint32_t leaf_count : 31;
+        uint32_t moved_children;
+        /** moved_children holds only while this is the tree's moved_stamp */
+        uint32_t moved_stamp;
     };
 
     struct BuildEntry {
@@ -59,19 +56,42 @@ struct QuadTree {
     collections::Array<uint32_t> free_node_batch;
     uint32_t root_node;
     uint32_t num_bodies;
+    uint32_t num_bodies_at_rebuild;
     /** any add, remove or escape since the last rebuild */
     bool dirty;
-    /** the fat-leaf margin, world units */
+    /** clear_moved advances it, which empties every node's moved_children at once */
+    uint32_t moved_stamp;
+    /** the most fat-leaf margin, world units */
     float expansion_margin;
 
     collections::Array<NodeId> node_stack;
     collections::Array<NodeId> build_ids;
+    collections::Array<AABox> build_bounds;
+    collections::Array<AABox> bounds_stack;
+    collections::Array<uint32_t> build_order;
     collections::Array<Vec3f> build_centers;
     collections::Array<BuildEntry> build_stack;
+    collections::Array<uint32_t> refit_order;
+};
+
+/**
+ * a part of a pair discovery that is independent of the others: a walk over the moved nodes of one tree, over a pair of subtrees
+ * of two trees, or over a moved subtree against the box of a still one. what the parts of a split find, and what the split
+ * finds itself, is what the walk finds
+ */
+struct PairWalk {
+    enum Kind : uint32_t { SELF, SUBTREES, MOVED_AGAINST_STILL, MOVED_BODY, STILL_BODY };
+    Kind kind;
+    const QuadTree *tree_a;
+    const QuadTree *tree_b;
+    uint32_t node_a;
+    uint32_t node_b;
+    AABox box;
 };
 
 namespace quad_tree {
 
+constexpr float MAX_AABB_MARGIN = 0.05f;
 constexpr QuadTree::NodeId IS_NODE = 0x80000000u;
 constexpr uint32_t INVALID_NODE_INDEX = 0xffffffffu;
 constexpr QuadTree::NodeId INVALID_NODE_ID = 0xffffffffu;
@@ -97,7 +117,7 @@ namespace quad_tree {
 QuadTree create();
 
 /** the body's fat box as a leaf at the root, or in a new root over the old one; the body's broadphase_node is set */
-void add(QuadTree &tree, RigidBody *body);
+void add(QuadTree &tree, RigidBody *body, const BodySim &sim);
 
 /** empties the body's slot and clears its broadphase_node; ancestors keep their bounds until the rebuild */
 void remove(QuadTree &tree, RigidBody *body);
@@ -106,7 +126,15 @@ void remove(QuadTree &tree, RigidBody *body);
  * true iff the body escaped its fat box: the box is then replaced by the body's, grown by the margin (it may shrink),
  * and the ancestors widened to fit and marked changed. false when the fat box still holds the body.
  */
-bool update(QuadTree &tree, const RigidBody *body);
+bool update(QuadTree &tree, const RigidBody *body, const BodySim &sim);
+/** whether the body has left its fat box; reads the tree only */
+bool prepare_move(AABox &fat_bounds, const QuadTree &tree, const RigidBody *body, const BodySim &sim);
+/** the fat box of a body that escapes it replaced by the body's, the ancestors only marked: refit fits them before the tree is next read */
+void move_escaped(QuadTree &tree, const RigidBody *body, const AABox &fat_bounds);
+/** the body's leaf and its ancestors marked moved, its fat box kept, so the next pair finding queries it again */
+void mark_moved(QuadTree &tree, const RigidBody *body);
+/** each node on a moved path fitted to its children, deepest first */
+void refit(QuadTree &tree);
 
 /** the changed part rebuilt, then the nodes it replaced freed */
 void rebuild(QuadTree &tree, const Bodies &bodies);
@@ -117,27 +145,42 @@ AABox bounds(const QuadTree &tree);
 /** the body's fat box, from its slot */
 AABox read_body_bounds(const QuadTree &tree, const RigidBody &body);
 
-/** overlap walk against the fat boxes, no tight re-test and no filtering: the persistent pairs' discovery */
-void intersect_aabb_fat_leaves(const Bodies &bodies, QuadTree &tree, const AABox &aabb, BodyVisitor &visitor);
+void intersect_aabb(const Bodies &bodies, const QuadTree &tree, const AABox &aabb, const Filter &query_filter, BodyVisitor &visitor);
 
-void intersect_aabb(const Bodies &bodies, QuadTree &tree, const AABox &aabb, const Filter &query_filter, BodyVisitor &visitor);
-
-void intersect_point(const Bodies &bodies, QuadTree &tree, Vec3f point, const Filter &query_filter, BodyVisitor &visitor);
+void intersect_point(const Bodies &bodies, const QuadTree &tree, Vec3f point, const Filter &query_filter, BodyVisitor &visitor);
 
 /** the bodies whose box is within radius of the centre, faces included */
-void intersect_sphere(const Bodies &bodies, QuadTree &tree, Vec3f center, float radius, const Filter &query_filter,
+void intersect_sphere(const Bodies &bodies, const QuadTree &tree, Vec3f center, float radius, const Filter &query_filter,
                       BodyVisitor &visitor);
 
 /** the bodies whose box overlaps the oriented box */
-void intersect_oriented_box(const Bodies &bodies, QuadTree &tree, const OrientedBox &box, const Filter &query_filter,
+void intersect_oriented_box(const Bodies &bodies, const QuadTree &tree, const OrientedBox &box, const Filter &query_filter,
                             BodyVisitor &visitor);
 
+void clear_moved(QuadTree &tree);
+
+/** appends the walks that find the pairs among the tree's moved bodies and between them and the rest */
+void plan_moved_pairs(collections::Array<PairWalk> &walks, const QuadTree &tree);
+
+/** appends the walks that find the pairs between the two trees' bodies where either moved, the bodies' boxes within margin of each other */
+void plan_moved_pairs(collections::Array<PairWalk> &walks, const QuadTree &tree_a, const QuadTree &tree_b, float margin);
+
+struct PairVisitor {
+    void (*visit)(void *context, uint32_t a, uint32_t b);
+    void *context;
+};
+
+uint32_t pair_walk_leaf_count(const PairWalk &walk);
+
+void split_pair_walk(collections::Array<PairWalk> &parts, PairVisitor &visitor, const PairWalk &walk, float margin);
+void run_pair_walk(PairVisitor &visitor, const PairWalk &walk, float margin);
+
 /** visit every body in the tree: no filtering, no aabb tests */
-void walk(const Bodies &bodies, QuadTree &tree, BodyVisitor &visitor);
+void walk(const Bodies &bodies, const QuadTree &tree, BodyVisitor &visitor);
 
-void cast_ray(const Bodies &bodies, QuadTree &tree, const Rayf &ray, const Filter &query_filter, BodyVisitor &visitor);
+void cast_ray(const Bodies &bodies, const QuadTree &tree, const Rayf &ray, const Filter &query_filter, BodyVisitor &visitor);
 
-void cast_aabb(const Bodies &bodies, QuadTree &tree, const AABox &cast_bounds, Vec3f displacement, const Filter &query_filter,
+void cast_aabb(const Bodies &bodies, const QuadTree &tree, const AABox &cast_bounds, Vec3f displacement, const Filter &query_filter,
                BodyVisitor &visitor);
 
 }  // namespace quad_tree

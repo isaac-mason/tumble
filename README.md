@@ -15,7 +15,7 @@ tumble is a 3D physics engine in C++, built for games and simulations. It comes 
 - a character controller that walks up slopes and stairs, slides along walls and rides moving bodies
 - ray, point, overlap, sweep and bounds queries, with collision filtering
 - a step you can run phase by phase, reading, rejecting and changing its contacts in between
-- contact pairs that track only the contacts you care about
+- begin and end events for the contacts you care about
 - deterministic: the same steps give the same results natively and in WebAssembly, with or without SIMD
 - C++20 with no dependencies: no standard library, no exceptions and no RTTI
 - all memory through one allocator that you can replace
@@ -23,7 +23,22 @@ tumble is a 3D physics engine in C++, built for games and simulations. It comes 
 
 **Threads**
 
-A world is stepped on one thread. tumble does not use threads inside a step yet. It mainly targets WebAssembly, for deployment to game portals, where threads need SharedArrayBuffer and many portals do not support it. See [Threads](#threads).
+A step can spread its work over threads through your task system, or through the optional native pool, with the same results for any thread count. The tumble.js WebAssembly build steps on one thread: threads there need SharedArrayBuffer, which many game portals do not support. See [Threads](#threads).
+
+**Demos**
+
+Try these multithreaded C++ demos in a browser with WebGPU.
+
+| [Grocery][Grocery] | [Destruction][Destruction] |
+| --- | --- |
+| [![Grocery](./website/public/demos/grocery.jpg)][Grocery] | [![Destruction](./website/public/demos/destruction.jpg)][Destruction] |
+| [Wizard][Wizard] | [Racing][Racing] |
+| [![Wizard](./website/public/demos/wizard.jpg)][Wizard] | [![Racing](./website/public/demos/racing.jpg)][Racing] |
+
+[Grocery]: https://isaac-mason.github.io/tumble/next/demos/grocery/
+[Destruction]: https://isaac-mason.github.io/tumble/next/demos/destruction/
+[Wizard]: https://isaac-mason.github.io/tumble/next/demos/wizard/
+[Racing]: https://isaac-mason.github.io/tumble/next/demos/racing/
 
 **Samples**
 
@@ -396,10 +411,10 @@ This README is the guide. Every code block comes from a program in `docs/cpp/`, 
   - [Planes](#planes)
   - [Triangle meshes](#triangle-meshes)
   - [Compounds](#compounds)
+  - [Smooth floors](#smooth-floors)
   - [Decorators](#decorators)
   - [Empty](#empty)
   - [Freeing shapes](#freeing-shapes)
-- [Contact pairs](#contact-pairs)
 - [Queries](#queries)
   - [Rays](#rays)
   - [Points](#points)
@@ -416,6 +431,8 @@ This README is the guide. Every code block comes from a program in `docs/cpp/`, 
   - [Swing-twist and cone](#swing-twist-and-cone)
   - [Six degrees of freedom](#six-degrees-of-freedom)
   - [Motors and springs](#motors-and-springs)
+  - [Forces and breaking](#forces-and-breaking)
+  - [Joined bodies colliding](#joined-bodies-colliding)
 - [Character controller](#character-controller)
   - [Changing shape](#changing-shape)
   - [Listeners and policies](#listeners-and-policies)
@@ -488,18 +505,80 @@ flush-to-zero or denormals-are-zero in the thread that steps. Results then diffe
 
 ### Threads
 
-A world is stepped on one thread.
+A step runs on the thread that calls `world::step`, and on as many others as `WorldSettings::tasks` gives it. Hand it
+your engine's task system through `enqueue_task` and `finish_task`, or link `tumble::thread_pool` for a ready-made one:
 
-Safe:
+```cpp
+// four threads per step: the one that calls world::step and three of the pool's
+ThreadPool *pool = thread_pool::create(4);
+WorldSettings settings = world_settings::create();
+thread_pool::use(settings.tasks, *pool);
+BodyId ids[CRATES];
+World *world = make_crates(ids, settings, ground_shape, crate_shape);
+for (int i = 0; i < 120; i++) world::step(*world, 1.0f / 60.0f);
+```
 
-- one world per thread
-- ray casts, shape casts and other queries on one world from several threads, between steps
+```cpp
+// the pool outlives every world stepped over it
+world::destroy(world);
+thread_pool::destroy(pool);
+```
 
-Not safe:
+The results, and the order of the begin and end events, are the same for every thread count. A step blocks in
+`finish_task` until the work it handed out is done, so call it from a thread that your task system does not need, or
+from one whose `finish_task` runs other tasks while it waits, as the pool's does.
 
-- writing to a world from several threads
-- reading or writing a world while it steps
-- creating or destroying worlds from several threads at once, without a lock
+`world::step` needs exclusive access to its world until it returns. tumble takes no locks. Keep other threads out of
+that world, even for reads. Callbacks run as part of the step and can read their arguments under the [event rules](#events).
+Debug builds assert on spatial queries and world changes during a step.
+
+Between steps:
+
+- any number of threads may query one world at once
+- a change to a world needs every other thread out of it
+- each world is separate: different worlds may step at once, on one pool or several
+
+```cpp
+// between steps, any number of threads may query the world at once
+int hits[READERS] = {};
+std::thread readers[READERS];
+for (int r = 0; r < READERS; r++) {
+    readers[r] = std::thread([world, r, &hits] {
+        Filter filter = filter::create(world->settings.layers);
+        for (int i = 0; i < 16; i++) {
+            const Vec3f origin = vec3f::make((float)i * 0.5f - 4.0f, 20.0f, (float)r * 0.1f);
+        const Rayf ray = {origin, vec3f::make(0.0f, -1.0f, 0.0f), 40.0f};
+            CastRayCollector collector = cast_ray::create_collector(CollectorKind::CLOSEST);
+            query::cast_ray(*world, collector, cast_ray::default_settings(), ray, filter);
+            hits[r] += collector.has_hit;
+        }
+    });
+}
+for (std::thread &reader : readers) reader.join();
+```
+
+If other threads must use a world that may be stepping, put one lock around the step and around their use of it:
+
+```cpp
+/** one lock: the step takes it, and so does every thread that reads or writes the world */
+struct SharedWorld {
+    World *world;
+    std::mutex lock;
+};
+
+void step_shared(SharedWorld &shared, float delta_time) {
+    std::lock_guard<std::mutex> guard(shared.lock);
+    world::step(*shared.world, delta_time);
+}
+
+bool ray_hits_shared(SharedWorld &shared, const Rayf &ray) {
+    std::lock_guard<std::mutex> guard(shared.lock);
+    Filter filter = filter::create(shared.world->settings.layers);
+    CastRayCollector collector = cast_ray::create_collector(CollectorKind::ANY);
+    query::cast_ray(*shared.world, collector, cast_ray::default_settings(), ray, filter);
+    return collector.has_hit;
+}
+```
 
 An allocator you set must be thread-safe.
 
@@ -541,7 +620,7 @@ int main() {
 
     // a box and a ball, dropped onto it
     Ref<Shape> box_shape = box::create({.half_extents = vec3f::splat(0.5f)});
-    RigidBody *box = rigid_body::create(*world, {
+    BodyId box = rigid_body::create(*world, {
         .shape = box_shape,
         .object_layer = moving,
         .motion_type = MotionType::DYNAMIC,
@@ -549,7 +628,7 @@ int main() {
     });
 
     Ref<Shape> ball_shape = sphere::create({.radius = 0.5f});
-    RigidBody *ball = rigid_body::create(*world, {
+    BodyId ball = rigid_body::create(*world, {
         .shape = ball_shape,
         .object_layer = moving,
         .motion_type = MotionType::DYNAMIC,
@@ -558,7 +637,9 @@ int main() {
 
     // two seconds at 60 steps a second
     for (int i = 0; i < 120; i++) world::step(*world, 1.0f / 60.0f);
-    printf("box at y %.2f, ball at y %.2f\n", vec3f::y(box->position), vec3f::y(ball->position));
+    const float box_height = vec3f::y(rigid_body::get_position(*world, box));
+    const float ball_height = vec3f::y(rigid_body::get_position(*world, ball));
+    printf("box at y %.2f, ball at y %.2f\n", box_height, ball_height);
 
     // the world frees its bodies. your shapes are freed once nothing uses them
     world::destroy(world);
@@ -577,14 +658,14 @@ The rest of this guide leaves out the includes, `using namespace tumble;` and th
 ## Conventions
 
 - Everything is in `namespace tumble`.
-- Types are directly in `tumble`, such as `RigidBody`, `Shape` and `BoxShapeSettings`. A type that is part of another
+- Types are directly in `tumble`, such as `BodyId`, `Shape` and `BoxShapeSettings`. A type that is part of another
   is nested in it, such as `KCC::ContactEvent` and `ConvexHullShape::BuildResult`.
 - Functions and constants are in a namespace per subject, named after its header. For example, `rigid_body::create` is
   in `tumble/physics/body/rigid_body.h`.
 - Enums are scoped, such as `MotionType::DYNAMIC` and `ShapeType::BOX`.
-- A function that changes a world takes the world first: `rigid_body::set_position(world, body, ...)`.
+- A function that changes a world takes the world first, then the body's id: `rigid_body::set_position(world, body, ...)`.
 - Vectors, rotations and matrices are SIMD register types: `Vec3f`, `Quatf`, `Mat4f`, `AABox`, `Plane` and
-  `Transform`. Functions take them, and bodies, shapes and settings hold them, as in Jolt.
+  `Transform`. Functions take them, and bodies, shapes and settings hold them.
 - Make them with functions like `vec3f::make`, `vec3f::splat` and `quatf::set_axis_angle`. Read a component with
   `vec3f::x` and the like.
 - Settings structs work with designated initializers, which C++20 requires in declaration order.
@@ -602,8 +683,9 @@ The rest of this guide leaves out the includes, `using namespace tumble;` and th
 
 These headers are tumble's API. The rest are internals. They can change without notice, and you never need them:
 
-- **The world:** `world.h`, `world_settings.h`, `layers.h`, `filter.h`, `update.h`, `events.h`, `contact_pairs.h` and
-  `debug.h`. `update.h` has the phases of a step, which you can run yourself.
+- **The world:** `world.h`, `world_settings.h`, `layers.h`, `filter.h`, `events.h` and
+  `debug.h`. `events.h` has the contact listener a step tells of its pairs and contacts, and the begin and end events
+  `world.h` reads.
 - **Bodies:** `body/rigid_body.h`, `body/body_id.h`, `body/motion_type.h`, `body/dof.h`, `body/mass_properties.h` and
   `body/sub_shape.h`. You can read a body's fields. Change them only through `rigid_body` functions, which keep the
   broadphase, the pairs and the sleep state up to date.
@@ -683,7 +765,7 @@ error word and traps. In a browser, the wasm instance cannot be used after that,
 else in tumble can fail for lack of memory, so nothing checks for it.
 
 The only other error is a full pool. `rigid_body::create` and the constraint `create` functions then set
-`Error::QUOTA` and return null or an invalid id. The first error stays set until you call `util::error_clear()`.
+`Error::QUOTA` and return an invalid id. The first error stays set until you call `util::error_clear()`.
 
 ## The world
 
@@ -742,7 +824,7 @@ most games. `world::create` copies the settings, so you can free them right afte
 ObjectLayers layers;
 WorldSettings settings = make_settings(layers);
 settings.gravity = vec3f::make(0.0f, -20.0f, 0.0f);
-settings.solver.velocity_iterations = 8;
+settings.solver.substeps = 8;
 settings.sleeping.time_before_sleep = 1.0f;
 World *world = world::create(settings);
 
@@ -750,7 +832,12 @@ World *world = world::create(settings);
 World *preview = world::create(settings);
 ```
 
+Set the optional `WorldSettings::clock_ns` callback to a monotonic nanosecond clock readable from any worker.
+After each step, `world::get_profile(world)` reports stage durations and total elapsed nanoseconds.
+
 ### Stepping
+
+After adding bodies in bulk, call `world::step(world, 0.0f)` to rebuild all dirty broadphase trees before running queries. This leaves the bodies in place and preserves accumulated forces.
 
 `world::step(world, delta_time)` advances the world by one step. Step by a fixed time, and catch up a few steps when a
 frame runs long. Then the simulation does not depend on the frame rate:
@@ -773,55 +860,65 @@ for (float frame_time : frame_times) {
 }
 ```
 
-A resting body can sink into the body below by up to `settings.solver.penetration_slop`, which is 2 cm. This keeps
-stacks from jittering.
+Each step runs `settings.solver.substeps` substeps, 4 by default. Contacts are soft springs: `contact_hertz` and
+`contact_damping_ratio` set how stiff they are, and overlapping bodies are pushed apart at no more than
+`contact_push_max_velocity`. More substeps make stacks and joint chains stiffer, at a cost.
 
 ### Events
 
-There are no callbacks. A step runs in phases. Between two phases, you read what the last phase found in
-`world.events`. You can reject or change an event on the event itself, and the next phase reads that. `world::step`
-runs all the phases and changes nothing. To reject or change events, run the phases yourself:
+A step tells a `ContactListener` of its pairs and contacts as it finds them, through `world::set_contact_listener`.
+Every callback is optional.
 
 ```cpp
-// world::step runs these phases and changes nothing. between phases, the world's events say what
-// a phase found, and you can reject or change them. here pairs with a body whose user data is 7
-// are rejected, so that body passes through everything. no contact bounces
-void step_with_changes(World &world, float delta_time) {
-    update::step_begin(world, delta_time);
-    do {
-        update::find_pairs(world);
-        for (uint32_t i = 0; i < world.events.pairs.length; i++) {
-            PairEvent &pair = world.events.pairs[i];
-            if (pair.user_data_a == 7 || pair.user_data_b == 7) pair.rejected = true;
-        }
-        update::narrowphase(world);
-    } while (world.events.woken > 0);
-
-    // after the last narrowphase, change the contacts it added or kept
-    for (uint32_t i = 0; i < world.events.contacts_added.length; i++) {
-        ContactEvent &contact = world.events.contacts_added[i];
-        events::change_contact(contact).combined_restitution = 0.0f;
-    }
-    for (uint32_t i = 0; i < world.events.contacts_persisted.length; i++) {
-        ContactEvent &contact = world.events.contacts_persisted[i];
-        events::change_contact(contact).combined_restitution = 0.0f;
-    }
-
-    update::solve(world);
-    update::step_end(world);
+// a contact listener hears each step's pairs and contacts as it finds them, and can reject or
+// change them. here pairs with a body whose user data is 7 are rejected, so that body passes
+// through everything, and no contact bounces
+static bool skip_ghost(ContactListener &, const PairEvent &pair) {
+    return pair.user_data_a != 7 && pair.user_data_b != 7;
 }
+
+static void no_bounce(ContactListener &, const ContactEvent &, ContactSettings &settings) {
+    settings.combined_restitution = 0.0f;
+}
+
+ContactListener no_ghost_no_bounce = {
+    .on_body_pair_validate = skip_ghost,
+    .on_contact_added = no_bounce,
+    .on_contact_persisted = no_bounce,
+};
 ```
 
-- After `find_pairs`, `events.pairs` holds the pairs of bodies whose bounds overlap. Set a pair's `rejected` to drop it
-  before the narrowphase.
-- After `narrowphase`, `events.contacts_added` and `events.contacts_persisted` hold its contacts, each with its manifold
-  and combined material. Set a contact's `rejected` to drop it before the solve. `events::change_contact` returns its
-  settings to change how it is solved.
-- A rejected contact is not recorded in contact pairs.
-- After `narrowphase`, `events.woken` counts the bodies its contacts woke. While it is above zero, find their pairs and
-  run the narrowphase again.
+- `on_body_pair_validate` hears each pair of bodies whose bounds overlap and whose shapes can reach each other, before
+  the narrowphase. Return false to drop the pair for this step and remove its contacts.
+- `on_contact_validate` hears each contact the narrowphase makes or keeps, with its manifold. Return false to drop it
+  from this step's solve.
+- `on_contact_added` fires the first time a manifold passes validation. Later accepted steps call
+  `on_contact_persisted`. Both callbacks can change the settings used to solve the contact.
+- `on_contact_removed` runs during the step when collision processing removes a previously accepted manifold.
+  Removals between steps arrive at the start of the next positive-duration step. Either body may already be gone.
+  Rejecting a contact for one step skips that solve and preserves its lifetime while the sub shapes still touch.
 
-The conveyor belt sample changes its contacts' surface velocities between the phases:
+`PairEvent` orders bodies by motion type (static, kinematic, dynamic), then by body ID. Contact callbacks and buffered
+events put the lower body ID first. Match a contact across steps by both body IDs and both sub-shape IDs.
+When mesh triangles merge into one manifold, the first triangle in the group supplies its sub-shape ID and material.
+A change of representative starts a new contact.
+
+During a linear cast, pair and contact validation receive `contact_index` equal to `-1`. A cast can validate several
+candidates and report only its winning contact. Added and persisted callbacks and buffered begin events receive the
+pair's assigned index. This index can be reused after the step.
+
+Inside a callback, read only the supplied arguments. `PairEvent` and `ContactEvent` include `user_data_a` and
+`user_data_b`. You may also call `rigid_body::get_user_data` for a live body ID supplied to the callback.
+Only edit the supplied `ContactSettings`. Do not read other world state, run spatial queries, change the world or
+step it again. Copy any event data you need later.
+
+Workers can call the listener concurrently. Calls for one pair stay in order, while calls for different pairs can
+interleave. Make the listener thread-safe and base its decisions on the supplied data so worker count cannot affect
+results or the order of begin and end events. The conveyor belt sample changes its contacts' surface velocities.
+
+Linear and angular surface velocities affect friction during the discrete contact solve. A continuous collision
+still runs the listener, but its impact impulse ignores both surface velocities. If the bodies remain in contact,
+the next discrete solve can apply the conveyor effect.
 
 <table>
   <tr>
@@ -835,36 +932,111 @@ The conveyor belt sample changes its contacts' surface velocities between the ph
   </tr>
 </table>
 
-After a step, the events describe what it did:
+A listener can keep what it hears for after the step:
 
 ```cpp
-// after a step, the events hold the contacts it found, kept and lost, and the bodies still
-// active. the next step moves those bodies
-void print_events(const World &world) {
-    for (uint32_t i = 0; i < world.events.contacts_added.length; i++) {
-        const ContactEvent &contact = world.events.contacts_added[i];
-        const uint32_t a = body_id::index(contact.body_id_a);
-        const uint32_t b = body_id::index(contact.body_id_b);
-        printf("contact %u - %u\n", a, b);
-        printf("  %u points, %.3f deep\n", contact.num_points, contact.penetration);
-    }
-    printf("%u contacts kept\n", world.events.contacts_persisted.length);
-    printf("%u contacts removed\n", world.events.contacts_removed.length);
+// a listener can keep what it hears for after the step: here it counts the contacts the step
+// found, kept and lost
+struct ContactCounts {
+    uint32_t added;
+    uint32_t persisted;
+    uint32_t removed;
+};
+
+static ContactCounts &counts(ContactListener &listener) {
+    return *static_cast<ContactCounts *>(listener.context);
+}
+
+static void count_added(ContactListener &listener, const ContactEvent &, ContactSettings &) {
+    counts(listener).added++;
+}
+
+static void count_persisted(ContactListener &listener, const ContactEvent &, ContactSettings &) {
+    counts(listener).persisted++;
+}
+
+static void count_removed(ContactListener &listener, const ContactRemovedEvent &) {
+    counts(listener).removed++;
+}
+
+void print_counts(const World &world, const ContactCounts &counted) {
+    printf("%u added, %u kept, %u removed\n", counted.added, counted.persisted, counted.removed);
     printf("%u bodies active\n", world::get_num_active_bodies(world));
 }
 ```
 
-`contacts_removed` also holds the contacts of bodies removed since the last step. So a removal's events arrive with the
-next step.
+A body removed between steps has its contacts reported removed by the next step.
+
+#### Begin and end events
+
+The listener decides and reacts during the step. To react to the contacts of a few bodies after it, set
+`observes_contacts` on them. Each manifold of a pair of sub shapes touching, where either body observes, gives one begin
+event when the listener keeps it and one end event when it is gone. A manifold that lasts gives no more events:
+
+```cpp
+// manifolds of a body observing contacts give events. observe the few a game reacts to
+BodyId ball = rigid_body::create(*world, {
+    .shape = ball_shape,
+    .object_layer = moving,
+    .motion_type = MotionType::DYNAMIC,
+    .position = vec3f::make(0.0f, 2.0f, 0.0f),
+    .restitution = 0.6f,
+    .observes_contacts = true,
+});
+```
+
+`world::contact_begin_events` and `world::contact_end_events` hold the last step's events until the next step. A body
+removed, or a contact dropped, between steps has its end events in the next step's list. A body asleep keeps its
+manifolds, so sleeping and waking give none.
+
+```cpp
+// the last step's contacts that began and ended, for bodies observing contacts
+void print_events(const World &world) {
+    const collections::Span<const ContactBeginEvent> begins = world::contact_begin_events(world);
+    for (uint32_t i = 0; i < begins.length; i++) {
+        const ContactBeginEvent &begin = begins[i];
+        const uint32_t a = body_id::index(begin.body_id_a);
+        const uint32_t b = body_id::index(begin.body_id_b);
+        printf("began: body %u touches body %u\n", a, b);
+    }
+    const collections::Span<const ContactEndEvent> ends = world::contact_end_events(world);
+    for (uint32_t i = 0; i < ends.length; i++) {
+        const ContactEndEvent &end = ends[i];
+        const uint32_t a = body_id::index(end.body_id_a);
+        const uint32_t b = body_id::index(end.body_id_b);
+        printf("ended: body %u and body %u\n", a, b);
+    }
+}
+```
+
+The events name the bodies and sub shapes, and the end events can name bodies that are gone. For what a body touches
+now, `rigid_body::get_contact_data` writes its touching manifolds into your array: the other body, both sub shapes, the
+normal, the deepest penetration and the world points.
+
+```cpp
+// what a body touches now, as the last step left it
+void print_touching(const World &world, BodyId body) {
+    BodyContactData touching[8];
+    const uint32_t count = rigid_body::get_contact_data(touching, 8, world, body);
+    for (uint32_t i = 0; i < count; i++) {
+        const BodyContactData &contact = touching[i];
+        const uint32_t other = body_id::index(contact.other_body_id);
+        printf("touching body %u, %u points\n", other, contact.num_points);
+    }
+}
+```
+
+A character's contacts are in its `contact_events`.
 
 ### Active bodies
 
 The active list holds the dynamic and kinematic bodies that are awake. Read it with `world::get_num_active_bodies` and
-`world::get_active_bodies`. Entries are indices into `bodies.pool`, valid until the list next changes. After a step, the
-list names every body the step moved, except those it put to sleep.
+`world::get_active_body`, which gives the id of the body at a place in the list, valid until the list next changes. After a
+step, the list names every body the step moved, except those it put to sleep.
 
 An activation listener hears each body join or leave the list. It hears changes from the step, and from calls such as
-`rigid_body::wake`, as they happen:
+`rigid_body::wake`, as they happen. During a step, read only the supplied body ID and user data. To process changes
+after the step, attach a recorder and flush it once `world::step` returns.
 
 ```cpp
 // the listener hears each body join or leave the active list, whatever moved it. a recorder is
@@ -893,7 +1065,7 @@ world::set_body_activation_listener(*world, nullptr);
 
 ```cpp
 // a body joins the world at create, and the next step finds it. the body holds its shape
-RigidBody *crate = rigid_body::create(*world, {
+BodyId crate = rigid_body::create(*world, {
     .shape = box_shape,
     .object_layer = moving,
     .motion_type = MotionType::DYNAMIC,
@@ -901,24 +1073,23 @@ RigidBody *crate = rigid_body::create(*world, {
     .friction = 0.6f,
 });
 
-// its id names it while it exists. get returns the body for an id, or null once it is gone
-const BodyId id = crate->id;
-rigid_body::get(*world, id);
+// its id names it while it exists. is_valid is false once the body is gone
+const bool exists = rigid_body::is_valid(*world, crate);
 
 // remove takes the body out of the world, with its constraints. its contacts' removal
 // events come with the next step
 rigid_body::remove(*world, crate);
 ```
 
-A body pointer stays valid while the body exists. Its id is safe to keep after that. `rigid_body::get` returns null for
-a removed body's id, even after its slot is reused.
+A body is named by its `BodyId`, which is safe to keep. `rigid_body::is_valid` is false for a removed body's id, even
+after its slot is reused.
 
 ### Motion types
 
 ```cpp
 // a static body never moves. a kinematic body moves by its velocity and pushes dynamic bodies
 // aside. a dynamic body is moved by gravity, forces and contacts
-RigidBody *platform = rigid_body::create(*world, {
+BodyId platform = rigid_body::create(*world, {
     .shape = box_shape,
     .object_layer = moving,
     .motion_type = MotionType::KINEMATIC,
@@ -929,6 +1100,9 @@ RigidBody *platform = rigid_body::create(*world, {
 rigid_body::set_motion_type(*world, platform, MotionType::DYNAMIC, true);
 ```
 
+Changing a body's motion type ends its current contacts. The next positive-duration step reports the removals and
+checks for overlaps even if the body hasn't moved. A pair that still touches can end and begin again in that step.
+
 ### Position and rotation
 
 ```cpp
@@ -938,9 +1112,9 @@ rigid_body::set_position(*world, body, vec3f::make(0.0f, 3.0f, 0.0f), true);
 rigid_body::set_quaternion(*world, body, turned, true);
 rigid_body::set_transform(*world, body, vec3f::make(0.0f, 0.5f, 0.0f), quatf::identity(), true);
 
-// read the pose from the body's fields. position is the shape's origin, and
-// center_of_mass_position is its centre of mass
-const Vec3f position = body->position;
+// read the pose with get_position, the shape's origin, and get_quaternion.
+// get_center_of_mass_position is its centre of mass
+const Vec3f position = rigid_body::get_position(*world, body);
 printf("at %.2f %.2f %.2f\n", vec3f::x(position), vec3f::y(position), vec3f::z(position));
 ```
 
@@ -957,7 +1131,7 @@ rigid_body::add_linear_velocity(*world, body, vec3f::make(0.0f, 1.0f, 0.0f));
 
 // the velocity of any point on the body, from its linear and angular velocity
 const Vec3f corner = vec3f::make(0.5f, 1.0f, 0.5f);
-const Vec3f corner_velocity = rigid_body::get_velocity_at_point(body, corner);
+const Vec3f corner_velocity = rigid_body::get_velocity_at_point(*world, body, corner);
 ```
 
 ### Forces and impulses
@@ -996,7 +1170,7 @@ Forces and impulses only move dynamic bodies.
 ```cpp
 // the mass comes from the shape's density by default, which is 1000 kg/m3, so the unit box
 // weighs 1000 kg. `mass` scales the shape's inertia to a mass you choose
-RigidBody *light = rigid_body::create(*world, {
+BodyId light = rigid_body::create(*world, {
     .shape = box_shape,
     .object_layer = moving,
     .motion_type = MotionType::DYNAMIC,
@@ -1007,7 +1181,7 @@ RigidBody *light = rigid_body::create(*world, {
 // mass_properties_override sets the mass and inertia directly
 MassProperties heavy = mass_properties::create();
 mass_properties::set_mass_and_inertia_of_solid_box(heavy, vec3f::make(1.0f, 1.0f, 1.0f), 200.0f);
-RigidBody *given = rigid_body::create(*world, {
+BodyId given = rigid_body::create(*world, {
     .shape = box_shape,
     .object_layer = moving,
     .motion_type = MotionType::DYNAMIC,
@@ -1036,7 +1210,7 @@ A triangle mesh has no volume, so it has no mass. A dynamic body with a mesh sha
 // damping slows a body a little every step, and the limits clamp its velocities.
 // gravity_factor scales gravity for this body alone, and 0 makes it float.
 // allowed_degrees_of_freedom locks axes: this body only slides in x and y
-RigidBody *puck = rigid_body::create(*world, {
+BodyId puck = rigid_body::create(*world, {
     .shape = box_shape,
     .object_layer = moving,
     .motion_type = MotionType::DYNAMIC,
@@ -1090,7 +1264,7 @@ rigid_body::wake(*world, body);
 ```cpp
 // a kinematic body follows a path by its velocities. move_kinematic sets the velocities that
 // reach the target in one step
-RigidBody *lift = rigid_body::create(*world, {
+BodyId lift = rigid_body::create(*world, {
     .shape = box_shape,
     .object_layer = moving,
     .motion_type = MotionType::KINEMATIC,
@@ -1121,11 +1295,32 @@ for (int i = 1; i <= 60; i++) {
 
 ### Continuous collision detection
 
+Choose a motion quality when you create a body. Only awake, non-sensor dynamic bodies cast.
+
+- `DISCRETE` (default) costs least. It checks contacts at each step and can miss a thin wall between steps.
+- `LINEAR_CAST` applies the full turn, then sweeps along the displacement. Use it for a fast ball. By default it
+  casts when the centre travels more than 5% of the shape's inner radius. Spin alone never triggers it.
+- `LINEAR_ANGULAR_CAST` sweeps translation and rotation together. It costs more. Use it when a rotor or a thrown plank can
+  hit something with its tip even if its centre barely moves. The speed and travel tests include rotation and
+  use half the inner radius as the travel threshold.
+
+`LINEAR_ANGULAR_CAST` supports spheres, capsules, boxes and convex hulls, including shapes with a scale, a transform or
+an offset centre of mass. Compounds of these shapes test fast children individually. Fixed planes and triangle
+meshes can be targets. Unsupported movers fall back to linear casting.
+
+When both bodies cast, only the one with the lower body ID checks the pair. It can miss a moving target if its
+sweep misses the target's starting bounds.
+
+A linear-angular hit stops the turn and translation at impact. A linear hit allows additional travel along the contact
+normal, limited by `settings.ccd.max_penetration` and a fraction of the inner radius (2 cm and 25% by default).
+
+A listener can reject a candidate during validation to let the cast keep searching. Turning the selected contact into
+a sensor cancels the response and lets the body travel the full step without checking for a farther obstacle.
+
 ```cpp
-// a small fast body can pass through a thin one between two steps. linear casting sweeps
-// it, so it stops at what it would hit. this costs more
+// sweep the pellet along its path to the floor
 Ref<Shape> pellet_shape = sphere::create({.radius = 0.05f});
-RigidBody *pellet = rigid_body::create(*world, {
+BodyId pellet = rigid_body::create(*world, {
     .shape = pellet_shape,
     .object_layer = moving,
     .motion_type = MotionType::DYNAMIC,
@@ -1133,6 +1328,18 @@ RigidBody *pellet = rigid_body::create(*world, {
     .motion_quality = MotionQuality::LINEAR_CAST,
 });
 rigid_body::set_linear_velocity(*world, pellet, vec3f::make(0.0f, -200.0f, 0.0f));
+
+// the tip can reach the floor in one step just by turning
+Ref<Shape> plank_shape = box::create({.half_extents = vec3f::make(2.0f, 0.05f, 0.2f)});
+BodyId plank = rigid_body::create(*world, {
+    .shape = plank_shape,
+    .object_layer = moving,
+    .motion_type = MotionType::DYNAMIC,
+    .position = vec3f::make(15.0f, 0.6f, 0.0f),
+    .motion_quality = MotionQuality::LINEAR_ANGULAR_CAST,
+    .gravity_factor = 0.0f,
+});
+rigid_body::set_angular_velocity(*world, plank, vec3f::make(0.0f, 0.0f, 30.0f));
 ```
 
 <table>
@@ -1152,14 +1359,14 @@ rigid_body::set_linear_velocity(*world, pellet, vec3f::make(0.0f, -200.0f, 0.0f)
 ```cpp
 // your own value for the body, such as an entity id, an index or a pointer. every event with
 // the body carries it
-RigidBody *tagged = rigid_body::create(*world, {
+BodyId tagged = rigid_body::create(*world, {
     .shape = box_shape,
     .object_layer = moving,
     .motion_type = MotionType::DYNAMIC,
     .user_data = 42,
     .position = vec3f::make(0.0f, 0.5f, 6.0f),
 });
-tagged->user_data = 43;
+rigid_body::set_user_data(*world, tagged, 43);
 ```
 
 ### Collision groups and masks
@@ -1170,7 +1377,7 @@ tagged->user_data = 43;
 constexpr uint32_t PLAYERS = 1u << 0;
 constexpr uint32_t PROJECTILES = 1u << 1;
 
-RigidBody *player = rigid_body::create(*world, {
+BodyId player = rigid_body::create(*world, {
     .shape = box_shape,
     .object_layer = moving,
     .motion_type = MotionType::DYNAMIC,
@@ -1180,7 +1387,7 @@ RigidBody *player = rigid_body::create(*world, {
 });
 
 // the player's own shots pass through the player
-RigidBody *shot = rigid_body::create(*world, {
+BodyId shot = rigid_body::create(*world, {
     .shape = box_shape,
     .object_layer = moving,
     .motion_type = MotionType::DYNAMIC,
@@ -1207,7 +1414,7 @@ RigidBody *shot = rigid_body::create(*world, {
 ```cpp
 // each body's combine mode decides how friction and restitution combine in a contact. the
 // more restrictive mode wins
-RigidBody *bouncy = rigid_body::create(*world, {
+BodyId bouncy = rigid_body::create(*world, {
     .shape = box_shape,
     .object_layer = moving,
     .motion_type = MotionType::DYNAMIC,
@@ -1221,7 +1428,10 @@ RigidBody *bouncy = rigid_body::create(*world, {
 `world::set_materials` gives the world a table of materials. A shape's or a triangle's `material_id` picks one. On that
 side of a contact, the material replaces the body's friction and restitution.
 
-A query hit names the part it hit with a sub shape id. `rigid_body::get_material(body, hit.sub_shape_id)` returns that
+A body's friction and restitution change through `rigid_body::set_friction`, `set_restitution` and the combine mode
+setters. Its resting contacts take the new values on the next step.
+
+A query hit names the part it hit with a sub shape id. `rigid_body::get_material(world, body, hit.sub_shape_id)` returns that
 part's material id.
 
 <table>
@@ -1247,7 +1457,7 @@ part's material id.
 
 ```cpp
 // a sensor reports its contacts but pushes nothing. use it as a trigger volume
-RigidBody *trigger = rigid_body::create(*world, {
+BodyId trigger = rigid_body::create(*world, {
     .shape = box_shape,
     .object_layer = moving,
     .motion_type = MotionType::KINEMATIC,
@@ -1289,6 +1499,9 @@ rigid_body::set_shape(*world, body, bigger, true);
 // finds its pairs again
 rigid_body::set_object_layer(*world, body, not_moving);
 ```
+
+Changing a body's layer immediately drops contacts the new layer excludes. Losing a supporting contact wakes the
+bodies it connected. The next positive-duration step reports the removals and checks for newly allowed pairs.
 
 ## Shapes
 
@@ -1334,12 +1547,13 @@ A shape's geometry is centred on its origin. The body's pose places it in the wo
 Ref<Shape> ball = sphere::create({.radius = 0.5f});
 Ref<Shape> crate = box::create({.half_extents = vec3f::make(0.5f, 0.25f, 0.5f), .density = 500.0f});
 
-// y is the long axis of a capsule and a cylinder. a capsule's radius is its convex radius
+// y is the long axis of a capsule and a cylinder. a cylinder is a hull of 16 sides
 Ref<Shape> pill = capsule::create({.half_height_of_cylinder = 0.5f, .radius = 0.25f});
 Ref<Shape> can = cylinder::create({.half_height = 0.4f, .radius = 0.3f});
 ```
 
-A box's or a cylinder's `convex_radius` rounds its edges a little. This makes collisions faster and steadier.
+Boxes and hulls are sharp. A cylinder is made as a convex hull, a prism of 16 sides unless you pick another number
+from 3 to 32. It rolls a little bumpily; a capsule or a sphere rolls smoothly.
 
 ### Convex hulls
 
@@ -1476,6 +1690,16 @@ rigid_body::create(*world, {
   </tr>
 </table>
 
+### Smooth floors
+
+A body sliding across the seam between two shapes can catch on the edge where they meet. Within one mesh, heightfield or
+container, internal edges are removed and bodies slide over seams as over one surface. Between separate bodies they are
+not, so build a floor or a wall as one shape, not as many bodies placed edge to edge.
+
+Use a mesh, heightfield or container that lists only exposed faces for a surface boxes slide over. Convex children of a
+compound have their internal edges removed for rolling and sliding round shapes, but a box sliding flat across the seam
+between two box children can still meet the next child's side face.
+
 ### Decorators
 
 ```cpp
@@ -1516,62 +1740,6 @@ rigid_body::create(*world, {
 world::destroy(world);
 ```
 
-## Contact pairs
-
-Events report every contact in every step. Contact pairs track only the contacts you care about, across frames.
-
-Each pair is two body parts in contact. It has a stable handle while the contact lasts, and is marked added, persisted
-or removed each frame. A frame can cover several world steps and the character moves between them.
-
-```cpp
-// only pairs that include a body observing contacts are kept. these are the few a game reacts to
-RigidBody *ball = rigid_body::create(*world, {
-    .shape = ball_shape,
-    .object_layer = moving,
-    .motion_type = MotionType::DYNAMIC,
-    .position = vec3f::make(0.0f, 2.0f, 0.0f),
-    .restitution = 0.6f,
-    .observes_contacts = true,
-});
-```
-
-```cpp
-// a contact pairs frame. begin it, record each world step's contact events and each character
-// move, then end it. a pair is added in the frame it starts, persisted while it lasts, and removed
-// in the frame after it was last recorded
-void frame(World &world, float frame_time, int steps) {
-    contact_pairs::begin(world);
-    for (int i = 0; i < steps; i++) {
-        world::step(world, frame_time / (float)steps);
-        contact_pairs::record_world_contacts(world, 0, 0);
-    }
-    contact_pairs::end(world);
-}
-```
-
-```cpp
-void print_pairs(const World &world) {
-    const ContactPairs &pairs = world.contact_pairs;
-    for (uint32_t i = 0; i < pairs.active.length; i++) {
-        const ContactPair &pair = pairs.pairs[pairs.active[i]];
-        const uint32_t a = body_id::index(pair.a.body_id);
-        const uint32_t b = body_id::index(pair.b.body_id);
-        printf("%s: body %u touches body %u\n", pair.added ? "added" : "persisted", a, b);
-        const Vec3f point = pair.point;
-        printf("  at %.2f %.2f %.2f\n", vec3f::x(point), vec3f::y(point), vec3f::z(point));
-        printf("  %.2f m/s apart\n", vec3f::y(pair.relative_velocity));
-    }
-    for (uint32_t i = 0; i < pairs.removed.length; i++) {
-        const ContactPair &pair = pairs.pairs[pairs.removed[i]];
-        const uint32_t a = body_id::index(pair.a.body_id);
-        const uint32_t b = body_id::index(pair.b.body_id);
-        printf("removed: body %u and body %u\n", a, b);
-    }
-}
-```
-
-A removed pair's handle can be reused once the next frame begins.
-
 ## Queries
 
 A query searches the broadphase under a filter and tests every body it reaches. It reports hits to a collector:
@@ -1595,8 +1763,9 @@ query::cast_ray(*world, collector, cast_ray::default_settings(), ray, filter);
 if (const CastRayHit *hit = cast_ray::hit(collector)) {
     const float distance = ray.length * hit->fraction;
     const Vec3f point = vec3f::scale_and_add(ray.origin, ray.direction, distance);
-    const RigidBody *body = rigid_body::get(*world, hit->body_id_b);
-    const Vec3f normal = rigid_body::get_world_space_surface_normal(body, hit->sub_shape_id, point);
+    const BodyId body = hit->body_id_b;
+    const SubShapeId part = hit->sub_shape_id;
+    const Vec3f normal = rigid_body::get_world_space_surface_normal(*world, body, part, point);
     printf("hit at y %.2f, normal y %.2f\n", vec3f::y(point), vec3f::y(normal));
 }
 
@@ -1764,7 +1933,7 @@ if (const BodyCastHit *hit = broadphase_query::hit(first)) {
 Filter filter = filter::create(world->settings.layers);
 filter::disable_object_layer(filter, world->settings.layers, moving);
 filter.body_filter = not_this_body;
-filter.body_filter_context = ground;
+filter.body_filter_context = &ground;
 
 CastRayCollector collector = cast_ray::create_collector(CollectorKind::ANY);
 const Rayf ray = {vec3f::make(0.0f, 5.0f, 0.0f), vec3f::make(0.0f, -1.0f, 0.0f), 10.0f};
@@ -1774,8 +1943,8 @@ query::cast_ray(*world, collector, cast_ray::default_settings(), ray, filter);
 
 ```cpp
 /** keeps every body but one: the caller's own, say */
-bool not_this_body(const RigidBody *body, void *context) {
-    return body != static_cast<const RigidBody *>(context);
+bool not_this_body(BodyId body_id, void *context) {
+    return body_id != *static_cast<const BodyId *>(context);
 }
 ```
 
@@ -1810,13 +1979,13 @@ The two sides of a constraint are named `_a` and `_b`, like its bodies.
 // a door hinged along y at its left edge. it opens a quarter turn at most, and its motor
 // drives it open. a motor's torque is unbounded unless you limit it. an unbounded motor
 // pushes past the hinge limit, so this one has a limit
-RigidBody *frame = rigid_body::create(*world, {
+BodyId frame = rigid_body::create(*world, {
     .shape = nothing,
     .object_layer = not_moving,
     .motion_type = MotionType::STATIC,
     .position = vec3f::make(0.0f, 1.0f, 0.0f),
 });
-RigidBody *door = rigid_body::create(*world, {
+BodyId door = rigid_body::create(*world, {
     .shape = door_shape,
     .object_layer = moving,
     .motion_type = MotionType::DYNAMIC,
@@ -1851,13 +2020,13 @@ constraints::remove(*world, hinge_id);
 ```cpp
 // a pendulum. the ball hangs 2 m below the point it swings about. a static body with an
 // empty shape is the anchor
-RigidBody *anchor = rigid_body::create(*world, {
+BodyId anchor = rigid_body::create(*world, {
     .shape = nothing,
     .object_layer = not_moving,
     .motion_type = MotionType::STATIC,
     .position = vec3f::make(10.0f, 5.0f, 0.0f),
 });
-RigidBody *bob = rigid_body::create(*world, {
+BodyId bob = rigid_body::create(*world, {
     .shape = ball_shape,
     .object_layer = moving,
     .motion_type = MotionType::DYNAMIC,
@@ -1873,7 +2042,7 @@ point_constraint::create(*world, anchor, bob, {
 
 ```cpp
 // a bungee. a spring pulls it back past 3 m. a min or max of -1 keeps the starting distance
-RigidBody *jumper = rigid_body::create(*world, {
+BodyId jumper = rigid_body::create(*world, {
     .shape = ball_shape,
     .object_layer = moving,
     .motion_type = MotionType::DYNAMIC,
@@ -1898,13 +2067,13 @@ distance_constraint::create(*world, anchor, jumper, {
 // a lift. the platform slides along y only, and its position motor holds it 2 m up the
 // rail. a position motor drives through a spring, so a load makes it sag. at 10 Hz this
 // spring sags by only millimetres
-RigidBody *rail = rigid_body::create(*world, {
+BodyId rail = rigid_body::create(*world, {
     .shape = nothing,
     .object_layer = not_moving,
     .motion_type = MotionType::STATIC,
     .position = vec3f::make(20.0f, 0.0f, 0.0f),
 });
-RigidBody *platform = rigid_body::create(*world, {
+BodyId platform = rigid_body::create(*world, {
     .shape = block_shape,
     .object_layer = moving,
     .motion_type = MotionType::DYNAMIC,
@@ -1930,13 +2099,13 @@ slider_constraint::set_target_position(*lift, 2.0f);
 
 ```cpp
 // a weld. the two bodies keep their relative pose and move as one
-RigidBody *left = rigid_body::create(*world, {
+BodyId left = rigid_body::create(*world, {
     .shape = block_shape,
     .object_layer = moving,
     .motion_type = MotionType::DYNAMIC,
     .position = vec3f::make(30.0f, 3.0f, 0.0f),
 });
-RigidBody *right = rigid_body::create(*world, {
+BodyId right = rigid_body::create(*world, {
     .shape = block_shape,
     .object_layer = moving,
     .motion_type = MotionType::DYNAMIC,
@@ -1950,13 +2119,13 @@ fixed_constraint::create(*world, left, right, {.auto_detect_point = true});
 ```cpp
 // a shoulder. the arm swings within a 45 degree cone around the twist axis, here x. it
 // twists up to 30 degrees either way. a cone constraint is the same without the twist limits
-RigidBody *torso = rigid_body::create(*world, {
+BodyId torso = rigid_body::create(*world, {
     .shape = nothing,
     .object_layer = not_moving,
     .motion_type = MotionType::STATIC,
     .position = vec3f::make(40.0f, 3.0f, 0.0f),
 });
-RigidBody *arm = rigid_body::create(*world, {
+BodyId arm = rigid_body::create(*world, {
     .shape = ball_shape,
     .object_layer = moving,
     .motion_type = MotionType::DYNAMIC,
@@ -2003,13 +2172,13 @@ cone_constraint::create(*world, cone_anchor, cone_arm, {
 ```cpp
 // each axis has its own setting. here the body slides along x up to a metre either way and
 // turns about y. the other axes are locked
-RigidBody *base = rigid_body::create(*world, {
+BodyId base = rigid_body::create(*world, {
     .shape = nothing,
     .object_layer = not_moving,
     .motion_type = MotionType::STATIC,
     .position = vec3f::make(50.0f, 3.0f, 0.0f),
 });
-RigidBody *cart = rigid_body::create(*world, {
+BodyId cart = rigid_body::create(*world, {
     .shape = block_shape,
     .object_layer = moving,
     .motion_type = MotionType::DYNAMIC,
@@ -2063,13 +2232,100 @@ A spring with `frequency_or_stiffness` above 0 makes a limit or a distance soft.
   </tr>
 </table>
 
+### Forces and breaking
+
+`constraints::get_constraint_force(world.constraints, id)` is the force a constraint held body `b` with in the last
+step, in N and world space. `get_constraint_torque` is its torque in N m, not counting the torque of that force about
+the anchor.
+
+A constraint with a `force_threshold` or `torque_threshold` adds a `JointEvent` to `world.events.joints` in each step
+its force or torque reaches the threshold. A threshold of 0 reports the constraint in every step it is awake. A
+sleeping constraint reports nothing. `constraints::set_force_threshold` and `set_torque_threshold` change them later.
+
+```cpp
+// a breakable joint. a constraint whose force or torque reaches its threshold in a step
+// makes a joint event for that step. here each one disables its constraint, so it holds
+// nothing until you enable it again
+BodyId hook = rigid_body::create(*world, {
+    .shape = nothing,
+    .object_layer = not_moving,
+    .motion_type = MotionType::STATIC,
+    .position = vec3f::make(60.0f, 5.0f, 0.0f),
+});
+BodyId weight = rigid_body::create(*world, {
+    .shape = block_shape,
+    .object_layer = moving,
+    .motion_type = MotionType::DYNAMIC,
+    .position = vec3f::make(60.0f, 4.0f, 0.0f),
+});
+const ConstraintId rope = point_constraint::create(*world, hook, weight, {
+    .point_a = vec3f::make(60.0f, 5.0f, 0.0f),
+    .point_b = vec3f::make(60.0f, 5.0f, 0.0f),
+    .force_threshold = 5000.0f,
+});
+for (int i = 0; i < 120; i++) {
+    if (i >= 60) rigid_body::add_force(*world, weight, vec3f::make(0.0f, -100000.0f, 0.0f), true);
+    world::step(*world, 1.0f / 60.0f);
+    for (uint32_t j = 0; j < world->events.joints.length; j++) {
+        const ConstraintId overloaded = world->events.joints[j].constraint_id;
+        constraints::set_enabled(*world, overloaded, false);
+    }
+    // or read the force it holds with, N, and its torque, N m
+    const Vec3f force = constraints::get_constraint_force(world->constraints, rope);
+}
+```
+
+`constraint_hertz` and `constraint_damping_ratio` set how stiffly a constraint holds, 60 and 2 by default.
+`constraints::set_constraint_tuning` changes them. A lower hertz lets the constraint stretch, which can calm a heavy
+chain.
+
+### Joined bodies colliding
+
+Two bodies a constraint joins do not collide with each other. No pair is made between them, and creating the
+constraint drops the contacts they had. Set `collide_connected = true` in its settings to let them collide.
+`constraints::set_collide_connected(world, id, on)` changes it later: off drops their contacts at once, and on finds
+them again in the next step. While any constraint between two bodies has it off, they do not collide. Removing that
+constraint lets them collide again.
+
+```cpp
+// a lid hinged to the box it rests on. bodies a constraint joins do not collide unless it has
+// collide_connected, so without it the lid would swing down through the box
+BodyId crate = rigid_body::create(*world, {
+    .shape = block_shape,
+    .object_layer = not_moving,
+    .motion_type = MotionType::STATIC,
+    .position = vec3f::make(70.0f, 0.9f, 0.0f),
+});
+BodyId lid = rigid_body::create(*world, {
+    .shape = block_shape,
+    .object_layer = moving,
+    .motion_type = MotionType::DYNAMIC,
+    .position = vec3f::make(70.0f, 1.1f, 0.0f),
+});
+const ConstraintId lid_hinge = hinge_constraint::create(*world, crate, lid, {
+    .point_a = vec3f::make(69.5f, 1.0f, 0.0f),
+    .point_b = vec3f::make(69.5f, 1.0f, 0.0f),
+    .hinge_axis_a = vec3f::axis_z(),
+    .hinge_axis_b = vec3f::axis_z(),
+    .normal_axis_a = vec3f::axis_x(),
+    .normal_axis_b = vec3f::axis_x(),
+    .collide_connected = true,
+});
+```
+
+```cpp
+// turned off, the pair between them and its contacts are dropped at once. it wakes neither body
+constraints::set_collide_connected(*world, lid_hinge, false);
+rigid_body::wake(*world, lid);
+```
+
 ## Character controller
 
 `kcc` moves a character through the world with sweeps. It walks up slopes and stairs, slides along walls, sticks to the
 floor going down, and stands on moving bodies.
 
 A character is not a rigid body. It can have an optional inner body. This is a kinematic body that follows the
-character, so other bodies, queries and contact pairs can see it.
+character, so other bodies and queries can see it.
 
 ```cpp
 // a capsule standing on its feet. the character's position is at its feet, so the capsule is
@@ -2080,14 +2336,12 @@ Ref<Shape> standing = transformed::create({
     .position = vec3f::make(0.0f, 0.8f, 0.0f),
 });
 
-// the inner body represents the character in the world. rigid bodies and queries see it, and
-// contact pairs use it
+// the inner body represents the character in the world. rigid bodies and queries see it
 KCCSettings character_settings;
 character_settings.shape = standing;
 character_settings.max_slope_angle = 45.0f * scalar::DEGREES_TO_RADIANS;
 character_settings.inner_rigid_body_shape = standing;
 character_settings.inner_rigid_body_object_layer = moving;
-character_settings.observes_contacts = true;
 
 Ref<KCC> character = kcc::create(character_settings, vec3f::zero(), quatf::identity());
 kcc::add(*world, *character);
@@ -2166,7 +2420,7 @@ Ref<Shape> crouching = transformed::create({
 });
 
 const bool crouched = kcc::set_shape(*world, *character, crouching, filter, &listener, 0.01f);
-if (crouched) kcc_policy::set(policy, crate->id, {.can_receive_impulses = false});
+if (crouched) kcc_policy::set(policy, crate, {.can_receive_impulses = false});
 ```
 
 Put the origin of every shape at the character's feet. Then you can swap shapes freely.
@@ -2188,7 +2442,7 @@ Pass the listener to each call, or null for none.
 // keeps the character from sliding on a still, walkable surface
 KCC::Listener standing_still = {};
 standing_still.on_contact_solve = [](
-        const KCC &self, const RigidBody &, SubShapeId, Vec3f, Vec3f contact_normal,
+        const KCC &self, BodyId, SubShapeId, Vec3f, Vec3f contact_normal,
         Vec3f contact_velocity, Vec3f, Vec3f &io_new_character_velocity, void *) {
     const bool still = vec3f::squared_length(contact_velocity) <= 1e-12f;
     if (still && !kcc::is_slope_too_steep(self, contact_normal)) {
@@ -2204,7 +2458,7 @@ A policy is per body data. `kcc_policy::listener` turns a policy into a listener
 // defaults. one policy can serve any number of characters. here the crate can be pushed, until
 // the character crouches below
 KCC::Policy policy = kcc_policy::create();
-kcc_policy::set(policy, crate->id, {.can_receive_impulses = true});
+kcc_policy::set(policy, crate, {.can_receive_impulses = true});
 
 // the character asks a listener. this one reads the policy, so changes to the policy apply at
 // once
@@ -2229,14 +2483,14 @@ The JS package's characters use policies only. A listener's callbacks would have
 // one-way platform. from below, the loop discards the platform's contacts and the sweep's hit
 // on it
 Ref<Shape> platform_shape = box::create({.half_extents = vec3f::make(1.5f, 0.1f, 1.5f)});
-RigidBody *platform = rigid_body::create(*world, {
+BodyId platform = rigid_body::create(*world, {
     .shape = platform_shape,
     .object_layer = not_moving,
     .motion_type = MotionType::STATIC,
     .position = vec3f::make(vec3f::x(character->position), 1.8f, 0.0f),
 });
 const auto from_below = [&](const KCC::Contact &contact) {
-    return contact.body_id == platform->id && vec3f::y(contact.contact_normal) < 0.5f;
+    return contact.body_id == platform && vec3f::y(contact.contact_normal) < 0.5f;
 };
 
 character->linear_velocity = vec3f::make(0.0f, 7.0f, 0.0f);
@@ -2311,14 +2565,6 @@ printf("touching %u bodies\n", touching);
 ```
 
 ```cpp
-// read the character's contacts as data, through its inner body, in a contact pairs frame
-contact_pairs::begin(*world);
-kcc::refresh_contacts(*world, *character, filter, &listener);
-contact_pairs::record_character_contacts(*world, *character);
-contact_pairs::end(*world);
-```
-
-```cpp
 // when the last Ref lets go, the inner body leaves the world and the character is freed.
 // kcc::remove takes the body out sooner and keeps the character
 character = nullptr;
@@ -2346,13 +2592,16 @@ struct EllipsoidShape : Shape {
     static constexpr ShapeType TYPE = SHAPE_ELLIPSOID;
     Vec3f radii;
     float density;
+    // what it collides as: a hull of points on its surface
+    Ref<Shape> hull;
 };
 ```
 
-A convex type only needs a support function. With it, gjk and epa collide the type with every other convex shape.
+A convex type gives a support function, which rays and shape casts use, and the geometry it collides as: a sphere, a capsule
+or a polytope. With them it collides with every other convex shape, mesh and plane.
 
 ```cpp
-// gjk and epa see a convex shape only through its support, which is the farthest point in a
+// rays and shape casts see a convex shape through its support, which is the farthest point in a
 // direction. for radii r and a local direction d, it is r^2 d / |r d|, per component
 Vec3f ellipsoid_support(Support &support, Vec3f direction) {
     const Vec3f local = support::to_local_direction(support, direction);
@@ -2369,14 +2618,21 @@ Vec3f ellipsoid_support(Support &support, Vec3f direction) {
     return support::to_caller_space(support, rounded);
 }
 
-// the shape has no rounding, so both modes give the whole shape
-void ellipsoid_set_support(Support &out, const Shape *shape, SupportFunctionMode, Vec3f scale) {
+// the shape has no core to round, so its radius is 0
+void ellipsoid_set_support(Support &out, const Shape *shape, Vec3f scale) {
     out.get_support = ellipsoid_support;
     out.has_transform = false;
     out.add_radius = 0.0f;
-    out.convex_radius = 0.0f;
+    out.radius = 0.0f;
     out.user.data = shape;
     out.user.scale = scale;
+}
+
+// contacts are made between spheres, capsules and polytopes. the ellipsoid collides as its hull
+bool ellipsoid_geometry(
+        ConvexGeometry &out, const Shape *shape, Vec3f scale, PolytopeScratch &scratch) {
+    const Shape *hull = shapes::as<EllipsoidShape>(shape).hull;
+    return convex::hull_geometry(out, hull, scale, scratch);
 }
 ```
 
@@ -2464,13 +2720,17 @@ void ellipsoid_draw(DebugDraw &out, const Shape *shape, const Transform &transfo
 
 ```cpp
 /** frees a shape of the type when the last Ref to it lets go */
-void destroy_ellipsoid(Shape *shape) { shapes::release<EllipsoidShape>(shape); }
+void destroy_ellipsoid(Shape *shape) {
+    shapes::as<EllipsoidShape>(shape).hull = nullptr;
+    shapes::release<EllipsoidShape>(shape);
+}
 
 ShapeDef ellipsoid_def() {
     ShapeDef def = {};
     def.type = SHAPE_ELLIPSOID;
     def.destroy = destroy_ellipsoid;
     def.set_support = ellipsoid_set_support;
+    def.get_convex_geometry = ellipsoid_geometry;
     def.compute_mass_properties = ellipsoid_mass_properties;
     def.get_surface_normal = ellipsoid_surface_normal;
     def.get_supporting_face = ellipsoid_supporting_face;
@@ -2490,6 +2750,22 @@ Shape *create_ellipsoid(Vec3f radii, float density) {
     if (shape == nullptr) return nullptr;
     shape->radii = radii;
     shape->density = density;
+    // 8 rings of 12 points and the two poles
+    Vec3f points[98];
+    uint32_t count = 0;
+    points[count++] = vec3f::make(0.0f, vec3f::y(radii), 0.0f);
+    points[count++] = vec3f::make(0.0f, -vec3f::y(radii), 0.0f);
+    for (int ring = 1; ring <= 8; ring++) {
+        const float polar = scalar::PI * (float)ring / 9.0f;
+        for (int i = 0; i < 12; i++) {
+            const float azimuth = 2.0f * scalar::PI * (float)i / 12.0f;
+            const float ring_radius = scalar::sin(polar);
+            const Vec3f unit = vec3f::make(ring_radius * scalar::cos(azimuth), scalar::cos(polar),
+                                           ring_radius * scalar::sin(azimuth));
+            points[count++] = vec3f::multiply(unit, radii);
+        }
+    }
+    shape->hull = convex_hull::create({.positions = points, .num_positions = count});
     shape->aabb = aabox::make(vec3f::negate(radii), radii);
     shape->center_of_mass = vec3f::zero();
     shape->volume = 4.0f / 3.0f * scalar::PI * vec3f::x(radii) * vec3f::y(radii) * vec3f::z(radii);
@@ -2500,8 +2776,8 @@ Shape *create_ellipsoid(Vec3f radii, float density) {
 
 ```cpp
 // register the type next to the built-ins. it then collides with every convex type, mesh and
-// plane, in compounds and inside wrappers. to replace a generic pair function, such as
-// ellipsoid against mesh, set your own afterwards
+// plane, in compounds and inside wrappers. a pair function of your own, set afterwards
+// with shapes::set_pair_fn, replaces the generic one for a pair of types
 const ShapeDef def = ellipsoid_def();
 dispatch::init(&def, 1);
 ```
@@ -2509,7 +2785,7 @@ dispatch::init(&def, 1);
 ```cpp
 // an egg, 0.3 m wide and 0.5 m tall, dropped on its side. it rolls to rest on its long axis
 Ref<Shape> egg_shape = create_ellipsoid(vec3f::make(0.3f, 0.5f, 0.3f), 1000.0f);
-RigidBody *body = rigid_body::create(*world, {
+BodyId body = rigid_body::create(*world, {
     .shape = egg_shape,
     .object_layer = moving,
     .motion_type = MotionType::DYNAMIC,
@@ -2517,7 +2793,7 @@ RigidBody *body = rigid_body::create(*world, {
     .quaternion = quatf::make(0.0f, 0.0f, 0.38268343f, 0.92387953f),
 });
 for (int i = 0; i < 300; i++) world::step(*world, 1.0f / 60.0f);
-printf("the egg rests at y %.2f\n", vec3f::y(body->position));
+printf("the egg rests at y %.2f\n", vec3f::y(rigid_body::get_position(*world, body)));
 ```
 
 The voxel sample is a custom shape over a grid of cells:
@@ -2534,8 +2810,25 @@ The voxel sample is a custom shape over a grid of cells:
   </tr>
 </table>
 
-A type that is not convex leaves `set_support` null. It sets its own pair functions with `shapes::set_collide_shape_fn`
-and `shapes::set_cast_shape_fn`, after `dispatch::init`.
+A type that is not convex leaves `set_support` null and is a container: it lists its leaves, and the engine collides each
+leaf near the other shape. A leaf is a triangle, a quad cell face or a convex child shape, with a stable sub shape id and,
+for triangles, which edges are active. Every leaf of one container gives the same sub shape id count. Internal edges are
+removed, so a body slides over the seams between triangle and quad leaves without catching, as it does over a triangle mesh.
+
+Implement both hooks on `ShapeDef` for a container.
+
+- `for_each_leaf_index(shape, bounds, visit, context)` calls `visit(context, index)` once for each candidate in strictly
+  increasing index order. Include every leaf that might meet the box in unscaled local space. Stop when the visitor returns false.
+- `get_leaf(out, shape, index)` fills a `ShapeLeaf` with that index, the common count, its kind and the geometry for that kind.
+  Indices may have gaps and must stay below the count.
+
+The engine caches candidate indices and collision state between steps. It fetches geometry by index whenever it collides
+the pair. Keep each index bound to the same leaf until you notify the engine of a shape change with `rigid_body::set_shape`.
+Set `skips_pair_cache` for containers that change without that notification.
+
+A pair function of your own, set with `shapes::set_pair_fn`, replaces the generic one for a pair of types. `shapes::set_collide_shape_fn` and `shapes::set_cast_shape_fn` replace the
+query and cast functions only. Call them after `dispatch::init`. A container with no override of its own is queried and
+swept through its leaves.
 
 A contact's material comes from its shape's `get_material`, for the contact's sub shape id. Hits carry no material.
 `rigid_body::get_material` returns a hit's material. So a type made of parts with their own materials, such as the
@@ -2544,6 +2837,9 @@ cells of a grid, picks the material by sub shape id.
 Some types use sub shape ids that name state you keep between steps, such as a pool of hits you clear each step. Such a
 type sets `skips_pair_cache`. Normally, a pair that barely moved reuses the last step's contacts, which would name state
 you have cleared. With the flag set, the type's pairs always collide again.
+
+Each distinct pair of sub shape ids can produce a separate manifold for the same body pair. The solver uses the
+manifolds the shape reports to build the contact rows.
 
 ## Debug drawing
 
@@ -2598,18 +2894,21 @@ void draw_lines(const DebugDraw &buffers) {
 ```cpp
 // the same scene, built in the same order and stepped the same way, gives exactly the same
 // result. this holds in another world, another run, another machine, or the browser
-World *first = make_pile(ground_shape, ball_shape);
-World *second = make_pile(ground_shape, ball_shape);
+BodyId first_ids[PILE_BODIES], second_ids[PILE_BODIES];
+World *first = make_pile(ground_shape, ball_shape, first_ids);
+World *second = make_pile(ground_shape, ball_shape, second_ids);
 for (int i = 0; i < 300; i++) {
     world::step(*first, 1.0f / 60.0f);
     world::step(*second, 1.0f / 60.0f);
 }
 bool same = true;
-for (uint32_t i = 0; i < first->bodies.pool.length; i++) {
-    const RigidBody &a = *first->bodies.pool[i];
-    const RigidBody &b = *second->bodies.pool[i];
-    if (memcmp(&a.position, &b.position, sizeof(Float3)) != 0) same = false;
-    if (memcmp(&a.quaternion, &b.quaternion, sizeof(Float4)) != 0) same = false;
+for (int i = 0; i < PILE_BODIES; i++) {
+    const Vec3f a_position = rigid_body::get_position(*first, first_ids[i]);
+    const Vec3f b_position = rigid_body::get_position(*second, second_ids[i]);
+    const Quatf a_quaternion = rigid_body::get_quaternion(*first, first_ids[i]);
+    const Quatf b_quaternion = rigid_body::get_quaternion(*second, second_ids[i]);
+    if (memcmp(&a_position, &b_position, sizeof(Vec3f)) != 0) same = false;
+    if (memcmp(&a_quaternion, &b_quaternion, sizeof(Quatf)) != 0) same = false;
 }
 printf("%s\n", same ? "bit for bit the same" : "they differ");
 ```
@@ -2628,9 +2927,9 @@ To keep results the same:
 
 ## Acknowledgements
 
-tumble stands on the shoulders of giants, many ideas and implementations were drawn from existing open source work:
+tumble draws on open source work by these authors and contributors.
 
-- JoltPhysics: https://github.com/jrouwe/joltphysics (narrowphase, solver, broadphase structure)
-- Box2D: https://github.com/erincatto/box2d (contact management)
-- three-mesh-bvh: https://github.com/gkjohnson/three-mesh-bvh (referenced for triangle mesh bvh)
-- crashcat: https://github.com/isaac-mason/crashcat/ (tumble started as crashcat.cpp!)
+- [Jorrit Rouwe](https://github.com/jrouwe) and contributors for the narrowphase, solver and broadphase structure
+- [Erin Catto](https://github.com/erincatto) and contributors for contact management
+- [three-mesh-bvh](https://github.com/gkjohnson/three-mesh-bvh) for the triangle mesh BVH
+- [Isaac Mason](https://github.com/isaac-mason) for the earlier JavaScript implementation

@@ -49,11 +49,13 @@ void collide_point_vs_scaled(CollidePointCollector &collector, const CollidePoin
                              const Transform &transform_b);
 
 /** a's inner shape at a's accumulated scale against b, through the collide table */
-void collide_scaled_vs_shape(CollideShapeCollector &collector, const CollideShapeSettings &settings,
+template <typename Out>
+void collide_scaled_vs_shape(Out &collector, const CollideShapeSettings &settings,
                              const Shape *shape_a, const SubShapeIdBuilder &sub_shape_id_a, const Transform &transform_a,
                              const Shape *shape_b, const SubShapeIdBuilder &sub_shape_id_b, const Transform &transform_b);
 /** a against b's inner shape at b's accumulated scale, through the collide table */
-void collide_shape_vs_scaled(CollideShapeCollector &collector, const CollideShapeSettings &settings,
+template <typename Out>
+void collide_shape_vs_scaled(Out &collector, const CollideShapeSettings &settings,
                              const Shape *shape_a, const SubShapeIdBuilder &sub_shape_id_a, const Transform &transform_a,
                              const Shape *shape_b, const SubShapeIdBuilder &sub_shape_id_b, const Transform &transform_b);
 void cast_scaled_vs_shape(CastShapeCollector &collector, const CastShapeSettings &settings, const Shape *shape_a,

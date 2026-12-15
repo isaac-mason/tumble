@@ -3,9 +3,9 @@
 #include "tumble/math/aabox.h"
 #include "tumble/math/mat4f.h"
 #include "tumble/math/plane3f.h"
-#include "tumble/math/quatf.h"
 #include "tumble/math/scalar.h"
 #include "tumble/math/vec3f.h"
+#include "tumble/physics/shapes/convex.h"
 #include "tumble/util/assert.h"
 
 TUMBLE_NAMESPACE_BEGIN
@@ -170,7 +170,7 @@ float get_inner_radius(const Shape *) {
 }
 
 /** the plane in world space: scaled, then moved by the transform's rotation and translation */
-static Plane world_plane(const Shape *shape, const Transform &transform) {
+Plane world_plane(const Shape *shape, const Transform &transform) {
     const Plane scaled_plane = scale_plane(shapes::as<PlaneShape>(shape).plane, transform.scale);
     const Mat4f rotation_translation = mat4f::from_rotation_translation(transform.quaternion, transform.position);
     return transform_plane(scaled_plane, rotation_translation);
@@ -270,91 +270,77 @@ static void get_adaptive_plane_supporting_face(SupportingFace &out_face, const S
     for (uint32_t i = 0; i < 4; i++) out_face.vertices[i] = vertices[i];
 }
 
+static bool produce_manifold(LocalManifold &manifold, Mat4f &convex_to_world, Mat4f &plane_to_world, Plane &scaled_plane,
+                             PolytopeScratch &scratch, const CollideShapeSettings &settings, const Shape *convex,
+                             const Transform &convex_transform, const Shape *plane_shape, const Transform &plane_transform) {
+    scaled_plane = scale_plane(shapes::as<PlaneShape>(plane_shape).plane, plane_transform.scale);
+    plane_to_world = mat4f::from_rotation_translation(plane_transform.quaternion, plane_transform.position);
+    convex_to_world = mat4f::from_rotation_translation(convex_transform.quaternion, convex_transform.position);
+    Mat4f inv_convex_to_world = mat4f::identity();
+    mat4f::invert(inv_convex_to_world, convex_to_world);
+    const Plane local_plane = transform_plane(scaled_plane, mat4f::multiply(inv_convex_to_world, plane_to_world));
+    const Vec3f normal = plane3f::normal(local_plane);
+
+    ConvexGeometry geometry;
+    if (!convex::get_convex_geometry(geometry, convex, convex_transform.scale, scratch)) return false;
+    const Float4 plane = {vec3f::x(normal), vec3f::y(normal), vec3f::z(normal), -plane3f::constant(local_plane)};
+    convex::collide_geometry_and_plane(manifold, geometry, plane, settings.max_separation_distance);
+    return true;
+}
+
 void collide_convex_vs_plane(CollideShapeCollector &collector, const CollideShapeSettings &settings,
                              const Shape *shape_a, const SubShapeIdBuilder &sub_shape_id_a, const Transform &transform_a,
                              const Shape *shape_b, const SubShapeIdBuilder &sub_shape_id_b, const Transform &transform_b) {
-    // scale plane b
-    const Plane scaled_plane = scale_plane(shapes::as<PlaneShape>(shape_b).plane, transform_b.scale);
-
-    // transform b: the plane's world transform, no scale (already applied to the plane)
-    Mat4f plane_to_world = mat4f::from_rotation_translation(transform_b.quaternion, transform_b.position);
-
-    // transform a, built once and reused
-    const Mat4f convex_to_world = mat4f::from_rotation_translation(transform_a.quaternion, transform_a.position);
-
-    Mat4f inv_convex_to_world = mat4f::identity();
-    mat4f::invert(inv_convex_to_world, convex_to_world);
-
-    // transform the plane to the convex shape's local space (inverse a * transform b)
-    const Mat4f combined_transform = mat4f::multiply(inv_convex_to_world, plane_to_world);
-    const Plane local_plane = transform_plane(scaled_plane, combined_transform);
-
-    const Vec3f normal = plane3f::normal(local_plane);
-
-    // support function for the convex shape with its scale applied
-    Support support;
-    shapes::set_shape_support(support, shape_a, SupportFunctionMode::DEFAULT, transform_a.scale);
-
-    // support point in the direction opposite the plane normal
-    const Vec3f negated_normal = vec3f::negate(normal);
-    const Vec3f support_point = support.get_support(support, negated_normal);
-
-    // penetration
-    const float signed_distance = plane3f::distance_to_point(local_plane, support_point);
-    const float convex_radius = support.convex_radius;
-    const float penetration = -signed_distance + convex_radius;
-
-    // within tolerance?
-    if (penetration > -settings.max_separation_distance) {
-        // contact points in convex local space
-        Vec3f point1 = vec3f::scale_and_add(support_point, normal, -convex_radius);
-        Vec3f point2 = vec3f::scale_and_add(support_point, normal, -signed_distance);
-
-        CollideShapeHit hit = collide_shape::create_hit();
-
-        // contact points to world space
-        hit.point_a = vec3f::transform_mat4(point1, convex_to_world);
-        hit.point_b = vec3f::transform_mat4(point2, convex_to_world);
-
-        // penetration axis to world space (rotation only)
-        hit.penetration_axis = mat4f::multiply3x3_vec(convex_to_world, negated_normal);
-
-        hit.penetration = penetration;
-        hit.sub_shape_id_a = sub_shape_id_a.value;
-        hit.sub_shape_id_b = sub_shape_id_b.value;
-        hit.body_id_b = collector.body_id_b;
-
-        // gather supporting faces if requested
-        if (settings.collect_faces) {
-            // supporting face of the convex shape in world space; the direction is local
-            shapes::get_shape_supporting_face(hit.face_a, shape_a, sub_shape_id_a.value, normal, convex_to_world, transform_a.scale);
-
-            // adaptive supporting face for the plane
-            if (hit.face_a.num_vertices > 0) {
-                get_adaptive_plane_supporting_face(hit.face_b, shape_a, transform_a.position, scaled_plane, plane_to_world);
-            }
-        }
-
-        collide_shape::add_hit(collector, hit);
-    } else {
+    static thread_local PolytopeScratch scratch;
+    Mat4f convex_to_world, plane_to_world;
+    Plane scaled_plane;
+    LocalManifold manifold;
+    if (!produce_manifold(manifold, convex_to_world, plane_to_world, scaled_plane, scratch, settings, shape_a, transform_a, shape_b, transform_b)) return;
+    if (manifold.count == 0) {
         collide_shape::add_miss(collector);
+        return;
     }
+    SupportingFace face;
+    face.num_vertices = 0;
+    if (settings.collect_faces) get_adaptive_plane_supporting_face(face, shape_a, transform_a.position, scaled_plane, plane_to_world);
+    convex::add_reversed_hit(collector, settings, manifold, shape_a, sub_shape_id_a.value, sub_shape_id_b.value, convex_to_world,
+                             transform_a.scale, &face);
 }
+
+template <bool plane_is_a>
+void collide_pair_convex_vs_plane(PairContext &context, const CollideShapeSettings &settings, const Shape *shape_a,
+                                  const SubShapeIdBuilder &sub_shape_id_a, const Transform &transform_a, const Shape *shape_b,
+                                  const SubShapeIdBuilder &sub_shape_id_b, const Transform &transform_b) {
+    const Shape *plane_shape = plane_is_a ? shape_a : shape_b;
+    const Shape *convex = plane_is_a ? shape_b : shape_a;
+    const Transform &plane_transform = plane_is_a ? transform_a : transform_b;
+    const Transform &convex_transform = plane_is_a ? transform_b : transform_a;
+
+    Mat4f convex_to_world, plane_to_world;
+    Plane scaled_plane;
+    LocalManifold manifold;
+    if (!produce_manifold(manifold, convex_to_world, plane_to_world, scaled_plane, context.polytopes[0], settings, convex, convex_transform,
+                          plane_shape, plane_transform)) return;
+    if (manifold.count == 0) return;
+    PairPart part = pair::add_surface_part(context, manifold, convex_to_world, !plane_is_a, UINT32_MAX);
+    part.sub_shape_id_a = sub_shape_id_a.value;
+    part.sub_shape_id_b = sub_shape_id_b.value;
+    pair::add_single_part(context, part);
+}
+
+template void collide_pair_convex_vs_plane<false>(PairContext &, const CollideShapeSettings &, const Shape *, const SubShapeIdBuilder &,
+                                                  const Transform &, const Shape *, const SubShapeIdBuilder &, const Transform &);
+template void collide_pair_convex_vs_plane<true>(PairContext &, const CollideShapeSettings &, const Shape *, const SubShapeIdBuilder &,
+                                                 const Transform &, const Shape *, const SubShapeIdBuilder &, const Transform &);
 
 /* cast convex vs plane */
 
 void cast_convex_vs_plane(CastShapeCollector &collector, const CastShapeSettings &settings, const Shape *shape_a,
                           const SubShapeIdBuilder &sub_shape_id_a, const Transform &transform_a, Vec3f displacement_a,
                           const Shape *shape_b, const SubShapeIdBuilder &sub_shape_id_b, const Transform &transform_b) {
-    // move the cast into the plane's space: a's start transform and the displacement relative to b
-    const Mat4f a_to_world = mat4f::from_rotation_translation(transform_a.quaternion, transform_a.position);
-    const Mat4f b_to_world = mat4f::from_rotation_translation(transform_b.quaternion, transform_b.position);
-    Mat4f inv_b_to_world = mat4f::identity(), a_to_b;
-    mat4f::invert(inv_b_to_world, b_to_world);
-    a_to_b = mat4f::multiply(inv_b_to_world, a_to_world);
-
-    const Quatf inv_quat_b = quatf::conjugate(transform_b.quaternion);
-    const Vec3f direction_in_b = vec3f::transform_quat(displacement_a, inv_quat_b);
+    Mat4f a_to_b, b_to_world;
+    Vec3f direction_in_b;
+    convex::cast_pose(a_to_b, b_to_world, direction_in_b, transform_a, transform_b, displacement_a);
 
     // in the plane's space only the scale remains to be applied to the plane
     const Plane plane = scale_plane(shapes::as<PlaneShape>(shape_b).plane, transform_b.scale);
@@ -362,7 +348,7 @@ void cast_convex_vs_plane(CastShapeCollector &collector, const CastShapeSettings
 
     // support function
     Support support;
-    shapes::set_shape_support(support, shape_a, SupportFunctionMode::DEFAULT, transform_a.scale);
+    shapes::set_shape_support(support, shape_a, transform_a.scale);
 
     // support point of the convex shape opposite the plane normal, in the plane's space
     const Vec3f normal_in_convex_space = mat4f::multiply3x3_transposed_vec(a_to_b, normal);
@@ -371,8 +357,8 @@ void cast_convex_vs_plane(CastShapeCollector &collector, const CastShapeSettings
     const Vec3f support_point = vec3f::transform_mat4(support_point_local, a_to_b);
 
     const float signed_distance = plane3f::distance_to_point(plane, support_point);
-    const float convex_radius = support.convex_radius + settings.extra_convex_radius;
-    const float penetration_depth = -signed_distance + convex_radius;
+    const float radius = support.radius + settings.extra_radius;
+    const float penetration_depth = -signed_distance + radius;
     const float dot = vec3f::dot(direction_in_b, normal);
 
     Mat4f com_hit;
@@ -392,7 +378,7 @@ void cast_convex_vs_plane(CastShapeCollector &collector, const CastShapeSettings
 
         com_hit = b_to_world;
 
-        Vec3f contact_local = vec3f::scale_and_add(support_point, normal, -convex_radius);
+        Vec3f contact_local = vec3f::scale_and_add(support_point, normal, -radius);
         point1 = vec3f::transform_mat4(contact_local, com_hit);
 
         contact_local = vec3f::scale_and_add(support_point, normal, -signed_distance);
@@ -408,7 +394,7 @@ void cast_convex_vs_plane(CastShapeCollector &collector, const CastShapeSettings
         Vec3f offset = vec3f::scale(direction_in_b, fraction);
         com_hit = mat4f::translate(b_to_world, offset);
 
-        Vec3f contact_local = vec3f::scale_and_add(support_point, normal, -convex_radius);
+        Vec3f contact_local = vec3f::scale_and_add(support_point, normal, -radius);
         point1 = vec3f::transform_mat4(contact_local, com_hit);
         point2 = point1;
     } else {

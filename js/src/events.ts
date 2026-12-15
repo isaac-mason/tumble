@@ -1,6 +1,7 @@
 import type { BodyId } from './body.js';
+import type { ConstraintId } from './constraints/common.js';
 import * as Low from './generated/tumble.js';
-import type { Vec3 } from './math.js';
+import { stepWithHooks } from './listener.js';
 import type { World } from './world.js';
 
 /** how a contact is solved: its combined material, and the scales and surface velocities a hook may change */
@@ -10,28 +11,40 @@ export type ContactSettings = Low.ContactSettings;
  * a contact the narrowphase made or kept, with its manifold: up to four points on each body (numPoints of them), the
  * normal from a to b. materialIdA and materialIdB are -1 for none
  */
-export type ContactEvent = Omit<Low.ContactEvent, 'settings' | 'rejected' | 'settingsChanged'>;
+export type ContactEvent = Low.ContactEvent;
 
 /** a contact that was there last step and is gone; its bodies may be gone too */
 export type ContactRemovedEvent = Low.ContactRemovedEvent;
 
+export type BorrowedContactEvent = Readonly<ContactEvent>;
+export type BorrowedContactRemovedEvent = Readonly<ContactRemovedEvent>;
+export type BorrowedContactSettings = ContactSettings;
+
+/** a manifold of a body observing contacts that began touching, and was kept by the listener, if any */
+export type ContactBeginEvent = Low.ContactBeginEvent;
+
+/** a manifold that began is gone; its bodies may be gone too */
+export type ContactEndEvent = Low.ContactEndEvent;
+
 /**
- * what a step tells you, and asks you, as it runs. every hook is optional, and a step with no pair or contact hook runs
- * as one call. the events a hook is given are reused: copy what you keep. the world is mid-step while the pair and
- * contact hooks run, so read it but do not change it. a hook that throws ends the hooks for the step, which finishes and
- * then throws it
+ * every hook is optional. during validation, addition and persistence, read only the arguments.
+ * rigidBody.getUserData is also allowed for supplied live body ids. edit only the supplied contact settings.
+ * no spatial queries or world changes in pair or contact hooks. copy event data you keep because events are reused.
+ * if a hook throws, the step finishes without further hooks and rethrows the error
  */
 export type Listener = {
-    /** two bodies whose bounds overlap, before the narrowphase: false and they do not collide this step. the cheapest place to filter a pair */
+    /** two bodies whose bounds overlap and whose shapes can reach each other, before the narrowphase: false and they do not collide this step. the cheapest place to filter a pair */
     onBodyPairValidate?: (bodyA: BodyId, bodyB: BodyId) => boolean;
     /** every contact, new or kept, each step before onContactAdded or onContactPersisted: false drops it from this step's solve */
-    onContactValidate?: (contact: ContactEvent) => boolean;
+    onContactValidate?: (contact: BorrowedContactEvent) => boolean;
     /** a contact new this step; change the settings to solve it differently */
-    onContactAdded?: (contact: ContactEvent, settings: ContactSettings) => void;
+    onContactAdded?: (contact: BorrowedContactEvent, settings: BorrowedContactSettings) => void;
     /** a contact kept from the last step; change the settings to solve it differently */
-    onContactPersisted?: (contact: ContactEvent, settings: ContactSettings) => void;
-    /** after the solve: a contact gone since the last step, a removed body's included */
-    onContactRemoved?: (removed: ContactRemovedEvent) => void;
+    onContactPersisted?: (contact: BorrowedContactEvent, settings: BorrowedContactSettings) => void;
+    /** delivered after the solve. either body may already be gone, so use only the supplied ids */
+    onContactRemoved?: (removed: BorrowedContactRemovedEvent) => void;
+    /** after the solve: an awake constraint whose force or torque reached its threshold this step, once a step, with its userData */
+    onJointThreshold?: (constraint: ConstraintId, userData: number) => void;
     /**
      * after the step: a body joined the active list, woken by the step or by a call since the last step. heard in the
      * order it happened, with onBodyDeactivated; here the world can be changed, and what that wakes is heard too
@@ -42,159 +55,71 @@ export type Listener = {
 };
 
 const activation = Low.ActivationEvent.create();
-const pair = Low.PairEvent.create();
-/** read from the world's buffers where they lie; its settings are what a hook is given to change */
-const contact = Low.ContactEvent.create();
 const removed = Low.ContactRemovedEvent.create();
-/** a contact's settings as the step has them, to tell whether a hook changed them */
-const settingsBefore = Low.ContactSettings.create();
-
-function sameVec3(a: Vec3, b: Vec3): boolean {
-    return a[0] === b[0] && a[1] === b[1] && a[2] === b[2];
-}
-
-function sameSettings(a: ContactSettings, b: ContactSettings): boolean {
-    return (
-        a.combinedFriction === b.combinedFriction &&
-        a.combinedRestitution === b.combinedRestitution &&
-        a.isSensor === b.isSensor &&
-        a.invMassScale1 === b.invMassScale1 &&
-        a.invMassScale2 === b.invMassScale2 &&
-        a.invInertiaScale1 === b.invInertiaScale1 &&
-        a.invInertiaScale2 === b.invInertiaScale2 &&
-        sameVec3(a.relativeLinearSurfaceVelocity, b.relativeLinearSurfaceVelocity) &&
-        sameVec3(a.relativeAngularSurfaceVelocity, b.relativeAngularSurfaceVelocity)
-    );
-}
-
-let failed = false;
-let failure: unknown;
-
-function fail(error: unknown): void {
-    if (failed) return;
-    failed = true;
-    failure = error;
-}
-
-/** the contact just read from `address` through a settings hook, its settings written back when the hook changed them */
-function changeSettings(address: number, hook: (contact: ContactEvent, settings: ContactSettings) => void): void {
-    try {
-        hook(contact, contact.settings);
-    } catch (error) {
-        fail(error);
-        return;
-    }
-    if (sameSettings(contact.settings, Low.ContactEvent.readSettings(settingsBefore, address))) return;
-    Low.ContactEvent.writeSettings(address, contact.settings);
-    Low.ContactEvent.setSettingsChanged(address, true);
-}
-
-/** the step's added or persisted contacts, each read where it lies, through the validate hook and a settings hook */
-function handleContacts(
-    events: Low.WorldEvents,
-    persisted: boolean,
-    validate: Listener['onContactValidate'],
-    hook: ((contact: ContactEvent, settings: ContactSettings) => void) | undefined,
-): void {
-    const count = persisted ? Low.WorldEvents.contactsPersistedLength(events) : Low.WorldEvents.contactsAddedLength(events);
-    for (let i = 0; i < count && !failed; i++) {
-        const address = persisted
-            ? Low.WorldEvents.contactsPersistedAddress(events, i)
-            : Low.WorldEvents.contactsAddedAddress(events, i);
-        Low.ContactEvent.read(contact, address);
-        if (validate !== undefined) {
-            let keep = true;
-            try {
-                keep = validate(contact);
-            } catch (error) {
-                fail(error);
-            }
-            if (!keep) {
-                Low.ContactEvent.setRejected(address, true);
-                continue;
-            }
-        }
-        if (hook !== undefined && !failed) changeSettings(address, hook);
-    }
-}
+const joint = Low.JointEvent.create();
 
 const NO_LISTENER: Listener = Object.freeze({});
 
-/** a step, its hooks run between its phases */
+/** a step, its hooks called by the wasm as it finds pairs and contacts */
 export function stepWith(world: World, listener: Listener | undefined, deltaTime: number): void {
     const hooks = listener ?? NO_LISTENER;
-    const { onBodyPairValidate, onContactValidate, onContactAdded, onContactPersisted, onContactRemoved } = hooks;
-    failed = false;
-    failure = undefined;
-    if (
-        onBodyPairValidate === undefined &&
-        onContactValidate === undefined &&
-        onContactAdded === undefined &&
-        onContactPersisted === undefined
-    ) {
-        Low.World.step(world, deltaTime);
-    } else {
-        Low.World.stepBegin(world, deltaTime);
-        const events = Low.World.events(world);
-        // each find appends the pairs of the bodies the last narrowphase woke
-        let pairsRead = 0;
-        do {
-            Low.World.findPairs(world);
-            if (onBodyPairValidate !== undefined) {
-                for (const count = Low.WorldEvents.pairsLength(events); pairsRead < count && !failed; pairsRead++) {
-                    const address = Low.WorldEvents.pairsAddress(events, pairsRead);
-                    Low.PairEvent.read(pair, address);
-                    let collide = true;
-                    try {
-                        collide = onBodyPairValidate(pair.bodyIdA, pair.bodyIdB);
-                    } catch (error) {
-                        fail(error);
-                    }
-                    if (!collide) Low.PairEvent.setRejected(address, true);
-                }
-            }
-            Low.World.narrowphase(world);
-        } while (Low.WorldEvents.woken(events) > 0);
-
-        if (onContactValidate !== undefined || onContactAdded !== undefined) {
-            handleContacts(events, false, onContactValidate, onContactAdded);
-        }
-        if (onContactValidate !== undefined || onContactPersisted !== undefined) {
-            handleContacts(events, true, onContactValidate, onContactPersisted);
-        }
-        Low.World.solve(world);
-        Low.World.stepEnd(world);
-    }
-    if (onContactRemoved !== undefined) {
-        const events = Low.World.events(world);
-        const count = Low.WorldEvents.contactsRemovedLength(events);
-        for (let i = 0; i < count && !failed; i++) {
-            Low.WorldEvents.readContactsRemoved(removed, events, i);
-            try {
+    const { onContactRemoved } = hooks;
+    try {
+        stepWithHooks(world, deltaTime, hooks, onContactRemoved !== undefined);
+        if (onContactRemoved !== undefined) {
+            const count = Low.World.contactsRemovedCount(world);
+            const first = Low.World.contactsRemoved(world);
+            for (let i = 0; i < count; i++) {
+                Low.ContactRemovedEvent.read(removed, first + i * Low.ContactRemovedEvent.size);
                 onContactRemoved(removed);
-            } catch (error) {
-                fail(error);
             }
         }
-    }
-    const { onBodyActivated, onBodyDeactivated } = hooks;
-    if (onBodyActivated !== undefined || onBodyDeactivated !== undefined) {
-        // the count read each time round: a hook that wakes a body records another change
-        for (let i = 0; i < Low.Activation.events(world) && !failed; i++) {
-            Low.Activation.readEvent(activation, world, i);
-            const hook = activation.activated !== 0 ? onBodyActivated : onBodyDeactivated;
-            if (hook === undefined) continue;
-            try {
-                hook(activation.body);
-            } catch (error) {
-                fail(error);
+        const { onJointThreshold } = hooks;
+        if (onJointThreshold !== undefined) {
+            const count = Low.World.jointEventsCount(world);
+            const first = Low.World.jointEvents(world);
+            for (let i = 0; i < count; i++) {
+                Low.JointEvent.read(joint, first + i * Low.JointEvent.size);
+                onJointThreshold(joint.constraintId, joint.userData);
             }
         }
+        const { onBodyActivated, onBodyDeactivated } = hooks;
+        if (onBodyActivated !== undefined || onBodyDeactivated !== undefined) {
+            for (let i = 0; i < Low.Activation.events(world); i++) {
+                Low.Activation.readEvent(activation, world, i);
+                const hook = activation.activated !== 0 ? onBodyActivated : onBodyDeactivated;
+                hook?.(activation.body);
+            }
+        }
+    } finally {
+        Low.Activation.clear(world);
     }
-    Low.Activation.clear(world);
-    if (failed) {
-        const error = failure;
-        failure = undefined;
-        throw error;
-    }
+}
+
+/** a ContactBeginEvent for getContactBeginEventAt to fill, made once and reused */
+export function createContactBeginEvent(): ContactBeginEvent {
+    return Low.ContactBeginEvent.create();
+}
+
+/** a ContactEndEvent for getContactEndEventAt to fill, made once and reused */
+export function createContactEndEvent(): ContactEndEvent {
+    return Low.ContactEndEvent.create();
+}
+
+/** the manifolds of bodies observing contacts that began touching in the last step, until the next */
+export function getContactBeginEventCount(world: World): number {
+    return Low.World.contactBeginEventsCount(world);
+}
+
+export function getContactBeginEventAt(out: ContactBeginEvent, world: World, index: number): ContactBeginEvent {
+    return Low.ContactBeginEvent.read(out, Low.World.contactBeginEvents(world) + index * Low.ContactBeginEvent.size);
+}
+
+/** the manifolds that ended in the last step, or since the step before it: a removed body's are in the next step's */
+export function getContactEndEventCount(world: World): number {
+    return Low.World.contactEndEventsCount(world);
+}
+
+export function getContactEndEventAt(out: ContactEndEvent, world: World, index: number): ContactEndEvent {
+    return Low.ContactEndEvent.read(out, Low.World.contactEndEvents(world) + index * Low.ContactEndEvent.size);
 }

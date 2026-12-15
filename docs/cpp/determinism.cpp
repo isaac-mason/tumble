@@ -6,16 +6,18 @@
 using namespace tumble;
 
 /** the pile's hash, the same natively, in the wasm, and through the js package */
-static constexpr uint32_t PILE_HASH = 0x2a2c339cu;
+static constexpr uint32_t PILE_HASH = 0x78338644u;
 
-static World *make_pile(Shape *ground_shape, Shape *ball_shape) {
+static constexpr int PILE_BODIES = 21;
+
+static World *make_pile(Shape *ground_shape, Shape *ball_shape, BodyId (&ids)[PILE_BODIES]) {
     WorldSettings settings = world_settings::create();
     const uint32_t moving = world_settings::add_object_layer(settings, world_settings::add_broadphase_layer(settings));
     const uint32_t not_moving = world_settings::add_object_layer(settings, world_settings::add_broadphase_layer(settings));
     world_settings::enable_collision(settings, moving, moving);
     world_settings::enable_collision(settings, moving, not_moving);
     World *world = world::create(settings);
-    rigid_body::create(*world, {
+    ids[0] = rigid_body::create(*world, {
         .shape = ground_shape,
         .object_layer = not_moving,
         .motion_type = MotionType::STATIC,
@@ -26,7 +28,7 @@ static World *make_pile(Shape *ground_shape, Shape *ball_shape) {
         const float x = 0.0625f * (float)(i % 3);
         const float y = 0.625f + 1.125f * (float)i;
         const float z = 0.03125f * (float)(i % 4);
-        rigid_body::create(*world, {
+        ids[1 + i] = rigid_body::create(*world, {
             .shape = ball_shape,
             .object_layer = moving,
             .motion_type = MotionType::DYNAMIC,
@@ -44,18 +46,21 @@ int main() {
     /* SNIPPET_START: replay */
     // the same scene, built in the same order and stepped the same way, gives exactly the same
     // result. this holds in another world, another run, another machine, or the browser
-    World *first = make_pile(ground_shape, ball_shape);
-    World *second = make_pile(ground_shape, ball_shape);
+    BodyId first_ids[PILE_BODIES], second_ids[PILE_BODIES];
+    World *first = make_pile(ground_shape, ball_shape, first_ids);
+    World *second = make_pile(ground_shape, ball_shape, second_ids);
     for (int i = 0; i < 300; i++) {
         world::step(*first, 1.0f / 60.0f);
         world::step(*second, 1.0f / 60.0f);
     }
     bool same = true;
-    for (uint32_t i = 0; i < first->bodies.pool.length; i++) {
-        const RigidBody &a = *first->bodies.pool[i];
-        const RigidBody &b = *second->bodies.pool[i];
-        if (memcmp(&a.position, &b.position, sizeof(Float3)) != 0) same = false;
-        if (memcmp(&a.quaternion, &b.quaternion, sizeof(Float4)) != 0) same = false;
+    for (int i = 0; i < PILE_BODIES; i++) {
+        const Vec3f a_position = rigid_body::get_position(*first, first_ids[i]);
+        const Vec3f b_position = rigid_body::get_position(*second, second_ids[i]);
+        const Quatf a_quaternion = rigid_body::get_quaternion(*first, first_ids[i]);
+        const Quatf b_quaternion = rigid_body::get_quaternion(*second, second_ids[i]);
+        if (memcmp(&a_position, &b_position, sizeof(Vec3f)) != 0) same = false;
+        if (memcmp(&a_quaternion, &b_quaternion, sizeof(Quatf)) != 0) same = false;
     }
     printf("%s\n", same ? "bit for bit the same" : "they differ");
     /* SNIPPET_END: replay */
@@ -69,10 +74,11 @@ int main() {
             hash *= 16777619u;
         }
     };
-    for (uint32_t i = 0; i < first->bodies.pool.length; i++) {
-        const RigidBody &body = *first->bodies.pool[i];
-        const float values[7] = {vec3f::x(body.position),   vec3f::y(body.position),   vec3f::z(body.position),  quatf::x(body.quaternion),
-                                 quatf::y(body.quaternion), quatf::z(body.quaternion), quatf::w(body.quaternion)};
+    for (int i = 0; i < PILE_BODIES; i++) {
+        const Vec3f position = rigid_body::get_position(*first, first_ids[i]);
+        const Quatf quaternion = rigid_body::get_quaternion(*first, first_ids[i]);
+        const float values[7] = {vec3f::x(position),   vec3f::y(position),   vec3f::z(position),  quatf::x(quaternion),
+                                 quatf::y(quaternion), quatf::z(quaternion), quatf::w(quaternion)};
         for (float value : values) {
             uint32_t bits;
             memcpy(&bits, &value, sizeof bits);

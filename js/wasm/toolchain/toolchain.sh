@@ -32,12 +32,12 @@ SIMD_FEATURE="-msimd128"
 [ "${SIMD:-1}" = 0 ] && SIMD_FEATURE=""
 FEATURES="$SIMD_FEATURE -mbulk-memory -mnontrapping-fptoint -msign-ext"
 OPT="${WASM_OPT_LEVEL:--O3}"
-COMMON="--target=wasm32 $OPT $FEATURES -nostdlib -nostdlibinc -ffreestanding -fvisibility=hidden -fno-exceptions -fno-rtti -fno-threadsafe-statics -fno-fast-math"
+COMMON="--target=wasm32 $OPT -flto $FEATURES -nostdlib -nostdlibinc -ffreestanding -fvisibility=hidden -fno-exceptions -fno-rtti -fno-threadsafe-statics -fno-fast-math"
 # -Wglobal-constructors: a static needing a constructor would put a constructor list in the
 # module, and with no entry point the linker then runs that list on every export call.
 CXXFLAGS="$COMMON -std=c++20 -Wall -Wextra -Werror -Wglobal-constructors -I$ROOT -I$ROOT/js"
 
-LDFLAGS="--no-entry --import-memory --export-dynamic --export=__heap_base --export=__data_end --stack-first -z stack-size=1048576"
+LDFLAGS="--lto-O3 --no-entry --import-memory --export-dynamic --export=__heap_base --export=__data_end --stack-first -z stack-size=1048576"
 
 OBJS=""
 
@@ -81,6 +81,6 @@ link_wasm() {
         "$WASM_LD" $LDFLAGS -o "$out" $OBJS || exit 1
     else
         "$WASM_LD" $LDFLAGS --strip-debug -o "$out" $OBJS || exit 1
-        "$WASM_OPT" $OPT --strip-debug --enable-simd --enable-bulk-memory --enable-nontrapping-float-to-int --enable-sign-ext "$out" -o "$out" || exit 1
+        "$WASM_OPT" $OPT --one-caller-inline-max-function-size=1000 --strip-debug --strip-producers --strip-target-features --enable-simd --enable-bulk-memory --enable-nontrapping-float-to-int --enable-sign-ext "$out" -o "$out" || exit 1
     fi
 }

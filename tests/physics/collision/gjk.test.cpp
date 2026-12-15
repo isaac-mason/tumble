@@ -13,12 +13,12 @@
 static constexpr float FLOAT_MAX = __FLT_MAX__;
 static constexpr float TOLERANCE = 1e-4f;
 
-/** a sphere support: include mode rounds the origin by the radius, exclude mode reports it instead. */
+/** a sphere support: with the radius included the origin is rounded by it, otherwise it is reported instead. */
 static Support sphere_support(float radius, bool include_radius) {
     Support s = support::create();
     s.get_support = support::sphere_support;
-    s.sphere.radius = include_radius ? radius : 0.0f;
-    s.convex_radius = include_radius ? 0.0f : radius;
+    s.add_radius = include_radius ? radius : 0.0f;
+    s.radius = include_radius ? 0.0f : radius;
     return s;
 }
 
@@ -43,6 +43,17 @@ static GjkClosestPoints closest(Support &a, Support &b) {
     GjkClosestPoints out = gjk::create_gjk_closest_points();
     gjk::closest_points(out, a, b, TOLERANCE, vec3f::make(1.0f, 0.0f, 0.0f), FLOAT_MAX);
     return out;
+}
+
+void test_gjk_capsule_axis_above_large_box(TestCtx &ctx) {
+    Support floor = box_support({50.0f, 1.0f, 50.0f});
+    const Vec3f endpoints[2] = {vec3f::make(0.236660287f, 1.02480102f, 1.60914469f), vec3f::make(-0.139053926f, 1.0408535f, 1.74545741f)};
+    Support axis;
+    support::set_polygon_support(axis, endpoints, 2);
+    const Vec3f center = vec3f::scale(vec3f::add(endpoints[0], endpoints[1]), 0.5f);
+    GjkClosestPoints result = gjk::create_gjk_closest_points();
+    gjk::closest_points(result, floor, axis, 100.0f * scalar::FLOAT_EPSILON, center, 0.08f * 0.08f);
+    CHECK_NEAR(ctx, scalar::sqrt(result.squared_distance), 0.02480102f, 1e-5f);
 }
 
 void test_gjk_spheres_apart(TestCtx &ctx) {
@@ -73,13 +84,13 @@ void test_gjk_spheres_apart(TestCtx &ctx) {
         Support b = sphere_support(radius_b, false);
         place(b, centre_b);
         const GjkClosestPoints result = closest(a, b);
-        CHECK_NEAR(ctx, scalar::sqrt(result.squared_distance) - a.convex_radius - b.convex_radius, gap, 1e-5f);
+        CHECK_NEAR(ctx, scalar::sqrt(result.squared_distance) - a.radius - b.radius, gap, 1e-5f);
         CHECK(ctx, near3(result.point_a, 0, 0, 0, 1e-5f));
         CHECK(ctx, near3(result.point_b, vec3f::load(centre_b), 1e-5f));
         const Vec3f n = unit(result.penetration_axis);
         CHECK(ctx, near3(n, axis, 1e-5f));
-        const Vec3f on_a = vec3f::scale_and_add(result.point_a, n, a.convex_radius);
-        const Vec3f on_b = vec3f::scale_and_add(result.point_b, n, -b.convex_radius);
+        const Vec3f on_a = vec3f::scale_and_add(result.point_a, n, a.radius);
+        const Vec3f on_b = vec3f::scale_and_add(result.point_b, n, -b.radius);
         CHECK(ctx, near3(on_a, surface_a, 1e-5f));
         CHECK(ctx, near3(on_b, surface_b, 1e-5f));
     }
@@ -135,7 +146,7 @@ void test_gjk_rotated_box_vs_sphere(TestCtx &ctx) {
     place(b, rotation, {3.0f, 0.0f, 0.0f});
     const GjkClosestPoints result = closest(a, b);
     const float edge_x = 3.0f - scalar::sqrt(2.0f);
-    CHECK_NEAR(ctx, scalar::sqrt(result.squared_distance) - a.convex_radius, edge_x - 0.5f, 1e-5f);
+    CHECK_NEAR(ctx, scalar::sqrt(result.squared_distance) - a.radius, edge_x - 0.5f, 1e-5f);
     CHECK_NEAR(ctx, vec3f::x(result.point_b), edge_x, 1e-5f);
     CHECK_NEAR(ctx, vec3f::y(result.point_b), 0.0f, 1e-5f);
     CHECK_NEAR(ctx, vec3f::z(result.point_b), 0.0f, 1e-5f);
@@ -144,7 +155,7 @@ void test_gjk_rotated_box_vs_sphere(TestCtx &ctx) {
     rotation = stored_axis_angle(vec3f::make(1.0f, 0.0f, 0.0f), scalar::PI * 0.25f);
     place(b, rotation, {3.0f, 0.0f, 0.0f});
     const GjkClosestPoints face = closest(a, b);
-    CHECK_NEAR(ctx, scalar::sqrt(face.squared_distance) - a.convex_radius, 1.5f, 1e-5f);
+    CHECK_NEAR(ctx, scalar::sqrt(face.squared_distance) - a.radius, 1.5f, 1e-5f);
 }
 
 void test_gjk_point_vs_box(TestCtx &ctx) {
@@ -221,11 +232,11 @@ void test_gjk_cast_shape(TestCtx &ctx) {
     // the box rounded by 0.05 as the narrowphase passes it
     Support sphere = sphere_support(0.5f, false);
     Support box = box_support({0.95f, 0.95f, 0.95f});
-    box.convex_radius = 0.05f;
+    box.radius = 0.05f;
 
     Mat4f a_to_b = translation(vec3f::make(-5.0f, 0.2f, -0.1f));
     GjkCastShapeResult result = gjk::create_gjk_cast_shape_result();
-    gjk::cast_shape(result, a_to_b, sphere, box, vec3f::make(10, 0, 0), TOLERANCE, sphere.convex_radius, box.convex_radius, 1.0f);
+    gjk::cast_shape(result, a_to_b, sphere, box, vec3f::make(10, 0, 0), TOLERANCE, sphere.radius, box.radius, 1.0f);
     CHECK(ctx, result.hit);
     // first touch with the sphere's centre at x = -1.5: 3.5 of the 10
     CHECK_NEAR(ctx, result.lambda, 0.35f, 1e-4f);
@@ -237,27 +248,27 @@ void test_gjk_cast_shape(TestCtx &ctx) {
     CHECK(ctx, near3(unit(result.separating_axis), 1, 0, 0, 1e-3f));
 
     // sweeping past
-    gjk::cast_shape(result, a_to_b, sphere, box, vec3f::make(0, 10, 0), TOLERANCE, sphere.convex_radius, box.convex_radius, 1.0f);
+    gjk::cast_shape(result, a_to_b, sphere, box, vec3f::make(0, 10, 0), TOLERANCE, sphere.radius, box.radius, 1.0f);
     CHECK(ctx, !result.hit);
     // stopping short
-    gjk::cast_shape(result, a_to_b, sphere, box, vec3f::make(3, 0, 0), TOLERANCE, sphere.convex_radius, box.convex_radius, 1.0f);
+    gjk::cast_shape(result, a_to_b, sphere, box, vec3f::make(3, 0, 0), TOLERANCE, sphere.radius, box.radius, 1.0f);
     CHECK(ctx, !result.hit);
 
     // a box (exclude mode) sweeping down onto a sphere: its bottom face at y = 2 - 0.5, the sphere top at 1
     Support falling = box_support({0.45f, 0.45f, 0.45f});
-    falling.convex_radius = 0.05f;
+    falling.radius = 0.05f;
     Support ball = sphere_support(1.0f, false);
     a_to_b = translation(vec3f::make(0.0f, 2.0f, 0.0f));
-    gjk::cast_shape(result, a_to_b, falling, ball, vec3f::make(0, -2, 0), TOLERANCE, falling.convex_radius, ball.convex_radius, 1.0f);
+    gjk::cast_shape(result, a_to_b, falling, ball, vec3f::make(0, -2, 0), TOLERANCE, falling.radius, ball.radius, 1.0f);
     CHECK(ctx, result.hit);
     CHECK_NEAR(ctx, result.lambda, 0.25f, 1e-4f);
     CHECK(ctx, near3(result.point_b, 0.0f, 1.0f, 0.0f, 1e-3f));
 }
 
-void test_gjk_convex_radius_contract(TestCtx &ctx) {
+void test_gjk_radius_contract(TestCtx &ctx) {
     dispatch::init();
 
-    Ref<Shape> box_shape = box::create({.half_extents = vec3f::make(1.0f, 2.0f, 1.5f), .convex_radius = 0.1f});
+    Ref<Shape> box_shape = box::create({.half_extents = vec3f::make(1.0f, 2.0f, 1.5f)});
     Ref<Shape> sphere_shape = sphere::create({.radius = 0.5f});
     const Float3 unit_scale = {1.0f, 1.0f, 1.0f};
 
@@ -268,19 +279,18 @@ void test_gjk_convex_radius_contract(TestCtx &ctx) {
     for (uint32_t i = 0; i < 3; i++) {
         float distances[2];
         for (uint32_t mode = 0; mode < 2; mode++) {
-            const SupportFunctionMode m = mode == 0 ? SupportFunctionMode::INCLUDE_CONVEX_RADIUS : SupportFunctionMode::EXCLUDE_CONVEX_RADIUS;
             Support a = support::create();
             Support b = support::create();
-            box::set_support(a, box_shape, m, vec3f::load(unit_scale));
-            sphere::set_support(b, sphere_shape, m, vec3f::load(unit_scale));
+            box::set_support(a, box_shape, vec3f::load(unit_scale));
+            sphere::set_support(b, sphere_shape, vec3f::load(unit_scale));
+            if (mode == 0) support::include_radius(b);
             place(b, centres[i]);
             const GjkClosestPoints result = closest(a, b);
-            distances[mode] = scalar::sqrt(result.squared_distance) - a.convex_radius - b.convex_radius;
-            if (mode == 1) CHECK(ctx, a.convex_radius == 0.05f && b.convex_radius == 0.5f);
+            distances[mode] = scalar::sqrt(result.squared_distance) - a.radius - b.radius;
+            if (mode == 1) CHECK(ctx, a.radius == 0.0f && b.radius == 0.5f);
         }
-        CHECK_NEAR(ctx, distances[0], gaps[i], 1e-3f);
+        CHECK_NEAR(ctx, distances[0], gaps[i], 1e-4f);
         CHECK_NEAR(ctx, distances[1], gaps[i], 1e-4f);
-        CHECK_NEAR(ctx, distances[0], distances[1], 1e-3f);
     }
 
     box_shape = nullptr;

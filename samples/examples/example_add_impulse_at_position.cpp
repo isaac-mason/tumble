@@ -24,7 +24,7 @@ static struct {
     float hit_shown_for;
 } state;
 
-static RigidBody *add_body(App &app, Shape *shape, Float3 position, bool dynamic) {
+static BodyId add_body(App &app, Shape *shape, Float3 position, bool dynamic) {
     RigidBodySettings settings;
     settings.shape = shape;
     settings.object_layer = dynamic ? state.layers.moving : state.layers.not_moving;
@@ -41,7 +41,7 @@ static void init(App &app) {
     state.hit_shown_for = 0.0f;
     app.world = app::create_world(state.layers);
     add_body(app, app::keep(app, box::create({.half_extents = vec3f::make(30.0f, 0.5f, 30.0f)})), {0.0f, -0.5f, 0.0f}, false);
-    add_body(app, app::keep(app, box::create({.half_extents = vec3f::splat(1.0f), .convex_radius = 0.05f})), {-3.0f, 2.0f, 0.0f}, true);
+    add_body(app, app::keep(app, box::create({.half_extents = vec3f::splat(1.0f)})), {-3.0f, 2.0f, 0.0f}, true);
     add_body(app, app::keep(app, sphere::create({.radius = 1.0f})), {3.0f, 2.0f, 0.0f}, true);
     state.collector = cast_ray::create_collector(CollectorKind::CLOSEST);
     state.filter = filter::create(app.world->settings.layers);
@@ -62,8 +62,8 @@ static void update(App &app, float delta_time) {
                     {vec3f::load(ray.origin), vec3f::load(ray.direction), MAX_DISTANCE}, state.filter);
     const CastRayHit *hit = cast_ray::hit(state.collector);
     if (hit == nullptr) return;
-    RigidBody *body = rigid_body::get(*app.world, hit->body_id_b);
-    if (body == nullptr || body->motion_type != MotionType::DYNAMIC) return;
+    const BodyId body = hit->body_id_b;
+    if (!rigid_body::is_valid(*app.world, body) || rigid_body::get_motion_type(*app.world, body) != MotionType::DYNAMIC) return;
 
     // pushed along the ray, where it hit
     const Float3 position = vec::scale_and_add(ray.origin, ray.direction, hit->fraction * MAX_DISTANCE);

@@ -8,13 +8,13 @@ TUMBLE_NAMESPACE_BEGIN
 
 namespace broadphase_query {
 
-static void visit_overlap(BodyVisitor *visitor, RigidBody *body) {
+static void visit_overlap(BodyVisitor *visitor, const RigidBody *body) {
     BodyCollector &collector = *static_cast<BodyCollector *>(visitor->context);
     add_hit(collector, body->id);
     visitor->should_exit = should_early_out(collector);
 }
 
-static void visit_cast(BodyVisitor *visitor, RigidBody *body) {
+static void visit_cast(BodyVisitor *visitor, const RigidBody *body) {
     BodyCastCollector &collector = *static_cast<BodyCastCollector *>(visitor->context);
     // the walk visits a body it could not cull, which may lie at or past the collector's bound
     if (visitor->fraction >= collector.early_out_fraction) return;
@@ -31,32 +31,38 @@ static BodyVisitor cast_visitor(BodyCastCollector &collector) {
     return visitor;
 }
 
-void cast_ray(World &world, BodyCastCollector &collector, const Rayf &ray, const Filter &filter) {
+void cast_ray(const World &world, BodyCastCollector &collector, const Rayf &ray, const Filter &filter) {
+    TUMBLE_ASSERT(!world::is_stepping(world));
     BodyVisitor visitor = cast_visitor(collector);
     broadphase::cast_ray(world.broadphase, world.bodies, ray, filter, visitor);
 }
 
-void collide_aabb(World &world, BodyCollector &collector, const AABox &box, const Filter &filter) {
+void collide_aabb(const World &world, BodyCollector &collector, const AABox &box, const Filter &filter) {
+    TUMBLE_ASSERT(!world::is_stepping(world));
     BodyVisitor visitor = overlap_visitor(collector);
     broadphase::intersect_aabb(world.broadphase, world.bodies, box, filter, visitor);
 }
 
-void collide_sphere(World &world, BodyCollector &collector, Vec3f center, float radius, const Filter &filter) {
+void collide_sphere(const World &world, BodyCollector &collector, Vec3f center, float radius, const Filter &filter) {
+    TUMBLE_ASSERT(!world::is_stepping(world));
     BodyVisitor visitor = overlap_visitor(collector);
     broadphase::intersect_sphere(world.broadphase, world.bodies, center, radius, filter, visitor);
 }
 
-void collide_point(World &world, BodyCollector &collector, Vec3f point, const Filter &filter) {
+void collide_point(const World &world, BodyCollector &collector, Vec3f point, const Filter &filter) {
+    TUMBLE_ASSERT(!world::is_stepping(world));
     BodyVisitor visitor = overlap_visitor(collector);
     broadphase::intersect_point(world.broadphase, world.bodies, point, filter, visitor);
 }
 
-void collide_oriented_box(World &world, BodyCollector &collector, const OrientedBox &box, const Filter &filter) {
+void collide_oriented_box(const World &world, BodyCollector &collector, const OrientedBox &box, const Filter &filter) {
+    TUMBLE_ASSERT(!world::is_stepping(world));
     BodyVisitor visitor = overlap_visitor(collector);
     broadphase::intersect_oriented_box(world.broadphase, world.bodies, box, filter, visitor);
 }
 
-void cast_aabb(World &world, BodyCastCollector &collector, const AABox &box, Vec3f displacement, const Filter &filter) {
+void cast_aabb(const World &world, BodyCastCollector &collector, const AABox &box, Vec3f displacement, const Filter &filter) {
+    TUMBLE_ASSERT(!world::is_stepping(world));
     BodyVisitor visitor = cast_visitor(collector);
     broadphase::cast_aabb(world.broadphase, world.bodies, box, displacement, filter, visitor);
 }

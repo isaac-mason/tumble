@@ -17,6 +17,7 @@
 #include "sokol_time.h"
 #include "tumble/physics/body/bodies.h"
 #include "tumble/physics/shapes/dispatch.h"
+#include "tumble/physics/update.h"
 
 using namespace tumble;
 
@@ -57,33 +58,34 @@ Shape *keep(App &app, Shape *shape) {
 }
 
 /** the body's pose as the renderer keeps it */
-static BodyPose stored_pose(const RigidBody &body) {
+static BodyPose stored_pose(const World &world, BodyId body) {
     BodyPose out;
-    vec3f::store(out.position, body.position);
-    quatf::store(out.quaternion, body.quaternion);
+    vec3f::store(out.position, rigid_body::get_position(world, body));
+    quatf::store(out.quaternion, rigid_body::get_quaternion(world, body));
     return out;
 }
 
-BodyPose pose(const App &app, const RigidBody &body) {
-    const BodyPose now = stored_pose(body);
-    const uint32_t index = body.index;
+BodyPose pose(const App &app, BodyId body) {
+    const BodyPose now = stored_pose(*app.world, body);
+    const uint32_t index = body_id::index(body);
     if (app.alpha >= 1.0f || index >= app.step_poses.length || app.step_sequences[index] != app.world->bodies.sequences[index]) return now;
     const BodyPose &before = app.step_poses[index];
     return {vec::lerp(before.position, now.position, app.alpha), vec::quat_slerp(before.quaternion, now.quaternion, app.alpha)};
 }
 
-void snap(App &app, const RigidBody &body) {
-    if (body.index >= app.step_poses.length) return;
-    app.step_poses[body.index] = stored_pose(body);
-    app.step_sequences[body.index] = app.world->bodies.sequences[body.index];
+void snap(App &app, BodyId body) {
+    const uint32_t index = body_id::index(body);
+    if (index >= app.step_poses.length) return;
+    app.step_poses[index] = stored_pose(*app.world, body);
+    app.step_sequences[index] = app.world->bodies.sequences[index];
 }
 
 Float3 blend(const App &app, Float3 before, Float3 now) { return app.alpha >= 1.0f ? now : vec::lerp(before, now, app.alpha); }
 
 Float4 blend(const App &app, Float4 before, Float4 now) { return app.alpha >= 1.0f ? now : vec::quat_slerp(before, now, app.alpha); }
 
-void set_color(App &app, const RigidBody *body, Color color) {
-    const uint32_t index = body_id::index(body->id);
+void set_color(App &app, BodyId body, Color color) {
+    const uint32_t index = body_id::index(body);
     while (app.body_colors.length <= index) app.body_colors.push(color::make(0, 0, 0, 0));
     app.body_colors[index] = color;
 }
@@ -229,25 +231,26 @@ void shutdown() {
 static uint8_t channel(float value) { return (uint8_t)(value * 255.0f + 0.5f); }
 
 /** sleeping bodies darker, statics grey: the debug colour modes, for solid meshes */
-static Color body_color(const RigidBody &body) {
-    const uint32_t index = body_id::index(body.id);
+static Color body_color(const World &world, BodyId body) {
+    const uint32_t index = body_id::index(body);
+    const MotionType motion_type = rigid_body::get_motion_type(world, body);
     Color color;
     if (index < state.body_colors.length && state.body_colors[index].a > 0) {
         color = state.body_colors[index];
-    } else if (body.motion_type == MotionType::STATIC) {
+    } else if (motion_type == MotionType::STATIC) {
         color = color::make(115, 115, 120);
-    } else if (body.motion_type == MotionType::KINEMATIC) {
+    } else if (motion_type == MotionType::KINEMATIC) {
         color = color::make(140, 191, 242);
     } else {
         const uint32_t hash = (index + 1) * 2654435761u;
         const auto pastel = [](uint32_t byte) { return channel(0.45f + 0.5f * (float)byte / 255.0f); };
         color = color::make(pastel((hash >> 8) & 255), pastel((hash >> 16) & 255), pastel((hash >> 24) & 255));
     }
-    if (body.motion_type == MotionType::DYNAMIC && rigid_body::is_sleeping(body)) {
+    if (motion_type == MotionType::DYNAMIC && rigid_body::is_sleeping(world, body)) {
         const auto dimmed = [](uint8_t byte) { return channel((float)byte / 255.0f * 0.6f); };
         color = color::make(dimmed(color.r), dimmed(color.g), dimmed(color.b), color.a);
     }
-    if (body.sensor && color.a > 89) color.a = 89;
+    if (rigid_body::is_sensor(world, body) && color.a > 89) color.a = 89;
     return color;
 }
 
@@ -268,10 +271,10 @@ static void draw_world(const World &world) {
     if (drawing.meshes) {
         for (uint32_t i = 0; i < world.bodies.pool.length; i++) {
             if (world.bodies.sequences[i] == bodies::SLOT_FREE) continue;
-            const RigidBody &body = *world.bodies.pool[i];
-            const GpuMesh mesh = renderer::mesh_of(state.renderer, body.shape);
+            const BodyId body = world.bodies.pool[i]->id;
+            const GpuMesh mesh = renderer::mesh_of(state.renderer, rigid_body::get_shape(world, body));
             const BodyPose drawn = app::pose(state, body);
-            renderer::mesh(state.renderer, mesh, matrix::compose(drawn.position, drawn.quaternion), body_color(body));
+            renderer::mesh(state.renderer, mesh, matrix::compose(drawn.position, drawn.quaternion), body_color(world, body));
         }
     }
     debug::clear(state.debug);
@@ -298,7 +301,7 @@ static void take_step_poses(App &app) {
     for (uint32_t i = 0; i < bodies.pool.length; i++) {
         app.step_sequences[i] = bodies.sequences[i];
         if (bodies.sequences[i] == bodies::SLOT_FREE) continue;
-        app::snap(app, *bodies.pool[i]);
+        app::snap(app, bodies.pool[i]->id);
     }
 }
 

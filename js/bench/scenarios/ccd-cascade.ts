@@ -37,7 +37,6 @@ export const ccdCascade = defineScenario({
         const plateShape = box.create({ halfExtents: [10, 0.1, 10] });
         const hullShape = convexHull.create({
             positions: convexBlobPositions(24, 1.5, rng),
-            convexRadius: 0.05,
         });
 
         for (let i = 0; i < BODY_COUNT; i++) {

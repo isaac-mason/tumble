@@ -32,7 +32,7 @@ int main() {
 
     // a box and a ball, dropped onto it
     Ref<Shape> box_shape = box::create({.half_extents = vec3f::splat(0.5f)});
-    RigidBody *box = rigid_body::create(*world, {
+    BodyId box = rigid_body::create(*world, {
         .shape = box_shape,
         .object_layer = moving,
         .motion_type = MotionType::DYNAMIC,
@@ -40,7 +40,7 @@ int main() {
     });
 
     Ref<Shape> ball_shape = sphere::create({.radius = 0.5f});
-    RigidBody *ball = rigid_body::create(*world, {
+    BodyId ball = rigid_body::create(*world, {
         .shape = ball_shape,
         .object_layer = moving,
         .motion_type = MotionType::DYNAMIC,
@@ -49,10 +49,12 @@ int main() {
 
     // two seconds at 60 steps a second
     for (int i = 0; i < 120; i++) world::step(*world, 1.0f / 60.0f);
-    printf("box at y %.2f, ball at y %.2f\n", vec3f::y(box->position), vec3f::y(ball->position));
+    const float box_height = vec3f::y(rigid_body::get_position(*world, box));
+    const float ball_height = vec3f::y(rigid_body::get_position(*world, ball));
+    printf("box at y %.2f, ball at y %.2f\n", box_height, ball_height);
     /* HIDE_START */
     // the box rests on the floor and the ball on the box or the floor, nothing fell through
-    if (vec3f::y(box->position) < 0.45f || vec3f::y(box->position) > 0.55f || vec3f::y(ball->position) < 0.45f) return 1;
+    if (box_height < 0.45f || box_height > 0.55f || ball_height < 0.45f) return 1;
     /* HIDE_END */
 
     // the world frees its bodies. your shapes are freed once nothing uses them

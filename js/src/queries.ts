@@ -38,45 +38,16 @@ class Pool<Hit> {
     /** stable, and allocation free once the pool has seen as many hits */
     sort(before: (a: Hit, b: Hit) => boolean): void {
         const hits = this.hits;
-        const count = hits.length;
-        for (let start = 0; start < count; start += MERGE_RUN)
-            insertionSort(hits, start, Math.min(start + MERGE_RUN, count), before);
-        if (count <= MERGE_RUN) return;
-        const scratch = this.#scratch;
-        while (scratch.length < count) scratch.push(hits[0]!);
-        let source = hits;
-        let target = scratch;
-        for (let width = MERGE_RUN; width < count; width *= 2) {
-            for (let start = 0; start < count; start += 2 * width) {
-                const middle = Math.min(start + width, count);
-                const stop = Math.min(start + 2 * width, count);
-                let left = start;
-                let right = middle;
-                for (let out = start; out < stop; out++) {
-                    if (left < middle && (right >= stop || !before(source[right]!, source[left]!))) target[out] = source[left++]!;
-                    else target[out] = source[right++]!;
-                }
-            }
-            const swap = source;
-            source = target;
-            target = swap;
+        for (let i = 1; i < hits.length; i++) {
+            const moving = hits[i]!;
+            if (!before(moving, hits[i - 1]!)) continue;
+            let j = i;
+            do {
+                hits[j] = hits[j - 1]!;
+                j--;
+            } while (j > 0 && before(moving, hits[j - 1]!));
+            hits[j] = moving;
         }
-        if (source !== hits) for (let i = 0; i < count; i++) hits[i] = source[i]!;
-    }
-    readonly #scratch: Hit[] = [];
-}
-
-const MERGE_RUN = 8;
-
-function insertionSort<Hit>(hits: Hit[], begin: number, end: number, before: (a: Hit, b: Hit) => boolean): void {
-    for (let i = begin + 1; i < end; i++) {
-        const moving = hits[i]!;
-        let j = i;
-        while (j > begin && before(moving, hits[j - 1]!)) {
-            hits[j] = hits[j - 1]!;
-            j--;
-        }
-        hits[j] = moving;
     }
 }
 
@@ -89,6 +60,29 @@ function rayDone(collector: { earlyOutFraction: number }): boolean {
 }
 function boundDone(collector: { earlyOutFraction: number }): boolean {
     return collector.earlyOutFraction <= -Low.UNBOUNDED_EARLY_OUT;
+}
+
+function collectHits<Hit extends { bodyIdB: BodyId }>(
+    collector: { earlyOutFraction: number; addHit(hit: Hit): void },
+    done: (collector: { earlyOutFraction: number }) => boolean,
+    bodyFilter: Filter['bodyFilter'],
+    count: number,
+    scratch: Pool<Hit>,
+    read: (hit: Hit, offset: number) => void,
+    start = 0,
+    stride = 1,
+): void {
+    const hits = scratch.hits;
+    const first = hits.length;
+    try {
+        for (let i = 0; i < count; i++) read(scratch.next(), start + i * stride);
+        for (let i = first; i < first + count && !done(collector); i++) {
+            const hit = hits[i]!;
+            if (bodyFilter === null || bodyFilter(hit.bodyIdB)) collector.addHit(hit);
+        }
+    } finally {
+        while (hits.length > first) hits.pop();
+    }
 }
 
 export type CastRaySettings = Low.CastRaySettings;
@@ -188,7 +182,7 @@ export function createAllCastRayCollector(): AllCastRayCollector {
     return new AllCastRayCollector();
 }
 
-const rayHit = Low.CastRayHit.create();
+const rayHits = new Pool(Low.CastRayHit.create);
 
 /** the ray from origin along the unit direction for length, its hits into the collector, which keeps any it had */
 export function castRay(
@@ -207,10 +201,7 @@ export function castRay(
     const count = Low.Query.castRay(world, kind, collector, settings, origin, direction, length, filter.layers, filter);
     Low.getWasm().check();
     const hits = Low.Query.castRayHits();
-    for (let i = 0; i < count && !rayDone(collector); i++) {
-        Low.CastRayHit.read(rayHit, hits + i * Low.CastRayHit.size);
-        if (bodyFilter === null || bodyFilter(rayHit.bodyIdB)) collector.addHit(rayHit);
-    }
+    collectHits(collector, rayDone, bodyFilter, count, rayHits, Low.CastRayHit.read, hits, Low.CastRayHit.size);
 }
 
 // cast shape
@@ -346,7 +337,7 @@ export function createAllCastShapeCollector(): AllCastShapeCollector {
     return new AllCastShapeCollector();
 }
 
-const shapeHit = Low.CastShapeHit.create();
+const shapeHits = new Pool(Low.CastShapeHit.create);
 
 /** the shape at the pose swept along the displacement, its hits into the collector, which keeps any it had */
 export function castShape(
@@ -378,10 +369,7 @@ export function castShape(
         filter,
     );
     Low.getWasm().check();
-    for (let i = 0; i < count && !boundDone(collector); i++) {
-        Low.Query.readCastShapeHit(shapeHit, i);
-        if (bodyFilter === null || bodyFilter(shapeHit.bodyIdB)) collector.addHit(shapeHit);
-    }
+    collectHits(collector, boundDone, bodyFilter, count, shapeHits, Low.Query.readCastShapeHit);
 }
 
 // collide shape
@@ -490,7 +478,7 @@ export function createAllCollideShapeCollector(): AllCollideShapeCollector {
     return new AllCollideShapeCollector();
 }
 
-const collideHit = Low.CollideShapeHit.create();
+const collideHits = new Pool(Low.CollideShapeHit.create);
 
 function collide(
     world: World,
@@ -521,10 +509,7 @@ function collide(
         filter,
     );
     Low.getWasm().check();
-    for (let i = 0; i < count && !boundDone(collector); i++) {
-        Low.Query.readCollideShapeHit(collideHit, i);
-        if (bodyFilter === null || bodyFilter(collideHit.bodyIdB)) collector.addHit(collideHit);
-    }
+    collectHits(collector, boundDone, bodyFilter, count, collideHits, Low.Query.readCollideShapeHit);
 }
 
 /** the shape at the pose against the world, its hits into the collector, which keeps any it had */
@@ -617,7 +602,7 @@ export function createAllCollidePointCollector(): AllCollidePointCollector {
     return new AllCollidePointCollector();
 }
 
-const pointHit = Low.CollidePointHit.create();
+const pointHits = new Pool(Low.CollidePointHit.create);
 
 /** the bodies whose shapes hold the point, into the collector, which keeps any it had */
 export function collidePoint(
@@ -634,8 +619,5 @@ export function collidePoint(
     const count = Low.Query.collidePoint(world, kind, settings, point, filter.layers, filter);
     Low.getWasm().check();
     const hits = Low.Query.collidePointHits();
-    for (let i = 0; i < count && !boundDone(collector); i++) {
-        Low.CollidePointHit.read(pointHit, hits + i * Low.CollidePointHit.size);
-        if (bodyFilter === null || bodyFilter(pointHit.bodyIdB)) collector.addHit(pointHit);
-    }
+    collectHits(collector, boundDone, bodyFilter, count, pointHits, Low.CollidePointHit.read, hits, Low.CollidePointHit.size);
 }

@@ -7,6 +7,34 @@
 
 namespace hull = convex_hull_builder;
 
+static bool contains_face(const ConvexHullBuilder &builder, const int32_t *indices, uint32_t num_indices) {
+    for (uint32_t i = 0; i < builder.faces.length; i++) {
+        const int32_t first_edge = builder.face_pool[builder.faces[i]].first_edge;
+        if (first_edge == -1) continue;
+        int32_t first_index = -1;
+        for (uint32_t k = 0; k < num_indices; k++) {
+            if (indices[k] == builder.edge_pool[first_edge].start_idx) {
+                first_index = (int32_t)k;
+                break;
+            }
+        }
+        if (first_index != -1) {
+            uint32_t matches = 0;
+            int32_t edge = first_edge;
+            uint32_t index_pos = (uint32_t)first_index;
+            do {
+                if (indices[index_pos] != builder.edge_pool[edge].start_idx) break;
+                matches++;
+                index_pos++;
+                if (index_pos == num_indices) index_pos = 0;
+                edge = builder.edge_pool[edge].next_edge;
+            } while (edge != -1 && edge != first_edge);
+            if (matches == num_indices) return true;
+        }
+    }
+    return false;
+}
+
 static constexpr float TOLERANCE = 1.0e-3f;
 static constexpr int32_t NO_LIMIT = 1000000;
 
@@ -124,7 +152,7 @@ static bool count_vertex_faces(const ConvexHullBuilder &builder, uint32_t *face_
 
 static bool has_face(const ConvexHullBuilder &builder, int32_t a, int32_t b, int32_t c, int32_t d) {
     const int32_t indices[4] = {a, b, c, d};
-    return hull::contains_face(builder, indices, 4);
+    return contains_face(builder, indices, 4);
 }
 
 void test_convex_hull_builder_degenerate(TestCtx &ctx) {
@@ -173,8 +201,8 @@ void test_convex_hull_builder_triangle(TestCtx &ctx) {
     CHECK(ctx, builder.faces.length == 2);
     const int32_t forward[3] = {0, 1, 2};
     const int32_t backward[3] = {2, 1, 0};
-    CHECK(ctx, hull::contains_face(builder, forward, 3));
-    CHECK(ctx, hull::contains_face(builder, backward, 3));
+    CHECK(ctx, contains_face(builder, forward, 3));
+    CHECK(ctx, contains_face(builder, backward, 3));
     CHECK(ctx, is_closed(builder));
 
     // the two faces are back to back along y
@@ -213,8 +241,8 @@ void test_convex_hull_builder_disc_with_interior_points(TestCtx &ctx) {
     CHECK(ctx, builder.faces.length == 2);
     const int32_t outer[10] = {90, 91, 92, 93, 94, 95, 96, 97, 98, 99};
     const int32_t outer_reversed[10] = {99, 98, 97, 96, 95, 94, 93, 92, 91, 90};
-    CHECK(ctx, hull::contains_face(builder, outer, 10));
-    CHECK(ctx, hull::contains_face(builder, outer_reversed, 10));
+    CHECK(ctx, contains_face(builder, outer, 10));
+    CHECK(ctx, contains_face(builder, outer_reversed, 10));
     CHECK(ctx, is_closed(builder));
 }
 
@@ -463,14 +491,14 @@ void test_convex_hull_builder_contains_face(TestCtx &ctx) {
     const int32_t base[3] = {0, 2, 1};
     const int32_t base_rotated[3] = {2, 1, 0};
     const int32_t base_inward[3] = {0, 1, 2};
-    CHECK(ctx, hull::contains_face(builder, base, 3));
-    CHECK(ctx, hull::contains_face(builder, base_rotated, 3));
-    CHECK(ctx, !hull::contains_face(builder, base_inward, 3));
+    CHECK(ctx, contains_face(builder, base, 3));
+    CHECK(ctx, contains_face(builder, base_rotated, 3));
+    CHECK(ctx, !contains_face(builder, base_inward, 3));
 
     // not a face with too many vertices, nor an empty one
     const int32_t too_many[5] = {0, 1, 2, 3, 4};
-    CHECK(ctx, !hull::contains_face(builder, too_many, 5));
-    CHECK(ctx, !hull::contains_face(builder, nullptr, 0));
+    CHECK(ctx, !contains_face(builder, too_many, 5));
+    CHECK(ctx, !contains_face(builder, nullptr, 0));
 }
 
 void test_convex_hull_builder_center_of_mass_and_volume(TestCtx &ctx) {

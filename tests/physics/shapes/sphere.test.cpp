@@ -112,22 +112,17 @@ void test_sphere_set_support(TestCtx &ctx) {
     sup.add_radius = 9.0f;
     sup.has_transform = true;
 
-    // include: a rounded point, the whole radius in the core; scale's x magnitude applies
-    sphere::set_support(sup, s, SupportFunctionMode::INCLUDE_CONVEX_RADIUS, vec3f::make(-2.0f, 2.0f, 2.0f));
+    // the core is the origin, the radius reported; scale's x magnitude applies
+    sphere::set_support(sup, s, vec3f::make(-2.0f, 2.0f, 2.0f));
     CHECK(ctx, sup.get_support == support::sphere_support);
-    CHECK(ctx, sup.sphere.radius == 3.0f);
-    CHECK(ctx, sup.convex_radius == 0.0f);
+    CHECK(ctx, sup.radius == 3.0f);
     CHECK(ctx, sup.add_radius == 0.0f);
     CHECK(ctx, !sup.has_transform);
 
-    // exclude: the core is the origin, the radius is reported
-    sphere::set_support(sup, s, SupportFunctionMode::EXCLUDE_CONVEX_RADIUS, vec3f::make(1.0f, 1.0f, 1.0f));
-    CHECK(ctx, sup.sphere.radius == 0.0f);
-    CHECK(ctx, sup.convex_radius == 1.5f);
-
-    // evaluated: r along any direction in include mode, the origin in exclude mode
+    // evaluated: r along any direction with the radius included, the origin without
     Support evaluated = support::create();
-    sphere::set_support(evaluated, s, SupportFunctionMode::INCLUDE_CONVEX_RADIUS, vec3f::make(1.0f, 1.0f, 1.0f));
+    sphere::set_support(evaluated, s, vec3f::make(1.0f, 1.0f, 1.0f));
+    support::include_radius(evaluated);
     Vec3f point = evaluated.get_support(evaluated, vec3f::make(0.0f, -3.0f, 0.0f));
     CHECK_NEAR(ctx, vec3f::x(point), 0.0f, 1e-6f);
     CHECK_NEAR(ctx, vec3f::y(point), -1.5f, 1e-6f);
@@ -137,14 +132,9 @@ void test_sphere_set_support(TestCtx &ctx) {
     CHECK_NEAR(ctx, vec3f::x(point), d, 1e-6f);
     CHECK_NEAR(ctx, vec3f::y(point), d, 1e-6f);
     CHECK_NEAR(ctx, vec3f::z(point), d, 1e-6f);
-    sphere::set_support(evaluated, s, SupportFunctionMode::EXCLUDE_CONVEX_RADIUS, vec3f::make(1.0f, 1.0f, 1.0f));
+    sphere::set_support(evaluated, s, vec3f::make(1.0f, 1.0f, 1.0f));
     point = evaluated.get_support(evaluated, vec3f::make(1.0f, 0.0f, 0.0f));
     CHECK(ctx, vec3f::length(point) == 0.0f);
-
-    // default reads as exclude for a sphere
-    sphere::set_support(sup, s, SupportFunctionMode::DEFAULT, vec3f::make(2.0f, 2.0f, 2.0f));
-    CHECK(ctx, sup.sphere.radius == 0.0f);
-    CHECK(ctx, sup.convex_radius == 3.0f);
 
     s = nullptr;
 }

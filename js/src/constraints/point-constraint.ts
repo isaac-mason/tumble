@@ -15,9 +15,10 @@ const pointDefaults = defaultsOf(Low.PointConstraint.defaultSettings, Low.PointC
 
 /** a point on each body held together: a ball and socket, free to turn */
 export function create(world: World, bodyA: BodyId, bodyB: BodyId, settings: PointConstraintSettings = {}): ConstraintId {
-    expectCommon(settings);
+    const native = over(pointDefaults(), settings);
+    expectCommon(native);
     Low.errorClear();
-    return created(Low.PointConstraint.create(world, bodyA, bodyB, over(pointDefaults(), settings)));
+    return created(Low.PointConstraint.create(world, bodyA, bodyB, native));
 }
 
 /** the impulse it applied in the last step, N s: for breaking it by force */

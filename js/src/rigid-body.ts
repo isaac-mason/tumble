@@ -22,9 +22,6 @@ export type RigidBodySettings = {
     angularDamping?: number;
     maxLinearVelocity?: number;
     maxAngularVelocity?: number;
-    /** for a dynamic body in contact; 0 takes the world's */
-    numVelocityStepsOverride?: number;
-    numPositionStepsOverride?: number;
     friction?: number;
     restitution?: number;
     frictionCombineMode?: MaterialCombineMode;
@@ -37,10 +34,9 @@ export type RigidBodySettings = {
     allowSleeping?: boolean;
     /** reports its contacts, pushes nothing */
     sensor?: boolean;
-    enhancedInternalEdgeRemoval?: boolean;
     /** a kinematic body that also collides with static and kinematic ones */
     collideKinematicVsNonDynamic?: boolean;
-    /** its contact pairs are recorded (see ContactPairs) */
+    /** its manifolds give begin and end events (see getContactBeginEventCount) */
     observesContacts?: boolean;
     /** the mass with the shape's inertia scaled to it; without it, from the shape's volume and density */
     mass?: number;
@@ -86,51 +82,31 @@ export function exists(world: World, body: BodyId): boolean {
     return Low.RigidBody.get(world, body) !== null;
 }
 
-// readers: out, then the world, then the body; false (out as it was) when the id names no body. read from the body
-// where it lies, but for getVelocityAtPoint and getMaterial
+// readers: out, then the world, then the body; false (out as it was) when the id names no body
 
 /** the shape's origin, world space */
 export function getPosition(out: Vec3, world: World, body: BodyId): boolean {
-    const record = Low.RigidBody.get(world, body);
-    if (record === null) return false;
-    Low.RigidBody.readPosition(out, record);
-    return true;
+    return Low.RigidBody.getPosition(out, world, body);
 }
 
 export function getQuaternion(out: Quat, world: World, body: BodyId): boolean {
-    const record = Low.RigidBody.get(world, body);
-    if (record === null) return false;
-    Low.RigidBody.readQuaternion(out, record);
-    return true;
+    return Low.RigidBody.getQuaternion(out, world, body);
 }
 
 export function getTransform(outPosition: Vec3, outQuaternion: Quat, world: World, body: BodyId): boolean {
-    const record = Low.RigidBody.get(world, body);
-    if (record === null) return false;
-    Low.RigidBody.readPosition(outPosition, record);
-    Low.RigidBody.readQuaternion(outQuaternion, record);
-    return true;
+    return Low.RigidBody.getPosition(outPosition, world, body) && Low.RigidBody.getQuaternion(outQuaternion, world, body);
 }
 
 export function getCenterOfMassPosition(out: Vec3, world: World, body: BodyId): boolean {
-    const record = Low.RigidBody.get(world, body);
-    if (record === null) return false;
-    Low.RigidBody.readCenterOfMassPosition(out, record);
-    return true;
+    return Low.RigidBody.getCenterOfMassPosition(out, world, body);
 }
 
 export function getLinearVelocity(out: Vec3, world: World, body: BodyId): boolean {
-    const record = Low.RigidBody.get(world, body);
-    if (record === null) return false;
-    Low.MotionProperties.readLinearVelocity(out, Low.RigidBody.motionProperties(record));
-    return true;
+    return Low.RigidBody.getLinearVelocity(out, world, body);
 }
 
 export function getAngularVelocity(out: Vec3, world: World, body: BodyId): boolean {
-    const record = Low.RigidBody.get(world, body);
-    if (record === null) return false;
-    Low.MotionProperties.readAngularVelocity(out, Low.RigidBody.motionProperties(record));
-    return true;
+    return Low.RigidBody.getAngularVelocity(out, world, body);
 }
 
 /** the velocity of a world point carried with the body */
@@ -140,19 +116,11 @@ export function getVelocityAtPoint(out: Vec3, world: World, body: BodyId, point:
 
 /** world space bounds */
 export function getBounds(out: Box3, world: World, body: BodyId): boolean {
-    const record = Low.RigidBody.get(world, body);
-    if (record === null) return false;
-    Low.RigidBody.readAabb(out, record);
-    return true;
+    return Low.RigidBody.getBounds(out, world, body);
 }
 
-/** kg; 0 for a static or kinematic body, or an id naming no body */
 export function getMass(world: World, body: BodyId): number {
-    const record = Low.RigidBody.get(world, body);
-    if (record === null) return 0;
-    const inverseMass = Low.MotionProperties.invMass(Low.RigidBody.motionProperties(record));
-    // a float division, as the wasm's
-    return inverseMass > 0 ? Math.fround(1 / inverseMass) : 0;
+    return Low.RigidBody.getMass(world, body);
 }
 
 /** STATIC for an id naming no body */
@@ -206,13 +174,33 @@ export function bodiesShareConstraint(world: World, bodyA: BodyId, bodyB: BodyId
 
 /** a dynamic or kinematic body off the active list */
 export function isSleeping(world: World, body: BodyId): boolean {
-    const record = Low.RigidBody.get(world, body);
-    return (
-        record !== null &&
-        Low.RigidBody.motionType(record) !== MotionType.STATIC &&
-        Low.RigidBody.activeIndex(record) === Low.INACTIVE_BODY_INDEX
-    );
+    return Low.RigidBody.isSleeping(world, body);
 }
+
+/** a manifold a body touches, from its side: the normal runs from the body to the other, the points are on the body */
+export type BodyContactData = Low.BodyContactData;
+
+/** a BodyContactData for getContactDataAt to fill, made once and reused */
+export function createContactData(): BodyContactData {
+    return Low.BodyContactData.create();
+}
+
+/**
+ * reads up to `capacity` of the manifolds the body touches now, as the last step left them, for getContactDataAt: how
+ * many. an id naming no body gives none. valid until the next read
+ */
+export function getContactData(world: World, body: BodyId, capacity = 16): number {
+    const count = Low.RigidBody.readContactData(world, body, capacity);
+    contactDataAt = Low.RigidBody.contactData(world);
+    return count;
+}
+
+/** the index-th manifold of the last getContactData read */
+export function getContactDataAt(out: BodyContactData, index: number): BodyContactData {
+    return Low.BodyContactData.read(out, contactDataAt + index * Low.BodyContactData.size);
+}
+
+let contactDataAt = 0;
 
 // writers: false when the id names no body
 
@@ -312,22 +300,13 @@ export function wake(world: World, body: BodyId): boolean {
 }
 
 export function setUserData(world: World, body: BodyId, userData: number): boolean {
-    const record = Low.RigidBody.get(world, body);
-    if (record === null) return false;
-    Low.RigidBody.setUserData(record, userData);
-    return true;
+    return Low.RigidBody.setUserData(world, body, userData >>> 0, Math.floor(userData / 0x100000000));
 }
 
 export function setFriction(world: World, body: BodyId, friction: number): boolean {
-    const record = Low.RigidBody.get(world, body);
-    if (record === null) return false;
-    Low.RigidBody.setFriction(record, friction);
-    return true;
+    return Low.RigidBody.setFriction(world, body, friction);
 }
 
 export function setRestitution(world: World, body: BodyId, restitution: number): boolean {
-    const record = Low.RigidBody.get(world, body);
-    if (record === null) return false;
-    Low.RigidBody.setRestitution(record, restitution);
-    return true;
+    return Low.RigidBody.setRestitution(world, body, restitution);
 }

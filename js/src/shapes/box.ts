@@ -5,8 +5,6 @@ import type { Density, Material, Shape } from './shapes.js';
 
 export type BoxShapeSettings = {
     halfExtents: Vec3;
-    /** rounds the edges a little, for faster and steadier collisions; clamped to the smallest half extent */
-    convexRadius?: number;
 } & Density &
     Material;
 
@@ -26,11 +24,6 @@ export function update(shape: Shape, settings: BoxShapeSettings): void {
 
 export function getHalfExtents(out: Vec3, shape: Shape): Vec3 {
     return Low.Box.readHalfExtents(out, shape as number as Low.Box);
-}
-
-/** clamped to the smallest half extent */
-export function getConvexRadius(shape: Shape): number {
-    return Low.Box.convexRadius(shape as number as Low.Box);
 }
 
 export function getDensity(shape: Shape): number {

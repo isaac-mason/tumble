@@ -13,7 +13,7 @@ static constexpr float SPAWN_AREA = 2.5f;
 static struct {
     app::Layers layers;
     Shape *cube;
-    collections::Array<RigidBody *> cubes;
+    collections::Array<BodyId> cubes;
     int count;
     Random random;
 } state;
@@ -49,7 +49,7 @@ static void init(App &app) {
     ground.motion_type = MotionType::STATIC;
     ground.friction = 0.5f;
     rigid_body::create(*app.world, ground);
-    state.cube = app::keep(app, box::create({.half_extents = vec3f::splat(0.25f), .convex_radius = 0.05f}));
+    state.cube = app::keep(app, box::create({.half_extents = vec3f::splat(0.25f)}));
     match_count(app);
     camera::look_at(app.camera, {8.0f, 8.0f, 12.0f}, {0.0f, 1.5f, 0.0f});
 }
@@ -57,9 +57,9 @@ static void init(App &app) {
 static void step(App &app, float) {
     // one cube a step dropped back in over the middle, keeping the heap moving
     if (state.cubes.length == 0) return;
-    RigidBody *cube = state.cubes[(uint32_t)(seeded::next(state.random) * (float)state.cubes.length) % state.cubes.length];
+    BodyId cube = state.cubes[(uint32_t)(seeded::next(state.random) * (float)state.cubes.length) % state.cubes.length];
     rigid_body::set_position(*app.world, cube, vec3f::make(0.0f, seeded::range(state.random, 0.0f, SPAWN_HEIGHT), 0.0f), true);
-    app::snap(app, *cube);
+    app::snap(app, cube);
     rigid_body::set_linear_velocity(*app.world, cube, vec3f::zero());
     rigid_body::set_angular_velocity(*app.world, cube, vec3f::zero());
 }

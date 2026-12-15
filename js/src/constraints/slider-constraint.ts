@@ -45,8 +45,8 @@ const sliderDefaults = defaultsOf(Low.SliderConstraint.defaultSettings, Low.Slid
 
 /** moving only along one axis, with optional limits, friction and a motor: a piston, a lift, a drawer */
 export function create(world: World, bodyA: BodyId, bodyB: BodyId, settings: SliderConstraintSettings = {}): ConstraintId {
-    expectCommon(settings);
     const native = over(sliderDefaults(), settings);
+    expectCommon(native);
     expectSliderLimits(native.limitsMin, native.limitsMax);
     expectRange(native.limitsMin, native.limitsMax, native.limitsSpringSettings);
     expectMotor(native.motorSettings);

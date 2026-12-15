@@ -18,7 +18,7 @@ static constexpr float SPAWN_HEIGHT = 5.0f;
 static constexpr float SPAWN_RADIUS = 1.5f;
 
 struct Debris {
-    RigidBody *body;
+    BodyId body;
     int spawned_at;
 };
 

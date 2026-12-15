@@ -27,7 +27,7 @@ static struct {
 } state;
 
 /** text centred on a world point, over the scene */
-static void connect(App &app, ChainKind kind, RigidBody *a, RigidBody *b, float x, float z) {
+static void connect(App &app, ChainKind kind, BodyId a, BodyId b, float x, float z) {
     World &world = *app.world;
     // between the two links, and at the second link's centre
     const Vec3f between = vec3f::make(x, START_Y, z - 0.5f);
@@ -114,7 +114,7 @@ static void connect(App &app, ChainKind kind, RigidBody *a, RigidBody *b, float 
 /** a chain hanging from a static first link, the last link pushed sideways */
 static void make_chain(App &app, ChainKind kind) {
     const float x = -15.0f + 5.0f * (float)kind;
-    RigidBody *previous = nullptr;
+    BodyId previous = body_id::INVALID_BODY_ID;
     for (int z = 0; z < CHAIN_LENGTH; z++) {
         RigidBodySettings settings;
         settings.shape = state.link;
@@ -123,8 +123,8 @@ static void make_chain(App &app, ChainKind kind) {
         settings.position = vec3f::make(x, START_Y, (float)z);
         settings.restitution = 0.0f;
         settings.friction = 0.5f;
-        RigidBody *body = rigid_body::create(*app.world, settings);
-        if (previous != nullptr) connect(app, kind, previous, body, x, (float)z);
+        BodyId body = rigid_body::create(*app.world, settings);
+        if (previous != body_id::INVALID_BODY_ID) connect(app, kind, previous, body, x, (float)z);
         if (z == CHAIN_LENGTH - 1) rigid_body::add_impulse(*app.world, body, vec3f::make(1000.0f, 0.0f, 0.0f));
         previous = body;
     }
@@ -140,7 +140,7 @@ static void init(App &app) {
     ground.restitution = 0.0f;
     ground.friction = 0.5f;
     rigid_body::create(*app.world, ground);
-    state.link = app::keep(app, box::create({.half_extents = vec3f::splat(0.5f), .convex_radius = 0.05f}));
+    state.link = app::keep(app, box::create({.half_extents = vec3f::splat(0.5f)}));
     for (int kind = 0; kind < CHAIN_KIND_COUNT; kind++) make_chain(app, (ChainKind)kind);
     camera::look_at(app.camera, {10.0f, 30.0f, 30.0f}, {0.0f, 5.0f, 0.0f});
 }
@@ -151,23 +151,5 @@ static void ui(App &app) {
     }
 }
 
-/** crashcat's listener: bodies held by a constraint between them do not collide */
-static void step_world(App &app, float delta_time) {
-    World &world = *app.world;
-    update::step_begin(world, delta_time);
-    do {
-        update::find_pairs(world);
-        for (uint32_t i = 0; i < world.events.pairs.length; i++) {
-            PairEvent &pair = world.events.pairs[i];
-            if (rigid_body::bodies_share_constraint(world.bodies.pool[pair.body_index_a], world.bodies.pool[pair.body_index_b])) {
-                pair.rejected = true;
-            }
-        }
-        update::narrowphase(world);
-    } while (world.events.woken > 0);
-    update::solve(world);
-    update::step_end(world);
-}
-
-static const Example EXAMPLE_CONSTRAINTS = {"Constraints", init, nullptr, nullptr, ui, nullptr, step_world};
+static const Example EXAMPLE_CONSTRAINTS = {"Constraints", init, nullptr, nullptr, ui, nullptr, nullptr};
 static const examples::Registration REGISTERED(EXAMPLE_CONSTRAINTS);

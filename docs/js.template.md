@@ -18,7 +18,7 @@ WebAssembly, with a TypeScript API.
 - a character controller that walks up slopes and stairs, slides along walls and rides moving bodies
 - ray, point, overlap and sweep queries, with collision filtering
 - hooks that read and change contacts during a step
-- contact pairs that track only the contacts you care about
+- begin and end events for the contacts you care about
 - deterministic: the same steps give the same results in the browser, in Node and in the native library
 - getters fill arrays you keep, so reading state allocates nothing
 - works with three.js, babylon.js, playcanvas or your own engine
@@ -129,13 +129,12 @@ A world holds bodies, constraints and the simulation state. You can run several 
 
 ### Stepping
 
+After adding bodies in bulk, call `updateWorld(world, undefined, 0)` to rebuild all dirty broadphase trees before running queries. This leaves the bodies in place and preserves accumulated forces.
+
 `updateWorld(world, listener, deltaTime)` advances the world by one step. It sends the step's events to the listener
 (see [Events](#events)). Pass `undefined` to ignore them. Step by a fixed time:
 
 <Snippet source="../js/docs/world.ts" select="fixed-step" />
-
-A resting body can sink into the body below by up to `settings.solver.penetrationSlop`, which is 2 cm. This keeps
-stacks from jittering.
 
 ### Materials
 
@@ -155,6 +154,9 @@ the part's normal at a point on it, in world space.
 
 <Snippet source="../js/docs/bodies.ts" select="motion-types" />
 
+Changing a body's motion type ends its current contacts. The next positive-duration step reports the removals and
+checks for overlaps even if the body hasn't moved. A pair that still touches can end and begin again in that step.
+
 ### Position and rotation
 
 <Snippet source="../js/docs/bodies.ts" select="transform" />
@@ -171,6 +173,8 @@ instead (see [Kinematic bodies](#kinematic-bodies)).
 <Snippet source="../js/docs/bodies.ts" select="forces" />
 
 ### Mass
+
+`rigidBody.getMass` returns the stored mass in kilograms for dynamic, kinematic and static bodies. It returns zero for a missing body.
 
 <Snippet source="../js/docs/bodies.ts" select="mass" />
 
@@ -195,6 +199,28 @@ is not dynamic.
 
 ### Continuous collision detection
 
+Choose a motion quality when you create a body. Only awake, non-sensor dynamic bodies cast.
+
+- `DISCRETE` (default) costs least. It checks contacts at each step and can miss a thin wall between steps.
+- `LINEAR_CAST` applies the full turn, then sweeps along the displacement. Use it for a fast ball. By default it
+  casts when the centre travels more than 5% of the shape's inner radius. Spin alone never triggers it.
+- `LINEAR_ANGULAR_CAST` sweeps translation and rotation together. It costs more. Use it when a rotor or a thrown plank can
+  hit something with its tip even if its centre barely moves. The speed and travel tests include rotation and
+  use half the inner radius as the travel threshold.
+
+`LINEAR_ANGULAR_CAST` supports spheres, capsules, boxes and convex hulls, including shapes with a scale, a transform or
+an offset centre of mass. Compounds of these shapes test fast children individually. Fixed planes and triangle
+meshes can be targets. Unsupported movers fall back to linear casting.
+
+When both bodies cast, only the one with the lower body ID checks the pair. It can miss a moving target if its
+sweep misses the target's starting bounds.
+
+A linear-angular hit stops the turn and translation at impact. A linear hit allows additional travel along the contact
+normal, limited by `settings.ccd.maxPenetration` and a fraction of the inner radius (2 cm and 25% by default).
+
+A listener can reject a candidate during validation to let the cast keep searching. Turning the selected contact into
+a sensor cancels the response and lets the body travel the full step without checking for a farther obstacle.
+
 <Snippet source="../js/docs/bodies.ts" select="ccd" />
 
 ### User data
@@ -214,6 +240,9 @@ is not dynamic.
 <Snippet source="../js/docs/bodies.ts" select="shape" />
 
 <Snippet source="../js/docs/bodies.ts" select="layer" />
+
+Changing a body's layer immediately drops contacts the new layer excludes. Losing a supporting contact wakes the
+bodies it connected. The next positive-duration step reports the removals and checks for newly allowed pairs.
 
 ## Shapes
 
@@ -267,29 +296,57 @@ A getter reads only its own type's shapes, so check `getShapeType` first.
 
 ## Events
 
-A listener receives a step's events during the step, and can reject or change them. The wasm never calls into JS.
-Instead, `updateWorld` runs the step in phases and calls your hooks between them. A step with no hooks is a single call
-into the wasm.
+The wasm step has exclusive access to the world. It calls only the pair and contact hooks you set. With no hooks,
+it makes no listener calls into JS.
+
+During validation, addition and persistence, read only the arguments supplied to the hook. You may also call
+`rigidBody.getUserData(world, id)` for a live body ID passed to the hook. Only edit the supplied contact settings.
+Do not read other world state, run spatial queries, change the world or call `updateWorld` again.
+
+`onBodyPairValidate` receives bodies in motion type order (static, kinematic, dynamic), then by body ID. Contact callbacks
+and buffered events put the lower body ID first. Match contacts across steps by both body IDs and both sub-shape IDs.
+When mesh triangles merge into one manifold, the first triangle in the group supplies its sub-shape ID and material.
+A change of representative starts a new contact.
+
+The first time a manifold passes validation, the listener gets `onContactAdded`. Later accepted steps call
+`onContactPersisted`. Rejecting one step skips that solve and preserves the lifetime while the sub shapes still touch.
+
+Linear and angular surface velocities affect friction during the discrete contact solve. A continuous collision
+still runs the listener, but its impact impulse ignores both surface velocities. If the bodies remain in contact,
+the next discrete solve can apply the conveyor effect.
+
+JS buffers removals and calls `onContactRemoved` after the solve, before `updateWorld` returns. Only previously
+accepted contacts produce a removal. Read the supplied IDs without looking up the bodies, which may already be gone.
+Defer spatial queries and world changes until `updateWorld` returns.
 
 <Snippet source="../js/docs/events.ts" select="listener" />
 
-Bodies joined by a constraint often overlap at the joint. Return `!rigidBody.bodiesShareConstraint(world, bodyA, bodyB)`
-from `onBodyPairValidate` to keep them from colliding.
+The hooks reuse event objects. Copy the fields you need later. If a hook throws, the step finishes without calling
+any more hooks and `updateWorld` rethrows the error.
 
 <Snippet source="../js/docs/events.ts" select="rules" />
 
-## Contact pairs
+### Begin and end events
 
-A listener hears every contact in every step. Contact pairs track only the contacts you care about, across frames.
+The listener decides and reacts during the step. To react to the contacts of a few bodies after it, set
+`observesContacts` on them. Each manifold of a pair of sub shapes touching, where either body observes, gives one begin
+event when the listener keeps it and one end event when it is gone. A manifold that lasts gives no more events:
 
-Each pair is two body parts in contact. It has a stable handle while the contact lasts, and is marked added, persisted
-or removed each frame. A frame can cover several world steps and the character updates between them.
+<Snippet source="../js/docs/contact_events.ts" select="observe" />
 
-<Snippet source="../js/docs/contact_pairs.ts" select="observe" />
+`getContactBeginEventCount` and `getContactEndEventCount` give the last step's events, which stay until the next
+step. Read each into an event you made once, so nothing is allocated. A body removed, or a contact dropped, between
+steps has its end events in the next step's list. A body asleep keeps its manifolds, so sleeping and waking give none.
+The events name the bodies and sub shapes, and an end event can name a body that is gone.
 
-<Snippet source="../js/docs/contact_pairs.ts" select="frame" />
+<Snippet source="../js/docs/contact_events.ts" select="read" />
 
-<Snippet source="../js/docs/contact_pairs.ts" select="read" />
+For what a body touches now, `rigidBody.getContactData` reads its touching manifolds: the other body, both sub shapes,
+the normal, the deepest penetration and the points in world space. It is valid until the next read.
+
+<Snippet source="../js/docs/contact_events.ts" select="data" />
+
+A character's contacts are in its `contactEvents`.
 
 ## Queries
 
@@ -372,9 +429,31 @@ A spring with `frequencyOrStiffness` above 0 makes a limit or a distance soft.
 
 Invalid settings throw a `RangeError`. One example is hinge limits outside [-pi, pi].
 
-### Breaking
+### Forces and breaking
+
+`constraints.getForce(out, world, id)` is the force a constraint held body b with in the last step, in N and world
+space. `constraints.getTorque` is its torque in N m, not counting the torque of that force about the anchor.
+
+A constraint with a `forceThreshold` or `torqueThreshold` calls the listener's `onJointThreshold` after each step its
+force or torque reaches the threshold. A threshold of 0 reports the constraint in every step it is awake. A sleeping
+constraint reports nothing. `constraints.setForceThreshold` and `setTorqueThreshold` change them later.
 
 <Snippet source="../js/docs/constraints.ts" select="breaking" />
+
+`constraintHertz` and `constraintDampingRatio` set how stiffly a constraint holds, 60 and 2 by default.
+`constraints.setTuning` changes them. A lower hertz lets the constraint stretch, which can calm a heavy chain.
+
+### Joined bodies colliding
+
+Two bodies a constraint joins do not collide with each other. No pair is made between them, and creating the
+constraint drops the contacts they had. Set `collideConnected: true` in its settings to let them collide.
+`constraints.setCollideConnected` changes it later: false drops their contacts at once, and true finds them again in
+the next step. While any constraint between two bodies has it false, they do not collide. Removing that constraint lets
+them collide again.
+
+<Snippet source="../js/docs/constraints.ts" select="collide-connected" />
+
+<Snippet source="../js/docs/constraints.ts" select="collide-connected-off" />
 
 ## Character controller
 
@@ -382,7 +461,7 @@ Invalid settings throw a `RangeError`. One example is hinge limits outside [-pi,
 floor going down, and stands on moving bodies.
 
 A character is not a rigid body. It can have an optional inner body. This is a kinematic body that follows the
-character, so other bodies, queries and contact pairs can see it.
+character, so other bodies and queries can see it.
 
 The character is a plain object. Its `position`, `quaternion`, `ground` and `contacts` show the result of its last call.
 You set its `linearVelocity`.
@@ -437,8 +516,6 @@ character's policy instead.
 
 <Snippet source="../js/docs/character.ts" select="events" />
 
-<Snippet source="../js/docs/character.ts" select="contacts" />
-
 <Snippet source="../js/docs/character.ts" select="remove" />
 
 ## Rendering
@@ -470,9 +547,7 @@ To get the same results, create bodies and constraints and step in the same orde
 becomes a float32 when it crosses into the wasm. So a value computed in JS, with 64-bit floats, may round differently
 from the same sum computed in C++.
 
-## From crashcat
-
-The names match crashcat's, so most crashcat code reads the same. These are the differences:
+## Migrating from the JavaScript implementation
 
 - A body is an id, not an object. You read its state with getters, such as `rigidBody.getPosition(out, world, body)`,
   and change it with setters. `getActiveBodies` lists the bodies that moved in a step.

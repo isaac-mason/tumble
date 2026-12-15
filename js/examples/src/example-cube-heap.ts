@@ -47,7 +47,7 @@ addBody(bodies, ground);
 
 const SPAWN_HEIGHT = 10;
 const SPAWN_AREA = 2.5;
-const cube = box.create({ halfExtents: [0.25, 0.25, 0.25], convexRadius: 0.05 });
+const cube = box.create({ halfExtents: [0.25, 0.25, 0.25]});
 const cubes: BodyId[] = [];
 const settings = { cubes: 200 };
 

@@ -35,7 +35,7 @@ enableCollision(settings, debris, scenery);
 // settings are plain data with the defaults filled in. change what you need. createWorld copies them, so they can
 // make another world
 settings.gravity = [0, -20, 0];
-settings.solver.velocityIterations = 12;
+settings.solver.substeps = 8;
 settings.sleeping.timeBeforeSleep = 1;
 const world = createWorld(settings);
 /* SNIPPET_END: settings */

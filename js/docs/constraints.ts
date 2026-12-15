@@ -192,8 +192,8 @@ steps(60);
 check(Math.abs(positionOf(cart)[1] - 3) < 0.02 && at[0] < 51.05, 'held up, stopped at the end of its rail');
 
 /* SNIPPET_START: breaking */
-// a breakable joint. read the impulse it applied each step, and disable it above a strength. a disabled constraint
-// holds nothing and links nothing until you enable it again
+// a breakable joint. past its force threshold, onJointThreshold hears it after the step, here disabling it. a
+// disabled constraint holds nothing and links nothing until you enable it again
 const hook = anchor([60, 5, 0]);
 const weight = rigidBody.create(world, {
     shape: blockShape,
@@ -202,20 +202,57 @@ const weight = rigidBody.create(world, {
     position: [60, 4, 0],
     mass: 50,
 });
-const rope = pointConstraint.create(world, hook, weight, { pointA: [60, 5, 0], pointB: [60, 5, 0] });
-const lambda: Vec3 = [0, 0, 0];
-const STRENGTH = 15; // N s a step: 50 kg hangs at about 8
+const rope = pointConstraint.create(world, hook, weight, {
+    pointA: [60, 5, 0],
+    pointB: [60, 5, 0],
+    forceThreshold: 2000, // N: 50 kg hangs at about 490
+});
+const breakOverloaded = { onJointThreshold: (joint: number) => constraints.setEnabled(world, joint, false) };
+const force: Vec3 = [0, 0, 0];
 for (let i = 0; i < 120; i++) {
-    if (i === 60) rigidBody.addImpulse(world, weight, [0, -2000, 0]);
-    updateWorld(world, undefined, 1 / 60);
-    pointConstraint.getTotalLambda(lambda, world, rope);
-    if (Math.hypot(...lambda) > STRENGTH) constraints.setEnabled(world, rope, false);
+    if (i >= 60) rigidBody.addForce(world, weight, [0, -20000, 0], true);
+    updateWorld(world, breakOverloaded, 1 / 60);
+    // or read the force it holds with, N, and its torque, N m
+    constraints.getForce(force, world, rope);
     /* HIDE_START */
-    if (i === 59) check(constraints.isEnabled(world, rope), 'holding the weight until the yank');
+    if (i === 59) {
+        check(constraints.isEnabled(world, rope), 'holding the weight until the pull');
+        check(Math.abs(force[1] - 50 * 9.81) < 10, 'holding with the weight');
+    }
     /* HIDE_END */
 }
 /* SNIPPET_END: breaking */
-check(!constraints.isEnabled(world, rope) && positionOf(weight)[1] < 3, 'snapped by the yank, the weight fallen');
+check(!constraints.isEnabled(world, rope) && positionOf(weight)[1] < 3, 'snapped by the pull, the weight fallen');
+
+/* SNIPPET_START: collide-connected */
+// a lid hinged to the box it rests on. bodies a constraint joins do not collide unless it has collideConnected, so
+// without it the lid would swing down through the box
+const crate = rigidBody.create(world, {
+    shape: blockShape,
+    objectLayer: notMoving,
+    motionType: MotionType.STATIC,
+    position: [70, 0.9, 0],
+});
+const lid = dynamic(blockShape, [70, 1.1, 0]);
+const lidHinge = hingeConstraint.create(world, crate, lid, {
+    pointA: [69.5, 1, 0],
+    pointB: [69.5, 1, 0],
+    hingeAxisA: [0, 0, 1],
+    hingeAxisB: [0, 0, 1],
+    normalAxisA: [1, 0, 0],
+    normalAxisB: [1, 0, 0],
+    collideConnected: true,
+});
+/* SNIPPET_END: collide-connected */
+steps(60);
+check(Math.abs(positionOf(lid)[1] - 1.1) < 0.02, 'resting on the box it is hinged to');
+/* SNIPPET_START: collide-connected-off */
+// turned off, the pair between them and its contacts are dropped at once. it wakes neither body
+constraints.setCollideConnected(world, lidHinge, false);
+rigidBody.wake(world, lid);
+/* SNIPPET_END: collide-connected-off */
+steps(60);
+check(positionOf(lid)[0] < 69.9 && !constraints.getCollideConnected(world, lidHinge), 'swung down through the box');
 
 destroyWorld(world);
 releaseShape(nothing);

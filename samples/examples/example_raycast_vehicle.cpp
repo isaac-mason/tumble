@@ -74,7 +74,7 @@ struct Wheel {
     float steering;
     float rotation;
     float delta_rotation;
-    RigidBody *ground_body;
+    BodyId ground_body;
     float skid_info;
     bool sliding;
 };
@@ -100,7 +100,7 @@ struct Tuning {
 
 static struct {
     app::Layers layers;
-    RigidBody *chassis;
+    BodyId chassis;
     Wheel wheels[WHEEL_COUNT];
     AntiRollBar anti_roll_bars[2];
     bool sliding;
@@ -122,59 +122,59 @@ static Float3 stored(Vec3f v) {
     return vec3f::store(out, v);
 }
 
-static bool not_chassis(const RigidBody *body, void *chassis) { return body != static_cast<const RigidBody *>(chassis); }
+static bool not_chassis(BodyId body, void *chassis) { return body != *static_cast<const BodyId *>(chassis); }
 
 /** the impulse along the normal that takes out a fifth of the bodies' relative velocity there */
-static float resolve_single_bilateral_constraint(RigidBody *body_1, Vec3f position_1, RigidBody *body_2, Vec3f position_2,
+static float resolve_single_bilateral_constraint(const World &world, BodyId body_1, Vec3f position_1, BodyId body_2, Vec3f position_2,
                                                  Vec3f normal) {
     if (vec3f::squared_length(normal) > 1.1f) return 0.0f;
-    const Vec3f velocity = vec3f::subtract(rigid_body::get_velocity_at_point(body_1, position_1), rigid_body::get_velocity_at_point(body_2, position_2));
+    const Vec3f velocity = vec3f::subtract(rigid_body::get_velocity_at_point(world, body_1, position_1), rigid_body::get_velocity_at_point(world, body_2, position_2));
     const float relative_velocity = vec3f::dot(normal, velocity);
     const float contact_damping = 0.2f;
-    const float mass_term = 1.0f / (body_1->motion_properties.inv_mass + body_2->motion_properties.inv_mass);
+    const float mass_term = 1.0f / (rigid_body::get_inverse_mass(world, body_1) + rigid_body::get_inverse_mass(world, body_2));
     return -contact_damping * relative_velocity * mass_term;
 }
 
-static float compute_impulse_denominator(RigidBody *body, Vec3f position, Vec3f normal) {
-    const Vec3f r0 = vec3f::subtract(position, body->position);
+static float compute_impulse_denominator(const World &world, BodyId body, Vec3f position, Vec3f normal) {
+    const Vec3f r0 = vec3f::subtract(position, rigid_body::get_position(world, body));
     const Vec3f c0 = vec3f::cross(r0, normal);
-    const Vec3f m = mat4f::multiply3x3_vec(rigid_body::get_inverse_inertia(body), c0);
-    return body->motion_properties.inv_mass + vec3f::dot(normal, vec3f::cross(m, r0));
+    const Vec3f m = mat4f::multiply3x3_vec(rigid_body::get_inverse_inertia(world, body), c0);
+    return rigid_body::get_inverse_mass(world, body) + vec3f::dot(normal, vec3f::cross(m, r0));
 }
 
 /** the impulse along the direction that stops the bodies sliding there, at most max_impulse either way */
-static float calc_rolling_friction(RigidBody *body_0, RigidBody *body_1, Vec3f position, Vec3f direction, float max_impulse) {
-    const Vec3f velocity = vec3f::subtract(rigid_body::get_velocity_at_point(body_0, position), rigid_body::get_velocity_at_point(body_1, position));
+static float calc_rolling_friction(const World &world, BodyId body_0, BodyId body_1, Vec3f position, Vec3f direction, float max_impulse) {
+    const Vec3f velocity = vec3f::subtract(rigid_body::get_velocity_at_point(world, body_0, position), rigid_body::get_velocity_at_point(world, body_1, position));
     const float relative_velocity = vec3f::dot(direction, velocity);
-    const float denominator_0 = compute_impulse_denominator(body_0, position, direction);
-    const float denominator_1 = compute_impulse_denominator(body_1, position, direction);
+    const float denominator_0 = compute_impulse_denominator(world, body_0, position, direction);
+    const float denominator_1 = compute_impulse_denominator(world, body_1, position, direction);
     const float impulse = -relative_velocity / (denominator_0 + denominator_1);
     return scalar::clamp(impulse, -max_impulse, max_impulse);
 }
 
-static void update_wheel_transform_world(Wheel &wheel) {
-    const Quatf rotation = state.chassis->quaternion;
-    wheel.chassis_connection_point_world = vec3f::add(state.chassis->position, vec3f::transform_quat(wheel.options.chassis_connection_point_local, rotation));
+static void update_wheel_transform_world(const World &world, Wheel &wheel) {
+    const Quatf rotation = rigid_body::get_quaternion(world, state.chassis);
+    wheel.chassis_connection_point_world = vec3f::add(rigid_body::get_position(world, state.chassis), vec3f::transform_quat(wheel.options.chassis_connection_point_local, rotation));
     wheel.direction_world = vec3f::transform_quat(wheel.options.direction_local, rotation);
     wheel.axle_world = vec3f::transform_quat(wheel.options.axle_local, rotation);
 }
 
 /** each wheel's pose: on its suspension, steered, and turned about its axle */
-static void update_wheel_transforms() {
+static void update_wheel_transforms(const World &world) {
     for (Wheel &wheel : state.wheels) {
-        update_wheel_transform_world(wheel);
+        update_wheel_transform_world(world, wheel);
         const Vec3f up = vec3f::negate(wheel.options.direction_local);
         const Vec3f right = vec3f::normalize(wheel.options.axle_local);
         const Quatf steering = quatf::set_axis_angle(up, wheel.steering);
         const Quatf rotating = quatf::set_axis_angle(right, wheel.rotation);
-        wheel.world_quaternion = quatf::normalize(quatf::multiply(quatf::multiply(state.chassis->quaternion, steering), rotating));
+        wheel.world_quaternion = quatf::normalize(quatf::multiply(quatf::multiply(rigid_body::get_quaternion(world, state.chassis), steering), rotating));
         wheel.world_position = vec3f::scale_and_add(wheel.chassis_connection_point_world, wheel.direction_world, wheel.suspension_length);
     }
 }
 
 /** each wheel's pose where the last step left the chassis, kept to blend from */
-static void keep_wheel_poses() {
-    update_wheel_transforms();
+static void keep_wheel_poses(const World &world) {
+    update_wheel_transforms(world);
     for (Wheel &wheel : state.wheels) {
         wheel.before_position = stored(wheel.world_position);
         quatf::store(wheel.before_quaternion, wheel.world_quaternion);
@@ -183,7 +183,7 @@ static void keep_wheel_poses() {
 
 static void update_wheel_suspension(World &world) {
     for (Wheel &wheel : state.wheels) {
-        update_wheel_transform_world(wheel);
+        update_wheel_transform_world(world, wheel);
         const WheelOptions &options = wheel.options;
 
         // the ray covers the suspension's full travel and the wheel
@@ -194,14 +194,14 @@ static void update_wheel_suspension(World &world) {
         cast_ray::reset(state.collector);
         query::cast_ray(world, state.collector, cast_ray::default_settings(), {origin, direction, ray_length}, state.filter);
         const CastRayHit *hit = cast_ray::hit(state.collector);
-        RigidBody *hit_body = hit != nullptr ? rigid_body::get(world, hit->body_id_b) : nullptr;
+        BodyId hit_body = hit != nullptr ? hit->body_id_b : body_id::INVALID_BODY_ID;
 
-        if (hit_body != nullptr) {
+        if (hit_body != body_id::INVALID_BODY_ID) {
             wheel.ground_body = hit_body;
             wheel.in_contact_with_ground = true;
             const float hit_distance = hit->fraction * ray_length;
             wheel.hit_point_world = vec3f::scale_and_add(origin, direction, hit_distance);
-            wheel.hit_normal_world = rigid_body::get_world_space_surface_normal(hit_body, hit->sub_shape_id, wheel.hit_point_world);
+            wheel.hit_normal_world = rigid_body::get_world_space_surface_normal(world, hit_body, hit->sub_shape_id, wheel.hit_point_world);
             wheel.suspension_length = hit_distance - options.radius;
 
             // clamped to the suspension's travel; past it, the wheel hangs free
@@ -209,14 +209,14 @@ static void update_wheel_suspension(World &world) {
             if (wheel.suspension_length < min_length) wheel.suspension_length = min_length;
             if (wheel.suspension_length > max_suspension_length) {
                 wheel.suspension_length = max_suspension_length;
-                wheel.ground_body = nullptr;
+                wheel.ground_body = body_id::INVALID_BODY_ID;
                 wheel.in_contact_with_ground = false;
                 wheel.hit_normal_world = vec3f::zero();
                 wheel.hit_point_world = vec3f::zero();
             }
 
             const float denominator = vec3f::dot(wheel.hit_normal_world, wheel.direction_world);
-            const Vec3f chassis_velocity = rigid_body::get_velocity_at_point(state.chassis, wheel.hit_point_world);
+            const Vec3f chassis_velocity = rigid_body::get_velocity_at_point(world, state.chassis, wheel.hit_point_world);
             const float projected_velocity = vec3f::dot(wheel.hit_normal_world, chassis_velocity);
             if (denominator >= -0.1f) {
                 wheel.suspension_relative_velocity = 0.0f;
@@ -241,10 +241,10 @@ static void update_wheel_suspension(World &world) {
         // ride does not depend on how the chassis' mass is spread
         const Vec3f force_point = vec3f::scale_and_add(options.chassis_connection_point_local, options.direction_local,
                                                        0.5f * (options.suspension_rest_length + options.max_suspension_travel));
-        const MotionProperties &motion = state.chassis->motion_properties;
+        const float inverse_mass = rigid_body::get_inverse_mass(world, state.chassis);
         const Vec3f r_cross_up = vec3f::cross(force_point, vec3f::negate(options.direction_local));
-        const float angular = vec3f::dot(r_cross_up, vec3f::multiply(r_cross_up, motion.inv_inertia_diagonal));
-        const float effective_mass = 1.0f / (motion.inv_mass + angular);
+        const float angular = vec3f::dot(r_cross_up, vec3f::multiply(r_cross_up, rigid_body::get_inverse_inertia_diagonal(world, state.chassis)));
+        const float effective_mass = 1.0f / (inverse_mass + angular);
         const float omega = 2.0f * scalar::PI * options.suspension_frequency;
         // stiffer on a surface at an angle to the suspension, up to ten times
         const float stiffness = effective_mass * omega * omega * wheel.clipped_inv_contact_dot_suspension;
@@ -276,13 +276,13 @@ static void update_friction(World &world, float delta_time) {
     for (Wheel &wheel : state.wheels) {
         wheel.side_impulse = 0.0f;
         wheel.forward_impulse = 0.0f;
-        if (!wheel.in_contact_with_ground || wheel.ground_body == nullptr) continue;
+        if (!wheel.in_contact_with_ground || wheel.ground_body == body_id::INVALID_BODY_ID) continue;
         // the axle and the forward direction in the ground's plane
         const Vec3f normal = wheel.hit_normal_world;
         const Vec3f axle = vec3f::transform_quat(vec3f::axis_x(), wheel.world_quaternion);
         wheel.axle = vec3f::normalize(vec3f::scale_and_add(axle, normal, -vec3f::dot(axle, normal)));
         wheel.forward_world = vec3f::normalize(vec3f::cross(normal, wheel.axle));
-        wheel.side_impulse = resolve_single_bilateral_constraint(state.chassis, wheel.hit_point_world, wheel.ground_body, wheel.hit_point_world, wheel.axle) *
+        wheel.side_impulse = resolve_single_bilateral_constraint(world, state.chassis, wheel.hit_point_world, wheel.ground_body, wheel.hit_point_world, wheel.axle) *
                              wheel.options.side_friction_stiffness;
     }
 
@@ -292,11 +292,11 @@ static void update_friction(World &world, float delta_time) {
     for (Wheel &wheel : state.wheels) {
         wheel.forward_impulse = 0.0f;
         wheel.skid_info = 1.0f;
-        if (wheel.ground_body == nullptr) continue;
+        if (wheel.ground_body == body_id::INVALID_BODY_ID) continue;
 
         // brake, then accelerate
         const float max_brake_impulse = wheel.brake_force != 0.0f ? wheel.brake_force : 0.0f;
-        float rolling_friction = calc_rolling_friction(state.chassis, wheel.ground_body, wheel.hit_point_world, wheel.forward_world, max_brake_impulse);
+        float rolling_friction = calc_rolling_friction(world, state.chassis, wheel.ground_body, wheel.hit_point_world, wheel.forward_world, max_brake_impulse);
         rolling_friction += wheel.engine_force * delta_time;
 
         // past what the suspension's load allows, the wheel skids
@@ -322,8 +322,8 @@ static void update_friction(World &world, float delta_time) {
         }
     }
 
-    const Vec3f position = state.chassis->position;
-    const Quatf rotation = state.chassis->quaternion;
+    const Vec3f position = rigid_body::get_position(world, state.chassis);
+    const Quatf rotation = rigid_body::get_quaternion(world, state.chassis);
     for (Wheel &wheel : state.wheels) {
         if (wheel.forward_impulse != 0.0f) {
             rigid_body::add_impulse_at_position(world, state.chassis, vec3f::scale(wheel.forward_world, wheel.forward_impulse), wheel.hit_point_world);
@@ -340,12 +340,12 @@ static void update_friction(World &world, float delta_time) {
     }
 }
 
-static void update_wheel_rotation(float delta_time) {
+static void update_wheel_rotation(const World &world, float delta_time) {
     for (Wheel &wheel : state.wheels) {
-        const Vec3f velocity = rigid_body::get_velocity_at_point(state.chassis, wheel.chassis_connection_point_world);
+        const Vec3f velocity = rigid_body::get_velocity_at_point(world, state.chassis, wheel.chassis_connection_point_world);
         if (wheel.in_contact_with_ground) {
             // rolling with the ground: the chassis' velocity along its forward axis in the ground's plane
-            Vec3f forward = vec3f::transform_quat(vec3f::axis_z(), state.chassis->quaternion);
+            Vec3f forward = vec3f::transform_quat(vec3f::axis_z(), rigid_body::get_quaternion(world, state.chassis));
             forward = vec3f::scale_and_add(forward, wheel.hit_normal_world, -vec3f::dot(forward, wheel.hit_normal_world));
             wheel.delta_rotation = vec3f::dot(forward, velocity) * delta_time / wheel.options.radius;
         }
@@ -364,13 +364,13 @@ static void update_vehicle(World &world, float delta_time) {
     state.sliding = false;
     for (Wheel &wheel : state.wheels) {
         wheel.in_contact_with_ground = false;
-        wheel.ground_body = nullptr;
+        wheel.ground_body = body_id::INVALID_BODY_ID;
     }
-    update_wheel_transforms();
+    update_wheel_transforms(world);
     update_wheel_suspension(world);
     apply_wheel_suspension_force(world, delta_time);
     update_friction(world, delta_time);
-    update_wheel_rotation(delta_time);
+    update_wheel_rotation(world, delta_time);
 }
 
 static void make_track(App &app) {
@@ -416,7 +416,7 @@ static void add_wheel(int index, Vec3f connection_point) {
 
 /** where the camera wants to be, behind and above the chassis, and what it looks at */
 static void camera_ideal(const App &app, Float3 &position, Float3 &look_at) {
-    const BodyPose drawn = app::pose(app, *state.chassis);
+    const BodyPose drawn = app::pose(app, state.chassis);
     const Float3 chassis = drawn.position;
     const Float4 rotation = drawn.quaternion;
     position = vec::add(chassis, vec::rotate(rotation, {0.0f, 3.0f, 10.0f}));
@@ -428,7 +428,7 @@ static void init(App &app) {
     make_track(app);
 
     RigidBodySettings chassis;
-    chassis.shape = app::keep(app, box::create({.half_extents = vec3f::make(CHASSIS_HALF_WIDTH, CHASSIS_HALF_HEIGHT, CHASSIS_HALF_LENGTH), .convex_radius = 0.05f}));
+    chassis.shape = app::keep(app, box::create({.half_extents = vec3f::make(CHASSIS_HALF_WIDTH, CHASSIS_HALF_HEIGHT, CHASSIS_HALF_LENGTH)}));
     chassis.object_layer = state.layers.moving;
     chassis.motion_type = MotionType::DYNAMIC;
     chassis.position = vec3f::make(-16.0f, 10.0f, 90.0f);
@@ -443,7 +443,7 @@ static void init(App &app) {
     state.filter = filter::create(app.world->settings.layers);
     filter::enable_all_layers(state.filter, app.world->settings.layers);
     state.filter.body_filter = not_chassis;
-    state.filter.body_filter_context = state.chassis;
+    state.filter.body_filter_context = &state.chassis;
     state.collector = cast_ray::create_collector(CollectorKind::CLOSEST);
 
     // front left, front right, back left, back right
@@ -479,11 +479,11 @@ static void init(App &app) {
     app.camera.fov_y = 60.0f * scalar::DEGREES_TO_RADIANS;
     camera_ideal(app, state.camera_position, state.camera_look_at);
     camera::look_at(app.camera, state.camera_position, state.camera_look_at);
-    keep_wheel_poses();
+    keep_wheel_poses(*app.world);
 }
 
 static void step(App &app, float delta_time) {
-    keep_wheel_poses();
+    keep_wheel_poses(*app.world);
     const bool *keys = app.keys;
     float engine_force = 0.0f;
     float steering = 0.0f;
@@ -539,7 +539,7 @@ static void draw_wheel(App &app, const Wheel &wheel) {
 
 static void update(App &app, float delta_time) {
     // the wheels where the step left the chassis
-    update_wheel_transforms();
+    update_wheel_transforms(*app.world);
 
     DrawList &frame = app::frame(app);
     for (int i = 0; i < WHEEL_COUNT; i++) {
@@ -558,7 +558,7 @@ static void update(App &app, float delta_time) {
         }
         if (state.show_suspension) {
             // beside the ray, outboard
-            const Float3 offset = stored(vec3f::transform_quat(vec3f::make(i % 2 == 0 ? -0.1f : 0.1f, 0.0f, 0.0f), state.chassis->quaternion));
+            const Float3 offset = stored(vec3f::transform_quat(vec3f::make(i % 2 == 0 ? -0.1f : 0.1f, 0.0f, 0.0f), rigid_body::get_quaternion(*app.world, state.chassis)));
             const Float3 top = vec::add(origin, offset);
             renderer::line(frame, top, vec::scale_and_add(top, direction, fmaxf(0.0f, wheel.suspension_length)), color::CYAN);
         }
@@ -574,7 +574,7 @@ static void update(App &app, float delta_time) {
         camera::look_at(app.camera, state.camera_position, state.camera_look_at);
     } else {
         // orbiting the chassis
-        app.camera.target = app::pose(app, *state.chassis).position;
+        app.camera.target = app::pose(app, state.chassis).position;
     }
 }
 

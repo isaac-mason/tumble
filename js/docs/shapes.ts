@@ -46,7 +46,7 @@ const near = (a: number, b: number): boolean => Math.abs(a - b) < 1e-3;
 
 /* SNIPPET_START: convex */
 // each shape is centred on its origin. its density in kg/m3 gives the mass, and defaults to 1000
-const crate = box.create({ halfExtents: [0.5, 0.5, 0.5], convexRadius: 0.05, density: 200 });
+const crate = box.create({ halfExtents: [0.5, 0.5, 0.5], density: 200 });
 const ball = sphere.create({ radius: 0.5 });
 // along y. a cylinder with half height 0.5 between two hemispheres
 const pill = capsule.create({ halfHeightOfCylinder: 0.5, radius: 0.3 });
@@ -122,8 +122,8 @@ const placed = rigidBody.create(world, {
 for (let i = 0; i < 90; i++) updateWorld(world, undefined, 1 / 60);
 const at: [number, number, number] = [0, 0, 0];
 rigidBody.getPosition(at, world, placed);
-// on its legs, 0.4 tall, sunk the solver's 2 cm of slop
-check(Math.abs(at[1] - 0.38) < 0.002, `the table at y ${at[1]}`);
+// on its legs, 0.4 tall
+check(Math.abs(at[1] - 0.4) < 0.002, `the table at y ${at[1]}`);
 
 /* SNIPPET_START: decorators */
 // a shape moved, scaled, or with its centre of mass offset, such as a weighted toy that rights itself

@@ -6,9 +6,9 @@
 #include "tumble/math/scalar.h"
 #include "tumble/math/vec3f.h"
 #include "tumble/physics/collision/cast_utils.h"
-#include "tumble/util/alloc.h"
+#include "tumble/physics/collision/segment.h"
+#include "tumble/physics/shapes/child_walk.h"
 #include "tumble/util/assert.h"
-#include "tumble/util/mem.h"
 
 TUMBLE_NAMESPACE_BEGIN
 
@@ -63,9 +63,7 @@ void cast_ray(CastRayCollector &collector, const CastRaySettings &settings, cons
     const Vec3f local_direction = vec3f::divide(local_ray_direction, transform.scale);
 
     // reciprocals of the local displacement, once per query, for the fraction-space slab tests
-    const Vec3f inv_displacement = vec3f::make(cast_utils::safe_reciprocal(vec3f::x(local_direction) * ray.length),
-                                    cast_utils::safe_reciprocal(vec3f::y(local_direction) * ray.length),
-                                    cast_utils::safe_reciprocal(vec3f::z(local_direction) * ray.length));
+    const Vec3f inv_displacement = segment::inverse(vec3f::scale(local_direction, ray.length));
 
     // the collector's early-out fraction, held in a local and refreshed after each child cast
     float early_out = collector.early_out_fraction;
@@ -188,179 +186,50 @@ void collide_point(CollidePointCollector &collector, const CollidePointSettings 
     }
 }
 
-/* collide shape */
-
-/**
- * bring a box from the compound's scaled local space into the unscaled space its bvh is built in.
- * a negative scale component swaps that axis' min and max, so they are re-ordered.
- */
-static AABox divide_box_by_scale(const AABox &box, Vec3f scale) {
-    // compound vs compound nests these walks per child, so the unscaled case is worth skipping
-    if (vec3f::x(scale) == 1.0f && vec3f::y(scale) == 1.0f && vec3f::z(scale) == 1.0f) return box;
-
-    const V128 lo = v4f::div(box.min.v, scale.v);
-    const V128 hi = v4f::div(box.max.v, scale.v);
-    // lo < hi ? lo : hi, and lo < hi ? hi : lo, per lane
-    const V128 lo_first = v4f::lt(lo, hi);
-    return {{v4f::select(lo, hi, lo_first)}, {v4f::select(hi, lo, lo_first)}};
-}
-
-/** `other`'s pose in the compound's local space (unscaled by the compound's scale) */
-static void relative_pose(Vec3f &out_position, Quatf &out_quaternion, const Transform &compound, const Transform &other) {
-    Quatf inv_quat = quatf::conjugate(compound.quaternion);
-    out_position = vec3f::subtract(other.position, compound.position);
-    out_position = vec3f::transform_quat(out_position, inv_quat);
-    out_quaternion = quatf::multiply(inv_quat, other.quaternion);
-}
-
-/** walks the static compound's bvh, calling `visit` for each child whose leaf overlaps `query_bounds` until `stop` says so */
-template <typename Collector, typename Stop, typename Visit>
-static inline void walk_overlapping(const StaticCompoundShape::Data &data, const AABox &query_bounds, const Collector &collector, Stop stop,
-                                    Visit visit) {
+void for_each_leaf_index(const Shape *shape, const AABox &bounds, LeafIndexVisitor visit, void *context) {
+    const StaticCompoundShape::Data &data = *shapes::as<StaticCompoundShape>(shape).data;
+    if (data.bvh.length == 0) return;
     const BvhNode *nodes = data.bvh.data;
-
-    int32_t stack_nodes[STACK_SIZE];
-    uint32_t stack_size = 0;
-    stack_nodes[stack_size++] = 0;
-
-    while (stack_size > 0) {
-        if (stop(collector)) break;
-
-        const int32_t node = stack_nodes[--stack_size];
-
-        if (!bvh::node_intersects_box(nodes, node, query_bounds)) continue;
-
+    int32_t stack[STACK_SIZE];
+    uint32_t size = 0;
+    stack[size++] = 0;
+    while (size > 0) {
+        const int32_t node = stack[--size];
+        if (!bvh::node_intersects_box(nodes, node, bounds)) continue;
         if (bvh::node_is_leaf(nodes, node)) {
-            const uint32_t child_start = static_compound_bvh::node_child_start(nodes, node);
-            const uint32_t child_count = static_compound_bvh::node_child_count(nodes, node);
-
-            for (uint32_t i = 0; i < child_count; i++) {
-                if (stop(collector)) break;
-                visit(child_start + i);
+            const uint32_t start = static_compound_bvh::node_child_start(nodes, node);
+            const uint32_t count = static_compound_bvh::node_child_count(nodes, node);
+            for (uint32_t i = start; i < start + count; i++) {
+                if (!visit(context, i)) return;
             }
         } else {
-            TUMBLE_ASSERT(stack_size + 2 <= STACK_SIZE);
-            stack_nodes[stack_size++] = bvh::node_left(node);
-            stack_nodes[stack_size++] = bvh::node_right(nodes, node);
+            TUMBLE_ASSERT(size + 2 <= STACK_SIZE);
+            stack[size++] = bvh::node_right(nodes, node);
+            stack[size++] = bvh::node_left(node);
         }
     }
-}
-
-static bool collide_should_early_out(const CollideShapeCollector &collector) {
-    return collide_shape::should_early_out(collector);
-}
-
-static bool cast_should_early_out(const CastShapeCollector &collector) {
-    return collector.early_out_fraction <= -collector::UNBOUNDED;
 }
 
 void collide_static_compound_vs_shape(CollideShapeCollector &collector, const CollideShapeSettings &settings,
                                       const Shape *shape_a, const SubShapeIdBuilder &sub_shape_id_a,
                                       const Transform &transform_a, const Shape *shape_b,
                                       const SubShapeIdBuilder &sub_shape_id_b, const Transform &transform_b) {
-    const StaticCompoundShape::Data &data = *shapes::as<StaticCompoundShape>(shape_a).data;
-    if (data.bvh.length == 0) return;
-
-    // shape b's bounds (scaled by b's scale) in compound a's local space, for the bvh culling
-    Vec3f local_position_b;
-    Quatf local_quaternion_b;
-    relative_pose(local_position_b, local_quaternion_b, transform_a, transform_b);
-    Mat4f aabb_transform = mat4f::from_rotation_translation_scale(local_quaternion_b, local_position_b, transform_b.scale);
-    AABox query_bounds = aabox::transform_mat4(shape_b->aabb, aabb_transform);
-
-    // expand by max separation distance
-    query_bounds = aabox::expand_by_margin(query_bounds, settings.max_separation_distance);
-    query_bounds = divide_box_by_scale(query_bounds, transform_a.scale);
-
-    walk_overlapping(data, query_bounds, collector, collide_should_early_out, [&](uint32_t child_index) {
-        const CompoundShape::Child &child = data.children[child_index];
-
-        SubShapeIdBuilder child_sub_shape_id;
-        sub_shape::push_index(child_sub_shape_id, sub_shape_id_a, child_index, data.children.length);
-
-        Transform child_world;
-        compound::child_transform(child_world, transform_a, child);
-
-        const CollideShapeVsShapeFn fn = shapes::collide_fn(child.shape->type, shape_b->type);
-        if (fn != nullptr) fn(collector, settings, child.shape, child_sub_shape_id, child_world, shape_b, sub_shape_id_b, transform_b);
-    });
+    compound::collide_compound_vs_shape(collector, settings, shape_a, sub_shape_id_a, transform_a, shape_b, sub_shape_id_b, transform_b);
 }
 
 void collide_shape_vs_static_compound(CollideShapeCollector &collector, const CollideShapeSettings &settings,
                                       const Shape *shape_a, const SubShapeIdBuilder &sub_shape_id_a,
                                       const Transform &transform_a, const Shape *shape_b,
                                       const SubShapeIdBuilder &sub_shape_id_b, const Transform &transform_b) {
-    const StaticCompoundShape::Data &data = *shapes::as<StaticCompoundShape>(shape_b).data;
-    if (data.bvh.length == 0) return;
-
-    // shape a's bounds (scaled by a's scale) in compound b's local space, for the bvh culling
-    Vec3f local_position_a;
-    Quatf local_quaternion_a;
-    relative_pose(local_position_a, local_quaternion_a, transform_b, transform_a);
-    Mat4f aabb_transform = mat4f::from_rotation_translation_scale(local_quaternion_a, local_position_a, transform_a.scale);
-    AABox query_bounds = aabox::transform_mat4(shape_a->aabb, aabb_transform);
-
-    // expand by max separation distance
-    query_bounds = aabox::expand_by_margin(query_bounds, settings.max_separation_distance);
-    query_bounds = divide_box_by_scale(query_bounds, transform_b.scale);
-
-    walk_overlapping(data, query_bounds, collector, collide_should_early_out, [&](uint32_t child_index) {
-        const CompoundShape::Child &child = data.children[child_index];
-
-        SubShapeIdBuilder child_sub_shape_id;
-        sub_shape::push_index(child_sub_shape_id, sub_shape_id_b, child_index, data.children.length);
-
-        Transform child_world;
-        compound::child_transform(child_world, transform_b, child);
-
-        const CollideShapeVsShapeFn fn = shapes::collide_fn(shape_a->type, child.shape->type);
-        if (fn != nullptr) fn(collector, settings, shape_a, sub_shape_id_a, transform_a, child.shape, child_sub_shape_id, child_world);
-    });
+    compound::collide_shape_vs_compound(collector, settings, shape_a, sub_shape_id_a, transform_a, shape_b, sub_shape_id_b, transform_b);
 }
-
-/* cast shape */
 
 void cast_static_compound_vs_shape(CastShapeCollector &collector, const CastShapeSettings &settings,
                                    const Shape *shape_a, const SubShapeIdBuilder &sub_shape_id_a, const Transform &transform_a,
                                    Vec3f displacement_a, const Shape *shape_b, const SubShapeIdBuilder &sub_shape_id_b,
                                    const Transform &transform_b) {
-    const StaticCompoundShape::Data &data = *shapes::as<StaticCompoundShape>(shape_a).data;
-    if (data.bvh.length == 0) return;
-
-    // shape b's swept bounds in compound a's local space for the bvh culling: the compound moves by the
-    // displacement, so from its frame b moves by -displacement
-    Vec3f local_position_b;
-    Quatf local_quaternion_b;
-    relative_pose(local_position_b, local_quaternion_b, transform_a, transform_b);
-
-    const Quatf inv_quat_a = quatf::conjugate(transform_a.quaternion);
-    Vec3f local_displacement = vec3f::negate(displacement_a);
-    local_displacement = vec3f::transform_quat(local_displacement, inv_quat_a);
-
-    // start bounds (scaled by b's scale), end bounds translated by the displacement, and their union
-    Mat4f aabb_transform = mat4f::from_rotation_translation_scale(local_quaternion_b, local_position_b, transform_b.scale);
-    AABox query_bounds = aabox::transform_mat4(shape_b->aabb, aabb_transform);
-    const AABox end_bounds = {vec3f::add(query_bounds.min, local_displacement), vec3f::add(query_bounds.max, local_displacement)};
-    query_bounds = aabox::union_(query_bounds, end_bounds);
-    query_bounds = divide_box_by_scale(query_bounds, transform_a.scale);
-
-    walk_overlapping(data, query_bounds, collector, cast_should_early_out, [&](uint32_t child_index) {
-        const CompoundShape::Child &child = data.children[child_index];
-
-        SubShapeIdBuilder child_sub_shape_id;
-        sub_shape::push_index(child_sub_shape_id, sub_shape_id_a, child_index, data.children.length);
-
-        Transform child_world;
-        compound::child_transform(child_world, transform_a, child);
-
-        const CastShapeVsShapeFn fn = shapes::cast_fn(child.shape->type, shape_b->type);
-        if (fn != nullptr) {
-            fn(collector, settings, child.shape, child_sub_shape_id, child_world, displacement_a, shape_b, sub_shape_id_b, transform_b);
-        }
-    });
+    compound::cast_compound_vs_shape(collector, settings, shape_a, sub_shape_id_a, transform_a, displacement_a, shape_b, sub_shape_id_b, transform_b);
 }
-
-/* cast shape vs static compound */
 
 /** the child's aabb in the compound's local space, through its rotation and position */
 static AABox calculate_child_aabb(const CompoundShape::Child &child) {
@@ -378,32 +247,15 @@ void cast_shape_vs_static_compound(CastShapeCollector &collector, const CastShap
     // early out if there are no children
     if (data.bvh.length == 0) return;
 
-    // a into b's local space
-    Vec3f position_a_in_b;
-    Quatf quaternion_a_in_b;
-    relative_pose(position_a_in_b, quaternion_a_in_b, transform_b, transform_a);
+    const container::ChildWalk walk{shape_a, sub_shape_id_a, transform_a, sub_shape_id_b, transform_b, false};
+    const Vec3f displacement_in_b = vec3f::divide(vec3f::transform_quat(displacement_a, quatf::conjugate(transform_b.quaternion)), transform_b.scale);
+    const AABox swept_aabb = walk.bounds(0.0f);
 
-    const Quatf inverse_quaternion_b = quatf::conjugate(transform_b.quaternion);
-    Vec3f displacement_in_b = vec3f::transform_quat(displacement_a, inverse_quaternion_b);
-    // the bvh is in the compound's unscaled local space
-    if (vec3f::x(transform_b.scale) != 1.0f || vec3f::y(transform_b.scale) != 1.0f || vec3f::z(transform_b.scale) != 1.0f) {
-        displacement_in_b = vec3f::divide(displacement_in_b, transform_b.scale);
-    }
-
-    // base aabb of shape a at t = 0 in the compound's local space
-    const Mat4f aabb_matrix = mat4f::from_rotation_translation_scale(quaternion_a_in_b, position_a_in_b, transform_a.scale);
-    const AABox swept_aabb = divide_box_by_scale(aabox::transform_mat4(shape_a->aabb, aabb_matrix), transform_b.scale);
-
-    // a ray from the base aabb's centre along the normalised displacement
-    Rayf ray;
-    ray.origin = aabox::center(swept_aabb);
-    ray.length = vec3f::length(displacement_in_b);
-    const float inv_ray_length = ray.length > 1e-10f ? 1.0f / ray.length : 0.0f;
-    ray.direction = vec3f::scale(displacement_in_b, inv_ray_length);
+    const Rayf ray{aabox::center(swept_aabb), displacement_in_b, 1.0f};
 
     // half extents of the base aabb and the extra convex radius, which every bound the ray is tested against grows by
     const Vec3f half_extents =
-        vec3f::add(aabox::extents(swept_aabb), vec3f::divide(vec3f::splat(settings.extra_convex_radius), vec3f::abs(transform_b.scale)));
+        vec3f::add(aabox::extents(swept_aabb), vec3f::divide(vec3f::splat(settings.extra_radius), vec3f::abs(transform_b.scale)));
 
     int32_t stack_nodes[STACK_SIZE];
     float stack_dist[STACK_SIZE];
@@ -434,16 +286,7 @@ void cast_shape_vs_static_compound(CastShapeCollector &collector, const CastShap
                 // stop once the collector wants no more hits
                 if (collector.early_out_fraction <= -collector::UNBOUNDED) return;
 
-                SubShapeIdBuilder child_sub_shape_id;
-                sub_shape::push_index(child_sub_shape_id, sub_shape_id_b, child_index, data.children.length);
-
-                Transform child_world;
-                compound::child_transform(child_world, transform_b, child);
-
-                const CastShapeVsShapeFn fn = shapes::cast_fn(shape_a->type, child.shape->type);
-                if (fn != nullptr) {
-                    fn(collector, settings, shape_a, sub_shape_id_a, transform_a, displacement_a, child.shape, child_sub_shape_id, child_world);
-                }
+                walk.cast(collector, settings, displacement_a, child, child_index, data.children.length);
             }
         } else {
             // internal node: the distances along the ray to both children's expanded bounds, nearest popped first
@@ -486,6 +329,8 @@ ShapeDef def() {
     shape_def.get_inner_radius = compound::get_inner_radius;
     shape_def.get_leaf_shape = compound::get_leaf_shape;
     shape_def.get_sub_shape_transformed_shape = compound::get_sub_shape_transformed_shape;
+    shape_def.for_each_leaf_index = for_each_leaf_index;
+    shape_def.get_leaf = compound::get_leaf;
     shape_def.cast_ray = cast_ray;
     shape_def.collide_point = collide_point;
     return shapes::define_shape(shape_def);

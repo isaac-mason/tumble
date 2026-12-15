@@ -7,38 +7,30 @@
 #include "tumble/math/vec3f.h"
 #include "tumble/physics/body/bodies.h"
 #include "tumble/physics/body/body_id.h"
-#include "tumble/physics/constraints/constraint_part/angle_constraint_part.h"
-#include "tumble/physics/constraints/constraint_part/point_constraint_part.h"
 #include "tumble/physics/constraints/constraints.h"
 
 TUMBLE_NAMESPACE_BEGIN
 
-struct RigidBody;
 
-// a point on each body held together, and the angle between the two twist axes kept within a cone (t1 . t2 >= cos(half
-// cone angle)); twist about the axis stays free
-
-/** removes 3 translation DOF (point constraint) and limits rotation to a cone (1 DOF limit) */
 struct ConeConstraint {
     ConstraintBase base;
-    /** attachment point on body 1 relative to its center of mass, in body space */
     Vec3f local_space_position1;
-    /** attachment point on body 2 relative to its center of mass, in body space */
     Vec3f local_space_position2;
-    /** twist axis on body 1 in body space (normalized) */
     Vec3f local_space_twist_axis1;
-    /** twist axis on body 2 in body space (normalized) */
     Vec3f local_space_twist_axis2;
-    /** cos of the half cone angle; the limit acts while t1 . t2 is below it */
+    Quatf local_space_frame1;
+    Quatf local_space_frame2;
+    float half_cone_angle;
     float cos_half_cone_angle;
-    /** world space rotation axis (t2 x t1, normalized) of the angular limit; kept from the last step when the axes align */
-    Vec3f world_space_rotation_axis;
-    /** cos of the angle between the twist axes (t1 . t2) */
-    float cos_theta;
-    /** point constraint for translation (3 DOF) */
-    PointConstraintPart point_constraint_part;
-    /** angle constraint for the cone limit (1 DOF) */
-    AngleConstraintPart angle_constraint_part;
+    Quatf frame_a;
+    Quatf frame_b;
+    Vec3f anchor_a;
+    Vec3f anchor_b;
+    Vec3f delta_center;
+    Vec3f swing_axis;
+    float swing_mass;
+    Vec3f linear_impulse;
+    float swing_impulse;
 };
 
 struct ConeConstraintSettings {
@@ -53,18 +45,24 @@ struct ConeConstraintSettings {
     /** half cone angle in radians (0 = no swing, pi/2 = a 90 degree cone) */
     float half_cone_angle = 0.0f;
     ConstraintSpace space = ConstraintSpace::WORLD;
-    /** higher numbers are more likely to be solved correctly (solved later) */
-    uint32_t constraint_priority = 0;
     /** 0 takes the world's iteration counts */
-    uint32_t num_velocity_steps_override = 0;
-    uint32_t num_position_steps_override = 0;
+    /** the stiffness the constraint holds with, capped at a quarter of the substep rate */
+    float constraint_hertz = 60.0f;
+    /** 1 is critically damped */
+    float constraint_damping_ratio = 2.0f;
+    /** N: a joint event each step the constraint force reaches it; 0 reports every step it is awake */
+    float force_threshold = scalar::FLOAT_MAX;
+    /** N m: a joint event each step the constraint torque reaches it */
+    float torque_threshold = scalar::FLOAT_MAX;
+    uint64_t user_data = 0;
+    /** whether the two bodies collide with each other; off by default, so no pair is made between them */
+    bool collide_connected = false;
 };
 
 namespace cone_constraint {
 
 /** a cone constraint between two live bodies, linked into both bodies' constraint_ids; INVALID_CONSTRAINT_ID (Error::QUOTA) when the pool is at its most */
-ConstraintId create(World &world, RigidBody *body_a,
-                                   RigidBody *body_b, const ConeConstraintSettings &settings);
+ConstraintId create(World &world, BodyId body_id_a, BodyId body_id_b, const ConeConstraintSettings &settings);
 /** null when the id is stale or not a cone constraint */
 ConeConstraint *get(World &world, ConstraintId id);
 
@@ -74,15 +72,15 @@ float get_cos_half_cone_angle(const ConeConstraint &constraint);
 /** half cone angle in radians */
 float get_half_cone_angle(const ConeConstraint &constraint);
 
-void setup_velocity(ConeConstraint &constraint, Bodies &bodies, float delta_time);
-void warm_start_velocity(ConeConstraint &constraint, Bodies &bodies, float warm_start_impulse_ratio);
-bool solve_velocity(ConeConstraint &constraint, Bodies &bodies, float delta_time);
-bool solve_position(ConeConstraint &constraint, Bodies &bodies, float delta_time, float baumgarte);
+void prepare(ConeConstraint &constraint, Bodies &bodies, const JointContext &context);
+void warm_start(ConeConstraint &constraint, const JointContext &context);
+void solve(ConeConstraint &constraint, const JointContext &context, bool use_bias);
 /** the body's centre of mass moved by delta_com in its local space: the point on it follows, so the joint holds where it was */
 void notify_shape_changed(ConeConstraint &constraint, BodyId body_id, Vec3f delta_com);
 void reset_warm_start(ConeConstraint &constraint);
-void get_iteration_overrides(Constraints::IterationOverrides &out, const ConeConstraint &constraint);
-void get_sort_fields(Constraints::SortFields &out, const ConeConstraint &constraint);
+/** world space, along the axes prepared for the last step: the substep impulse the warm start applies, the r x p aside */
+Vec3f get_linear_impulse(const ConeConstraint &constraint);
+Vec3f get_angular_impulse(const ConeConstraint &constraint);
 
 /** total lambda of the position constraint */
 Vec3f get_total_lambda_position(const ConeConstraint &constraint);

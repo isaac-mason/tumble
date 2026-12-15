@@ -10,8 +10,8 @@
 
 TUMBLE_NAMESPACE_BEGIN
 
-// the containers own what they hold, as jolt's: destroyed, they free it; copied, the copy is deep; moved, the source is
-// left empty. zeroed memory is an empty container. an allocation they cannot make traps (util::alloc), so nothing here
+// containers own their elements. copies are deep and moves leave the source empty.
+// zeroed memory is an empty container. an allocation they cannot make traps (util::alloc), so nothing here
 // fails
 namespace collections {
 
@@ -189,6 +189,112 @@ private:
         data = nullptr;
         length = 0;
         capacity = 0;
+    }
+};
+
+/**
+ * elements in fixed-size chunks that never move, so an element's address holds while others are added, and a lookup is a
+ * shift, a mask and a load. the table of chunk pointers is allocated once at its capacity for the same reason; going past it
+ * traps as an allocation that fails does. empty until the first `configure`; elements are constructed with their chunk and
+ * destroyed with the storage. adding chunks is the one place to hold a lock when workers share it
+ */
+template <typename T>
+struct Chunks {
+    T **table = nullptr;
+    uint32_t chunk_count = 0;
+    uint32_t table_capacity = 0;
+    uint32_t chunk_shift = 0;
+    uint32_t chunk_mask = 0;
+
+    static constexpr bool TRIVIAL = __is_trivially_copyable(T);
+
+    Chunks() = default;
+    Chunks(const Chunks &) = delete;
+    Chunks &operator=(const Chunks &) = delete;
+    Chunks(Chunks &&other) noexcept
+        : table(other.table), chunk_count(other.chunk_count), table_capacity(other.table_capacity), chunk_shift(other.chunk_shift),
+          chunk_mask(other.chunk_mask) {
+        other.forget();
+    }
+    Chunks &operator=(Chunks &&other) noexcept {
+        if (this != &other) {
+            release();
+            table = other.table;
+            chunk_count = other.chunk_count;
+            table_capacity = other.table_capacity;
+            chunk_shift = other.chunk_shift;
+            chunk_mask = other.chunk_mask;
+            other.forget();
+        }
+        return *this;
+    }
+    ~Chunks() { release(); }
+
+    /** chunks of 1 << shift elements; before anything is added */
+    void configure(uint32_t shift) {
+        TUMBLE_ASSERT(chunk_count == 0);
+        chunk_shift = shift;
+        chunk_mask = ((uint32_t)1 << shift) - 1;
+    }
+
+    T &operator[](size_t i) const {
+        TUMBLE_ASSERT((i >> chunk_shift) < __atomic_load_n(&chunk_count, __ATOMIC_RELAXED));
+        return table[i >> chunk_shift][i & chunk_mask];
+    }
+
+    /** elements in the chunks made so far */
+    size_t capacity() const { return (size_t)chunk_count << chunk_shift; }
+
+    /** room in the table for element `i`'s chunk, so a later reach up to it moves nothing a reader holds */
+    void reserve_table(size_t i) {
+        const size_t wanted = (i >> chunk_shift) + 1;
+        if (wanted > table_capacity) grow_table(wanted);
+    }
+
+    /** chunks until element `i` has one */
+    void reach(size_t i) {
+        const size_t wanted = (i >> chunk_shift) + 1;
+        if (wanted > table_capacity) grow_table(wanted);
+        while (chunk_count < wanted) {
+            const uint32_t size = chunk_mask + 1;
+            T *chunk = util::alloc<T>(size);
+            if constexpr (!TRIVIAL) {
+                for (uint32_t e = 0; e < size; e++) util::construct<T>(&chunk[e]);
+            }
+            table[chunk_count] = chunk;
+            __atomic_store_n(&chunk_count, chunk_count + 1, __ATOMIC_RELAXED);
+        }
+    }
+
+    /** every chunk and the table freed, before the destructor would */
+    void release() {
+        const uint32_t size = chunk_mask + 1;
+        for (uint32_t c = 0; c < chunk_count; c++) {
+            if constexpr (!TRIVIAL) {
+                for (uint32_t i = 0; i < size; i++) util::destruct(&table[c][i]);
+            }
+            util::free(table[c], size);
+        }
+        util::free(table, table_capacity);
+        forget();
+    }
+
+private:
+    void grow_table(size_t wanted) {
+        const uint32_t capacity = (uint32_t)(wanted > (size_t)table_capacity * 2 ? wanted : (size_t)table_capacity * 2);
+        T **grown = util::alloc<T *>(capacity);
+        for (uint32_t c = 0; c < chunk_count; c++) grown[c] = table[c];
+        util::free(table, table_capacity);
+        table = grown;
+        table_capacity = capacity;
+    }
+
+    void forget() {
+        table = nullptr;
+        chunk_count = 0;
+        table_capacity = 0;
+        chunk_shift = 0;
+        chunk_mask = 0;
     }
 };
 

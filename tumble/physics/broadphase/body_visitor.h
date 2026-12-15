@@ -12,7 +12,7 @@ struct RigidBody;
 struct BodyVisitor;
 
 /** called when visiting a body. reaches its own state through `visitor->context`. */
-typedef void (*BodyVisitFn)(BodyVisitor *visitor, RigidBody *body);
+typedef void (*BodyVisitFn)(BodyVisitor *visitor, const RigidBody *body);
 
 struct BodyVisitor {
     /** whether the broadphase traversal should exit early */
@@ -27,6 +27,7 @@ struct BodyVisitor {
     float fraction;
     BodyVisitFn visit;
     void *context;
+    bool cast_fat_leaves = false;
 };
 
 namespace body_visitor {

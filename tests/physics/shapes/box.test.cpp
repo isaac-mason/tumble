@@ -30,7 +30,11 @@ void test_box_create(TestCtx &ctx) {
     CHECK(ctx, b->type == ShapeType::BOX);
     CHECK(ctx, near3(shapes::as<BoxShape>(b).half_extents, 1.0f, 2.0f, 3.0f, 0.0f));
     CHECK(ctx, shapes::as<BoxShape>(b).density == 1000.0f && b->material_id == -1);
-    CHECK(ctx, shapes::as<BoxShape>(b).convex_radius == support::DEFAULT_CONVEX_RADIUS);
+    static PolytopeScratch scratch;
+    ConvexGeometry geometry;
+    CHECK(ctx, convex::get_convex_geometry(geometry, b, vec3f::splat(1.0f), scratch));
+    CHECK(ctx, geometry.kind == ConvexGeometry::Kind::POLYTOPE && geometry.polytope->vertex_count == 8 && geometry.polytope->face_count == 6);
+    CHECK(ctx, geometry.reach == vec3f::length(vec3f::make(1.0f, 2.0f, 3.0f)));
 
     // bounds are +- the half extents, the centre of mass the origin
     CHECK(ctx, near3(b->aabb.min, -1.0f, -2.0f, -3.0f, 0.0f) && near3(b->aabb.max, 1.0f, 2.0f, 3.0f, 0.0f));
@@ -39,40 +43,17 @@ void test_box_create(TestCtx &ctx) {
     // volume 8abc
     CHECK(ctx, b->volume == 48.0f);
 
-    // update after a change recomputes bounds and volume
+    // update after a change recomputes bounds and volume, and the geometry follows
     shapes::as<BoxShape>(b).half_extents = vec3f::make(0.5f, 0.5f, 2.0f);
     box::update(b);
     CHECK(ctx, b->volume == 4.0f && vec3f::z(b->aabb.max) == 2.0f && vec3f::x(b->aabb.min) == -0.5f);
+    CHECK(ctx, convex::get_convex_geometry(geometry, b, vec3f::splat(1.0f), scratch));
+    CHECK(ctx, geometry.polytope->planes[0].w == 0.5f && geometry.polytope->planes[4].w == 2.0f);
     b = nullptr;
 
     Ref<Shape> dense = box::create({.half_extents = vec3f::splat(1.0f), .density = 250.0f, .material_id = 7});
     CHECK(ctx, shapes::as<BoxShape>(dense).density == 250.0f && dense->material_id == 7);
     dense = nullptr;
-}
-
-void test_box_convex_radius_clamp(TestCtx &ctx) {
-    dispatch::init();
-
-    // fits: kept
-    Ref<Shape> b = box::create({.half_extents = vec3f::make(0.5f, 1.0f, 2.0f), .convex_radius = 0.1f});
-    CHECK(ctx, shapes::as<BoxShape>(b).convex_radius == 0.1f);
-    b = nullptr;
-    // oversized: clamped to the smallest half extent
-    b = box::create({.half_extents = vec3f::make(0.02f, 1.0f, 2.0f), .convex_radius = 1.0f});
-    CHECK(ctx, shapes::as<BoxShape>(b).convex_radius == 0.02f);
-    b = nullptr;
-    // the default clamps too
-    b = box::create({.half_extents = vec3f::make(0.01f, 1.0f, 2.0f)});
-    CHECK(ctx, shapes::as<BoxShape>(b).convex_radius == 0.01f);
-    b = nullptr;
-    // zero sized
-    b = box::create({.half_extents = vec3f::zero(), .convex_radius = 1.0f});
-    CHECK(ctx, shapes::as<BoxShape>(b).convex_radius == 0.0f && b->volume == 0.0f);
-    b = nullptr;
-    // exactly the smallest half extent
-    b = box::create({.half_extents = vec3f::make(0.3f, 1.0f, 2.0f), .convex_radius = 0.3f});
-    CHECK(ctx, shapes::as<BoxShape>(b).convex_radius == 0.3f);
-    b = nullptr;
 }
 
 void test_box_mass_properties(TestCtx &ctx) {
@@ -199,41 +180,18 @@ void test_box_supporting_face(TestCtx &ctx) {
 void test_box_set_support(TestCtx &ctx) {
     dispatch::init();
 
-    Ref<Shape> b = box::create({.half_extents = vec3f::make(1.0f, 2.0f, 3.0f), .convex_radius = 0.04f});
+    Ref<Shape> b = box::create({.half_extents = vec3f::make(1.0f, 2.0f, 3.0f)});
     Support s = support::create();
 
-    // include: the full box, nothing reported
-    box::set_support(s, b, SupportFunctionMode::INCLUDE_CONVEX_RADIUS, vec3f::make(1.0f, 1.0f, 1.0f));
+    // the full box, sharp
+    box::set_support(s, b, vec3f::make(1.0f, 1.0f, 1.0f));
     CHECK(ctx, s.get_support == support::box_support && !s.has_transform && s.add_radius == 0.0f);
-    CHECK(ctx, vec3f::exact_equals(s.box.half_extents, vec3f::make(1.0f, 2.0f, 3.0f)) && s.convex_radius == 0.0f);
+    CHECK(ctx, vec3f::exact_equals(s.box.half_extents, vec3f::make(1.0f, 2.0f, 3.0f)) && s.radius == 0.0f);
 
-    // default is include for a box
-    box::set_support(s, b, SupportFunctionMode::DEFAULT, vec3f::make(1.0f, 1.0f, 1.0f));
-    CHECK(ctx, vec3f::exact_equals(s.box.half_extents, vec3f::make(1.0f, 2.0f, 3.0f)) && s.convex_radius == 0.0f);
-
-    // exclude: the core shrunk by the convex radius, which is reported
-    box::set_support(s, b, SupportFunctionMode::EXCLUDE_CONVEX_RADIUS, vec3f::make(1.0f, 1.0f, 1.0f));
-    CHECK(ctx, s.convex_radius == 0.04f);
-    CHECK(ctx, vec3f::x(s.box.half_extents) == 1.0f - 0.04f && vec3f::y(s.box.half_extents) == 2.0f - 0.04f && vec3f::z(s.box.half_extents) == 3.0f - 0.04f);
-
-    // scale: per-axis absolute, the convex radius by the smallest scale
-    box::set_support(s, b, SupportFunctionMode::INCLUDE_CONVEX_RADIUS, vec3f::make(-2.0f, 0.5f, 1.0f));
+    // scale: per-axis absolute
+    box::set_support(s, b, vec3f::make(-2.0f, 0.5f, 1.0f));
     CHECK(ctx, vec3f::exact_equals(s.box.half_extents, vec3f::make(2.0f, 1.0f, 3.0f)));
-    box::set_support(s, b, SupportFunctionMode::EXCLUDE_CONVEX_RADIUS, vec3f::make(-2.0f, 0.5f, 1.0f));
-    CHECK(ctx, s.convex_radius == 0.02f);
-    CHECK(ctx, vec3f::x(s.box.half_extents) == 2.0f - 0.02f && vec3f::y(s.box.half_extents) == 1.0f - 0.02f && vec3f::z(s.box.half_extents) == 3.0f - 0.02f);
-
-    // a scaled-up radius is capped at the default convex radius
-    box::set_support(s, b, SupportFunctionMode::EXCLUDE_CONVEX_RADIUS, vec3f::make(4.0f, 4.0f, 4.0f));
-    CHECK(ctx, s.convex_radius == support::DEFAULT_CONVEX_RADIUS);
-    CHECK(ctx, vec3f::x(s.box.half_extents) == 4.0f - support::DEFAULT_CONVEX_RADIUS);
     b = nullptr;
-
-    // the core never goes negative
-    Ref<Shape> flat = box::create({.half_extents = vec3f::make(0.0f, 1.0f, 1.0f)});
-    box::set_support(s, flat, SupportFunctionMode::EXCLUDE_CONVEX_RADIUS, vec3f::make(1.0f, 1.0f, 1.0f));
-    CHECK(ctx, s.convex_radius == 0.0f && vec3f::x(s.box.half_extents) == 0.0f && vec3f::y(s.box.half_extents) == 1.0f);
-    flat = nullptr;
 }
 
 /* material by sub shape id */

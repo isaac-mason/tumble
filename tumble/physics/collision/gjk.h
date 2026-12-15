@@ -60,12 +60,12 @@ inline GjkCastShapeResult create_gjk_cast_shape_result() {
 
 /**
  * casts convex a along `displacement` against stationary convex b, in b's space. a's support gets
- * `transform_a_to_b` installed and its add_radius cleared; the convex radii are the supports'
+ * `transform_a_to_b` installed and its add_radius cleared; the radii are the supports'
  * reported ones, kept apart so the separating axis stays good.
  */
 void cast_shape(GjkCastShapeResult &out, const Mat4f &transform_a_to_b, Support &shape_a_support,
-                Support &shape_b_support, Vec3f displacement, float tolerance, float convex_radius_a,
-                float convex_radius_b, float max_lambda);
+                Support &shape_b_support, Vec3f displacement, float tolerance, float radius_a,
+                float radius_b, float max_lambda);
 
 }  // namespace gjk
 
@@ -116,10 +116,35 @@ inline GjkClosestPoints create_gjk_closest_points() {
  * the closest points between convex a and b. on output squared_distance is 0 when they collide,
  * between 0 and FLT_MAX when separated (penetration_axis is then the separating axis), and FLT_MAX
  * when further apart than max_distance_squared. `tolerance` is how close they may get before they
- * count as colliding; `direction` is the first guess at the separating axis.
+ * count as colliding; `direction` is the first guess at the separating axis, unless a `start` simplex
+ * of points on the two shapes is given. out.simplex is the one gjk ended on, on every outcome.
  */
 void closest_points(GjkClosestPoints &out, Support &support_a, Support &support_b, float tolerance,
-                    Vec3f direction, float max_distance_squared);
+                    Vec3f direction, float max_distance_squared, const Simplex *start = nullptr);
+
+}  // namespace gjk
+
+/** a query's last simplex in each shape's own space, for the next query of the pair to start from */
+struct GjkCache {
+    Float3 points_a[4];
+    Float3 points_b[4];
+    /** the size of the simplex over y: length, area or volume by point count */
+    float metric;
+    uint32_t size;
+};
+
+namespace gjk {
+
+inline GjkCache create_cache() {
+    GjkCache cache = {};
+    return cache;
+}
+
+/** the cached simplex at b's pose in a; empty when its metric changed by more than a factor of two, as degenerate */
+void restore_cache(Simplex &out_simplex, const GjkCache &cache, const Mat4f &transform_b_in_a);
+
+/** `simplex`, its points in a's space, into the cache */
+void store_cache(GjkCache &cache, const Simplex &simplex, const Mat4f &transform_b_in_a);
 
 }  // namespace gjk
 

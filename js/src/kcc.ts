@@ -50,8 +50,6 @@ export type KCCSettings = {
     supportingVolumePlane?: [x: number, y: number, z: number, w: number];
     /** carried by the inner body, an integer up to 2^53 */
     userData?: number;
-    /** carried by the inner body: its contacts become contact pairs */
-    observesContacts?: boolean;
     /** the character's presence in the world, seen by bodies and queries, once added */
     innerRigidBody?: { shape: Shape; objectLayer: number };
 };
@@ -335,7 +333,6 @@ export function create(settings: KCCSettings, position: Vec3, quaternion: Quat):
         hitReductionCosMaxAngle: settings.hitReductionCosMaxAngle,
         backFaceMode: settings.backFaceMode,
         enhancedInternalEdgeRemoval: settings.enhancedInternalEdgeRemoval,
-        observesContacts: settings.observesContacts,
     });
     const plane = settings.supportingVolumePlane;
     native.hasSupportingVolumePlane = plane !== undefined;

@@ -21,9 +21,10 @@ const fixedDefaults = defaultsOf(Low.FixedConstraint.defaultSettings, Low.FixedC
 
 /** two bodies welded, moving as one */
 export function create(world: World, bodyA: BodyId, bodyB: BodyId, settings: FixedConstraintSettings = {}): ConstraintId {
-    expectCommon(settings);
+    const native = over(fixedDefaults(), settings);
+    expectCommon(native);
     Low.errorClear();
-    return created(Low.FixedConstraint.create(world, bodyA, bodyB, over(fixedDefaults(), settings)));
+    return created(Low.FixedConstraint.create(world, bodyA, bodyB, native));
 }
 
 export function getTotalLambdaPosition(out: Vec3, world: World, constraint: ConstraintId): boolean {

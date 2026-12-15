@@ -7,40 +7,29 @@
 
 TUMBLE_NAMESPACE_BEGIN
 
-// about the y axis, rounded by a convex radius
+// a cylinder about the y axis as a convex hull: a prism of `sides` sides, which collides as every polytope does
 
-struct CylinderShape : Shape {
-    static constexpr ShapeType TYPE = ShapeType::CYLINDER;
-    float half_height;
-    float radius;
-    float convex_radius;
-    float density;
-};
+namespace cylinder {
+
+constexpr uint32_t MIN_SIDES = 3;
+constexpr uint32_t MAX_SIDES = 32;
+constexpr uint32_t DEFAULT_SIDES = 16;
+
+}  // namespace cylinder
 
 struct CylinderShapeSettings {
     float half_height;
     float radius;
-    float convex_radius = support::DEFAULT_CONVEX_RADIUS;
+    /** clamped to [cylinder::MIN_SIDES, cylinder::MAX_SIDES] */
+    uint32_t sides = cylinder::DEFAULT_SIDES;
     float density = shapes::DEFAULT_SHAPE_DENSITY;
     int32_t material_id = -1;
 };
 
 namespace cylinder {
 
-/** the convex radius is clamped to the smaller of half height and radius */
+/** a convex hull shape, its vertices on the rims of the caps; null when the cylinder is degenerate */
 Shape *create(const CylinderShapeSettings &settings);
-/** after the fields changed: the convex radius clamped to fit, the bounds and volume recomputed */
-void update(Shape *shape);
-
-void compute_mass_properties(MassProperties &out, const Shape *shape);
-void get_surface_normal(SurfaceNormalResult &io, const Shape *shape, SubShapeId sub_shape_id);
-/** a vertical edge of the side when `direction` is mostly horizontal, else the opposing cap as an octagon */
-void get_supporting_face(SupportingFaceResult &io, Vec3f direction, const Shape *shape, SubShapeId sub_shape_id);
-float get_inner_radius(const Shape *shape);
-/** uniform scale only */
-void set_support(Support &out, const Shape *shape, SupportFunctionMode mode, Vec3f scale);
-
-ShapeDef def();
 
 }  // namespace cylinder
 

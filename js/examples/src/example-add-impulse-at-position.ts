@@ -47,7 +47,7 @@ const ground = rigidBody.create(world, {
 addBody(bodies, ground);
 
 for (const [shape, x] of [
-    [box.create({ halfExtents: [1, 1, 1], convexRadius: 0.05 }), -3],
+    [box.create({ halfExtents: [1, 1, 1]}), -3],
     [sphere.create({ radius: 1 }), 3],
 ] as const) {
     const body = rigidBody.create(world, {

@@ -116,9 +116,9 @@ void test_convex_collide_spheres_within_max_separation(TestCtx &ctx) {
 
 void test_convex_collide_box_resting_on_box_face(TestCtx &ctx) {
     dispatch::init();
-    // sharp boxes: the cores are the boxes, so the overlap goes to epa
-    Ref<Shape> a = box::create({.half_extents = vec3f::splat(1.0f), .convex_radius = 0.0f});
-    Ref<Shape> b = box::create({.half_extents = vec3f::splat(0.5f), .convex_radius = 0.0f});
+    // sharp boxes with a deep overlap
+    Ref<Shape> a = box::create({.half_extents = vec3f::splat(1.0f)});
+    Ref<Shape> b = box::create({.half_extents = vec3f::splat(0.5f)});
     // b's bottom at 0.9, 0.1 into a's top face, its footprint inside a's
     const Float3 centre_b = {0.25f, 1.4f, -0.125f};
 
@@ -187,7 +187,7 @@ void test_convex_collide_scaled(TestCtx &ctx) {
     dispatch::init();
     // a 0.5 sphere at scale 2 is a unit sphere; a unit box mirrored and stretched in x is 1.5 half wide
     Ref<Shape> s = sphere::create({.radius = 0.5f});
-    Ref<Shape> b = box::create({.half_extents = vec3f::splat(1.0f), .convex_radius = 0.0f});
+    Ref<Shape> b = box::create({.half_extents = vec3f::splat(1.0f)});
     const Transform transform_s = pose({0, 0, 0}, {0, 0, 0, 1}, {2, 2, 2});
     const Transform transform_b = pose({2.4f, 0.25f, 0}, {0, 0, 0, 1}, {-1.5f, 1, 1});
 
@@ -302,10 +302,9 @@ void test_convex_cast_starting_inside(TestCtx &ctx) {
     CHECK(ctx, collector.hits[0].fraction == 0.0f);
     CHECK(ctx, near3(collector.hits[0].normal, -1, 0, 0, 1e-5f));
 
-    // with the deepest point: epa finds the shallowest way out, through x = -1, 0.75 deep
+    // with the deepest point: the manifold at the start finds the shallowest way out, through x = -1, 0.75 deep
     cast_shape::reset(collector);
     settings.return_deepest_point = true;
-    settings.penetration_tolerance = 1e-4f;
     cast(collector, settings, s, pose({-0.75f, 0, 0}), {4, 0, 0}, b, pose({0, 0, 0}));
     CHECK(ctx, collector.hits.length == 1);
     const CastShapeHit &hit = collector.hits[0];
@@ -349,7 +348,7 @@ void test_convex_cast_starting_inside(TestCtx &ctx) {
 
 void test_convex_cast_perpendicular_normal(TestCtx &ctx) {
     dispatch::init();
-    Ref<Shape> b = box::create({.half_extents = vec3f::splat(0.5f), .convex_radius = 0.05f});
+    Ref<Shape> b = box::create({.half_extents = vec3f::splat(0.5f)});
     CastShapeCollector collector = cast_shape::create_collector(CollectorKind::ALL);
 
     // sliding along a face it overlaps hits at the start. the full shapes overlap, so without the deepest point the
@@ -358,12 +357,12 @@ void test_convex_cast_perpendicular_normal(TestCtx &ctx) {
     CHECK(ctx, collector.hits.length == 1);
     CHECK(ctx, collector.hits[0].fraction == 0.0f);
 
-    // shrunk by their convex radius they are apart, so the normal is the face's: perpendicular to the motion, which is
+    // with the deepest point the manifold at the start gives the face's normal: perpendicular to the motion, which is
     // not a back face
     cast_shape::reset(collector);
-    CastShapeSettings shrunk = cast_shape::default_settings();
-    shrunk.use_shrunken_shape_and_convex_radius = true;
-    cast(collector, shrunk, b, pose({0, 0.99f, 0}), {2, 0, 0}, b, pose({0, 0, 0}));
+    CastShapeSettings deepest = cast_shape::default_settings();
+    deepest.return_deepest_point = true;
+    cast(collector, deepest, b, pose({0, 0.99f, 0}), {2, 0, 0}, b, pose({0, 0, 0}));
     CHECK(ctx, collector.hits.length == 1);
     CHECK(ctx, collector.hits[0].fraction == 0.0f);
     CHECK(ctx, vec3f::x(collector.hits[0].normal) == 0.0f);
@@ -376,7 +375,7 @@ void test_convex_cast_scaled(TestCtx &ctx) {
     dispatch::init();
     // a unit sphere through scale 2 against a unit box mirrored and doubled in x: the face at x = -2
     Ref<Shape> s = sphere::create({.radius = 0.5f});
-    Ref<Shape> b = box::create({.half_extents = vec3f::splat(1.0f), .convex_radius = 0.0f});
+    Ref<Shape> b = box::create({.half_extents = vec3f::splat(1.0f)});
     CastShapeSettings settings = cast_shape::default_settings();
     settings.collect_faces = true;
     CastShapeCollector collector = cast_shape::create_collector(CollectorKind::ALL);

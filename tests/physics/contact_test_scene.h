@@ -1,10 +1,14 @@
 #pragma once
 
 #include "test.h"
+#include "physics/event_log.h"
+#include "physics/world_test_scene.h"
+#include "tumble/math/quatf.h"
 #include "tumble/math/vec3f.h"
 #include "tumble/physics/body/rigid_body.h"
 #include "tumble/physics/body/rigid_body_step.h"
 #include "tumble/physics/constraints/contact_constraints.h"
+#include "tumble/physics/constraints/contact_solver.h"
 #include "tumble/physics/contacts.h"
 #include "tumble/physics/events.h"
 #include "tumble/physics/pairs.h"
@@ -17,7 +21,7 @@
 struct ContactScene {
     World *world;
     uint32_t layer;
-    collections::Array<uint32_t> indices;
+    ContactSolver solver;
 };
 
 constexpr float CONTACT_SCENE_DELTA_TIME = 1.0f / 60.0f;
@@ -28,11 +32,11 @@ inline ContactScene make_contact_scene() {
     WorldSettings settings = world_settings::create();
     scene.layer = world_settings::add_object_layer(settings, world_settings::add_broadphase_layer(settings));
     scene.world = world::create(settings);
+    step_events(*scene.world);
     return scene;
 }
 
 inline void release_contact_scene(ContactScene &scene) {
-    scene.indices.release();
     world::destroy(scene.world);
 }
 
@@ -43,7 +47,7 @@ struct ContactBodySettings {
 };
 
 /** a body with no damping; the shape is the body's to keep (the tests never free bodies one by one) */
-inline RigidBody *add_contact_body(ContactScene &scene, Shape *shape, MotionType motion_type, const Float3 &position,
+inline BodyId add_contact_body(ContactScene &scene, Shape *shape, MotionType motion_type, const Float3 &position,
                                                const ContactBodySettings &body_settings = {}) {
     RigidBodySettings settings;
     settings.shape = shape;
@@ -71,43 +75,123 @@ inline ContactManifold touching_manifold(const Float3 *points, uint32_t num_poin
     return out;
 }
 
-/** a new step: no constraints, no contact events, the stamps advanced */
+/** a new step: no constraints, no contact events, the stamp advanced */
 inline void begin_contact_step(ContactScene &scene) {
-    scene.world->contact_constraints.count = 0;
-    scene.world->events.contacts_added.length = 0;
-    scene.world->events.contacts_persisted.length = 0;
+    auto &rows = scene.world->contact_constraints.rows;
+    for (uint32_t i = 0; i < rows.length; i++) scene.world->contacts.row_ranges[rows[i].contact_index].count = 0;
+    rows.length = 0;
+    scene.world->step_index++;
     scene.world->contacts.frame_stamp++;
-    scene.world->bodies.step_stamp++;
 }
 
-/** the narrowphase's call for one manifold, through the pair's record (made on first use) */
-inline bool add_contact(ContactScene &scene, RigidBody *body_a, RigidBody *body_b,
-                        const ContactManifold &manifold) {
-    int32_t record = pairs::find_pair_record(scene.world->pairs, *body_a, *body_b);
-    if (record == pairs::INVALID_PAIR_KEY) record = pairs::add_pair_record(scene.world->pairs, *body_a, *body_b);
-    return contact_constraints::add_contact_constraint(scene.world->contact_constraints, scene.world->contacts, scene.world->pairs, record, *body_a, *body_b,
-                                                       manifold, scene.world->settings, scene.world->events, CONTACT_SCENE_DELTA_TIME,
-                                                       scene.world->bodies.step_stamp);
+/** the narrowphase's call for one manifold, through the pair's contact (made on first use) */
+inline bool add_contact(ContactScene &scene, BodyId body_id_a, BodyId body_id_b, const ContactManifold &manifold,
+                        const uint32_t *features = nullptr, const uint32_t *primitives = nullptr) {
+    RigidBody *body_a = bodies::get(scene.world->bodies, body_id_a);
+    RigidBody *body_b = bodies::get(scene.world->bodies, body_id_b);
+    int32_t index = contacts::find_contact(scene.world->contacts, *body_a, *body_b);
+    if (index == contacts::INVALID_CONTACT_KEY) index = contacts::create_contact(scene.world->contacts, *body_a, *body_b);
+    PairManifold pair = {};
+    vec3f::store(pair.normal, manifold.world_space_normal);
+    pair.point_count = manifold.num_contact_points;
+    pair.sub_shape_id_a = manifold.sub_shape_id_a;
+    pair.sub_shape_id_b = manifold.sub_shape_id_b;
+    PairPoint points[manifold::MAX_CONTACT_POINTS];
+    for (uint32_t i = 0; i < manifold.num_contact_points; i++) {
+        vec3f::store(points[i].on_a, manifold.relative_contact_points_on_a[i]);
+        vec3f::store(points[i].on_b, manifold.relative_contact_points_on_b[i]);
+        points[i].feature = features != nullptr ? features[i] : 0;
+        points[i].primitive = primitives != nullptr ? primitives[i] : 0;
+    }
+    World &world = *scene.world;
+    ContactOutput out;
+    out.rows.swap(world.contact_constraints.rows);
+    out.contact_begins.swap(world.events.contact_begins);
+    const bool created = contact_constraints::add_pair_manifold(out, world.contact_constraints, world.contacts, world.bodies, index, *body_a, *body_b,
+                                                                pair, points, manifold.base_offset, world.settings, world.events);
+    out.rows.swap(world.contact_constraints.rows);
+    out.contact_begins.swap(world.events.contact_begins);
+    return created;
 }
 
-/** every live constraint, in pool order */
-inline const collections::Array<uint32_t> &all_contact_indices(ContactScene &scene) {
-    scene.indices.length = 0;
-    for (uint32_t i = 0; i < scene.world->contact_constraints.count; i++) scene.indices.push(i);
-    return scene.indices;
+inline bool add_contact_from_cache(ContactScene &scene, int32_t contact_index) {
+    World &world = *scene.world;
+    const Contacts::Contact &contact = world.contacts.contacts[(uint32_t)contact_index];
+    RigidBody &body_a = *world.bodies.pool[contact.body_index[0]];
+    RigidBody &body_b = *world.bodies.pool[contact.body_index[1]];
+    const BodySim &sim_a = bodies::sim(world.bodies, body_a);
+    const BodySim &sim_b = bodies::sim(world.bodies, body_b);
+    const Quatf turn_a = quatf::multiply(sim_a.quaternion, quatf::conjugate(sim_a.quaternion));
+    const Quatf turn_b = quatf::multiply(sim_b.quaternion, quatf::conjugate(sim_b.quaternion));
+    const Vec3f delta = vec3f::subtract(sim_b.center_of_mass_position, sim_a.center_of_mass_position);
+    ContactOutput out;
+    out.rows.swap(world.contact_constraints.rows);
+    out.contact_begins.swap(world.events.contact_begins);
+    bool created = false;
+    for (uint32_t i = 0; i < contact.manifold_count; i++) {
+        if (contacts::manifolds_of(world.contacts, contact)[i].point_count == 0) continue;
+        created |= contact_constraints::add_contact_constraint_from_cache(out, world.contacts, world.bodies, body_a, body_b, contact_index,
+                                                                         i, turn_a, turn_b, delta, world.events);
+    }
+    out.rows.swap(world.contact_constraints.rows);
+    out.contact_begins.swap(world.events.contact_begins);
+    return created;
 }
 
-/** warm start, then `iterations` velocity iterations over every constraint */
-inline void solve_contact_velocities(ContactScene &scene, uint32_t iterations) {
-    const collections::Array<uint32_t> &indices = all_contact_indices(scene);
-    contact_constraints::warm_start_velocity_constraints(scene.world->contact_constraints, scene.world->bodies, indices, 1.0f);
-    for (uint32_t i = 0; i < iterations; i++) {
-        contact_constraints::solve_velocity_constraints_for_island(scene.world->contact_constraints, scene.world->bodies, indices);
+/** every live constraint batched for the contact solver, with no body moved since the step began */
+inline void begin_contact_solve(ContactScene &scene, Softness softness = softness::rigid()) {
+    World &world = *scene.world;
+    auto &rows = world.contact_constraints.rows;
+    for (uint32_t first = 0, end; first < rows.length; first = end) {
+        const uint32_t index = rows[first].contact_index;
+        end = first + 1;
+        while (end < rows.length && rows[end].contact_index == index) end++;
+        contact_constraints::stamp_rows(rows, world.contacts, first, end);
+        if (!world.contacts.contacts[index].touching) islands::link_contact(world, index);
+    }
+    for (uint32_t i = 0; i < world.contacts.contacts.length; i++) {
+        if (world.contacts.contacts[i].touching && world.contacts.row_ranges[i].count == 0) islands::unlink_contact(world.islands, world.contacts, i);
+    }
+    contact_solver::reserve_states(world.bodies);
+    contact_solver::prepare(scene.solver, world, 1.0f, softness, softness, world.settings.narrowphase.speculative_contact_distance);
+    for (uint32_t i = 0; i < scene.solver.awake_count; i++) {
+        body_state::clear_motion(scene.solver.states[i]);
+        contact_solver::read_body(scene.solver.bodies[i], scene.solver.sims[i].motion, bodies::awake_body(world.bodies, i).motion_type);
+    }
+    contact_solver::fill_batches(scene.solver, 0, scene.solver.batches.length);
+}
+
+inline void warm_start_contacts(ContactScene &scene) {
+    for (uint32_t group = 0; group < contact_solver::GRAPH_GROUP_COUNT; group++) contact_solver::warm_start(scene.solver, scene.solver.group_batch_start[group], scene.solver.group_batch_start[group + 1]);
+}
+
+inline void push_contacts(ContactScene &scene, float inv_substep_time) {
+    for (uint32_t group = 0; group < contact_solver::GRAPH_GROUP_COUNT; group++) {
+        contact_solver::push(scene.solver, scene.solver.group_batch_start[group], scene.solver.group_batch_start[group + 1], inv_substep_time,
+                             scene.world->settings.solver.contact_push_max_velocity);
     }
 }
 
-/** the impulses into the cache, which becomes the next step's read side */
-inline void end_contact_step(ContactScene &scene) {
-    contact_constraints::store_applied_impulses(scene.world->contact_constraints, scene.world->contacts);
-    contacts::flip_manifold_cache(scene.world->contacts);
+inline void solve_contacts(ContactScene &scene, uint32_t iterations) {
+    for (uint32_t i = 0; i < iterations; i++) {
+        const float inv_h = 1.0f / CONTACT_SCENE_DELTA_TIME;
+        push_contacts(scene, inv_h);
+        for (uint32_t group = 0; group < contact_solver::GRAPH_GROUP_COUNT; group++) contact_solver::relax(scene.solver, scene.solver.group_batch_start[group], scene.solver.group_batch_start[group + 1], inv_h);
+    }
 }
+
+/** the solver's impulses back into the constraints */
+inline void end_contact_solve(ContactScene &scene) {
+    contact_solver::store_impulses(scene.solver, scene.world->contact_constraints, scene.world->contacts, 0, scene.solver.batches.length);
+    contact_solver::release(scene.solver, scene.world->temp_allocator);
+}
+
+/** warm start, then `iterations` velocity iterations over every constraint, then the restitution pass */
+inline void solve_contact_velocities(ContactScene &scene, uint32_t iterations) {
+    begin_contact_solve(scene);
+    warm_start_contacts(scene);
+    solve_contacts(scene, iterations);
+    contact_solver::apply_restitution(scene.solver, 0, scene.solver.batches.length, scene.world->settings.solver.min_velocity_for_restitution);
+    end_contact_solve(scene);
+}
+

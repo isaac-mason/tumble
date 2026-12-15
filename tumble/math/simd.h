@@ -429,6 +429,27 @@ inline void transpose3x4(V128 r0, V128 r1, V128 r2, V128 r3, V128 &x, V128 &y, V
     z = shuffle2<0, 1, 4, 5>(zw01, zw23);
 }
 
+/** four packed xyzw records into x, y, z and w lanes; reads the 64 bytes */
+inline void load4x4(const float *p, V128 &x, V128 &y, V128 &z, V128 &w) {
+#ifdef TUMBLE_SIMD_NEON
+    const float32x4x4_t records = vld4q_f32(p);
+    x = records.val[0];
+    y = records.val[1];
+    z = records.val[2];
+    w = records.val[3];
+#else
+    const V128 r0 = load4(p), r1 = load4(p + 4), r2 = load4(p + 8), r3 = load4(p + 12);
+    const V128 xy01 = shuffle2<0, 4, 1, 5>(r0, r1);
+    const V128 xy23 = shuffle2<0, 4, 1, 5>(r2, r3);
+    const V128 zw01 = shuffle2<2, 6, 3, 7>(r0, r1);
+    const V128 zw23 = shuffle2<2, 6, 3, 7>(r2, r3);
+    x = shuffle2<0, 1, 4, 5>(xy01, xy23);
+    y = shuffle2<2, 3, 6, 7>(xy01, xy23);
+    z = shuffle2<0, 1, 4, 5>(zw01, zw23);
+    w = shuffle2<2, 3, 6, 7>(zw01, zw23);
+#endif
+}
+
 inline float hsum3(V128 v) { return lane<0>(v) + lane<1>(v) + lane<2>(v); }
 
 inline float hsum4(V128 v) {

@@ -4,6 +4,7 @@
 #include "tumble/math/scalar.h"
 #include "tumble/math/vec3f.h"
 #include "tumble/physics/body/rigid_body.h"
+#include "tumble/physics/world.h"
 
 TUMBLE_NAMESPACE_BEGIN
 
@@ -17,13 +18,13 @@ static Vec3f rotation_axis(Quatf q, int i) {
     return vec3f::make(2.0f * (qx * qz + qw * qy), 2.0f * (qy * qz - qw * qx), 1.0f - 2.0f * (qx * qx + qy * qy));
 }
 
-void get_sleep_test_points(Vec3f out_points[3], const RigidBody *body) {
+void get_sleep_test_points(Vec3f out_points[3], const RigidBody &body, const BodySim &sim) {
     // center of mass is the first position
-    const Vec3f com = body->center_of_mass_position;
+    const Vec3f com = sim.center_of_mass_position;
     out_points[0] = com;
 
     // half-sizes of shape AABB
-    const AABox &shape_aabb = body->shape->aabb;
+    const AABox &shape_aabb = body.shape->aabb;
     const float extents[3] = {(vec3f::x(shape_aabb.max) - vec3f::x(shape_aabb.min)) * 0.5f, (vec3f::y(shape_aabb.max) - vec3f::y(shape_aabb.min)) * 0.5f,
                               (vec3f::z(shape_aabb.max) - vec3f::z(shape_aabb.min)) * 0.5f};
 
@@ -33,8 +34,8 @@ void get_sleep_test_points(Vec3f out_points[3], const RigidBody *body) {
     const int lowest = ex < ey ? (ez < ex ? 2 : 0) : (ez < ey ? 2 : 1);
     const int first = lowest == 0 ? 1 : 0;
     const int second = lowest == 2 ? 1 : 2;
-    out_points[1] = vec3f::scale_and_add(com, rotation_axis(body->quaternion, first), extents[first]);
-    out_points[2] = vec3f::scale_and_add(com, rotation_axis(body->quaternion, second), extents[second]);
+    out_points[1] = vec3f::scale_and_add(com, rotation_axis(sim.quaternion, first), extents[first]);
+    out_points[2] = vec3f::scale_and_add(com, rotation_axis(sim.quaternion, second), extents[second]);
 }
 
 void reset_sleep_test_spheres(MotionProperties &motion_properties, const Vec3f points[3]) {
@@ -61,17 +62,17 @@ static void encapsulate_point(Spheref &sphere, Vec3f point) {
     }
 }
 
-bool update_sleep_state(RigidBody *body, float delta_time, float max_movement, float time_before_sleep) {
-    MotionProperties &mp = body->motion_properties;
+bool update_sleep_state(const RigidBody &body, BodySim &sim, float delta_time, float max_movement, float time_before_sleep) {
+    MotionProperties &mp = sim.motion;
 
     // sensors and bodies with allow_sleeping=false never sleep
-    if (!mp.allow_sleeping || body->sensor) {
+    if (!mp.allow_sleeping || body.sensor) {
         return false;  // cannot sleep
     }
 
     // get current test points
     Vec3f points[3];
-    get_sleep_test_points(points, body);
+    get_sleep_test_points(points, body, sim);
 
     // check if any sphere exceeds max movement
     for (int i = 0; i < 3; i++) {
@@ -91,65 +92,55 @@ bool update_sleep_state(RigidBody *body, float delta_time, float max_movement, f
     return mp.sleep_test_timer >= time_before_sleep;  // can sleep
 }
 
-void reset_sleep_timer(RigidBody *body) {
-    if (body->motion_type != MotionType::DYNAMIC) {
+void reset_sleep_timer(Bodies &bodies, const RigidBody &body) {
+    if (body.motion_type != MotionType::DYNAMIC) {
         return;
     }
 
+    BodySim &sim = bodies::sim(bodies, body);
     Vec3f points[3];
-    get_sleep_test_points(points, body);
-    reset_sleep_test_spheres(body->motion_properties, points);
+    get_sleep_test_points(points, body, sim);
+    reset_sleep_test_spheres(sim.motion, points);
 }
 
-static void add_body_to_active_bodies(Bodies &bodies, RigidBody *body) {
-    body->active_index = bodies.active_body_count;
-    bodies.active_body_indices[bodies.active_body_count] = body->index;
-    bodies.active_body_count++;
+void notify_activated(const Bodies &bodies, const RigidBody &body) {
+    BodyActivationListener *listener = bodies.activation_listener;
+    if (listener != nullptr && listener->on_body_activated != nullptr) listener->on_body_activated(*listener, body.id, body.user_data);
 }
 
-static void remove_body_from_active_bodies(Bodies &bodies, RigidBody *body) {
-    const uint32_t last_index = bodies.active_body_count - 1;
-
-    if (body->active_index != last_index) {
-        // swap with last body to fill the hole
-        const uint32_t last_body_index = bodies.active_body_indices[last_index];
-        bodies.active_body_indices[body->active_index] = last_body_index;
-
-        // update swapped body's active_index
-        RigidBody *last_body = bodies.pool[last_body_index];
-        last_body->active_index = body->active_index;
-    }
-
-    // islands are only built over active bodies, so the island index goes stale here; clearing it on exit keeps
-    // islands::prepare from resetting the whole body pool every step
-    body->active_index = INACTIVE_BODY_INDEX;
-    body->island_index = -1;
-    bodies.active_body_count--;
-    bodies.deactivated_body_indices.push(body->index);
+void notify_deactivated(const Bodies &bodies, const RigidBody &body) {
+    BodyActivationListener *listener = bodies.activation_listener;
+    if (listener != nullptr && listener->on_body_deactivated != nullptr) listener->on_body_deactivated(*listener, body.id, body.user_data);
 }
 
-void wake(Bodies &bodies, RigidBody *body) {
+void wake(World &world, RigidBody *body) {
     if (body->motion_type == MotionType::STATIC) return;
 
     // so it does not go straight back to sleep
-    reset_sleep_timer(body);
+    reset_sleep_timer(world.bodies, *body);
 
-    if (body->active_index != INACTIVE_BODY_INDEX) return;
-    add_body_to_active_bodies(bodies, body);
-
-    BodyActivationListener *listener = bodies.activation_listener;
-    if (listener != nullptr && listener->on_body_activated != nullptr) listener->on_body_activated(*listener, body->id, body->user_data);
+    if (body->set_index == solver_set::AWAKE) return;
+    if (body->set_index >= solver_set::FIRST_SLEEPING) {
+        islands::wake_set(world, body->set_index);
+        return;
+    }
+    solver_sets::move_body(world.bodies, *body, solver_set::AWAKE);
+    notify_activated(world.bodies, *body);
 }
 
-void sleep(Bodies &bodies, RigidBody *body) {
-    if (body->active_index == INACTIVE_BODY_INDEX) return;
-    remove_body_from_active_bodies(bodies, body);
+void sleep_into(Bodies &bodies, RigidBody *body, uint32_t set_index) {
+    if (body->set_index != solver_set::AWAKE) return;
+    solver_sets::move_body(bodies, *body, set_index);
+    notify_deactivated(bodies, *body);
+}
 
-    body->motion_properties.linear_velocity = vec3f::zero();
-    body->motion_properties.angular_velocity = vec3f::zero();
-
-    BodyActivationListener *listener = bodies.activation_listener;
-    if (listener != nullptr && listener->on_body_deactivated != nullptr) listener->on_body_deactivated(*listener, body->id, body->user_data);
+void sleep(World &world, RigidBody *body) {
+    if (body->set_index != solver_set::AWAKE) return;
+    if (body->island.island == islands::NONE) {
+        islands::sleep_lone_body(world, *body);
+    } else {
+        islands::sleep_body(world, *body);
+    }
 }
 
 }  // namespace sleep

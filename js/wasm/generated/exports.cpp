@@ -14,7 +14,6 @@ using namespace tumble;
 WASM_EXPORT bool tumble_wasm_init(uint32_t heapBegin) { return adapters::wasm::init(heapBegin); }
 WASM_EXPORT uint32_t tumble_wasm_abi_version() { return adapters::wasm::abi_version(); }
 WASM_EXPORT uint32_t tumble_wasm_schema_hash() { return adapters::wasm::schema_hash(); }
-WASM_EXPORT float tumble_wasm_simd_check() { return adapters::wasm::simd_check(); }
 WASM_EXPORT uint32_t tumble_wasm_error() { return adapters::wasm::error(); }
 WASM_EXPORT void tumble_wasm_error_clear() { adapters::wasm::error_clear(); }
 WASM_EXPORT void * tumble_wasm_alloc_bytes(uint32_t bytes) { return adapters::wasm::alloc_bytes(bytes); }
@@ -28,15 +27,18 @@ WASM_EXPORT uint32_t tumble_world_settings_add_object_layer(WorldSettings * sett
 WASM_EXPORT void tumble_world_settings_enable_collision(WorldSettings * settings, uint32_t objectLayerA, uint32_t objectLayerB) { adapters::world_settings::enable_collision(settings, objectLayerA, objectLayerB); }
 WASM_EXPORT World * tumble_world_create(const WorldSettings * settings) { return adapters::world::create(settings); }
 WASM_EXPORT void tumble_world_destroy(World * world) { adapters::world::destroy(world); }
-WASM_EXPORT void tumble_world_step(World * world, float deltaTime) { adapters::world::step(world, deltaTime); }
-WASM_EXPORT void tumble_world_step_begin(World * world, float deltaTime) { adapters::world::step_begin(world, deltaTime); }
-WASM_EXPORT void tumble_world_find_pairs(World * world) { adapters::world::find_pairs(world); }
-WASM_EXPORT void tumble_world_narrowphase(World * world) { adapters::world::narrowphase(world); }
-WASM_EXPORT void tumble_world_solve(World * world) { adapters::world::solve(world); }
-WASM_EXPORT void tumble_world_step_end(World * world) { adapters::world::step_end(world); }
+WASM_EXPORT void tumble_world_step(World * world, float deltaTime, uint32_t hooks) { adapters::world::step(world, deltaTime, hooks); }
 WASM_EXPORT void tumble_world_set_materials(World * world, const float * frictionRestitution, uint32_t count) { adapters::world::set_materials(world, frictionRestitution, count); }
 WASM_EXPORT void tumble_world_get_gravity(Float3 * out, const World * world) { adapters::world::get_gravity(*out, world); }
 WASM_EXPORT void tumble_world_set_gravity(World * world, const Float3 * gravity) { adapters::world::set_gravity(world, *gravity); }
+WASM_EXPORT uint32_t tumble_world_contacts_removed_count(const World * world) { return adapters::world::contacts_removed_count(world); }
+WASM_EXPORT const uint32_t * tumble_world_contacts_removed(const World * world) { return adapters::world::contacts_removed(world); }
+WASM_EXPORT uint32_t tumble_world_joint_events_count(const World * world) { return adapters::world::joint_events_count(world); }
+WASM_EXPORT const uint32_t * tumble_world_joint_events(const World * world) { return adapters::world::joint_events(world); }
+WASM_EXPORT uint32_t tumble_world_contact_begin_events_count(const World * world) { return adapters::world::contact_begin_events_count(world); }
+WASM_EXPORT const uint32_t * tumble_world_contact_begin_events(const World * world) { return adapters::world::contact_begin_events(world); }
+WASM_EXPORT uint32_t tumble_world_contact_end_events_count(const World * world) { return adapters::world::contact_end_events_count(world); }
+WASM_EXPORT const uint32_t * tumble_world_contact_end_events(const World * world) { return adapters::world::contact_end_events(world); }
 WASM_EXPORT uint32_t tumble_activation_events(const World * world) { return adapters::activation::events(world); }
 WASM_EXPORT bool tumble_activation_read_event(adapters::ActivationEvent * out, const World * world, uint32_t index) { return adapters::activation::read_event(*out, world, index); }
 WASM_EXPORT void tumble_activation_clear(World * world) { adapters::activation::clear(world); }
@@ -46,13 +48,27 @@ WASM_EXPORT const uint32_t * tumble_active_bodies_rows(const World * world) { re
 WASM_EXPORT void tumble_rigid_body_default_settings(adapters::BodySettings * out) { adapters::rigid_body::default_settings(*out); }
 WASM_EXPORT uint32_t tumble_rigid_body_create(World * world, const adapters::BodySettings * settings) { return adapters::rigid_body::create(world, *settings); }
 WASM_EXPORT bool tumble_rigid_body_remove(World * world, uint32_t body) { return adapters::rigid_body::remove(world, body); }
-WASM_EXPORT bool tumble_rigid_body_get_velocity_at_point(Float3 * out, World * world, uint32_t body, const Float3 * point) { return adapters::rigid_body::get_velocity_at_point(*out, world, body, *point); }
-WASM_EXPORT int32_t tumble_rigid_body_get_material(World * world, uint32_t body, uint32_t subShapeId) { return adapters::rigid_body::get_material(world, body, subShapeId); }
-WASM_EXPORT bool tumble_rigid_body_get_surface_normal(Float3 * out, World * world, uint32_t body, uint32_t subShapeId, const Float3 * position) { return adapters::rigid_body::get_surface_normal(*out, world, body, subShapeId, *position); }
-WASM_EXPORT bool tumble_rigid_body_get_inverse_inertia(Float4x4 * out, World * world, uint32_t body) { return adapters::rigid_body::get_inverse_inertia(*out, world, body); }
-WASM_EXPORT float tumble_rigid_body_get_gravity_factor(World * world, uint32_t body) { return adapters::rigid_body::get_gravity_factor(world, body); }
+WASM_EXPORT bool tumble_rigid_body_get_position(Float3 * out, const World * world, uint32_t body) { return adapters::rigid_body::get_position(*out, world, body); }
+WASM_EXPORT bool tumble_rigid_body_get_quaternion(Float4 * out, const World * world, uint32_t body) { return adapters::rigid_body::get_quaternion(*out, world, body); }
+WASM_EXPORT bool tumble_rigid_body_get_center_of_mass_position(Float3 * out, const World * world, uint32_t body) { return adapters::rigid_body::get_center_of_mass_position(*out, world, body); }
+WASM_EXPORT bool tumble_rigid_body_get_linear_velocity(Float3 * out, const World * world, uint32_t body) { return adapters::rigid_body::get_linear_velocity(*out, world, body); }
+WASM_EXPORT bool tumble_rigid_body_get_angular_velocity(Float3 * out, const World * world, uint32_t body) { return adapters::rigid_body::get_angular_velocity(*out, world, body); }
+WASM_EXPORT bool tumble_rigid_body_get_bounds(Box3f * out, const World * world, uint32_t body) { return adapters::rigid_body::get_bounds(*out, world, body); }
+WASM_EXPORT float tumble_rigid_body_get_inverse_mass(const World * world, uint32_t body) { return adapters::rigid_body::get_inverse_mass(world, body); }
+WASM_EXPORT float tumble_rigid_body_get_mass(const World * world, uint32_t body) { return adapters::rigid_body::get_mass(world, body); }
+WASM_EXPORT bool tumble_rigid_body_is_sleeping(const World * world, uint32_t body) { return adapters::rigid_body::is_sleeping(world, body); }
+WASM_EXPORT uint32_t tumble_rigid_body_read_contact_data(World * world, uint32_t body, uint32_t capacity) { return adapters::rigid_body::read_contact_data(world, body, capacity); }
+WASM_EXPORT const uint32_t * tumble_rigid_body_contact_data(const World * world) { return adapters::rigid_body::contact_data(world); }
+WASM_EXPORT bool tumble_rigid_body_get_velocity_at_point(Float3 * out, const World * world, uint32_t body, const Float3 * point) { return adapters::rigid_body::get_velocity_at_point(*out, world, body, *point); }
+WASM_EXPORT int32_t tumble_rigid_body_get_material(const World * world, uint32_t body, uint32_t subShapeId) { return adapters::rigid_body::get_material(world, body, subShapeId); }
+WASM_EXPORT bool tumble_rigid_body_get_surface_normal(Float3 * out, const World * world, uint32_t body, uint32_t subShapeId, const Float3 * position) { return adapters::rigid_body::get_surface_normal(*out, world, body, subShapeId, *position); }
+WASM_EXPORT bool tumble_rigid_body_get_inverse_inertia(Float4x4 * out, const World * world, uint32_t body) { return adapters::rigid_body::get_inverse_inertia(*out, world, body); }
+WASM_EXPORT float tumble_rigid_body_get_gravity_factor(const World * world, uint32_t body) { return adapters::rigid_body::get_gravity_factor(world, body); }
 WASM_EXPORT bool tumble_rigid_body_set_gravity_factor(World * world, uint32_t body, float gravityFactor) { return adapters::rigid_body::set_gravity_factor(world, body, gravityFactor); }
-WASM_EXPORT bool tumble_rigid_body_bodies_share_constraint(World * world, uint32_t bodyA, uint32_t bodyB) { return adapters::rigid_body::bodies_share_constraint(world, bodyA, bodyB); }
+WASM_EXPORT bool tumble_rigid_body_set_friction(World * world, uint32_t body, float friction) { return adapters::rigid_body::set_friction(world, body, friction); }
+WASM_EXPORT bool tumble_rigid_body_set_restitution(World * world, uint32_t body, float restitution) { return adapters::rigid_body::set_restitution(world, body, restitution); }
+WASM_EXPORT bool tumble_rigid_body_bodies_share_constraint(const World * world, uint32_t bodyA, uint32_t bodyB) { return adapters::rigid_body::bodies_share_constraint(world, bodyA, bodyB); }
+WASM_EXPORT bool tumble_rigid_body_set_user_data(World * world, uint32_t body, uint32_t low, uint32_t high) { return adapters::rigid_body::set_user_data(world, body, low, high); }
 WASM_EXPORT bool tumble_rigid_body_set_position(World * world, uint32_t body, const Float3 * position, bool wake) { return adapters::rigid_body::set_position(world, body, *position, wake); }
 WASM_EXPORT bool tumble_rigid_body_set_quaternion(World * world, uint32_t body, const Float4 * quaternion, bool wake) { return adapters::rigid_body::set_quaternion(world, body, *quaternion, wake); }
 WASM_EXPORT bool tumble_rigid_body_set_transform(World * world, uint32_t body, const Float3 * position, const Float4 * quaternion, bool wake) { return adapters::rigid_body::set_transform(world, body, *position, *quaternion, wake); }
@@ -90,7 +106,6 @@ WASM_EXPORT Shape * tumble_capsule_create(const CapsuleShapeSettings * settings)
 WASM_EXPORT void tumble_capsule_update(Shape * shape, const CapsuleShapeSettings * settings) { adapters::capsule::update(shape, *settings); }
 WASM_EXPORT void tumble_cylinder_default_settings(CylinderShapeSettings * out) { adapters::cylinder::default_settings(*out); }
 WASM_EXPORT Shape * tumble_cylinder_create(const CylinderShapeSettings * settings) { return adapters::cylinder::create(*settings); }
-WASM_EXPORT void tumble_cylinder_update(Shape * shape, const CylinderShapeSettings * settings) { adapters::cylinder::update(shape, *settings); }
 WASM_EXPORT void tumble_plane_default_settings(PlaneShapeSettings * out) { adapters::plane::default_settings(*out); }
 WASM_EXPORT Shape * tumble_plane_create(const PlaneShapeSettings * settings) { return adapters::plane::create(*settings); }
 WASM_EXPORT Shape * tumble_empty_create() { return adapters::empty::create(); }
@@ -113,6 +128,17 @@ WASM_EXPORT bool tumble_constraint_exists(World * world, uint32_t constraint) { 
 WASM_EXPORT bool tumble_constraint_set_enabled(World * world, uint32_t constraint, bool enabled) { return adapters::constraint::set_enabled(world, constraint, enabled); }
 WASM_EXPORT bool tumble_constraint_is_enabled(World * world, uint32_t constraint) { return adapters::constraint::is_enabled(world, constraint); }
 WASM_EXPORT bool tumble_constraint_remove(World * world, uint32_t constraint) { return adapters::constraint::remove(world, constraint); }
+WASM_EXPORT bool tumble_constraint_get_constraint_force(Float3 * out, World * world, uint32_t constraint) { return adapters::constraint::get_constraint_force(*out, world, constraint); }
+WASM_EXPORT bool tumble_constraint_get_constraint_torque(Float3 * out, World * world, uint32_t constraint) { return adapters::constraint::get_constraint_torque(*out, world, constraint); }
+WASM_EXPORT bool tumble_constraint_set_constraint_tuning(World * world, uint32_t constraint, float hertz, float dampingRatio) { return adapters::constraint::set_constraint_tuning(world, constraint, hertz, dampingRatio); }
+WASM_EXPORT float tumble_constraint_get_constraint_hertz(World * world, uint32_t constraint) { return adapters::constraint::get_constraint_hertz(world, constraint); }
+WASM_EXPORT float tumble_constraint_get_constraint_damping_ratio(World * world, uint32_t constraint) { return adapters::constraint::get_constraint_damping_ratio(world, constraint); }
+WASM_EXPORT bool tumble_constraint_set_force_threshold(World * world, uint32_t constraint, float threshold) { return adapters::constraint::set_force_threshold(world, constraint, threshold); }
+WASM_EXPORT float tumble_constraint_get_force_threshold(World * world, uint32_t constraint) { return adapters::constraint::get_force_threshold(world, constraint); }
+WASM_EXPORT bool tumble_constraint_set_torque_threshold(World * world, uint32_t constraint, float threshold) { return adapters::constraint::set_torque_threshold(world, constraint, threshold); }
+WASM_EXPORT float tumble_constraint_get_torque_threshold(World * world, uint32_t constraint) { return adapters::constraint::get_torque_threshold(world, constraint); }
+WASM_EXPORT bool tumble_constraint_set_collide_connected(World * world, uint32_t constraint, bool collideConnected) { return adapters::constraint::set_collide_connected(world, constraint, collideConnected); }
+WASM_EXPORT bool tumble_constraint_get_collide_connected(World * world, uint32_t constraint) { return adapters::constraint::get_collide_connected(world, constraint); }
 WASM_EXPORT void tumble_point_constraint_default_settings(PointConstraintSettings * out) { adapters::point_constraint::default_settings(*out); }
 WASM_EXPORT uint32_t tumble_point_constraint_create(World * world, uint32_t bodyA, uint32_t bodyB, const PointConstraintSettings * settings) { return adapters::point_constraint::create(world, bodyA, bodyB, *settings); }
 WASM_EXPORT bool tumble_point_constraint_get_total_lambda(Float3 * out, World * world, uint32_t constraint) { return adapters::point_constraint::get_total_lambda(*out, world, constraint); }
@@ -207,21 +233,21 @@ WASM_EXPORT bool tumble_filter_enable_broadphase_layer(Filter * filter, World * 
 WASM_EXPORT bool tumble_filter_disable_broadphase_layer(Filter * filter, World * world, uint32_t broadphaseLayer) { return adapters::filter::disable_broadphase_layer(filter, world, broadphaseLayer); }
 WASM_EXPORT bool tumble_filter_is_object_layer_enabled(const Filter * filter, uint32_t objectLayer) { return adapters::filter::is_object_layer_enabled(filter, objectLayer); }
 WASM_EXPORT bool tumble_filter_is_broadphase_layer_enabled(const Filter * filter, uint32_t broadphaseLayer) { return adapters::filter::is_broadphase_layer_enabled(filter, broadphaseLayer); }
-WASM_EXPORT bool tumble_filter_set_from_body(Filter * filter, World * world, uint32_t body) { return adapters::filter::set_from_body(filter, world, body); }
+WASM_EXPORT bool tumble_filter_set_from_body(Filter * filter, const World * world, uint32_t body) { return adapters::filter::set_from_body(filter, world, body); }
 WASM_EXPORT uint32_t tumble_filter_get_collision_groups(const Filter * filter) { return adapters::filter::get_collision_groups(filter); }
 WASM_EXPORT uint32_t tumble_filter_get_collision_mask(const Filter * filter) { return adapters::filter::get_collision_mask(filter); }
 WASM_EXPORT void tumble_filter_copy(Filter * out, const Filter * source) { adapters::filter::copy(out, source); }
 WASM_EXPORT void tumble_query_default_cast_ray_settings(CastRaySettings * out) { adapters::query::default_cast_ray_settings(*out); }
-WASM_EXPORT uint32_t tumble_query_cast_ray(World * world, uint32_t kind, const adapters::CollectorBound * bound, const CastRaySettings * settings, const Float3 * origin, const Float3 * direction, float length, Filter * filter, const adapters::FilterGroups * groups) { return adapters::query::cast_ray(world, kind, *bound, *settings, *origin, *direction, length, filter, *groups); }
+WASM_EXPORT uint32_t tumble_query_cast_ray(const World * world, uint32_t kind, const adapters::CollectorBound * bound, const CastRaySettings * settings, const Float3 * origin, const Float3 * direction, float length, Filter * filter, const adapters::FilterGroups * groups) { return adapters::query::cast_ray(world, kind, *bound, *settings, *origin, *direction, length, filter, *groups); }
 WASM_EXPORT const uint32_t * tumble_query_cast_ray_hits() { return adapters::query::cast_ray_hits(); }
 WASM_EXPORT void tumble_query_default_cast_shape_settings(adapters::CastShapeSettings * out) { adapters::query::default_cast_shape_settings(*out); }
-WASM_EXPORT uint32_t tumble_query_cast_shape(World * world, uint32_t kind, const adapters::CollectorBound * bound, const adapters::CastShapeSettings * settings, const Shape * shape, const Float3 * position, const Float4 * quaternion, const Float3 * scale, const Float3 * displacement, Filter * filter, const adapters::FilterGroups * groups) { return adapters::query::cast_shape(world, kind, *bound, *settings, shape, *position, *quaternion, *scale, *displacement, filter, *groups); }
+WASM_EXPORT uint32_t tumble_query_cast_shape(const World * world, uint32_t kind, const adapters::CollectorBound * bound, const adapters::CastShapeSettings * settings, const Shape * shape, const Float3 * position, const Float4 * quaternion, const Float3 * scale, const Float3 * displacement, Filter * filter, const adapters::FilterGroups * groups) { return adapters::query::cast_shape(world, kind, *bound, *settings, shape, *position, *quaternion, *scale, *displacement, filter, *groups); }
 WASM_EXPORT bool tumble_query_read_cast_shape_hit(adapters::CastShapeHit * out, uint32_t index) { return adapters::query::read_cast_shape_hit(*out, index); }
 WASM_EXPORT void tumble_query_default_collide_shape_settings(adapters::CollideShapeSettings * out) { adapters::query::default_collide_shape_settings(*out); }
-WASM_EXPORT uint32_t tumble_query_collide_shape(World * world, uint32_t kind, const adapters::CollectorBound * bound, const adapters::CollideShapeSettings * settings, const Shape * shape, const Float3 * position, const Float4 * quaternion, const Float3 * scale, bool internalEdgeRemoval, Filter * filter, const adapters::FilterGroups * groups) { return adapters::query::collide_shape(world, kind, *bound, *settings, shape, *position, *quaternion, *scale, internalEdgeRemoval, filter, *groups); }
+WASM_EXPORT uint32_t tumble_query_collide_shape(const World * world, uint32_t kind, const adapters::CollectorBound * bound, const adapters::CollideShapeSettings * settings, const Shape * shape, const Float3 * position, const Float4 * quaternion, const Float3 * scale, bool internalEdgeRemoval, Filter * filter, const adapters::FilterGroups * groups) { return adapters::query::collide_shape(world, kind, *bound, *settings, shape, *position, *quaternion, *scale, internalEdgeRemoval, filter, *groups); }
 WASM_EXPORT bool tumble_query_read_collide_shape_hit(adapters::CollideShapeHit * out, uint32_t index) { return adapters::query::read_collide_shape_hit(*out, index); }
 WASM_EXPORT void tumble_query_default_collide_point_settings(CollidePointSettings * out) { adapters::query::default_collide_point_settings(*out); }
-WASM_EXPORT uint32_t tumble_query_collide_point(World * world, uint32_t kind, const CollidePointSettings * settings, const Float3 * point, Filter * filter, const adapters::FilterGroups * groups) { return adapters::query::collide_point(world, kind, *settings, *point, filter, *groups); }
+WASM_EXPORT uint32_t tumble_query_collide_point(const World * world, uint32_t kind, const CollidePointSettings * settings, const Float3 * point, Filter * filter, const adapters::FilterGroups * groups) { return adapters::query::collide_point(world, kind, *settings, *point, filter, *groups); }
 WASM_EXPORT const uint32_t * tumble_query_collide_point_hits() { return adapters::query::collide_point_hits(); }
 WASM_EXPORT void tumble_kcc_policy_default_body_policy(KCC::BodyPolicy * out) { adapters::kcc_policy::default_body_policy(*out); }
 WASM_EXPORT KCC::Policy * tumble_kcc_policy_create() { return adapters::kcc_policy::create(); }
@@ -250,16 +276,16 @@ WASM_EXPORT void tumble_kcc_get_center_of_mass_transform(Float3 * outPosition, F
 WASM_EXPORT bool tumble_kcc_has_collided_with(const KCC * character, uint32_t body) { return adapters::kcc::has_collided_with(character, body); }
 WASM_EXPORT bool tumble_kcc_can_walk_stairs(const KCC * character, const Float3 * velocity) { return adapters::kcc::can_walk_stairs(character, *velocity); }
 WASM_EXPORT void tumble_kcc_cancel_velocity_towards_steep_slopes(Float3 * out, const KCC * character, const Float3 * velocity) { adapters::kcc::cancel_velocity_towards_steep_slopes(*out, character, *velocity); }
-WASM_EXPORT void tumble_kcc_update_ground_velocity(World * world, KCC * character, const KCC::Policy * policy) { adapters::kcc::update_ground_velocity(world, character, policy); }
+WASM_EXPORT void tumble_kcc_update_ground_velocity(const World * world, KCC * character, const KCC::Policy * policy) { adapters::kcc::update_ground_velocity(world, character, policy); }
 WASM_EXPORT void tumble_kcc_refresh_contacts(World * world, KCC * character, Filter * filter, const adapters::FilterGroups * groups, const KCC::Policy * policy) { adapters::kcc::refresh_contacts(world, character, filter, *groups, policy); }
 WASM_EXPORT bool tumble_kcc_set_shape(World * world, KCC * character, Shape * shape, Filter * filter, const adapters::FilterGroups * groups, const KCC::Policy * policy, float maxPenetrationDepth) { return adapters::kcc::set_shape(world, character, shape, filter, *groups, policy, maxPenetrationDepth); }
 WASM_EXPORT void tumble_kcc_move(World * world, KCC * character, float deltaTime, const Float3 * gravity, const KCC::Policy * policy, Filter * filter, const adapters::FilterGroups * groups) { adapters::kcc::move(world, character, deltaTime, *gravity, policy, filter, *groups); }
 WASM_EXPORT bool tumble_kcc_stick_to_floor(World * world, KCC * character, const Float3 * stepDown, Filter * filter, const adapters::FilterGroups * groups, const KCC::Policy * policy) { return adapters::kcc::stick_to_floor(world, character, *stepDown, filter, *groups, policy); }
 WASM_EXPORT bool tumble_kcc_walk_stairs(World * world, KCC * character, float deltaTime, const Float3 * stepUp, const Float3 * stepForward, const Float3 * stepForwardTest, const Float3 * stepDownExtra, Filter * filter, const adapters::FilterGroups * groups, const KCC::Policy * policy) { return adapters::kcc::walk_stairs(world, character, deltaTime, *stepUp, *stepForward, *stepForwardTest, *stepDownExtra, filter, *groups, policy); }
 WASM_EXPORT void tumble_kcc_update(World * world, KCC * character, float deltaTime, const Float3 * gravity, const KCCUpdateSettings * settings, const KCC::Policy * policy, Filter * filter, const adapters::FilterGroups * groups) { adapters::kcc::update(world, character, deltaTime, *gravity, *settings, policy, filter, *groups); }
-WASM_EXPORT void tumble_kcc_collide(World * world, KCC * character, const Float3 * position, const Float3 * movementDirection, Filter * filter, const adapters::FilterGroups * groups, const KCC::Policy * policy) { adapters::kcc::collide(world, character, *position, *movementDirection, filter, *groups, policy); }
+WASM_EXPORT void tumble_kcc_collide(const World * world, KCC * character, const Float3 * position, const Float3 * movementDirection, Filter * filter, const adapters::FilterGroups * groups, const KCC::Policy * policy) { adapters::kcc::collide(world, character, *position, *movementDirection, filter, *groups, policy); }
 WASM_EXPORT void tumble_kcc_solve(adapters::KCCSolve * out, World * world, KCC * character, const Float3 * velocity, float deltaTime, float timeRemaining, const KCC::Policy * policy) { adapters::kcc::solve(*out, world, character, *velocity, deltaTime, timeRemaining, policy); }
-WASM_EXPORT bool tumble_kcc_cast(adapters::KCCContact * out, World * world, KCC * character, const Float3 * position, const Float3 * displacement, Filter * filter, const adapters::FilterGroups * groups, const KCC::Policy * policy) { return adapters::kcc::cast(*out, world, character, *position, *displacement, filter, *groups, policy); }
+WASM_EXPORT bool tumble_kcc_cast(adapters::KCCContact * out, const World * world, KCC * character, const Float3 * position, const Float3 * displacement, Filter * filter, const adapters::FilterGroups * groups, const KCC::Policy * policy) { return adapters::kcc::cast(*out, world, character, *position, *displacement, filter, *groups, policy); }
 WASM_EXPORT void tumble_kcc_update_ground(World * world, KCC * character, float deltaTime, bool skipContactVelocityCheck, const KCC::Policy * policy) { adapters::kcc::update_ground(world, character, deltaTime, skipContactVelocityCheck, policy); }
 WASM_EXPORT void tumble_kcc_apply_weight(World * world, KCC * character, const Float3 * gravity, float deltaTime) { adapters::kcc::apply_weight(world, character, *gravity, deltaTime); }
 WASM_EXPORT void tumble_kcc_begin_contact_tracking(KCC * character) { adapters::kcc::begin_contact_tracking(character); }
@@ -276,20 +302,12 @@ WASM_EXPORT void tumble_debug_default_body_options(DebugDraw::BodyOptions * out)
 WASM_EXPORT void tumble_debug_default_shape_options(DebugDraw::ShapeOptions * out) { adapters::debug::default_shape_options(*out); }
 WASM_EXPORT void tumble_debug_default_joints_options(DebugDraw::JointsOptions * out) { adapters::debug::default_joints_options(*out); }
 WASM_EXPORT void tumble_debug_bodies(DebugDraw * out, const World * world, const DebugDraw::BodiesOptions * options) { adapters::debug::bodies(out, world, *options); }
-WASM_EXPORT bool tumble_debug_body(DebugDraw * out, World * world, uint32_t body, const DebugDraw::BodyOptions * options) { return adapters::debug::body(out, world, body, *options); }
+WASM_EXPORT bool tumble_debug_body(DebugDraw * out, const World * world, uint32_t body, const DebugDraw::BodyOptions * options) { return adapters::debug::body(out, world, body, *options); }
 WASM_EXPORT void tumble_debug_line(DebugDraw * out, const Float3 * a, const Float3 * b, const Color * color) { adapters::debug::line(out, *a, *b, *color); }
 WASM_EXPORT void tumble_debug_shape(DebugDraw * out, const Shape * shape, const Float3 * position, const Float4 * quaternion, const DebugDraw::ShapeOptions * options) { adapters::debug::shape(out, shape, *position, *quaternion, *options); }
 WASM_EXPORT void tumble_debug_contacts(DebugDraw * out, const World * world) { adapters::debug::contacts(out, world); }
 WASM_EXPORT void tumble_debug_character_contacts(DebugDraw * out, const KCC * character) { adapters::debug::character_contacts(out, character); }
 WASM_EXPORT void tumble_debug_contact_constraints(DebugDraw * out, const World * world) { adapters::debug::contact_constraints(out, world); }
 WASM_EXPORT void tumble_debug_joints(DebugDraw * out, const World * world, const DebugDraw::JointsOptions * options) { adapters::debug::joints(out, world, *options); }
-WASM_EXPORT void tumble_contact_pairs_begin(World * world) { adapters::contact_pairs::begin(world); }
-WASM_EXPORT void tumble_contact_pairs_record_world_contacts(World * world, uint32_t firstAdded, uint32_t firstPersisted) { adapters::contact_pairs::record_world_contacts(world, firstAdded, firstPersisted); }
-WASM_EXPORT void tumble_contact_pairs_record_character_contacts(World * world, const KCC * character) { adapters::contact_pairs::record_character_contacts(world, character); }
-WASM_EXPORT void tumble_contact_pairs_end(World * world) { adapters::contact_pairs::end(world); }
-WASM_EXPORT uint32_t tumble_contact_pairs_active_count(const World * world) { return adapters::contact_pairs::active_count(world); }
-WASM_EXPORT bool tumble_contact_pairs_read_active(adapters::ContactPair * out, const World * world, uint32_t index) { return adapters::contact_pairs::read_active(*out, world, index); }
-WASM_EXPORT uint32_t tumble_contact_pairs_removed_count(const World * world) { return adapters::contact_pairs::removed_count(world); }
-WASM_EXPORT bool tumble_contact_pairs_read_removed(adapters::ContactPair * out, const World * world, uint32_t index) { return adapters::contact_pairs::read_removed(*out, world, index); }
 
 #endif

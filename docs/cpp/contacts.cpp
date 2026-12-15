@@ -4,40 +4,38 @@
 
 using namespace tumble;
 
-/* SNIPPET_START: frame */
-// a contact pairs frame. begin it, record each world step's contact events and each character
-// move, then end it. a pair is added in the frame it starts, persisted while it lasts, and removed
-// in the frame after it was last recorded
-void frame(World &world, float frame_time, int steps) {
-    contact_pairs::begin(world);
-    for (int i = 0; i < steps; i++) {
-        world::step(world, frame_time / (float)steps);
-        contact_pairs::record_world_contacts(world, 0, 0);
+/* SNIPPET_START: events */
+// the last step's contacts that began and ended, for bodies observing contacts
+void print_events(const World &world) {
+    const collections::Span<const ContactBeginEvent> begins = world::contact_begin_events(world);
+    for (uint32_t i = 0; i < begins.length; i++) {
+        const ContactBeginEvent &begin = begins[i];
+        const uint32_t a = body_id::index(begin.body_id_a);
+        const uint32_t b = body_id::index(begin.body_id_b);
+        printf("began: body %u touches body %u\n", a, b);
     }
-    contact_pairs::end(world);
+    const collections::Span<const ContactEndEvent> ends = world::contact_end_events(world);
+    for (uint32_t i = 0; i < ends.length; i++) {
+        const ContactEndEvent &end = ends[i];
+        const uint32_t a = body_id::index(end.body_id_a);
+        const uint32_t b = body_id::index(end.body_id_b);
+        printf("ended: body %u and body %u\n", a, b);
+    }
 }
-/* SNIPPET_END: frame */
+/* SNIPPET_END: events */
 
-/* SNIPPET_START: read */
-void print_pairs(const World &world) {
-    const ContactPairs &pairs = world.contact_pairs;
-    for (uint32_t i = 0; i < pairs.active.length; i++) {
-        const ContactPair &pair = pairs.pairs[pairs.active[i]];
-        const uint32_t a = body_id::index(pair.a.body_id);
-        const uint32_t b = body_id::index(pair.b.body_id);
-        printf("%s: body %u touches body %u\n", pair.added ? "added" : "persisted", a, b);
-        const Vec3f point = pair.point;
-        printf("  at %.2f %.2f %.2f\n", vec3f::x(point), vec3f::y(point), vec3f::z(point));
-        printf("  %.2f m/s apart\n", vec3f::y(pair.relative_velocity));
-    }
-    for (uint32_t i = 0; i < pairs.removed.length; i++) {
-        const ContactPair &pair = pairs.pairs[pairs.removed[i]];
-        const uint32_t a = body_id::index(pair.a.body_id);
-        const uint32_t b = body_id::index(pair.b.body_id);
-        printf("removed: body %u and body %u\n", a, b);
+/* SNIPPET_START: data */
+// what a body touches now, as the last step left it
+void print_touching(const World &world, BodyId body) {
+    BodyContactData touching[8];
+    const uint32_t count = rigid_body::get_contact_data(touching, 8, world, body);
+    for (uint32_t i = 0; i < count; i++) {
+        const BodyContactData &contact = touching[i];
+        const uint32_t other = body_id::index(contact.other_body_id);
+        printf("touching body %u, %u points\n", other, contact.num_points);
     }
 }
-/* SNIPPET_END: read */
+/* SNIPPET_END: data */
 
 int main() {
     dispatch::init();
@@ -57,8 +55,8 @@ int main() {
     });
 
     /* SNIPPET_START: observe */
-    // only pairs that include a body observing contacts are kept. these are the few a game reacts to
-    RigidBody *ball = rigid_body::create(*world, {
+    // manifolds of a body observing contacts give events. observe the few a game reacts to
+    BodyId ball = rigid_body::create(*world, {
         .shape = ball_shape,
         .object_layer = moving,
         .motion_type = MotionType::DYNAMIC,
@@ -69,21 +67,21 @@ int main() {
     /* SNIPPET_END: observe */
 
     /* HIDE_START */
-    uint32_t added = 0;
-    uint32_t removed = 0;
+    uint32_t began = 0;
+    uint32_t ended = 0;
     bool printed = false;
     for (int i = 0; i < 120; i++) {
-        frame(*world, 1.0f / 30.0f, 2);
-        const ContactPairs &pairs = world->contact_pairs;
-        for (uint32_t p = 0; p < pairs.active.length; p++) added += pairs.pairs[pairs.active[p]].added ? 1 : 0;
-        removed += pairs.removed.length;
-        if (!printed && pairs.active.length > 0) {
-            print_pairs(*world);
+        world::step(*world, 1.0f / 60.0f);
+        began += world::contact_begin_events(*world).length;
+        ended += world::contact_end_events(*world).length;
+        if (!printed && world::contact_begin_events(*world).length > 0) {
+            print_events(*world);
+            print_touching(*world, ball);
             printed = true;
         }
     }
-    // the ball bounced: its pair with the ground was added, removed in the air, and added again
-    if (added < 2 || removed < 1 || vec3f::y(ball->position) > 0.6f) return 1;
+    // the ball bounced: it touched the ground, left it in the air, and touched it again
+    if (began < 2 || ended < 1 || vec3f::y(rigid_body::get_position(*world, ball)) > 0.6f) return 1;
     /* HIDE_END */
 
     world::destroy(world);

@@ -132,12 +132,11 @@ for (let cx = 0; cx < SIZE / CHUNK; cx++) {
 
 const kinds: { shape: Shape; color: string }[] = [
     { shape: sphere.create({ radius: 0.5 }), color: spectrum[1] },
-    { shape: box.create({ halfExtents: [0.5, 0.5, 0.5], convexRadius: 0.05 }), color: spectrum[5] },
+    { shape: box.create({ halfExtents: [0.5, 0.5, 0.5]}), color: spectrum[5] },
     { shape: capsule.create({ halfHeightOfCylinder: 1, radius: 1 }), color: spectrum[3] },
     {
         shape: convexHull.create({
             positions: [-0.5, 0, -0.5, 0.5, 0, -0.5, 0.5, 0, 0.5, -0.5, 0, 0.5, 0, 1, 0],
-            convexRadius: 0.05,
         }),
         color: spectrum[0],
     },

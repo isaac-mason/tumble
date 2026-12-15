@@ -10,7 +10,6 @@
 #include "tumble/physics/character/kcc.h"
 #include "tumble/physics/character/kcc_policy.h"
 #include "tumble/physics/constraints/cone_constraint.h"
-#include "tumble/physics/contact_pairs.h"
 #include "tumble/physics/constraints/contact_settings.h"
 #include "tumble/physics/constraints/distance_constraint.h"
 #include "tumble/physics/constraints/fixed_constraint.h"
@@ -48,7 +47,6 @@ namespace wasm {
 bool init(uint32_t heap_begin);
 uint32_t abi_version();
 uint32_t schema_hash();
-float simd_check();
 uint32_t error();
 void error_clear();
 void *alloc_bytes(uint32_t bytes);
@@ -75,14 +73,29 @@ namespace world {
 /** the world, its WorldState made and its recorder set as its activation listener */
 tumble::World *create(const tumble::WorldSettings *settings);
 void destroy(tumble::World *world);
-void step(tumble::World *world, float delta_time);
 
-// the step's phases, as update.h has them
-void step_begin(tumble::World *world, float delta_time);
-void find_pairs(tumble::World *world);
-void narrowphase(tumble::World *world);
-void solve(tumble::World *world);
-void step_end(tumble::World *world);
+/** the hooks js has, as ListenerHook bits */
+enum ListenerHook : uint32_t {
+    LISTENER_BODY_PAIR_VALIDATE = 1,
+    LISTENER_CONTACT_VALIDATE = 2,
+    LISTENER_CONTACT_ADDED = 4,
+    LISTENER_CONTACT_PERSISTED = 8,
+    LISTENER_CONTACT_REMOVED = 16,
+};
+/** a step whose pairs and contacts call the js listener import for each hook in `hooks`; its removals kept to read after */
+void step(tumble::World *world, float delta_time, uint32_t hooks);
+uint32_t contacts_removed_count(const tumble::World *world);
+/** the step's removals, contacts_removed_count of them, until the next step */
+const uint32_t *contacts_removed(const tumble::World *world);
+uint32_t joint_events_count(const tumble::World *world);
+/** the step's joint events, joint_events_count of them, until the next step */
+const uint32_t *joint_events(const tumble::World *world);
+uint32_t contact_begin_events_count(const tumble::World *world);
+/** the step's contact begin events, contact_begin_events_count of them, until the next step */
+const uint32_t *contact_begin_events(const tumble::World *world);
+uint32_t contact_end_events_count(const tumble::World *world);
+/** the contact end events of the step and of the calls before it, contact_end_events_count of them, until the next step */
+const uint32_t *contact_end_events(const tumble::World *world);
 
 /** the surfaces material ids name, as friction and restitution pairs */
 void set_materials(tumble::World *world, const float *friction_restitution, uint32_t count);
@@ -122,6 +135,11 @@ struct WorldState {
     tumble::collections::Array<uint32_t> marks;
     /** in body index order, which keeps whatever js copies them into visited in the order it was made */
     tumble::collections::Array<ActiveBodyRow> rows;
+    /** the step's pairs and contacts to js through one import, but the removals, kept for js to read after the step */
+    tumble::ContactListener listener;
+    tumble::collections::Array<tumble::ContactRemovedEvent> removed;
+    /** what rigid_body::read_contact_data wrote last */
+    tumble::collections::Array<tumble::BodyContactData> contact_data;
 };
 
 namespace activation {
@@ -161,8 +179,6 @@ struct BodySettings {
     float angular_damping;
     float max_linear_velocity;
     float max_angular_velocity;
-    uint32_t num_velocity_steps_override;
-    uint32_t num_position_steps_override;
     float friction;
     float restitution;
     uint32_t friction_combine_mode;
@@ -172,7 +188,6 @@ struct BodySettings {
     bool use_manifold_reduction;
     bool allow_sleeping;
     bool sensor;
-    bool enhanced_internal_edge_removal;
     bool collide_kinematic_vs_non_dynamic;
     bool observes_contacts;
     float mass;
@@ -189,24 +204,37 @@ void default_settings(BodySettings &out);
 tumble::BodyId create(tumble::World *world, const BodySettings &settings);
 bool remove(tumble::World *world, tumble::BodyId id);
 
-// the readers js cannot do from the body's fields: false (out unchanged) or -1 when the id names no body
-bool get_velocity_at_point(tumble::Float3 &out, tumble::World *world, tumble::BodyId id, const tumble::Float3 &point);
+// the readers: false (out unchanged) or -1 when the id names no body
+bool get_position(tumble::Float3 &out, const tumble::World *world, tumble::BodyId id);
+bool get_quaternion(tumble::Float4 &out, const tumble::World *world, tumble::BodyId id);
+bool get_center_of_mass_position(tumble::Float3 &out, const tumble::World *world, tumble::BodyId id);
+bool get_linear_velocity(tumble::Float3 &out, const tumble::World *world, tumble::BodyId id);
+bool get_angular_velocity(tumble::Float3 &out, const tumble::World *world, tumble::BodyId id);
+bool get_bounds(tumble::Box3f &out, const tumble::World *world, tumble::BodyId id);
+float get_inverse_mass(const tumble::World *world, tumble::BodyId id);
+float get_mass(const tumble::World *world, tumble::BodyId id);
+/** a dynamic or kinematic body not awake; false too for an id naming no body */
+bool is_sleeping(const tumble::World *world, tumble::BodyId id);
+bool get_velocity_at_point(tumble::Float3 &out, const tumble::World *world, tumble::BodyId id, const tumble::Float3 &point);
 /** the material id of the part of the body's shape the sub shape id names; -1 for none or a body id naming no body */
-int32_t get_material(tumble::World *world, tumble::BodyId id, uint32_t sub_shape_id);
-bool get_surface_normal(tumble::Float3 &out, tumble::World *world, tumble::BodyId id, uint32_t sub_shape_id, const tumble::Float3 &position);
-bool get_inverse_inertia(tumble::Float4x4 &out, tumble::World *world, tumble::BodyId id);
+int32_t get_material(const tumble::World *world, tumble::BodyId id, uint32_t sub_shape_id);
+bool get_surface_normal(tumble::Float3 &out, const tumble::World *world, tumble::BodyId id, uint32_t sub_shape_id, const tumble::Float3 &position);
+bool get_inverse_inertia(tumble::Float4x4 &out, const tumble::World *world, tumble::BodyId id);
 /** -1 for a body id naming no body */
-float get_gravity_factor(tumble::World *world, tumble::BodyId id);
+float get_gravity_factor(const tumble::World *world, tumble::BodyId id);
 /** false too when either id names no body */
-bool bodies_share_constraint(tumble::World *world, tumble::BodyId a, tumble::BodyId b);
+bool bodies_share_constraint(const tumble::World *world, tumble::BodyId a, tumble::BodyId b);
 
 // writers: false when the id names no body
+bool set_user_data(tumble::World *world, tumble::BodyId id, uint32_t low, uint32_t high);
 bool set_position(tumble::World *world, tumble::BodyId id, const tumble::Float3 &position, bool wake);
 bool set_quaternion(tumble::World *world, tumble::BodyId id, const tumble::Float4 &quaternion, bool wake);
 bool set_transform(tumble::World *world, tumble::BodyId id, const tumble::Float3 &position, const tumble::Float4 &quaternion,
                    bool wake);
 bool set_linear_velocity(tumble::World *world, tumble::BodyId id, const tumble::Float3 &velocity);
 bool set_gravity_factor(tumble::World *world, tumble::BodyId id, float gravity_factor);
+bool set_friction(tumble::World *world, tumble::BodyId id, float friction);
+bool set_restitution(tumble::World *world, tumble::BodyId id, float restitution);
 bool set_angular_velocity(tumble::World *world, tumble::BodyId id, const tumble::Float3 &velocity);
 bool add_linear_velocity(tumble::World *world, tumble::BodyId id, const tumble::Float3 &velocity);
 bool add_angular_velocity(tumble::World *world, tumble::BodyId id, const tumble::Float3 &velocity);
@@ -224,6 +252,11 @@ bool move_kinematic(tumble::World *world, tumble::BodyId id, const tumble::Float
                     float delta_time);
 bool sleep(tumble::World *world, tumble::BodyId id);
 bool wake(tumble::World *world, tumble::BodyId id);
+
+/** writes up to `capacity` of the body's touching manifolds where contact_data finds them: how many; zero for an id naming no body */
+uint32_t read_contact_data(tumble::World *world, tumble::BodyId id, uint32_t capacity);
+/** the manifolds the last read_contact_data of the world wrote, until the next */
+const uint32_t *contact_data(const tumble::World *world);
 
 }  // namespace rigid_body
 
@@ -281,9 +314,6 @@ namespace cylinder {
 void default_settings(tumble::CylinderShapeSettings &out);
 tumble::Shape *create(const tumble::CylinderShapeSettings &settings);
 
-/** the shape's fields from the settings, as create takes them, its bounds and volume after; bodies using it take it again with set_shape */
-void update(tumble::Shape *shape, const tumble::CylinderShapeSettings &settings);
-
 }  // namespace cylinder
 
 namespace plane {
@@ -309,10 +339,7 @@ struct ConvexHullCreate {
 struct ConvexHullSettings {
     const float *positions;
     uint32_t num_positions;
-    float convex_radius;
     float hull_tolerance;
-    float max_error_convex_radius;
-    tumble::ConvexHullShape::BakeSupportAdjacency bake_support_adjacency;
     float density;
     int32_t material_id;
 };
@@ -390,6 +417,19 @@ bool set_enabled(tumble::World *world, tumble::ConstraintId id, bool enabled);
 bool is_enabled(tumble::World *world, tumble::ConstraintId id);
 /** any type's; false, with the error set, when the id names no constraint */
 bool remove(tumble::World *world, tumble::ConstraintId id);
+/** world space, on body b, as of the last step; false, with the error set, when the id names no constraint */
+bool get_constraint_force(tumble::Float3 &out, tumble::World *world, tumble::ConstraintId id);
+bool get_constraint_torque(tumble::Float3 &out, tumble::World *world, tumble::ConstraintId id);
+bool set_constraint_tuning(tumble::World *world, tumble::ConstraintId id, float hertz, float damping_ratio);
+float get_constraint_hertz(tumble::World *world, tumble::ConstraintId id);
+float get_constraint_damping_ratio(tumble::World *world, tumble::ConstraintId id);
+bool set_force_threshold(tumble::World *world, tumble::ConstraintId id, float threshold);
+float get_force_threshold(tumble::World *world, tumble::ConstraintId id);
+bool set_torque_threshold(tumble::World *world, tumble::ConstraintId id, float threshold);
+float get_torque_threshold(tumble::World *world, tumble::ConstraintId id);
+/** off drops the pair between the bodies; on finds it again by the next step unless another constraint between them is off */
+bool set_collide_connected(tumble::World *world, tumble::ConstraintId id, bool collide_connected);
+bool get_collide_connected(tumble::World *world, tumble::ConstraintId id);
 
 }  // namespace constraint
 
@@ -552,7 +592,7 @@ bool disable_broadphase_layer(tumble::Filter *filter, tumble::World *world, uint
 bool is_object_layer_enabled(const tumble::Filter *filter, uint32_t object_layer);
 bool is_broadphase_layer_enabled(const tumble::Filter *filter, uint32_t broadphase_layer);
 /** the layers the body's object layer collides with, and its group and mask, read back with the getters; false (error set) for a bad id */
-bool set_from_body(tumble::Filter *filter, tumble::World *world, tumble::BodyId body);
+bool set_from_body(tumble::Filter *filter, const tumble::World *world, tumble::BodyId body);
 uint32_t get_collision_groups(const tumble::Filter *filter);
 uint32_t get_collision_mask(const tumble::Filter *filter);
 void copy(tumble::Filter *out, const tumble::Filter *source);
@@ -578,12 +618,10 @@ struct CastShapeSettings {
     bool collide_with_backfaces_triangles;
     bool collide_with_backfaces_convex;
     float collision_tolerance;
-    float penetration_tolerance;
     bool return_deepest_point;
-    bool use_shrunken_shape_and_convex_radius;
     bool collide_only_with_active_edges;
     tumble::Float3 active_edge_movement_direction;
-    float extra_convex_radius;
+    float extra_radius;
 };
 
 /** tumble::CollideShapeHit as js reads it: no faces */
@@ -601,7 +639,6 @@ struct CollideShapeHit {
 struct CollideShapeSettings {
     float max_separation_distance;
     float collision_tolerance;
-    float penetration_tolerance;
     bool collide_with_backfaces;
     bool collide_only_with_active_edges;
     tumble::Float3 active_edge_movement_direction;
@@ -626,14 +663,14 @@ struct CollectorBound {
 namespace query {
 
 void default_cast_ray_settings(tumble::CastRaySettings &out);
-uint32_t cast_ray(tumble::World *world, uint32_t kind, const CollectorBound &bound, const tumble::CastRaySettings &settings,
+uint32_t cast_ray(const tumble::World *world, uint32_t kind, const CollectorBound &bound, const tumble::CastRaySettings &settings,
                   const tumble::Float3 &origin, const tumble::Float3 &direction, float length, tumble::Filter *filter,
                   const FilterGroups &groups);
 /** the first of the hits, the rest CastRayHit's size apart */
 const uint32_t *cast_ray_hits();
 
 void default_cast_shape_settings(CastShapeSettings &out);
-uint32_t cast_shape(tumble::World *world, uint32_t kind, const CollectorBound &bound, const CastShapeSettings &settings,
+uint32_t cast_shape(const tumble::World *world, uint32_t kind, const CollectorBound &bound, const CastShapeSettings &settings,
                     const tumble::Shape *shape, const tumble::Float3 &position, const tumble::Float4 &quaternion,
                     const tumble::Float3 &scale, const tumble::Float3 &displacement, tumble::Filter *filter,
                     const FilterGroups &groups);
@@ -641,14 +678,14 @@ bool read_cast_shape_hit(CastShapeHit &out, uint32_t index);
 
 void default_collide_shape_settings(CollideShapeSettings &out);
 /** with internal_edge_removal, through the internal edge removing wrapper, flushed per body */
-uint32_t collide_shape(tumble::World *world, uint32_t kind, const CollectorBound &bound, const CollideShapeSettings &settings,
+uint32_t collide_shape(const tumble::World *world, uint32_t kind, const CollectorBound &bound, const CollideShapeSettings &settings,
                        const tumble::Shape *shape, const tumble::Float3 &position, const tumble::Float4 &quaternion,
                        const tumble::Float3 &scale, bool internal_edge_removal, tumble::Filter *filter,
                        const FilterGroups &groups);
 bool read_collide_shape_hit(CollideShapeHit &out, uint32_t index);
 
 void default_collide_point_settings(tumble::CollidePointSettings &out);
-uint32_t collide_point(tumble::World *world, uint32_t kind, const tumble::CollidePointSettings &settings,
+uint32_t collide_point(const tumble::World *world, uint32_t kind, const tumble::CollidePointSettings &settings,
                        const tumble::Float3 &point, tumble::Filter *filter, const FilterGroups &groups);
 /** the first of the hits, the rest CollidePointHit's size apart */
 const uint32_t *collide_point_hits();
@@ -691,7 +728,6 @@ struct KCCSettings {
     bool has_supporting_volume_plane;
     tumble::Plane3f supporting_volume_plane;
     uint64_t user_data;
-    bool observes_contacts;
     tumble::Shape *inner_rigid_body_shape;
     uint32_t inner_rigid_body_object_layer;
 };
@@ -798,7 +834,7 @@ bool has_collided_with(const tumble::KCC *character, tumble::BodyId body);
 bool can_walk_stairs(const tumble::KCC *character, const tumble::Float3 &velocity);
 void cancel_velocity_towards_steep_slopes(tumble::Float3 &out, const tumble::KCC *character, const tumble::Float3 &velocity);
 
-void update_ground_velocity(tumble::World *world, tumble::KCC *character, const tumble::KCC::Policy *policy);
+void update_ground_velocity(const tumble::World *world, tumble::KCC *character, const tumble::KCC::Policy *policy);
 void refresh_contacts(tumble::World *world, tumble::KCC *character, tumble::Filter *filter, const FilterGroups &groups, const tumble::KCC::Policy *policy);
 bool set_shape(tumble::World *world, tumble::KCC *character, tumble::Shape *shape, tumble::Filter *filter,
                const FilterGroups &groups, const tumble::KCC::Policy *policy, float max_penetration_depth);
@@ -814,11 +850,11 @@ void update(tumble::World *world, tumble::KCC *character, float delta_time, cons
             const FilterGroups &groups);
 
 // the toolkit
-void collide(tumble::World *world, tumble::KCC *character, const tumble::Float3 &position, const tumble::Float3 &movement_direction,
+void collide(const tumble::World *world, tumble::KCC *character, const tumble::Float3 &position, const tumble::Float3 &movement_direction,
              tumble::Filter *filter, const FilterGroups &groups, const tumble::KCC::Policy *policy);
 void solve(KCCSolve &out, tumble::World *world, tumble::KCC *character, const tumble::Float3 &velocity, float delta_time,
            float time_remaining, const tumble::KCC::Policy *policy);
-bool cast(KCCContact &out, tumble::World *world, tumble::KCC *character, const tumble::Float3 &position,
+bool cast(KCCContact &out, const tumble::World *world, tumble::KCC *character, const tumble::Float3 &position,
           const tumble::Float3 &displacement, tumble::Filter *filter, const FilterGroups &groups,
           const tumble::KCC::Policy *policy);
 void update_ground(tumble::World *world, tumble::KCC *character, float delta_time, bool skip_contact_velocity_check,
@@ -850,7 +886,7 @@ void default_joints_options(tumble::DebugDraw::JointsOptions &out);
 
 // each draw appends; false (error set) for a body id naming no body
 void bodies(tumble::DebugDraw *out, const tumble::World *world, const tumble::DebugDraw::BodiesOptions &options);
-bool body(tumble::DebugDraw *out, tumble::World *world, tumble::BodyId body,
+bool body(tumble::DebugDraw *out, const tumble::World *world, tumble::BodyId body,
           const tumble::DebugDraw::BodyOptions &options);
 void line(tumble::DebugDraw *out, const tumble::Float3 &a, const tumble::Float3 &b, const tumble::Color &color);
 void shape(tumble::DebugDraw *out, const tumble::Shape *shape, const tumble::Float3 &position, const tumble::Float4 &quaternion,
@@ -861,41 +897,5 @@ void contact_constraints(tumble::DebugDraw *out, const tumble::World *world);
 void joints(tumble::DebugDraw *out, const tumble::World *world, const tumble::DebugDraw::JointsOptions &options);
 
 }  // namespace debug
-
-/** a tumble::ContactPair as js reads it: user data in halves */
-struct ContactPair {
-    /** stable while the pair lasts; reused the frame after it is removed */
-    uint32_t handle;
-    tumble::BodyId body_a;
-    uint32_t sub_shape_a;
-    uint64_t user_data_a;
-    bool sensor_a;
-    tumble::BodyId body_b;
-    uint32_t sub_shape_b;
-    uint64_t user_data_b;
-    bool sensor_b;
-    tumble::Float3 point;
-    tumble::Float3 normal;
-    float penetration_depth;
-    tumble::Float3 relative_velocity;
-    bool added;
-};
-
-// the pairs of body sub shapes in contact that a body observing contacts is a side of, kept between frames
-namespace contact_pairs {
-
-void begin(tumble::World *world);
-/** the last step's contact events from these indices of its added and persisted contacts on */
-void record_world_contacts(tumble::World *world, uint32_t first_added, uint32_t first_persisted);
-void record_character_contacts(tumble::World *world, const tumble::KCC *character);
-void end(tumble::World *world);
-/** this frame's pairs, in the order first recorded */
-uint32_t active_count(const tumble::World *world);
-bool read_active(ContactPair &out, const tumble::World *world, uint32_t index);
-/** live last frame and not recorded in this one */
-uint32_t removed_count(const tumble::World *world);
-bool read_removed(ContactPair &out, const tumble::World *world, uint32_t index);
-
-}  // namespace contact_pairs
 
 }  // namespace adapters

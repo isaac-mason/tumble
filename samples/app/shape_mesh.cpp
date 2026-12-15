@@ -185,11 +185,6 @@ static void shape(Builder &builder, const Shape *shape) {
             rounded(builder, capsule.radius, capsule.half_height_of_cylinder);
             break;
         }
-        case ShapeType::CYLINDER: {
-            const CylinderShape &cylinder = shapes::as<CylinderShape>(shape);
-            shape_mesh::cylinder(builder, cylinder.radius, cylinder.half_height);
-            break;
-        }
         case ShapeType::CONVEX_HULL:
             convex_hull(builder, *shapes::as<ConvexHullShape>(shape).data);
             break;

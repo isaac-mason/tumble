@@ -7,13 +7,12 @@
 #include "tumble/math/vec3f.h"
 #include "tumble/physics/body/bodies.h"
 #include "tumble/physics/body/body_id.h"
-#include "tumble/physics/constraints/constraint_part/axis_constraint_part.h"
+#include "tumble/physics/constraints/constraint_part/softness.h"
 #include "tumble/physics/constraints/constraint_part/spring_settings.h"
 #include "tumble/physics/constraints/constraints.h"
 
 TUMBLE_NAMESPACE_BEGIN
 
-struct RigidBody;
 
 // the distance between a point on each body kept within [min, max]: one translational degree of freedom
 
@@ -25,14 +24,15 @@ struct DistanceConstraint {
     float min_distance;
     float max_distance;
     SpringSettings limits_spring_settings;
-    // runtime state
-    Vec3f world_space_position1;
-    Vec3f world_space_position2;
-    /** from point 1 to point 2; kept from the last step when the points meet */
-    Vec3f world_space_normal;
-    float min_lambda;
-    float max_lambda;
-    AxisConstraintPart axis_constraint;
+    Vec3f anchor_a;
+    Vec3f anchor_b;
+    Vec3f delta_center;
+    Vec3f last_axis;
+    float axial_mass;
+    Softness limit_softness;
+    float impulse;
+    float lower_impulse;
+    float upper_impulse;
 };
 
 struct DistanceConstraintSettings {
@@ -50,30 +50,36 @@ struct DistanceConstraintSettings {
     /** spring settings for soft limits */
     SpringSettings spring_settings = {};
     ConstraintSpace space = ConstraintSpace::WORLD;
-    /** higher numbers are more likely to be solved correctly (solved later) */
-    uint32_t constraint_priority = 0;
     /** 0 takes the world's iteration counts */
-    uint32_t num_velocity_steps_override = 0;
-    uint32_t num_position_steps_override = 0;
+    /** the stiffness the constraint holds with, capped at a quarter of the substep rate */
+    float constraint_hertz = 60.0f;
+    /** 1 is critically damped */
+    float constraint_damping_ratio = 2.0f;
+    /** N: a joint event each step the constraint force reaches it; 0 reports every step it is awake */
+    float force_threshold = scalar::FLOAT_MAX;
+    /** N m: a joint event each step the constraint torque reaches it */
+    float torque_threshold = scalar::FLOAT_MAX;
+    uint64_t user_data = 0;
+    /** whether the two bodies collide with each other; off by default, so no pair is made between them */
+    bool collide_connected = false;
 };
 
 namespace distance_constraint {
 
 /** a distance constraint between two live bodies, linked into both bodies' constraint_ids; INVALID_CONSTRAINT_ID (Error::QUOTA) when the pool is at its most */
-ConstraintId create(World &world, RigidBody *body_a,
-                                   RigidBody *body_b, const DistanceConstraintSettings &settings);
+ConstraintId create(World &world, BodyId body_id_a, BodyId body_id_b, const DistanceConstraintSettings &settings);
 /** null when the id is stale or not a distance constraint */
 DistanceConstraint *get(World &world, ConstraintId id);
 
-void setup_velocity(DistanceConstraint &constraint, Bodies &bodies, float delta_time);
-void warm_start_velocity(DistanceConstraint &constraint, Bodies &bodies, float warm_start_impulse_ratio);
-bool solve_velocity(DistanceConstraint &constraint, Bodies &bodies, float delta_time);
-bool solve_position(DistanceConstraint &constraint, Bodies &bodies, float delta_time, float baumgarte);
+void prepare(DistanceConstraint &constraint, Bodies &bodies, const JointContext &context);
+void warm_start(DistanceConstraint &constraint, const JointContext &context);
+void solve(DistanceConstraint &constraint, const JointContext &context, bool use_bias);
 /** the body's centre of mass moved by delta_com in its local space: the point on it follows, so the joint holds where it was */
 void notify_shape_changed(DistanceConstraint &constraint, BodyId body_id, Vec3f delta_com);
 void reset_warm_start(DistanceConstraint &constraint);
-void get_iteration_overrides(Constraints::IterationOverrides &out, const DistanceConstraint &constraint);
-void get_sort_fields(Constraints::SortFields &out, const DistanceConstraint &constraint);
+/** world space, along the axes prepared for the last step: the substep impulse the warm start applies, the r x p aside */
+Vec3f get_linear_impulse(const DistanceConstraint &constraint);
+Vec3f get_angular_impulse(const DistanceConstraint &constraint);
 
 /** total accumulated impulse, for debugging, telemetry, or breaking constraints by force */
 float get_total_lambda(const DistanceConstraint &constraint);

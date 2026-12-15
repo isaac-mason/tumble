@@ -73,12 +73,10 @@ static void calculate_normal_and_centroid(ConvexHullBuilder &builder, int32_t fa
     face.centroid = vec3f::add(y0, *y1);
     int32_t n = 2;
 
-    // start accumulating the normal
     face.normal = vec3f::zero();
 
     // loop over remaining edges accumulating normals in a triangle fan fashion
     for (e = edge_at(builder, e).next_edge; e != -1 && e != face.first_edge; e = edge_at(builder, e).next_edge) {
-        // get the 3rd point
         const Vec3f &y2 = builder.positions[edge_at(builder, e).start_idx];
 
         // calculate edges (counter clockwise)
@@ -87,11 +85,8 @@ static void calculate_normal_and_centroid(ConvexHullBuilder &builder, int32_t fa
         Vec3f edge2 = vec3f::subtract(y0, y2);
 
         // the best normal is calculated by using the two shortest edges
-        // see: https://box2d.org/posts/2014/01/troublesome-troublesome-triangle/
-        // we check which edge is shorter: e1 or e2
         const bool e1_shorter_than_e2 = vec3f::dot(edge1, edge1) < vec3f::dot(edge2, edge2);
 
-        // select the normal with the shortest edge
         Vec3f normal;
         if (e1_shorter_than_e2) {
             normal = vec3f::cross(edge0, edge1);
@@ -493,7 +488,6 @@ static void remove_invalid_edges(ConvexHullBuilder &builder, int32_t face, colle
     // function since we don't use the plane and we want to avoid calculating it multiple times)
     bool recalculate_plane = false;
 
-    // we keep going through this loop until no more edges were removed
     bool removed;
     do {
         removed = false;
@@ -752,12 +746,17 @@ static void add_point(ConvexHullBuilder &builder, int32_t facing_face, int32_t i
     }
 }
 
-/** frees every face marked removed and drops it from the hull, keeping the order of the rest. */
-static void garbage_collect_faces(ConvexHullBuilder &builder) {
+/** redistributes the points of removed faces before freeing them, keeping the surviving faces in order. */
+static void garbage_collect_faces(ConvexHullBuilder &builder, float tolerance_sq) {
+    const collections::Array<int32_t> &new_faces = builder.new_faces;
     uint32_t kept = 0;
     for (uint32_t i = 0; i < builder.faces.length; i++) {
         const int32_t f = builder.faces[i];
-        if (face_at(builder, f).removed) {
+        const ConvexHullBuilder::Face &face = face_at(builder, f);
+        if (face.removed) {
+            for (uint32_t j = 0; j < face.conflict_list.length; j++) {
+                assign_point_to_face(builder, face.conflict_list[j], new_faces.data, new_faces.length, tolerance_sq);
+            }
             free_face(builder, f);
         } else {
             builder.faces[kept++] = f;
@@ -1052,18 +1051,7 @@ ConvexHullBuilder::Result initialize(ConvexHullBuilder &builder, int32_t max_ver
         collections::Array<int32_t> &new_faces = builder.new_faces;
         add_point(builder, face_with_furthest_point, furthest_point_idx, coplanar_tolerance_sq, new_faces);
 
-        // redistribute points on conflict lists belonging to removed faces
-        for (uint32_t i = 0; i < builder.faces.length; i++) {
-            const ConvexHullBuilder::Face &face = face_at(builder, builder.faces[i]);
-            if (face.removed) {
-                for (uint32_t j = 0; j < face.conflict_list.length; j++) {
-                    assign_point_to_face(builder, face.conflict_list[j], new_faces.data, new_faces.length, tolerance_sq);
-                }
-            }
-        }
-
-        // permanently delete faces that we removed in add_point()
-        garbage_collect_faces(builder);
+        garbage_collect_faces(builder, tolerance_sq);
     }
 
     // check if we are left with a hull. it is possible that hull building fails if the points are nearly coplanar.
@@ -1094,46 +1082,6 @@ int32_t get_num_vertices_used(const ConvexHullBuilder &builder) {
     }
 
     return count;
-}
-
-bool contains_face(const ConvexHullBuilder &builder, const int32_t *indices, uint32_t num_indices) {
-    // loop through all faces
-    for (uint32_t i = 0; i < builder.faces.length; i++) {
-        const int32_t first_edge = face_at(builder, builder.faces[i]).first_edge;
-        if (first_edge == -1) continue;
-
-        // find if any index from indices appears in this face's first edge
-        int32_t first_index = -1;
-        for (uint32_t k = 0; k < num_indices; k++) {
-            if (indices[k] == edge_at(builder, first_edge).start_idx) {
-                first_index = (int32_t)k;
-                break;
-            }
-        }
-        if (first_index != -1) {
-            uint32_t matches = 0;
-            int32_t edge = first_edge;
-            uint32_t index_pos = (uint32_t)first_index;
-            do {
-                // check if index matches
-                if (indices[index_pos] != edge_at(builder, edge).start_idx) break;
-
-                // increment number of matches
-                matches++;
-
-                // next index in list of indices (circular)
-                index_pos++;
-                if (index_pos == num_indices) index_pos = 0;
-
-                // next edge
-                edge = edge_at(builder, edge).next_edge;
-            } while (edge != -1 && edge != first_edge);
-
-            if (matches == num_indices) return true;
-        }
-    }
-
-    return false;
 }
 
 void get_center_of_mass_and_volume(const ConvexHullBuilder &builder, Vec3f &out_center_of_mass, float &out_volume) {
@@ -1225,6 +1173,9 @@ ConvexHullBuilder::MaxError &determine_max_error(ConvexHullBuilder::MaxError &ou
             const Vec3f v_minus_centroid = vec3f::subtract(v, face.centroid);
             const float plane_dist = vec3f::dot(face.normal, v_minus_centroid) / normal_len;
             if (plane_dist > -COPLANAR_SLOP_FACTOR * coplanar_distance) {
+                // Once a face contains the point, only a larger plane error can change the result.
+                if (min_edge_dist_sq == 0.0f && plane_dist <= max_error) continue;
+
                 // check distance to the edges of this face
                 const float edge_dist_sq = get_distance_to_edge_sq(builder, v, f);
                 if (edge_dist_sq < min_edge_dist_sq) {

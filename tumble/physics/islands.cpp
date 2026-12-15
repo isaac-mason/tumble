@@ -1,343 +1,625 @@
 #include "tumble/physics/islands.h"
 
 #include "tumble/physics/body/motion_type.h"
-#include "tumble/physics/body/rigid_body_step.h"
+#include "tumble/physics/body/rigid_body.h"
 #include "tumble/physics/body/sleep.h"
+#include "tumble/physics/task_dispatch.h"
 #include "tumble/util/assert.h"
-#include "tumble/util/sort.h"
 
 TUMBLE_NAMESPACE_BEGIN
 
 namespace islands {
-
-using sleep::INACTIVE_BODY_INDEX;
 
 Islands create() {
     Islands islands = {};
     return islands;
 }
 
-void prepare(Islands &islands, TempAllocator &temp, const Bodies &bodies, const Constraints &constraints, uint32_t num_contact_constraints) {
-    // body.island_index is assigned for every active body in finalize and cleared when a body leaves the active set
-    // (sleep::remove_body_from_active_bodies), so there is no pool-wide reset here
-    release(islands, temp);
+static IslandLinks &body_links(Bodies &bodies, uint32_t body_index) { return bodies.pool[body_index]->island; }
+static IslandLinks &contact_links(Contacts &contacts, uint32_t contact_index) { return contacts.contact_islands[contact_index]; }
 
-    const uint32_t num_active_bodies = bodies.active_body_count;
-    islands.body_links = temp_allocator::allocate_span<uint32_t>(temp, num_active_bodies);
-    islands.body_islands = temp_allocator::allocate_span<uint32_t>(temp, num_active_bodies);
-    for (uint32_t i = 0; i < num_active_bodies; i++) {
-        islands.body_links[i] = i;
-        islands.body_islands[i] = 0;
-    }
-
-    // contact_links is indexed by contact constraint index, every entry unlinked until link_contact
-    islands.contact_links = temp_allocator::allocate_span<uint32_t>(temp, num_contact_constraints);
-    for (uint32_t i = 0; i < num_contact_constraints; i++) islands.contact_links[i] = INACTIVE_BODY_INDEX;
-
-    // filled by link_constraint
-    uint32_t num_constraints = 0;
-    for (uint32_t type = 0; type < constraint_id::CONSTRAINT_TYPE_COUNT; type++) num_constraints += constraints.pools[type].count;
-    islands.constraint_capacity = num_constraints;
-    islands.constraint_links = {temp_allocator::allocate<uint32_t>(temp, num_constraints), 0};
-    islands.constraint_ids = {temp_allocator::allocate<ConstraintId>(temp, num_constraints), 0};
+static ConstraintBase &joint_at(Constraints &constraints, ConstraintId id) {
+    return *constraints::base_at(constraints.pools[(uint32_t)constraint_id::type(id)], constraint_id::index(id));
 }
+static IslandLinks &joint_links(Constraints &constraints, ConstraintId id) { return joint_at(constraints, id).island; }
 
-void release(Islands &islands, TempAllocator &temp) {
-    temp_allocator::free_span(temp, islands.sorted);
-    temp_allocator::free_span(temp, islands.island_constraints);
-    temp_allocator::free_span(temp, islands.island_contacts);
-    temp_allocator::free_span(temp, islands.island_bodies);
-    temp_allocator::free_span(temp, islands.islands);
-    temp_allocator::free(temp, islands.constraint_ids.data, islands.constraint_capacity);
-    temp_allocator::free(temp, islands.constraint_links.data, islands.constraint_capacity);
-    temp_allocator::free_span(temp, islands.contact_links);
-    temp_allocator::free_span(temp, islands.body_islands);
-    temp_allocator::free_span(temp, islands.body_links);
-    islands = {};
-}
-
-/** the lowest body index in an island chain; follows the chain without path compression, which link_bodies does */
-static uint32_t get_lowest_body_index(const Islands &islands, uint32_t body_index) {
-    uint32_t index = body_index;
-    while (islands.body_links[index] != index) index = islands.body_links[index];
-    return index;
-}
-
-void link_bodies(Islands &islands, const Bodies &bodies, uint32_t active_index_a, uint32_t active_index_b) {
-    // both need to be active, we don't want to create an island with static objects
-    const uint32_t max_active_bodies = bodies.active_body_count;
-    if (active_index_a >= max_active_bodies || active_index_b >= max_active_bodies) return;
-
-    // follow the chains until we get to the bodies with the lowest index
-    const uint32_t first_link_to = get_lowest_body_index(islands, active_index_a);
-    const uint32_t second_link_to = get_lowest_body_index(islands, active_index_b);
-
-    // if the targets are the same, the bodies are already connected
-    if (first_link_to == second_link_to) return;
-
-    // we always link the highest to the lowest
-    if (first_link_to < second_link_to) {
-        islands.body_links[second_link_to] = first_link_to;
+template <typename LinksOf>
+static void append(IslandList &list, uint32_t island_id, uint32_t id, LinksOf links_of) {
+    IslandLinks &links = links_of(id);
+    links.island = island_id;
+    links.prev = list.tail;
+    links.next = NONE;
+    if (list.tail != NONE) {
+        links_of(list.tail).next = id;
     } else {
-        islands.body_links[first_link_to] = second_link_to;
+        list.head = id;
     }
-
-    // path compression: chains of bodies can become really long, an O(n) loop. point the bodies that were passed in
-    // straight at the lowest index found (only if lower than their current link)
-    const uint32_t lowest_link_to = first_link_to < second_link_to ? first_link_to : second_link_to;
-    if (islands.body_links[active_index_a] > lowest_link_to) islands.body_links[active_index_a] = lowest_link_to;
-    if (islands.body_links[active_index_b] > lowest_link_to) islands.body_links[active_index_b] = lowest_link_to;
+    list.tail = id;
+    list.count++;
 }
 
-/** the body a constraint or contact goes into the island of: the first dynamic one, as only a dynamic body's velocity it changes */
-static const RigidBody &first_dynamic(const RigidBody &body_a, const RigidBody &body_b) {
-    return body_a.motion_type == MotionType::DYNAMIC ? body_a : body_b;
-}
-
-void link_contact(Islands &islands, uint32_t contact_index, const RigidBody &body_a, const RigidBody &body_b) {
-    // no union here: that is link_bodies'
-    islands.contact_links[contact_index] = first_dynamic(body_a, body_b).active_index;
-}
-
-void link_constraint(Islands &islands, const Bodies &bodies, ConstraintId id, const RigidBody &body_a, const RigidBody &body_b) {
-    // the bodies go into one island only when both are dynamic: a constraint cannot change a kinematic body's velocity, so
-    // one needs no island with what it is jointed to
-    if (body_a.motion_type == MotionType::DYNAMIC && body_b.motion_type == MotionType::DYNAMIC) {
-        link_bodies(islands, bodies, body_a.active_index, body_b.active_index);
+template <typename LinksOf>
+static void remove(IslandList &list, uint32_t id, LinksOf links_of) {
+    IslandLinks &links = links_of(id);
+    if (links.prev != NONE) {
+        links_of(links.prev).next = links.next;
+    } else {
+        list.head = links.next;
     }
-
-    // the id and its dynamic body's active index, the two arrays grow together
-    TUMBLE_ASSERT(islands.constraint_ids.length < islands.constraint_capacity);
-    islands.constraint_ids.data[islands.constraint_ids.length++] = id;
-    islands.constraint_links.data[islands.constraint_links.length++] = first_dynamic(body_a, body_b).active_index;
-}
-
-void link_contact_constraints(Islands &islands, const ContactConstraints &contact_constraints,
-                              const Contacts &contacts, const Bodies &bodies) {
-    for (uint32_t constraint_index = 0; constraint_index < contact_constraints.count; constraint_index++) {
-        const ContactConstraints::Constraint &constraint = contact_constraints.pool[constraint_index];
-        const Contacts::Contact &contact = contacts.contacts[(uint32_t)constraint.contact_index];
-        const RigidBody &body_a = *bodies.pool[contact.body_index_a];
-        const RigidBody &body_b = *bodies.pool[contact.body_index_b];
-
-        // the bodies go into one island only when both are dynamic: a contact cannot change a kinematic body's velocity,
-        // so one needs no island with what it touches
-        if (body_a.motion_type == MotionType::DYNAMIC && body_b.motion_type == MotionType::DYNAMIC) {
-            link_bodies(islands, bodies, body_a.active_index, body_b.active_index);
-        }
-
-        link_contact(islands, constraint_index, body_a, body_b);
+    if (links.next != NONE) {
+        links_of(links.next).prev = links.prev;
+    } else {
+        list.tail = links.prev;
     }
+    list.count--;
+    links = {};
 }
 
-void link_user_constraints(Islands &islands, const Constraints &constraints, const Bodies &bodies) {
-    for (uint32_t type = 0; type < constraint_id::CONSTRAINT_TYPE_COUNT; type++) {
-        const Constraints::Pool &pool = constraints.pools[type];
-        for (uint32_t i = 0; i < pool.count; i++) {
-            const ConstraintBase *constraint = constraints::base_at(pool, i);
-            if (constraint->pooled || !constraint->enabled) continue;
-            const RigidBody &body_a = *bodies.pool[constraint->body_index_a];
-            const RigidBody &body_b = *bodies.pool[constraint->body_index_b];
+/** every member of `source` after those of `target`, whose island they take */
+template <typename LinksOf>
+static void concatenate(IslandList &target, uint32_t target_island, IslandList &source, LinksOf links_of) {
+    if (source.count == 0) return;
+    for (uint32_t id = source.head; id != NONE; id = links_of(id).next) links_of(id).island = target_island;
+    if (target.tail != NONE) {
+        links_of(target.tail).next = source.head;
+        links_of(source.head).prev = target.tail;
+    } else {
+        target.head = source.head;
+    }
+    target.tail = source.tail;
+    target.count += source.count;
+    source = {};
+}
 
-            // only a constraint with a body active and a body dynamic, as jolt's IsActive; its dynamic bodies were woken
-            const bool has_active_body = body_a.active_index != INACTIVE_BODY_INDEX || body_b.active_index != INACTIVE_BODY_INDEX;
-            const bool has_dynamic_body = body_a.motion_type == MotionType::DYNAMIC || body_b.motion_type == MotionType::DYNAMIC;
-            if (has_active_body && has_dynamic_body) link_constraint(islands, bodies, constraint->id, body_a, body_b);
-        }
+static void add_edge(collections::Array<IslandEdge> &edges, IslandLinks &links, uint32_t id, uint32_t a, uint32_t b) {
+    links.index = edges.length;
+    edges.push({id, a, b});
+}
+
+template <typename LinksOf>
+static void remove_edge(collections::Array<IslandEdge> &edges, uint32_t index, LinksOf links_of) {
+    edges.swap_remove(index);
+    if (index < edges.length) links_of(edges[index].id).index = index;
+}
+
+template <typename LinksOf>
+static void merge_edges(collections::Array<IslandEdge> &target, const collections::Array<IslandEdge> &source, LinksOf links_of) {
+    target.reserve(target.length + source.length);
+    for (uint32_t i = 0; i < source.length; i++) {
+        const IslandEdge &edge = source[i];
+        add_edge(target, links_of(edge.id), edge.id, edge.a, edge.b);
     }
 }
 
-static uint32_t island_constraint_count(const Islands::Island &island) { return island.num_contacts + island.num_constraints; }
-
-/**
- * islands.sorted: the island indices by constraint count, largest first, stable, as jolt's IslandBuilder::SortIslands
- * orders them. with no constraints in any island the order stays as built
- */
-static void sort_islands_by_size(Islands &islands, TempAllocator &temp) {
-    const uint32_t count = islands.islands.length;
-    islands.sorted = temp_allocator::allocate_span<uint32_t>(temp, count);
-    bool any_constraints = false;
-    for (uint32_t i = 0; i < count; i++) {
-        islands.sorted[i] = i;
-        if (island_constraint_count(islands.islands[i]) != 0) any_constraints = true;
+static uint32_t create_island(World &world) {
+    Islands &islands = world.islands;
+    uint32_t id;
+    if (islands.free_ids.length > 0) {
+        id = islands.free_ids[islands.free_ids.length - 1];
+        islands.free_ids.pop();
+    } else {
+        id = islands.list.length;
+        islands.list.push(Island{});
+        islands.free_ids.reserve(islands.list.capacity);
     }
-    if (!any_constraints) return;
-    uint32_t *scratch = temp_allocator::allocate<uint32_t>(temp, count);
-    const Islands::Island *list = islands.islands.data;
-    sort::merge_sort(
-        islands.sorted.data, islands.sorted.data + count,
-        [list](uint32_t a, uint32_t b) { return island_constraint_count(list[a]) > island_constraint_count(list[b]); }, scratch);
-    temp_allocator::free(temp, scratch, count);
+    SolverSet &awake = world.bodies.sets.sets[solver_set::AWAKE];
+    Island &island = islands.list[id];
+    island = {};
+    island.set_index = solver_set::AWAKE;
+    island.local_index = awake.islands.length;
+    awake.islands.push(id);
+    return id;
 }
 
-/** a counting sort of `count` items into each island's run of `out`, in index order */
-template <typename T, typename IslandOf, typename Item>
-static void group_by_island(TempAllocator &temp, collections::Span<Islands::Island> list, uint32_t Islands::Island::*first,
-                            uint32_t Islands::Island::*num, collections::Span<T> &out, uint32_t count, IslandOf island_of, Item item) {
-    for (uint32_t i = 0; i < list.length; i++) list[i].*num = 0;
-    uint32_t grouped = 0;
-    for (uint32_t i = 0; i < count; i++) {
-        const uint32_t island = island_of(i);
-        if (island == INACTIVE_BODY_INDEX) continue;
-        TUMBLE_ASSERT(island < list.length);
-        list[island].*num += 1;
-        grouped++;
+static void remove_from_awake_islands(World &world, Island &island) {
+    SolverSet &awake = world.bodies.sets.sets[solver_set::AWAKE];
+    const uint32_t last = awake.islands.length - 1;
+    if (island.local_index != last) {
+        const uint32_t moved = awake.islands[last];
+        awake.islands[island.local_index] = moved;
+        world.islands.list[moved].local_index = island.local_index;
+    }
+    awake.islands.length = last;
+}
+
+static void destroy_island(World &world, uint32_t id) {
+    Islands &islands = world.islands;
+    Island &island = islands.list[id];
+    TUMBLE_ASSERT(island.bodies.count == 0 && island.contacts.count == 0 && island.joints.count == 0);
+    if (island.set_index == solver_set::AWAKE) {
+        remove_from_awake_islands(world, island);
+    } else {
+        world.bodies.sets.sets[island.set_index].island = NONE;
+    }
+    island = {};
+    islands.free_ids.push(id);
+}
+
+/** the awake islands `a` and `b` as one, the one with fewer bodies taken into the other; either may be none */
+static uint32_t merge(World &world, uint32_t a, uint32_t b) {
+    if (a == b || b == NONE) return a;
+    if (a == NONE) return b;
+    Islands &islands = world.islands;
+    TUMBLE_ASSERT(islands.list[a].set_index == solver_set::AWAKE && islands.list[b].set_index == solver_set::AWAKE);
+    const bool keep_a = islands.list[a].bodies.count >= islands.list[b].bodies.count;
+    const uint32_t big_id = keep_a ? a : b;
+    const uint32_t small_id = keep_a ? b : a;
+    Island &big = islands.list[big_id];
+    Island &small = islands.list[small_id];
+
+    Bodies &bodies = world.bodies;
+    Contacts &contacts = world.contacts;
+    Constraints &constraints = world.constraints;
+    concatenate(big.bodies, big_id, small.bodies, [&](uint32_t i) -> IslandLinks & { return body_links(bodies, i); });
+    concatenate(big.contacts, big_id, small.contacts, [&](uint32_t i) -> IslandLinks & { return contact_links(contacts, i); });
+    concatenate(big.joints, big_id, small.joints, [&](uint32_t i) -> IslandLinks & { return joint_links(constraints, i); });
+    merge_edges(big.contact_edges, small.contact_edges, [&](uint32_t i) -> IslandLinks & { return contact_links(contacts, i); });
+    merge_edges(big.joint_edges, small.joint_edges, [&](uint32_t i) -> IslandLinks & { return joint_links(constraints, i); });
+    big.constraint_remove_count += small.constraint_remove_count;
+    big.awake_stamp = big.awake_stamp > small.awake_stamp ? big.awake_stamp : small.awake_stamp;
+    small.constraint_remove_count = 0;
+    destroy_island(world, small_id);
+    return big_id;
+}
+
+void add_body(World &world, RigidBody &body) {
+    TUMBLE_ASSERT(body.motion_type == MotionType::DYNAMIC && body.set_index == solver_set::AWAKE && body.island.island == NONE);
+    auto &parents = world.islands.parents;
+    if (parents.length <= body.index) parents.resize(body.index + 1);
+    parents[body.index] = body.index;
+    const uint32_t id = create_island(world);
+    Bodies &bodies = world.bodies;
+    append(world.islands.list[id].bodies, id, body.index, [&](uint32_t i) -> IslandLinks & { return body_links(bodies, i); });
+}
+
+void remove_body(World &world, RigidBody &body) {
+    TUMBLE_ASSERT(body.head_pair_key == contacts::INVALID_CONTACT_KEY);
+    if (body.island.island == NONE) return;
+    const uint32_t id = body.island.island;
+    Bodies &bodies = world.bodies;
+    Island &island = world.islands.list[id];
+    remove(island.bodies, body.index, [&](uint32_t i) -> IslandLinks & { return body_links(bodies, i); });
+    if (island.bodies.count == 0) destroy_island(world, id);
+}
+
+void link_contact(World &world, int32_t contact_index) {
+    Contacts::Contact &contact = world.contacts.contacts[(uint32_t)contact_index];
+    TUMBLE_ASSERT(world.contacts.contact_islands[(uint32_t)contact_index].island == NONE);
+    RigidBody &body_a = *world.bodies.pool[(uint32_t)contact.body_index[0]];
+    RigidBody &body_b = *world.bodies.pool[(uint32_t)contact.body_index[1]];
+    if (body_a.motion_type == MotionType::DYNAMIC && bodies::is_sleeping(body_a)) wake_set(world, body_a.set_index);
+    if (body_b.motion_type == MotionType::DYNAMIC && bodies::is_sleeping(body_b)) wake_set(world, body_b.set_index);
+    contact.touching = true;
+    constraint_graph::add_contact(world.islands.graph, world.contacts, world.bodies, contact_index);
+    TUMBLE_ASSERT(body_a.island.island != NONE || body_b.island.island != NONE);
+
+    const uint32_t id = merge(world, body_a.island.island, body_b.island.island);
+    Contacts &contacts = world.contacts;
+    if (body_a.island.island != NONE && body_b.island.island != NONE) {
+        add_edge(world.islands.list[id].contact_edges, contact_links(contacts, contact_index), contact_index, body_a.index, body_b.index);
+    }
+    append(world.islands.list[id].contacts, id, (uint32_t)contact_index, [&](uint32_t i) -> IslandLinks & { return contact_links(contacts, i); });
+}
+
+static void mark_removal(Islands &islands, Island &island) {
+    island.constraint_remove_count++;
+    if (island.set_index == solver_set::AWAKE) islands.split_pending = true;
+}
+
+void unlink_contact(Islands &islands, Contacts &contacts, int32_t contact_index) {
+    constraint_graph::remove_contact(islands.graph, contacts, contact_index);
+    contacts.contacts[contact_index].touching = false;
+    const uint32_t island_id = contacts.contact_islands[(uint32_t)contact_index].island;
+    if (island_id == NONE) return;
+    Island &island = islands.list[island_id];
+    IslandLinks &links = contact_links(contacts, contact_index);
+    if (links.index != NONE) {
+        remove_edge(island.contact_edges, links.index, [&](uint32_t i) -> IslandLinks & { return contact_links(contacts, i); });
+        mark_removal(islands, island);
+    }
+    remove(island.contacts, (uint32_t)contact_index, [&](uint32_t i) -> IslandLinks & { return contact_links(contacts, i); });
+}
+
+static void remove_joint_from_set(World &world, ConstraintBase &joint) {
+    if (joint.set_index == solver_set::AWAKE) constraint_graph::remove_joint(world.islands.graph, world.constraints, joint);
+    collections::Array<ConstraintId> &joints = world.bodies.sets.sets[joint.set_index].joints;
+    const uint32_t last = joints.length - 1;
+    if (joint.local_index != last) {
+        const ConstraintId moved = joints[last];
+        joints[joint.local_index] = moved;
+        joint_at(world.constraints, moved).local_index = joint.local_index;
+    }
+    joints.length = last;
+    joint.set_index = solver_set::NONE;
+}
+
+static void add_joint_to_set(World &world, ConstraintBase &joint, uint32_t set_index) {
+    collections::Array<ConstraintId> &joints = world.bodies.sets.sets[set_index].joints;
+    joint.set_index = set_index;
+    joint.local_index = joints.length;
+    joints.push(joint.id);
+    if (set_index == solver_set::AWAKE) constraint_graph::add_joint(world.islands.graph, joint, world.bodies);
+}
+
+void link_joint(World &world, ConstraintBase &joint) {
+    if (!joint.enabled) return;
+    TUMBLE_ASSERT(joint.island.island == NONE && joint.set_index == solver_set::NONE);
+    RigidBody &body_a = *world.bodies.pool[joint.body_index_a];
+    RigidBody &body_b = *world.bodies.pool[joint.body_index_b];
+    if (body_a.island.island == NONE && body_b.island.island == NONE) return;
+
+    const bool sleeping_a = bodies::is_sleeping(body_a);
+    const bool sleeping_b = bodies::is_sleeping(body_b);
+    const bool same_set = body_a.set_index == body_b.set_index;
+    if (sleeping_a && !same_set && body_b.set_index != solver_set::STATIC) wake_set(world, body_a.set_index);
+    if (sleeping_b && !same_set && body_a.set_index != solver_set::STATIC) wake_set(world, body_b.set_index);
+
+    const uint32_t id = merge(world, body_a.island.island, body_b.island.island);
+    Constraints &constraints = world.constraints;
+    Island &island = world.islands.list[id];
+    if (body_a.island.island != NONE && body_b.island.island != NONE) {
+        add_edge(island.joint_edges, joint.island, joint.id, body_a.index, body_b.index);
+    }
+    append(island.joints, id, joint.id, [&](uint32_t i) -> IslandLinks & { return joint_links(constraints, i); });
+    add_joint_to_set(world, joint, island.set_index);
+}
+
+void unlink_joint(World &world, ConstraintBase &joint) {
+    if (joint.island.island == NONE) return;
+    Constraints &constraints = world.constraints;
+    Island &island = world.islands.list[joint.island.island];
+    if (joint.island.index != NONE) {
+        remove_edge(island.joint_edges, joint.island.index, [&](uint32_t i) -> IslandLinks & { return joint_links(constraints, i); });
+    }
+    remove(island.joints, joint.id, [&](uint32_t i) -> IslandLinks & { return joint_links(constraints, i); });
+    mark_removal(world.islands, island);
+    remove_joint_from_set(world, joint);
+}
+
+void wake_set(World &world, uint32_t set_index) {
+    Bodies &bodies = world.bodies;
+    SolverSet &set = bodies.sets.sets[set_index];
+    const uint32_t island_id = set.island;
+    if (island_id == NONE) {
+        RigidBody &body = *bodies.pool[set.sims[0].body_index];
+        sleep::reset_sleep_timer(bodies, body);
+        solver_sets::move_body(bodies, body, solver_set::AWAKE);
+        sleep::notify_activated(bodies, body);
+        return;
     }
 
-    uint32_t start = 0;
-    for (uint32_t i = 0; i < list.length; i++) {
-        list[i].*first = start;
-        start += list[i].*num;
-        list[i].*num = 0;
-    }
+    Islands &islands = world.islands;
+    Island &island = islands.list[island_id];
+    SolverSet &awake = bodies.sets.sets[solver_set::AWAKE];
+    island.set_index = solver_set::AWAKE;
+    island.local_index = awake.islands.length;
+    island.awake_stamp = islands.stamp;
+    if (island.constraint_remove_count > 0) islands.split_pending = true;
+    awake.islands.push(island_id);
 
-    out = temp_allocator::allocate_span<T>(temp, grouped);
-    for (uint32_t i = 0; i < count; i++) {
-        const uint32_t island = island_of(i);
-        if (island == INACTIVE_BODY_INDEX) continue;
-        Islands::Island &target = list[island];
-        out[target.*first + target.*num] = item(i);
-        target.*num += 1;
+    uint32_t next;
+    for (uint32_t id = island.bodies.head; id != NONE; id = next) {
+        RigidBody &body = *bodies.pool[id];
+        next = body.island.next;
+        body.keep_awake = true;
+        sleep::reset_sleep_timer(bodies, body);
+        solver_sets::move_body(bodies, body, solver_set::AWAKE);
+        sleep::notify_activated(bodies, body);
+    }
+    for (uint32_t id = island.contacts.head; id != NONE; id = contact_links(world.contacts, id).next) {
+        constraint_graph::add_contact(islands.graph, world.contacts, bodies, id);
+    }
+    for (uint32_t id = island.joints.head; id != NONE; id = joint_links(world.constraints, id).next) {
+        add_joint_to_set(world, joint_at(world.constraints, id), solver_set::AWAKE);
     }
 }
 
-void finalize(Islands &islands, TempAllocator &temp, const Bodies &bodies, const Constraints &constraints,
-              const WorldSettings &settings) {
-    const uint32_t num_active_bodies = bodies.active_body_count;
+void sleep_lone_body(World &world, RigidBody &body) {
+    if (body.set_index != solver_set::AWAKE) return;
+    const uint32_t set_index = solver_sets::acquire_sleeping_set(world.bodies.sets);
+    sleep::sleep_into(world.bodies, &body, set_index);
+}
 
-    // an island index for every active body from the union-find
-    uint32_t num_islands = 0;
-    for (uint32_t i = 0; i < num_active_bodies; i++) {
-        const uint32_t link_to = islands.body_links[i];
-        if (link_to != i) {
-            // links to another body: take its island (filled in already, as we loop from low to high)
-            TUMBLE_ASSERT(link_to < i);
-            islands.body_islands[i] = islands.body_islands[link_to];
-        } else {
-            // links to no other body: the start of a new island
-            islands.body_islands[i] = num_islands;
-            num_islands++;
+static bool has_kinematic_joint(World &world, const Island &island) {
+    for (uint32_t id = island.joints.head; id != NONE; id = joint_links(world.constraints, id).next) {
+        const ConstraintBase &joint = joint_at(world.constraints, id);
+        if (world.bodies.pool[joint.body_index_a]->motion_type == MotionType::KINEMATIC ||
+            world.bodies.pool[joint.body_index_b]->motion_type == MotionType::KINEMATIC) {
+            return true;
         }
     }
+    return false;
+}
 
-    islands.islands = temp_allocator::allocate_span<Islands::Island>(temp, num_islands);
-    const collections::Span<Islands::Island> list = islands.islands;
-    for (uint32_t i = 0; i < num_islands; i++) {
-        list[i].num_velocity_steps = 0;
-        list[i].num_position_steps = 0;
+static bool sleep_island(World &world, uint32_t island_id) {
+    Islands &islands = world.islands;
+    Island &island = islands.list[island_id];
+    TUMBLE_ASSERT(island.set_index == solver_set::AWAKE);
+    if (island.constraint_remove_count > 0 && island.bodies.count > 1) return false;
+    if (has_kinematic_joint(world, island)) return false;
+
+    Bodies &bodies = world.bodies;
+    const uint32_t set_index = solver_sets::acquire_sleeping_set(bodies.sets);
+    SolverSet &set = bodies.sets.sets[set_index];
+    set.sims.reserve(island.bodies.count);
+    set.joints.reserve(island.joints.count);
+
+    for (uint32_t id = island.contacts.head; id != NONE; id = contact_links(world.contacts, id).next) {
+        constraint_graph::remove_contact(islands.graph, world.contacts, id);
     }
 
-    // bodies by island, through the active list (which never holds a pooled slot)
-    const uint32_t *body_islands = islands.body_islands.data;
-    group_by_island(temp, list, &Islands::Island::first_body, &Islands::Island::num_bodies, islands.island_bodies, num_active_bodies,
-                    [body_islands](uint32_t active_index) { return body_islands[active_index]; },
-                    [](uint32_t active_index) { return active_index; });
-
-    // contacts by the island of the active body they link to; none when both bodies are static, or the contact never linked
-    const uint32_t *contact_links = islands.contact_links.data;
-    group_by_island(temp, list, &Islands::Island::first_contact, &Islands::Island::num_contacts, islands.island_contacts,
-                    islands.contact_links.length,
-                    [contact_links, body_islands](uint32_t contact_index) {
-                        const uint32_t active_body_index = contact_links[contact_index];
-                        return active_body_index == INACTIVE_BODY_INDEX ? INACTIVE_BODY_INDEX : body_islands[active_body_index];
-                    },
-                    [](uint32_t contact_index) { return contact_index; });
-
-    // constraints likewise; the island keeps the id, which carries the type, index and sequence
-    const uint32_t *constraint_links = islands.constraint_links.data;
-    const ConstraintId *constraint_ids = islands.constraint_ids.data;
-    group_by_island(temp, list, &Islands::Island::first_constraint, &Islands::Island::num_constraints, islands.island_constraints,
-                    islands.constraint_ids.length,
-                    [constraint_links, body_islands](uint32_t active_constraint_index) {
-                        const uint32_t active_body_index = constraint_links[active_constraint_index];
-                        return active_body_index == INACTIVE_BODY_INDEX ? INACTIVE_BODY_INDEX : body_islands[active_body_index];
-                    },
-                    [constraint_ids](uint32_t active_constraint_index) { return constraint_ids[active_constraint_index]; });
-
-    // the biggest islands first
-    sort_islands_by_size(islands, temp);
-
-    // each body's island by its place in the sorted order
-    for (uint32_t i = 0; i < list.length; i++) {
-        const collections::Span<uint32_t> island_bodies = bodies_of(islands, sorted_island(islands, i));
-        for (uint32_t b = 0; b < island_bodies.length; b++) {
-            bodies.pool[bodies.active_body_indices[island_bodies[b]]]->island_index = (int32_t)i;
-        }
+    for (uint32_t id = island.joints.head; id != NONE; id = joint_links(world.constraints, id).next) {
+        ConstraintBase &joint = joint_at(world.constraints, id);
+        remove_joint_from_set(world, joint);
+        add_joint_to_set(world, joint, set_index);
     }
 
-    // each island's solver iterations: the max of its dynamic bodies' and constraints' overrides, and the world's
-    // default when any of them asks for it with 0
-    for (uint32_t i = 0; i < list.length; i++) {
-        Islands::Island &island = list[i];
-        uint32_t num_velocity_steps = 0;
-        uint32_t num_position_steps = 0;
-        bool apply_default_velocity = false;
-        bool apply_default_position = false;
+    remove_from_awake_islands(world, island);
+    island.set_index = set_index;
+    island.local_index = 0;
+    set.island = island_id;
 
-        const collections::Span<uint32_t> island_bodies = bodies_of(islands, island);
-        for (uint32_t b = 0; b < island_bodies.length; b++) {
-            const RigidBody &body = *bodies.pool[bodies.active_body_indices[island_bodies[b]]];
-            if (body.motion_type != MotionType::DYNAMIC) continue;
-            const uint32_t velocity_override = body.motion_properties.num_velocity_steps_override;
-            const uint32_t position_override = body.motion_properties.num_position_steps_override;
-            if (velocity_override > num_velocity_steps) num_velocity_steps = velocity_override;
-            if (velocity_override == 0) apply_default_velocity = true;
-            if (position_override > num_position_steps) num_position_steps = position_override;
-            if (position_override == 0) apply_default_position = true;
-        }
+    for (uint32_t id = island.bodies.head; id != NONE; id = bodies.pool[id]->island.next) {
+        sleep::sleep_into(bodies, bodies.pool[id], set_index);
+    }
+    return true;
+}
 
-        const collections::Span<ConstraintId> island_constraints = constraints_of(islands, island);
-        for (uint32_t c = 0; c < island_constraints.length; c++) {
-            Constraints::IterationOverrides overrides;
-            constraints::get_constraint_iteration_overrides(overrides, constraints, island_constraints[c]);
-            if (overrides.velocity > num_velocity_steps) num_velocity_steps = overrides.velocity;
-            if (overrides.velocity == 0) apply_default_velocity = true;
-            if (overrides.position > num_position_steps) num_position_steps = overrides.position;
-            if (overrides.position == 0) apply_default_position = true;
-        }
+static uint32_t find_root(uint32_t *parents, uint32_t node) {
+    while (parents[node] != node) {
+        parents[node] = parents[parents[node]];
+        node = parents[node];
+    }
+    return node;
+}
 
-        if (apply_default_velocity && settings.solver.velocity_iterations > num_velocity_steps) {
-            num_velocity_steps = settings.solver.velocity_iterations;
-        }
-        if (apply_default_position && settings.solver.position_iterations > num_position_steps) {
-            num_position_steps = settings.solver.position_iterations;
-        }
-
-        island.num_velocity_steps = num_velocity_steps;
-        island.num_position_steps = num_position_steps;
+static void unite(uint32_t *parents, const collections::Array<IslandEdge> &edges, uint32_t *changed, uint32_t &count) {
+    for (uint32_t i = 0; i < edges.length; i++) {
+        const uint32_t a = find_root(parents, edges[i].a);
+        const uint32_t b = find_root(parents, edges[i].b);
+        if (a == b) continue;
+        const uint32_t child = a < b ? b : a;
+        parents[child] = a < b ? a : b;
+        changed[count++] = child;
     }
 }
 
-void finish_island_step(const Islands &islands, const Islands::Island &island, Bodies &bodies, Broadphase &broadphase, Pairs &pairs,
-                        const WorldSettings &settings, float delta_time) {
-    const bool allow_sleeping = settings.sleeping.allow_sleeping;
-    const float time_before_sleep = settings.sleeping.time_before_sleep;
-    const float max_movement = settings.sleeping.point_velocity_sleep_threshold * time_before_sleep;
-
-    bool all_can_sleep = allow_sleeping;
-    const collections::Span<uint32_t> island_bodies = bodies_of(islands, island);
-
-    // sleeping bodies are left out of islands when they are built
-    for (uint32_t i = 0; i < island_bodies.length; i++) {
-        RigidBody *body = bodies.pool[bodies.active_body_indices[island_bodies[i]]];
-
-        rigid_body_step::derive_transform(body);
-        if (broadphase::update_body(broadphase, body)) pairs::mark_moved(pairs, *body);
-        rigid_body::clear_forces(body);
-
-        if (allow_sleeping && body->motion_type == MotionType::DYNAMIC) {
-            if (!sleep::update_sleep_state(body, delta_time, max_movement, time_before_sleep)) all_can_sleep = false;
+static uint32_t find_components(World &world, uint32_t island_id, uint32_t *changed) {
+    const Island &island = world.islands.list[island_id];
+    uint32_t *parents = world.islands.parents.data;
+    uint32_t count = 0;
+    unite(parents, island.contact_edges, changed, count);
+    unite(parents, island.joint_edges, changed, count);
+    const uint32_t components = island.bodies.count - count;
+    if (components > 1) {
+        Bodies &bodies = world.bodies;
+        uint32_t *sizes = changed + count;
+        uint32_t next = 0;
+        for (uint32_t id = island.bodies.head; id != NONE; id = body_links(bodies, id).next) {
+            uint32_t &component = bodies.pool[find_root(parents, id)]->island.index;
+            if (component == NONE) {
+                component = next++;
+                sizes[component] = 0;
+            }
+            sizes[component]++;
+            bodies.pool[id]->island.index = component;
         }
+        TUMBLE_ASSERT(next == components);
+    }
+    for (uint32_t i = 0; i < count; i++) parents[changed[i]] = changed[i];
+    return components;
+}
+
+template <typename LinksOf>
+static void move_edge(IslandList &source, IslandList &target, collections::Array<IslandEdge> &source_edges,
+                      collections::Array<IslandEdge> &target_edges, uint32_t target_id, uint32_t id, LinksOf links_of) {
+    IslandLinks &links = links_of(id);
+    const uint32_t index = links.index;
+    remove(source, id, links_of);
+    append(target, target_id, id, links_of);
+    if (index != NONE) {
+        const IslandEdge edge = source_edges[index];
+        remove_edge(source_edges, index, links_of);
+        add_edge(target_edges, links, id, edge.a, edge.b);
+    }
+}
+
+/** the largest component keeps its island. the others take their bodies and incident edges in body order */
+static void relink(World &world, const SplitCandidate &candidate, bool finishing) {
+    Islands &islands = world.islands;
+    const uint32_t island_id = candidate.id;
+    islands.list[island_id].constraint_remove_count = 0;
+    const uint32_t count = candidate.components;
+    if (count == 1) return;
+
+    Bodies &bodies = world.bodies;
+    Contacts &contacts = world.contacts;
+    Constraints &constraints = world.constraints;
+    const auto body_of = [&](uint32_t i) -> IslandLinks & { return body_links(bodies, i); };
+    const auto contact_of = [&](uint32_t i) -> IslandLinks & { return contact_links(contacts, i); };
+    const auto joint_of = [&](uint32_t i) -> IslandLinks & { return joint_links(constraints, i); };
+
+    uint32_t *ids = candidate.scratch;
+    const uint32_t *sizes = ids + (islands.list[island_id].bodies.count - count);
+    uint32_t largest = 0;
+    for (uint32_t i = 1; i < count; i++) {
+        if (sizes[i] > sizes[largest]) largest = i;
+    }
+    for (uint32_t i = 0; i + 1 < count; i++) ids[i] = create_island(world);
+    ids[count - 1] = island_id;
+    if (largest != count - 1) {
+        const uint32_t moved = ids[largest];
+        ids[largest] = island_id;
+        ids[count - 1] = moved;
+        auto &awake = bodies.sets.sets[solver_set::AWAKE].islands;
+        Island &a = islands.list[island_id];
+        Island &b = islands.list[moved];
+        awake[a.local_index] = moved;
+        awake[b.local_index] = island_id;
+        const uint32_t index = a.local_index;
+        a.local_index = b.local_index;
+        b.local_index = index;
     }
 
-    // every body can sleep: the island sleeps. sleep swap-removes from the active list the island's indices point into,
-    // which holds because a slot is only overwritten when the body living in it is the one being slept, and islands own
-    // disjoint slots: no island resolves a slot another has clobbered, and here a slot is clobbered only after its own pass
-    if (all_can_sleep) {
-        for (uint32_t i = 0; i < island_bodies.length; i++) {
-            RigidBody *body = bodies.pool[bodies.active_body_indices[island_bodies[i]]];
-            if (body->motion_type == MotionType::DYNAMIC) sleep::sleep(bodies, body);
+    Island &base = islands.list[island_id];
+    if (finishing) base.awake_stamp = 0;
+    uint32_t next;
+    for (uint32_t id = base.bodies.head; id != NONE; id = next) {
+        RigidBody &body = *bodies.pool[id];
+        next = body.island.next;
+        const uint32_t target_id = ids[body.island.index];
+        body.island.index = NONE;
+        Island &target = islands.list[target_id];
+        if (finishing && body.keep_awake) target.awake_stamp = islands.stamp;
+        if (target_id == island_id) continue;
+        remove(base.bodies, id, body_of);
+        append(target.bodies, target_id, id, body_of);
+        for (int32_t key = body.head_pair_key; key != contacts::INVALID_CONTACT_KEY;) {
+            const uint32_t slot = contacts::edge_contact(key);
+            key = contacts.contacts[slot].edges[contacts::edge_side(key)].next;
+            if (contact_of(slot).island == island_id) {
+                move_edge(base.contacts, target.contacts, base.contact_edges, target.contact_edges, target_id, slot, contact_of);
+            }
         }
+        for (uint32_t i = 0; i < body.constraint_ids.length; i++) {
+            const ConstraintId joint = body.constraint_ids[i];
+            if (joint_of(joint).island == island_id) {
+                move_edge(base.joints, target.joints, base.joint_edges, target.joint_edges, target_id, joint, joint_of);
+            }
+        }
+    }
+}
+
+static void split(World &world, uint32_t island_id, TempAllocator &temp) {
+    const uint32_t size = world.islands.list[island_id].bodies.count;
+    auto *scratch = temp_allocator::allocate<uint32_t>(temp, size);
+    relink(world, {island_id, find_components(world, island_id, scratch), scratch}, false);
+    temp_allocator::free(temp, scratch, size);
+}
+
+bool sleep_body(World &world, RigidBody &body) {
+    if (body.set_index != solver_set::AWAKE || body.island.island == NONE) return false;
+    uint32_t id = body.island.island;
+    const Island &island = world.islands.list[id];
+    if (island.constraint_remove_count > 0 && island.bodies.count > 1) {
+        split(world, id, world.temp_allocator);
+        id = body.island.island;
+    }
+    return sleep_island(world, id);
+}
+
+void begin_finish(Islands &islands) {
+    if (++islands.stamp == 0) {
+        islands.stamp = 1;
+        for (uint32_t i = 0; i < islands.list.length; i++) islands.list[i].awake_stamp = 0;
+    }
+    islands.sleepy.clear();
+}
+
+void finish_body(FinishOutput &out, Islands &islands, RigidBody *body, BodySim &sim, const WorldSettings &settings, float delta_time) {
+    bodies::clear_forces(sim);
+
+    if (settings.sleeping.allow_sleeping && body->motion_type == MotionType::DYNAMIC) {
+        const float time_before_sleep = settings.sleeping.time_before_sleep;
+        const float max_movement = settings.sleeping.point_velocity_sleep_threshold * time_before_sleep;
+        const bool sleepy = sleep::update_sleep_state(*body, sim, delta_time, max_movement, time_before_sleep);
+        Island &island = islands.list[body->island.island];
+        if (!sleepy || body->keep_awake) {
+            body->keep_awake = true;
+            __atomic_store_n(&island.awake_stamp, islands.stamp, __ATOMIC_RELAXED);
+            return;
+        }
+        out.sleepy.push(body->id);
+    }
+}
+
+void merge_finish(Islands &islands, FinishOutput &out) {
+    for (uint32_t i = 0; i < out.sleepy.length; i++) islands.sleepy.push(out.sleepy[i]);
+    out.sleepy.clear();
+}
+
+static bool collect_candidates(World &world) {
+    Islands &islands = world.islands;
+    islands.candidates.clear();
+    for (uint32_t i = 0; i < islands.sleepy.length; i++) {
+        const RigidBody *body = bodies::get(world.bodies, islands.sleepy[i]);
+        if (!body || !bodies::is_active(*body) || body->island.island == NONE) continue;
+        Island &island = islands.list[body->island.island];
+        if (island.constraint_remove_count == 0) continue;
+        const auto &motion = bodies::sim(world.bodies, *body).motion;
+        if (!motion.allow_sleeping || body->sensor || motion.sleep_test_timer < world.settings.sleeping.time_before_sleep) continue;
+        island.constraint_remove_count = 0;
+        if (island.bodies.count > 1) islands.candidates.push({body->island.island, 0, nullptr});
+    }
+    return islands.candidates.length != 0;
+}
+
+static void split_task(void *context) {
+    auto &tasks = *static_cast<SplitTasks *>(context);
+    World &world = *tasks.world;
+    auto &candidates = world.islands.candidates;
+    for (;;) {
+        const uint32_t index = __atomic_fetch_add(&tasks.next, 1u, __ATOMIC_RELAXED);
+        if (index >= candidates.length) return;
+        SplitCandidate &candidate = candidates[index];
+        candidate.components = find_components(world, candidate.id, candidate.scratch);
+    }
+}
+
+static void start_tasks(World &world, SplitTasks &tasks, bool finishing) {
+    auto &candidates = world.islands.candidates;
+    temp_allocator::grow(world.split_allocator);
+    uint32_t size = 0;
+    for (uint32_t i = 0; i < candidates.length; i++) size += world.islands.list[candidates[i].id].bodies.count;
+    tasks.scratch = temp_allocator::allocate_span<uint32_t>(world.split_allocator, size);
+    auto *scratch = tasks.scratch.data;
+    for (uint32_t i = 0; i < candidates.length; i++) {
+        candidates[i].scratch = scratch;
+        scratch += world.islands.list[candidates[i].id].bodies.count;
+    }
+    tasks.world = &world;
+    tasks.next = 0;
+    const uint32_t workers = task_dispatch::worker_count(world);
+    tasks.count = candidates.length < workers ? candidates.length : workers;
+    for (uint32_t i = finishing ? 1 : 0; i < tasks.count; i++) tasks.handles[i] = task_dispatch::submit(world, split_task, &tasks);
+    if (finishing) {
+        tasks.handles[0] = nullptr;
+        split_task(&tasks);
+    }
+}
+
+static void join_tasks(SplitTasks &tasks, bool finishing) {
+    World &world = *tasks.world;
+    for (uint32_t i = 0; i < tasks.count; i++) task_dispatch::join(world, tasks.handles[i]);
+    const auto &candidates = world.islands.candidates;
+    for (uint32_t i = 0; i < candidates.length; i++) relink(world, candidates[i], finishing);
+    temp_allocator::free_span(world.split_allocator, tasks.scratch);
+}
+
+void enqueue_split(World &world, SplitTasks &tasks) {
+    tasks.count = 0;
+    if (!world.settings.sleeping.allow_sleeping || !world.islands.split_pending) return;
+    world.islands.split_pending = false;
+    if (collect_candidates(world)) start_tasks(world, tasks, false);
+}
+
+void finish_split(SplitTasks &tasks) {
+    if (tasks.count) join_tasks(tasks, false);
+}
+
+void sleep_islands(World &world) {
+    Islands &islands = world.islands;
+    if (!world.settings.sleeping.allow_sleeping || !islands.sleepy.length) return;
+    if (collect_candidates(world)) {
+        SplitTasks tasks;
+        start_tasks(world, tasks, true);
+        join_tasks(tasks, true);
+    }
+
+    for (uint32_t i = world.bodies.sets.sets[solver_set::AWAKE].islands.length; i-- > 0;) {
+        const uint32_t id = world.bodies.sets.sets[solver_set::AWAKE].islands[i];
+        if (islands.list[id].awake_stamp == islands.stamp) continue;
+        sleep_island(world, id);
     }
 }
 

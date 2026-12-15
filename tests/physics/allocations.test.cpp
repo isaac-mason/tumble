@@ -1,4 +1,5 @@
 #include "tumble/math/quatf.h"
+#include "physics/event_log.h"
 #include "tumble/physics/character/kcc.h"
 #include "tumble/physics/constraints/distance_constraint.h"
 #include "tumble/physics/query.h"
@@ -50,7 +51,7 @@ Shape *make_grid_mesh(Grid &grid, uint32_t cells, float size) {
     return triangle_mesh::create(settings);
 }
 
-RigidBody *add_floor(WorldScene &scene) {
+BodyId add_floor(WorldScene &scene) {
     return add_body(scene, box::create({.half_extents = vec3f::make(20.0f, 0.5f, 20.0f)}), MotionType::STATIC, {0.0f, -0.5f, 0.0f});
 }
 
@@ -71,25 +72,17 @@ size_t allocations_over_steps(World &world, uint32_t steps) {
     return util::allocation_count() - before;
 }
 
-void conveyor_and_reject(ContactEvent &contact) {
-    if (contact.contact_index % 3 == 0) {
-        contact.rejected = true;
-        return;
-    }
-    if (contact.contact_index % 2 == 0) {
-        ContactSettings &settings = events::change_contact(contact);
-        settings.relative_linear_surface_velocity = vec3f::make(-1.0f, 0.0f, 0.0f);
-    }
+bool reject_every_third(EventLog &, const ContactEvent &contact) { return contact.contact_index % 3 == 0; }
+
+void conveyor_every_other(EventLog &, const ContactEvent &contact, ContactSettings &settings) {
+    if (contact.contact_index % 2 == 0) settings.relative_linear_surface_velocity = vec3f::make(-1.0f, 0.0f, 0.0f);
 }
 
 void step_changing_contacts(World &world) {
-    update::step_begin(world, WORLD_TEST_DELTA_TIME);
-    update::find_pairs(world);
-    update::narrowphase(world);
-    for (uint32_t i = 0; i < world.events.contacts_added.length; i++) conveyor_and_reject(world.events.contacts_added[i]);
-    for (uint32_t i = 0; i < world.events.contacts_persisted.length; i++) conveyor_and_reject(world.events.contacts_persisted[i]);
-    update::solve(world);
-    update::step_end(world);
+    EventLog &log = step_events(world);
+    log.reject_contact = reject_every_third;
+    log.change_contact = conveyor_every_other;
+    step_world(world);
 }
 
 }  // namespace
@@ -105,17 +98,41 @@ void test_allocations_box_pile_steps_without_allocating(TestCtx &ctx) {
 
 void test_allocations_constraint_chain_steps_without_allocating(TestCtx &ctx) {
     WorldScene scene = make_world_scene(ctx, no_sleeping);
-    add_floor(scene);
-    RigidBody *previous = add_body(scene, box::create({.half_extents = vec3f::splat(0.1f)}), MotionType::STATIC, {-8.0f, 9.0f, 0.0f});
+    scene.world->settings.gravity_enabled = false;
+    BodyId floor = add_floor(scene);
+    BodyId previous = add_body(scene, box::create({.half_extents = vec3f::splat(0.1f)}), MotionType::STATIC, {-8.0f, 9.0f, 0.0f});
     for (uint32_t i = 0; i < 24; i++) {
-        RigidBody *link = add_body(scene, box::create({.half_extents = vec3f::splat(0.1f)}), MotionType::DYNAMIC, {-8.0f, 9.0f - (float)(i + 1) * 0.3f, 0.0f});
+        BodyId link = add_body(scene, box::create({.half_extents = vec3f::splat(0.1f)}), MotionType::DYNAMIC, {-8.0f, 9.0f - (float)(i + 1) * 0.3f, 0.0f});
         DistanceConstraintSettings settings;
+        settings.force_threshold = 0.0f;
         distance_constraint::create(*scene.world, previous, link, settings);
         previous = link;
     }
     add_box_pile(scene);
-    allocations_over_steps(*scene.world, WARM_UP_STEPS);
-    CHECK(ctx, allocations_over_steps(*scene.world, MEASURED_STEPS) == 0);
+    // Move the floor out of reach and back. Gravity is off so the same awake bodies
+    // supply the same workload on every cycle, including removal and re-creation of contacts.
+    World &world = *scene.world;
+    const auto step_floor = [&](float height) {
+        rigid_body::set_position(world, floor, vec3f::make(0, height, 0), false);
+        step_world(world);
+        CHECK(ctx, world.events.joints.length == 24);
+        return world.pairs.colliding_pairs.length;
+    };
+    const uint32_t separated_pairs = step_floor(-1.5f);
+    const uint32_t touching_pairs = step_floor(-0.5f);
+    CHECK(ctx, touching_pairs == separated_pairs + 16); // bottom layer of the 4-by-4 pile
+    // Exercise removal once before measuring, so its event storage is warm too.
+    CHECK(ctx, step_floor(-1.5f) == separated_pairs);
+    CHECK(ctx, step_floor(-0.5f) == touching_pairs);
+
+    const size_t before = util::allocation_count();
+    for (uint32_t cycle = 0; cycle < MEASURED_STEPS / 2; ++cycle) {
+        CHECK(ctx, step_floor(-1.5f) == separated_pairs);
+        CHECK(ctx, step_events(world).contacts_removed.length == 16);
+        CHECK(ctx, step_floor(-0.5f) == touching_pairs);
+        CHECK(ctx, step_events(world).contacts_added.length == 16);
+    }
+    CHECK(ctx, util::allocation_count() == before);
     release_world_scene(scene);
 }
 
@@ -127,9 +144,8 @@ void test_allocations_edge_removal_on_a_mesh_steps_without_allocating(TestCtx &c
         const Float3 position = {(float)i * 1.5f - 5.0f, 0.6f, (float)(i % 3) - 1.0f};
         Shape *shape = i % 2 == 0 ? box::create({.half_extents = vec3f::splat(0.5f)}) : sphere::create({.radius = 0.5f});
         RigidBodySettings settings = body_settings(shape, scene.moving, MotionType::DYNAMIC, position);
-        settings.enhanced_internal_edge_removal = true;
-        RigidBody *body = rigid_body::create(*scene.world, settings);
-        body->motion_properties.linear_velocity = vec3f::make(i % 2 == 0 ? 2.0f : -2.0f, 0.0f, 1.0f);
+        BodyId body = rigid_body::create(*scene.world, settings);
+        rigid_body::set_linear_velocity(*scene.world, body, vec3f::make(i % 2 == 0 ? 2.0f : -2.0f, 0.0f, 1.0f));
     }
     allocations_over_steps(*scene.world, WARM_UP_STEPS);
     CHECK(ctx, allocations_over_steps(*scene.world, MEASURED_STEPS) == 0);
@@ -150,7 +166,7 @@ void test_allocations_rejected_and_changed_contacts_step_without_allocating(Test
 void test_allocations_islands_coming_and_going_step_without_allocating(TestCtx &ctx) {
     WorldScene scene = make_world_scene(ctx, no_sleeping);
     add_floor(scene);
-    RigidBody *boxes[12];
+    BodyId boxes[12];
     for (uint32_t i = 0; i < 12; i++) {
         boxes[i] = add_body(scene, box::create({.half_extents = vec3f::splat(0.5f)}), MotionType::DYNAMIC, {(float)i * 2.0f - 11.0f, 0.5f, 0.0f});
     }
@@ -158,9 +174,9 @@ void test_allocations_islands_coming_and_going_step_without_allocating(TestCtx &
         const size_t before = util::allocation_count();
         for (uint32_t i = 0; i < steps; i++) {
             if (i % 8 == 0) {
-                for (RigidBody *body : boxes) rigid_body::sleep(*scene.world, body);
+                for (const BodyId body : boxes) rigid_body::sleep(*scene.world, body);
             } else if (i % 8 == 4) {
-                for (RigidBody *body : boxes) rigid_body::wake(*scene.world, body);
+                for (const BodyId body : boxes) rigid_body::wake(*scene.world, body);
             }
             step_world(*scene.world);
         }
@@ -237,14 +253,14 @@ void test_allocations_queries_run_without_allocating(TestCtx &ctx) {
     release_world_scene(scene);
 }
 
-void test_allocations_continuous_collision_steps_without_allocating(TestCtx &ctx) {
+static void continuous_allocations(TestCtx &ctx, MotionQuality quality) {
     WorldScene scene = make_world_scene(ctx, no_sleeping);
     add_floor(scene);
-    RigidBody *balls[8];
+    BodyId balls[8];
     for (uint32_t i = 0; i < 8; i++) {
         RigidBodySettings settings =
             body_settings(sphere::create({.radius = 0.2f}), scene.moving, MotionType::DYNAMIC, {(float)i - 4.0f, 6.0f, 0.0f});
-        settings.motion_quality = MotionQuality::LINEAR_CAST;
+        settings.motion_quality = quality;
         balls[i] = rigid_body::create(*scene.world, settings);
     }
     const auto throw_and_step = [&](uint32_t steps) {
@@ -253,7 +269,7 @@ void test_allocations_continuous_collision_steps_without_allocating(TestCtx &ctx
             if (i % 30 == 0) {
                 for (uint32_t b = 0; b < 8; b++) {
                     rigid_body::set_transform(*scene.world, balls[b], vec3f::make((float)b - 4.0f, 6.0f, 0.0f), quatf::identity(), true);
-                    balls[b]->motion_properties.linear_velocity = vec3f::make(0.0f, -60.0f, 0.0f);
+                    rigid_body::set_linear_velocity(*scene.world, balls[b], vec3f::make(0.0f, -60.0f, 0.0f));
                 }
             }
             step_world(*scene.world);
@@ -263,4 +279,12 @@ void test_allocations_continuous_collision_steps_without_allocating(TestCtx &ctx
     throw_and_step(WARM_UP_STEPS);
     CHECK(ctx, throw_and_step(MEASURED_STEPS) == 0);
     release_world_scene(scene);
+}
+
+void test_allocations_continuous_collision_steps_without_allocating(TestCtx &ctx) {
+    continuous_allocations(ctx, MotionQuality::LINEAR_CAST);
+}
+
+void test_allocations_linear_angular_cast_steps_without_allocating(TestCtx &ctx) {
+    continuous_allocations(ctx, MotionQuality::LINEAR_ANGULAR_CAST);
 }

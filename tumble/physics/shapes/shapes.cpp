@@ -16,6 +16,7 @@ namespace shapes {
 
 ShapeDef shape_defs[SHAPE_TYPE_COUNT];
 CollideShapeVsShapeFn collide_table[SHAPE_TYPE_COUNT][SHAPE_TYPE_COUNT];
+CollidePairFn pair_table[SHAPE_TYPE_COUNT][SHAPE_TYPE_COUNT];
 CastShapeVsShapeFn cast_table[SHAPE_TYPE_COUNT][SHAPE_TYPE_COUNT];
 
 
@@ -48,6 +49,10 @@ void set_shape_def(const ShapeDef &def) { shape_defs[shape_type_index(def.type)]
 
 void set_collide_shape_fn(ShapeType type_a, ShapeType type_b, CollideShapeVsShapeFn fn) {
     collide_table[shape_type_index(type_a)][shape_type_index(type_b)] = fn;
+}
+
+void set_pair_fn(ShapeType type_a, ShapeType type_b, CollidePairFn fn) {
+    pair_table[shape_type_index(type_a)][shape_type_index(type_b)] = fn;
 }
 
 void set_cast_shape_fn(ShapeType type_a, ShapeType type_b, CastShapeVsShapeFn fn) {

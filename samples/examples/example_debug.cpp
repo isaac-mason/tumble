@@ -52,7 +52,7 @@ static void add_label(const char *text, float x, float y, float z) {
 }
 
 /** a world-space label as crashcat's sprites are: a box `width` by `height` facing the camera, its text a fraction of the height */
-static RigidBody *create_body(App &app, Shape *shape, Vec3f position, MotionType motion_type) {
+static BodyId create_body(App &app, Shape *shape, Vec3f position, MotionType motion_type) {
     RigidBodySettings settings;
     settings.shape = shape;
     settings.object_layer = motion_type == MotionType::STATIC ? state.layers.not_moving : state.layers.moving;
@@ -68,11 +68,11 @@ template <typename Join>
 static void chain(App &app, float start_x, const char *name, Join join) {
     const float start_y = 20.0f;
     const float start_z = 0.0f;
-    RigidBody *previous = nullptr;
+    BodyId previous = body_id::INVALID_BODY_ID;
     for (int z = 0; z < CHAIN_LENGTH; z++) {
         const MotionType motion = z == 0 ? MotionType::STATIC : MotionType::DYNAMIC;
-        RigidBody *body = create_body(app, state.link, vec3f::make(start_x, start_y, start_z + (float)z), motion);
-        if (previous != nullptr) join(previous, body, start_x, start_y, start_z + (float)z);
+        BodyId body = create_body(app, state.link, vec3f::make(start_x, start_y, start_z + (float)z), motion);
+        if (previous != body_id::INVALID_BODY_ID) join(previous, body, start_x, start_y, start_z + (float)z);
         if (z == CHAIN_LENGTH - 1) rigid_body::add_impulse(*app.world, body, vec3f::make(500.0f, 0.0f, 0.0f));
         previous = body;
     }
@@ -85,7 +85,7 @@ static void make_shapes(App &app) {
     const MotionType dynamic = MotionType::DYNAMIC;
     create_body(app, app::keep(app, sphere::create({.radius = 1.0f})), vec3f::make(start_x, start_y, 0.0f), dynamic);
     add_label("Sphere", start_x, start_y + 2.5f, 0.0f);
-    create_body(app, app::keep(app, box::create({.half_extents = vec3f::splat(1.0f), .convex_radius = 0.05f})), vec3f::make(start_x + spacing, start_y, 0.0f),
+    create_body(app, app::keep(app, box::create({.half_extents = vec3f::splat(1.0f)})), vec3f::make(start_x + spacing, start_y, 0.0f),
                 dynamic);
     add_label("Box", start_x + spacing, start_y + 2.5f, 0.0f);
     create_body(app, app::keep(app, capsule::create({.half_height_of_cylinder = 1.0f, .radius = 0.8f})),
@@ -97,7 +97,7 @@ static void make_shapes(App &app) {
     add_label("Static Shapes", -10.0f, 6.0f, -8.0f);
     const float static_x = -14.0f, static_y = 0.5f;
     const MotionType fixed = MotionType::STATIC;
-    create_body(app, app::keep(app, box::create({.half_extents = vec3f::make(1.5f, 0.5f, 1.5f), .convex_radius = 0.05f})),
+    create_body(app, app::keep(app, box::create({.half_extents = vec3f::make(1.5f, 0.5f, 1.5f)})),
                 vec3f::make(static_x, static_y, -10.0f), fixed);
     add_label("Static Box", static_x, static_y + 2.0f, -10.0f);
     create_body(app, app::keep(app, sphere::create({.radius = 1.0f})), vec3f::make(static_x + spacing, static_y + 1.0f, -10.0f), fixed);
@@ -113,8 +113,8 @@ static void make_shapes(App &app) {
     create_body(app, app::keep(app, compound::create({.children = dumbbell, .num_children = 3})), vec3f::make(10.0f, 1.0f, -10.0f), dynamic);
     add_label("Compound", 10.0f, 4.0f, -10.0f);
 
-    Shape *post = app::keep(app, box::create({.half_extents = vec3f::make(0.3f, 1.0f, 0.3f), .convex_radius = 0.05f}));
-    Shape *rung = app::keep(app, box::create({.half_extents = vec3f::make(1.2f, 0.1f, 0.1f), .convex_radius = 0.05f}));
+    Shape *post = app::keep(app, box::create({.half_extents = vec3f::make(0.3f, 1.0f, 0.3f)}));
+    Shape *rung = app::keep(app, box::create({.half_extents = vec3f::make(1.2f, 0.1f, 0.1f)}));
     const CompoundShapeSettings::Child frame[] = {
         {.position = vec3f::make(-1.0f, 0.0f, 0.0f), .quaternion = quatf::identity(), .shape = post},
         {.position = vec3f::make(1.0f, 0.0f, 0.0f), .quaternion = quatf::identity(), .shape = post},
@@ -126,7 +126,7 @@ static void make_shapes(App &app) {
 
     const Vec3f pyramid[] = {vec3f::make(-0.8f, 0.0f, -0.8f), vec3f::make(0.8f, 0.0f, -0.8f), vec3f::make(0.8f, 0.0f, 0.8f), vec3f::make(-0.8f, 0.0f, 0.8f),
                              vec3f::make(0.0f, 1.2f, 0.0f)};
-    create_body(app, app::keep(app, convex_hull::create({.positions = pyramid, .num_positions = 5, .convex_radius = 0.05f})), vec3f::make(10.0f, 1.0f, 2.0f),
+    create_body(app, app::keep(app, convex_hull::create({.positions = pyramid, .num_positions = 5})), vec3f::make(10.0f, 1.0f, 2.0f),
                 dynamic);
     add_label("Convex Hull", 10.0f, 4.0f, 2.0f);
 }
@@ -135,19 +135,19 @@ static void make_chains(App &app) {
     add_label("Constraints", -10.0f, 15.0f, 0.0f);
     World &world = *app.world;
 
-    chain(app, -15.0f, "Fixed", [&](RigidBody *a, RigidBody *b, float x, float y, float z) {
+    chain(app, -15.0f, "Fixed", [&](BodyId a, BodyId b, float x, float y, float z) {
         const Vec3f between = vec3f::make(x, y, z - 0.5f);
         fixed_constraint::create(world, a, b, {.point_a = between, .point_b = between});
     });
-    chain(app, -10.0f, "Point", [&](RigidBody *a, RigidBody *b, float x, float y, float z) {
+    chain(app, -10.0f, "Point", [&](BodyId a, BodyId b, float x, float y, float z) {
         const Vec3f between = vec3f::make(x, y, z - 0.5f);
         point_constraint::create(world, a, b, {.point_a = between, .point_b = between});
     });
-    chain(app, -5.0f, "Distance", [&](RigidBody *a, RigidBody *b, float x, float y, float z) {
+    chain(app, -5.0f, "Distance", [&](BodyId a, BodyId b, float x, float y, float z) {
         const Vec3f between = vec3f::make(x, y, z - 0.5f);
         distance_constraint::create(world, a, b, {.point_a = between, .point_b = between, .min_distance = 0.0f, .max_distance = 1.0f});
     });
-    chain(app, 0.0f, "Hinge", [&](RigidBody *a, RigidBody *b, float x, float y, float z) {
+    chain(app, 0.0f, "Hinge", [&](BodyId a, BodyId b, float x, float y, float z) {
         const Vec3f bottom_edge = vec3f::make(x, y - 0.5f, z - 0.5f);
         hinge_constraint::create(world, a, b,
                                  {.point_a = bottom_edge,
@@ -159,7 +159,7 @@ static void make_chains(App &app) {
     });
     const Vec3f slider = vec3f::normalize(vec3f::make(0.0f, -1.0f, 1.0f));
     const Vec3f normal = vec3f::perpendicular(slider);
-    chain(app, 5.0f, "Slider", [&](RigidBody *a, RigidBody *b, float x, float y, float z) {
+    chain(app, 5.0f, "Slider", [&](BodyId a, BodyId b, float x, float y, float z) {
         const Vec3f between = vec3f::make(x, y, z - 0.5f);
         slider_constraint::create(world, a, b,
                                   {.point_a = between,
@@ -171,12 +171,12 @@ static void make_chains(App &app) {
                                    .limits_min = 0.0f,
                                    .limits_max = 1.0f});
     });
-    chain(app, 10.0f, "Cone", [&](RigidBody *a, RigidBody *b, float x, float y, float z) {
+    chain(app, 10.0f, "Cone", [&](BodyId a, BodyId b, float x, float y, float z) {
         const Vec3f centre = vec3f::make(x, y, z);
         cone_constraint::create(world, a, b,
                                 {.point_a = centre, .twist_axis_a = vec3f::axis_z(), .point_b = centre, .twist_axis_b = vec3f::axis_z(), .half_cone_angle = 0.1f * PI});
     });
-    chain(app, 15.0f, "Swing-Twist", [&](RigidBody *a, RigidBody *b, float x, float y, float z) {
+    chain(app, 15.0f, "Swing-Twist", [&](BodyId a, BodyId b, float x, float y, float z) {
         const Vec3f centre = vec3f::make(x, y, z);
         swing_twist_constraint::create(world, a, b,
                                        {.point_a = centre,
@@ -191,7 +191,7 @@ static void make_chains(App &app) {
                                         .twist_max_angle = 0.4f * PI});
     });
     const float max_angle = PI / 18.0f;
-    chain(app, 20.0f, "6DOF", [&](RigidBody *a, RigidBody *b, float x, float y, float z) {
+    chain(app, 20.0f, "6DOF", [&](BodyId a, BodyId b, float x, float y, float z) {
         SixDOFConstraintSettings settings;
         settings.point_a = vec3f::make(x, y, z);
         settings.point_b = settings.point_a;
@@ -220,7 +220,7 @@ static void init(App &app) {
     ground.friction = 0.5f;
     rigid_body::create(*app.world, ground);
 
-    state.link = app::keep(app, box::create({.half_extents = vec3f::splat(0.5f), .convex_radius = 0.05f}));
+    state.link = app::keep(app, box::create({.half_extents = vec3f::splat(0.5f)}));
     make_shapes(app);
     make_chains(app);
 
@@ -240,23 +240,5 @@ static void update(App &app, float) {
     for (int i = 0; i < state.label_count; i++) app::label(app, state.labels[i].position, state.labels[i].text, {4.0f, 1.0f, 0.375f});
 }
 
-/** a step by its phases, joined bodies' pairs rejected so the links of a chain pass through each other */
-static void step_world(App &app, float delta_time) {
-    World &world = *app.world;
-    tumble::update::step_begin(world, delta_time);
-    do {
-        tumble::update::find_pairs(world);
-        for (uint32_t i = 0; i < world.events.pairs.length; i++) {
-            PairEvent &pair = world.events.pairs[i];
-            if (rigid_body::bodies_share_constraint(world.bodies.pool[pair.body_index_a], world.bodies.pool[pair.body_index_b])) {
-                pair.rejected = true;
-            }
-        }
-        tumble::update::narrowphase(world);
-    } while (world.events.woken > 0);
-    tumble::update::solve(world);
-    tumble::update::step_end(world);
-}
-
-static const Example EXAMPLE_DEBUG = {"Debug Renderer", init, nullptr, ::update, nullptr, nullptr, step_world};
+static const Example EXAMPLE_DEBUG = {"Debug Renderer", init, nullptr, ::update, nullptr, nullptr, nullptr};
 static const examples::Registration REGISTERED(EXAMPLE_DEBUG);

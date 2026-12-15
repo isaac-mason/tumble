@@ -13,7 +13,7 @@ struct CapsuleShape : Shape {
     static constexpr ShapeType TYPE = ShapeType::CAPSULE;
     /** half height of the central cylinder, the hemispheres excluded */
     float half_height_of_cylinder;
-    /** the radius, which is the convex radius */
+    /** the radius of the hemispheres and the cylinder */
     float radius;
     float density;
 };
@@ -37,7 +37,7 @@ float compute_capsule_volume(float half_height_of_cylinder, float radius);
 AABox compute_capsule_local_bounds(float half_height_of_cylinder, float radius);
 Vec3f compute_capsule_center_of_mass();
 
-void set_support(Support &out, const Shape *shape, SupportFunctionMode mode, Vec3f scale);
+void set_support(Support &out, const Shape *shape, Vec3f scale);
 void compute_mass_properties(MassProperties &out, const Shape *shape);
 void get_surface_normal(SurfaceNormalResult &io, const Shape *shape, SubShapeId sub_shape_id);
 void get_supporting_face(SupportingFaceResult &io, Vec3f direction, const Shape *shape, SubShapeId sub_shape_id);

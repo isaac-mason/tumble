@@ -7,7 +7,6 @@
 #include "tumble/physics/ccd.h"
 #include "tumble/physics/constraints/constraints.h"
 #include "tumble/physics/constraints/contact_constraints.h"
-#include "tumble/physics/constraints/constraint_part/axis_constraint_part.h"
 #include "tumble/physics/constraints/constraint_part/motor_settings.h"
 #include "tumble/physics/contacts.h"
 #include "tumble/physics/events.h"
@@ -278,29 +277,16 @@ void test_world_tier_types(TestCtx &ctx) {
     InternalEdgeRemovingCollector wrapper = {};
     CHECK(ctx, wrapper.chained == nullptr && wrapper.delayed_results.length == 0 && wrapper.voided_features.length == 0);
 
-    // pair edge keys pack a record and a side
-    CHECK(ctx, pairs::pair_edge_key(5, 1) == 11 && pairs::get_pair_edge_record(11) == 5 && pairs::get_pair_edge_side(11) == 1);
-    CHECK(ctx, pairs::get_pair_edge_side(pairs::pair_edge_key(5, 0)) == 0);
+    // contact edge keys pack a contact and a side
+    CHECK(ctx, contacts::edge_key(5, 1) == 11 && contacts::edge_contact(11) == 5 && contacts::edge_side(11) == 1);
+    CHECK(ctx, contacts::edge_side(contacts::edge_key(5, 0)) == 0);
 
-    // the manifold cache double buffers: the write side is the other one, and a flip swaps them
-    Contacts cs = {};
-    Contacts::Contact c = {};
-    c.manifolds[1].num_contact_points = 3;
-    CHECK(ctx, &contacts::get_read_manifold(c, cs) == &c.manifolds[0] && contacts::get_write_manifold(c, cs).num_contact_points == 3);
-    contacts::flip_manifold_cache(cs);
-    CHECK(ctx, &contacts::get_read_manifold(c, cs) == &c.manifolds[1]);
-
-    // change_contact marks the event changed and hands back its own settings, the combined material it was built from
-    ContactEvent contact = {};
-    contact.settings.combined_friction = 0.7f;
-    ContactSettings &changed = events::change_contact(contact);
-    CHECK(ctx, contact.settings_changed && !contact.rejected && &changed == &contact.settings && changed.combined_friction == 0.7f);
     const ContactSettings defaults = ContactSettings();
     CHECK(ctx, defaults.inv_mass_scale_2 == 1.0f && defaults.combined_friction == 0.0f && !defaults.is_sensor);
 
     // world settings carry the defaults; the layers are the only part that needs releasing
     WorldSettings settings = world_settings::create();
-    CHECK(ctx, vec3f::y(settings.gravity) == -9.81f && settings.gravity_enabled && settings.solver.velocity_iterations == 10);
+    CHECK(ctx, vec3f::y(settings.gravity) == -9.81f && settings.gravity_enabled && settings.solver.relax_passes == 1);
     CHECK(ctx, settings.narrowphase.speculative_contact_distance == 0.02f && !settings.narrowphase.collide_with_backfaces);
     CHECK_NEAR(ctx, settings.narrowphase.normal_cos_max_delta_rotation, scalar::cos(5.0f * scalar::DEGREES_TO_RADIANS), 1e-6f);
     CHECK(ctx, settings.sleeping.time_before_sleep == 0.5f && settings.ccd.linear_cast_threshold == 0.05f);
@@ -311,17 +297,41 @@ void test_world_tier_types(TestCtx &ctx) {
 
     // a constraint pool addresses its records by stride; every record starts with the base
     ConstraintBase base = constraints::make_constraint_base();
-    CHECK(ctx, base.pooled && base.enabled && base.id == constraint_id::INVALID_CONSTRAINT_ID && base.num_velocity_steps_override == 0);
+    CHECK(ctx, base.pooled && base.enabled && base.id == constraint_id::INVALID_CONSTRAINT_ID);
     const MotorSettings motor = motor_settings::create();
     CHECK(ctx, motor.spring.frequency_or_stiffness == 2.0f && motor.spring.damping == 1.0f && motor.max_torque_limit == __FLT_MAX__);
     CHECK(ctx, spring_settings::create().frequency_or_stiffness == 0.0f);
-    AxisConstraintPart axis = axis_constraint_part::create();
-    CHECK(ctx, !axis_constraint_part::is_active(axis));
-    axis.effective_mass = 2.0f;
-    CHECK(ctx, axis_constraint_part::is_active(axis));
-    axis_constraint_part::deactivate(axis);
-    CHECK(ctx, !axis_constraint_part::is_active(axis));
-    CHECK(ctx, sizeof(ContactConstraints::Constraint) < 1024);
+    CHECK(ctx, sizeof(Manifold) < 1024);
     CCD sweeps = ccd::create();
     CHECK(ctx, sweeps.ccd_bodies.length == 0);
+}
+
+void test_collectors_sort_accumulated_casts_stably(TestCtx &ctx) {
+    auto rays = cast_ray::create_collector(CollectorKind::ALL);
+    auto shapes = cast_shape::create_collector(CollectorKind::ALL);
+    const float fractions[] = {0.5f, 0, 0.25f, 0, 0.5f, 0, 0.25f, 0, 0.5f, 0};
+    for (uint32_t i = 0; i < 10; i++) {
+        if (i == 5) {
+            cast_ray::sort(rays);
+            cast_shape::sort(shapes);
+        }
+        auto ray = ray_hit(fractions[i]);
+        ray.body_id_b = i;
+        cast_ray::add_hit(rays, ray);
+        auto shape = cast_shape::create_hit();
+        shape.status = CastShapeStatus::COLLIDING;
+        shape.body_id_b = i;
+        shape.fraction = fractions[i];
+        shape.penetration_depth = i % 4 == 3 ? 2.0f : 1.0f;
+        cast_shape::add_hit(shapes, shape);
+    }
+    cast_ray::sort(rays);
+    cast_shape::sort(shapes);
+    const BodyId ray_order[] = {1, 3, 5, 7, 9, 2, 6, 0, 4, 8};
+    const BodyId shape_order[] = {3, 7, 1, 5, 9, 2, 6, 0, 4, 8};
+    CHECK(ctx, rays.hits.length == 10 && shapes.hits.length == 10);
+    for (uint32_t i = 0; i < 10; i++) {
+        CHECK(ctx, rays.hits[i].body_id_b == ray_order[i]);
+        CHECK(ctx, shapes.hits[i].body_id_b == shape_order[i]);
+    }
 }

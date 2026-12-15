@@ -32,12 +32,6 @@ bool has_point(const ContactManifold &m, const Float3 &a, const Float3 &b) {
     return false;
 }
 
-/** sets point i on both sides, b displaced along +z by depth */
-void set_point(ContactManifold &m, uint32_t i, float x, float y, float depth) {
-    m.relative_contact_points_on_a[i] = vec3f::make(x, y, 0);
-    m.relative_contact_points_on_b[i] = vec3f::make(x, y, depth);
-}
-
 }  // namespace
 
 void test_manifold_between_two_faces_aligned_squares(TestCtx &ctx) {
@@ -247,77 +241,4 @@ void test_manifold_swap_shapes(TestCtx &ctx) {
     CHECK(ctx, m.sub_shape_id_a == 9 && m.sub_shape_id_b == 7);
     CHECK(ctx, near3(m.relative_contact_points_on_a[0], -1, -2, -3, 0) && near3(m.relative_contact_points_on_a[1], -4, -5, -6, 0));
     CHECK(ctx, near3(m.relative_contact_points_on_b[0], 1, 2, 3, 0) && near3(m.relative_contact_points_on_b[1], 4, 5, 6, 0));
-}
-
-void test_manifold_prune_keeps_deepest_and_widest(TestCtx &ctx) {
-    ContactManifold m = manifold::create();
-    m.base_offset = vec3f::make(10, 20, 30);
-
-    // the edge midpoints of a 2 m square first, then its corners, the first corner the deepest
-    set_point(m, 0, 0, -1, 0.02f);
-    set_point(m, 1, 1, 0, 0.02f);
-    set_point(m, 2, 0, 1, 0.02f);
-    set_point(m, 3, -1, 0, 0.02f);
-    set_point(m, 4, -1, -1, 0.05f);
-    set_point(m, 5, -1, 1, 0.02f);
-    set_point(m, 6, 1, 1, 0.02f);
-    set_point(m, 7, 1, -1, 0.02f);
-    m.num_contact_points = 8;
-
-    manifold::prune_contact_points(m, vec3f::make(0, 0, 1));
-
-    // the deepest corner, then the opposite corner's sides in winding order: [p1, p3, p2, p4]
-    CHECK(ctx, m.num_contact_points == 4);
-    CHECK(ctx, near3(m.relative_contact_points_on_a[0], -1, -1, 0, 0) && near3(m.relative_contact_points_on_b[0], -1, -1, 0.05f, 0));
-    CHECK(ctx, near3(m.relative_contact_points_on_a[1], -1, 1, 0, 0));
-    CHECK(ctx, near3(m.relative_contact_points_on_a[2], 1, 1, 0, 0));
-    CHECK(ctx, near3(m.relative_contact_points_on_a[3], 1, -1, 0, 0) && near3(m.relative_contact_points_on_b[3], 1, -1, 0.02f, 0));
-    CHECK(ctx, near3(m.base_offset, 10, 20, 30, 0));
-}
-
-void test_manifold_prune_square_keeps_its_four_corners(TestCtx &ctx) {
-    // the ts's 8-point square, corners first: p1 = 0 (the first deepest-widest), p2 = 2 opposite, p3 = 3 and p4 = 1
-    // either side of the diagonal. kept as [p1, p3, p2, p4], copying point 3 into slot 1 must not lose point 1
-    ContactManifold m = manifold::create();
-    const float square[][2] = {{-1, -1}, {1, -1}, {1, 1}, {-1, 1}, {0, -1}, {1, 0}, {0, 1}, {-1, 0}};
-    for (uint32_t i = 0; i < 8; i++) set_point(m, i, square[i][0], square[i][1], 0.02f);
-    m.num_contact_points = 8;
-
-    manifold::prune_contact_points(m, vec3f::make(0, 0, 1));
-
-    CHECK(ctx, m.num_contact_points == 4);
-    const float corners[][2] = {{-1, -1}, {-1, 1}, {1, 1}, {1, -1}};
-    for (uint32_t i = 0; i < 4; i++) {
-        CHECK(ctx, near3(m.relative_contact_points_on_a[i], corners[i][0], corners[i][1], 0, 0));
-        CHECK(ctx, near3(m.relative_contact_points_on_b[i], corners[i][0], corners[i][1], 0.02f, 0));
-    }
-}
-
-void test_manifold_prune_counts(TestCtx &ctx) {
-    // the ts's cases: eight points of a square and six of a hexagon prune to four
-    ContactManifold m = manifold::create();
-    const float square[][2] = {{-1, -1}, {1, -1}, {1, 1}, {-1, 1}, {0, -1}, {1, 0}, {0, 1}, {-1, 0}};
-    for (uint32_t i = 0; i < 8; i++) set_point(m, i, square[i][0], square[i][1], 0.02f);
-    m.num_contact_points = 8;
-    manifold::prune_contact_points(m, vec3f::make(0, 0, 1));
-    CHECK(ctx, m.num_contact_points == 4);
-
-    m = manifold::create();
-    for (uint32_t i = 0; i < 6; i++) {
-        const float angle = (float)i / 6.0f * 2.0f * scalar::PI;
-        set_point(m, i, scalar::cos(angle) * 0.5f, scalar::sin(angle) * 0.5f, 0.01f);
-    }
-    m.num_contact_points = 6;
-    manifold::prune_contact_points(m, vec3f::make(0, 0, 1));
-    CHECK(ctx, m.num_contact_points == 4);
-
-    // collinear points have nothing either side of the p1-p2 line: the two ends only
-    m = manifold::create();
-    for (uint32_t i = 0; i < 5; i++) set_point(m, i, -1.0f + 0.5f * (float)i, 0, 0.01f);
-    m.num_contact_points = 5;
-    manifold::prune_contact_points(m, vec3f::make(0, 0, 1));
-    CHECK(ctx, m.num_contact_points == 2);
-    const bool ends = (near3(m.relative_contact_points_on_a[0], -1, 0, 0, 0) && near3(m.relative_contact_points_on_a[1], 1, 0, 0, 0)) ||
-                      (near3(m.relative_contact_points_on_a[0], 1, 0, 0, 0) && near3(m.relative_contact_points_on_a[1], -1, 0, 0, 0));
-    CHECK(ctx, ends);
 }

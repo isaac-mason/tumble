@@ -2,6 +2,7 @@
 #include "tumble/math/aabox.h"
 #include "tumble/math/vec3f.h"
 #include "tumble/physics/collision/cast_utils.h"
+#include "tumble/physics/collision/segment.h"
 #include "test.h"
 #include "test_math.h"
 #include "test_rng.h"
@@ -163,4 +164,40 @@ void test_cast_utils_ray_intersects_triangle(TestCtx &ctx) {
     cast_utils::ray_intersects_triangle(result, {vec3f::make(0.5f, 0.5f, 2), direction, 10}, 10, vec3f::load(a), vec3f::load(b), vec3f::load(c), true);
     CHECK(ctx, result.hit && result.front_facing);
     CHECK_NEAR(ctx, result.fraction, distance / 10.0f, 1e-6f);
+}
+
+void test_cast_utils_closed_segment_in_every_lane(TestCtx &ctx) {
+    const Box3f boxes[] = {{{0, 0, 0}, {1, 1, 1}}, {{1, 0, 0}, {2, 1, 1}}, {{2, 0, 0}, {3, 1, 1}}, {{0, 2, 0}, {3, 3, 1}}};
+    const auto check = [&](Vec3f origin, Vec3f direction, float length, float a, float b, float c, float d) {
+        const auto ray = segment::make(origin, vec3f::scale(direction, length));
+        const float expected[] = {a, b, c, d};
+        for (uint32_t shift = 0; shift < 4; shift++) {
+            float lo[3][4], hi[3][4], result[4];
+            for (uint32_t lane = 0; lane < 4; lane++) {
+                const Box3f &box = boxes[(lane + shift) % 4];
+                lo[0][lane] = box.min.x;
+                lo[1][lane] = box.min.y;
+                lo[2][lane] = box.min.z;
+                hi[0][lane] = box.max.x;
+                hi[1][lane] = box.max.y;
+                hi[2][lane] = box.max.z;
+            }
+            v4f::store4(result, segment::entry4(ray, v4f::load4(lo[0]), v4f::load4(lo[1]), v4f::load4(lo[2]),
+                                               v4f::load4(hi[0]), v4f::load4(hi[1]), v4f::load4(hi[2])));
+            for (uint32_t lane = 0; lane < 4; lane++) {
+                const uint32_t i = (lane + shift) % 4;
+                const AABox box = aabox::load(boxes[i]);
+                CHECK(ctx, result[lane] == expected[i]);
+                CHECK(ctx, segment::entry(ray, box.min.v, box.max.v) == expected[i]);
+                CHECK(ctx, cast_utils::ray_distance_to_box3({origin, direction, length}, box) == (expected[i] == scalar::INF ? MISS : expected[i]));
+            }
+        }
+    };
+    const float miss = scalar::INF;
+    check(vec3f::make(0, 1, 0), vec3f::make(1, -0.0f, 0), 2, 0, 0.5f, 1, miss);
+    check(vec3f::make(3, 0, 1), vec3f::make(-1, 0, -0.0f), 2, 1, 0.5f, 0, miss);
+    check(vec3f::make(1, 1, 1), vec3f::make(1, 0, 0), 0, 0, 0, miss, miss);
+    check(vec3f::make(-1e-12f, 0, 0), vec3f::make(2e-12f, 0, 0), 1, 0.5f, miss, miss, miss);
+    check(vec3f::make(0, -1, 0), vec3f::make(0, 1, 0), 4, 0.25f, miss, miss, 0.75f);
+    check(vec3f::make(2, 1, 3), vec3f::make(-0.0f, 0, -1), 4, miss, 0.5f, 0.5f, miss);
 }

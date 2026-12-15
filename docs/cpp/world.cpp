@@ -30,49 +30,52 @@ WorldSettings make_settings(ObjectLayers &out) {
 }
 /* SNIPPET_END: layers */
 
-/* SNIPPET_START: phases */
-// world::step runs these phases and changes nothing. between phases, the world's events say what
-// a phase found, and you can reject or change them. here pairs with a body whose user data is 7
-// are rejected, so that body passes through everything. no contact bounces
-void step_with_changes(World &world, float delta_time) {
-    update::step_begin(world, delta_time);
-    do {
-        update::find_pairs(world);
-        for (uint32_t i = 0; i < world.events.pairs.length; i++) {
-            PairEvent &pair = world.events.pairs[i];
-            if (pair.user_data_a == 7 || pair.user_data_b == 7) pair.rejected = true;
-        }
-        update::narrowphase(world);
-    } while (world.events.woken > 0);
-
-    // after the last narrowphase, change the contacts it added or kept
-    for (uint32_t i = 0; i < world.events.contacts_added.length; i++) {
-        ContactEvent &contact = world.events.contacts_added[i];
-        events::change_contact(contact).combined_restitution = 0.0f;
-    }
-    for (uint32_t i = 0; i < world.events.contacts_persisted.length; i++) {
-        ContactEvent &contact = world.events.contacts_persisted[i];
-        events::change_contact(contact).combined_restitution = 0.0f;
-    }
-
-    update::solve(world);
-    update::step_end(world);
+/* SNIPPET_START: listener */
+// a contact listener hears each step's pairs and contacts as it finds them, and can reject or
+// change them. here pairs with a body whose user data is 7 are rejected, so that body passes
+// through everything, and no contact bounces
+static bool skip_ghost(ContactListener &, const PairEvent &pair) {
+    return pair.user_data_a != 7 && pair.user_data_b != 7;
 }
-/* SNIPPET_END: phases */
+
+static void no_bounce(ContactListener &, const ContactEvent &, ContactSettings &settings) {
+    settings.combined_restitution = 0.0f;
+}
+
+ContactListener no_ghost_no_bounce = {
+    .on_body_pair_validate = skip_ghost,
+    .on_contact_added = no_bounce,
+    .on_contact_persisted = no_bounce,
+};
+/* SNIPPET_END: listener */
 
 /* SNIPPET_START: events */
-// after a step, the events hold the contacts it found, kept and lost, and the bodies still
-// active. the next step moves those bodies
-void print_events(const World &world) {
-    for (uint32_t i = 0; i < world.events.contacts_added.length; i++) {
-        const ContactEvent &contact = world.events.contacts_added[i];
-        const uint32_t a = body_id::index(contact.body_id_a);
-        const uint32_t b = body_id::index(contact.body_id_b);
-        printf("contact %u - %u\n", a, b);
-        printf("  %u points, %.3f deep\n", contact.num_points, contact.penetration);
-    }
-    printf("%u contacts kept\n", world.events.contacts_persisted.length);
-    printf("%u contacts removed\n", world.events.contacts_removed.length);
+// a listener can keep what it hears for after the step: here it counts the contacts the step
+// found, kept and lost
+struct ContactCounts {
+    uint32_t added;
+    uint32_t persisted;
+    uint32_t removed;
+};
+
+static ContactCounts &counts(ContactListener &listener) {
+    return *static_cast<ContactCounts *>(listener.context);
+}
+
+static void count_added(ContactListener &listener, const ContactEvent &, ContactSettings &) {
+    counts(listener).added++;
+}
+
+static void count_persisted(ContactListener &listener, const ContactEvent &, ContactSettings &) {
+    counts(listener).persisted++;
+}
+
+static void count_removed(ContactListener &listener, const ContactRemovedEvent &) {
+    counts(listener).removed++;
+}
+
+void print_counts(const World &world, const ContactCounts &counted) {
+    printf("%u added, %u kept, %u removed\n", counted.added, counted.persisted, counted.removed);
     printf("%u bodies active\n", world::get_num_active_bodies(world));
 }
 /* SNIPPET_END: events */
@@ -84,7 +87,7 @@ int main() {
     ObjectLayers layers;
     WorldSettings settings = make_settings(layers);
     settings.gravity = vec3f::make(0.0f, -20.0f, 0.0f);
-    settings.solver.velocity_iterations = 8;
+    settings.solver.substeps = 8;
     settings.sleeping.time_before_sleep = 1.0f;
     World *world = world::create(settings);
 
@@ -100,13 +103,13 @@ int main() {
         .motion_type = MotionType::STATIC,
         .position = vec3f::make(0.0f, -0.5f, 0.0f),
     });
-    RigidBody *ball = rigid_body::create(*world, {
+    BodyId ball = rigid_body::create(*world, {
         .shape = ball_shape,
         .object_layer = layers.moving,
         .motion_type = MotionType::DYNAMIC,
         .position = vec3f::make(0.0f, 3.0f, 0.0f),
     });
-    RigidBody *ghost = rigid_body::create(*world, {
+    BodyId ghost = rigid_body::create(*world, {
         .shape = ball_shape,
         .object_layer = layers.moving,
         .motion_type = MotionType::DYNAMIC,
@@ -141,10 +144,20 @@ int main() {
     /* SNIPPET_END: activation */
 
     // the ghost passes through everything, and nothing bounces
-    for (int i = 0; i < 120; i++) {
-        step_with_changes(*world, step_time);
-        if (i == 60) print_events(*world);
-    }
+    world::set_contact_listener(*world, &no_ghost_no_bounce);
+    for (int i = 0; i < 60; i++) world::step(*world, step_time);
+    ContactCounts counted = {};
+    ContactListener counter = no_ghost_no_bounce;
+    counter.on_contact_added = count_added;
+    counter.on_contact_persisted = count_persisted;
+    counter.on_contact_removed = count_removed;
+    counter.context = &counted;
+    world::set_contact_listener(*world, &counter);
+    world::step(*world, step_time);
+    print_counts(*world, counted);
+    world::set_contact_listener(*world, &no_ghost_no_bounce);
+    for (int i = 61; i < 120; i++) world::step(*world, step_time);
+    world::set_contact_listener(*world, nullptr);
 
     /* SNIPPET_START: activation-flush */
     // the bodies the steps put to sleep and woke, in order
@@ -161,8 +174,8 @@ int main() {
 
     /* HIDE_START */
     // the ball came to rest on the ground; the ghost, whose pairs were rejected, fell through it
-    const bool ball_rests = vec3f::y(ball->position) > 0.45f && vec3f::y(ball->position) < 0.55f;
-    if (!ball_rests || vec3f::y(ghost->position) > 0.0f || preview == world) return 1;
+    const bool ball_rests = vec3f::y(rigid_body::get_position(*world, ball)) > 0.45f && vec3f::y(rigid_body::get_position(*world, ball)) < 0.55f;
+    if (!ball_rests || vec3f::y(rigid_body::get_position(*world, ghost)) > 0.0f || preview == world) return 1;
     /* HIDE_END */
 
     world::destroy(preview);

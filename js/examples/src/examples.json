@@ -67,8 +67,8 @@
     },
     "example-ccd": {
         "title": "Continuous Collision",
-        "description": "A heavy ball is fired at brick walls at 3.6 km/s, which is 60 m per step. Its motion quality is linear cast, so it is swept along each step and hits the walls instead of passing through them.",
-        "tags": ["ccd", "motionQuality", "LINEAR_CAST"],
+        "description": "Linear casting catches a ball travelling 60 m per step but misses a plank spinning in place. Linear-angular casting stops a second plank when its tip hits a post.",
+        "tags": ["ccd", "motionQuality", "LINEAR_CAST", "LINEAR_ANGULAR_CAST"],
         "category": "bodies"
     },
     "example-shapes": {

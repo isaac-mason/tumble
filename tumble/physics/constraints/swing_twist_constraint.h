@@ -6,60 +6,46 @@
 #include "tumble/math/types.h"
 #include "tumble/physics/body/bodies.h"
 #include "tumble/physics/body/body_id.h"
-#include "tumble/physics/constraints/constraint_part/angle_constraint_part.h"
 #include "tumble/physics/constraints/constraint_part/motor_settings.h"
-#include "tumble/physics/constraints/constraint_part/point_constraint_part.h"
 #include "tumble/physics/constraints/constraint_part/swing_twist_constraint_part.h"
 #include "tumble/physics/constraints/constraints.h"
 
 TUMBLE_NAMESPACE_BEGIN
 
-struct RigidBody;
-
-// a point on each body held together, the rotation limited apart in swing (about y and z, a cone or a pyramid) and
-// twist (about x), with optional friction and swing and twist motors: a ragdoll joint
 
 struct SwingTwistConstraint {
     ConstraintBase base;
-    /** attachment point on body 1 relative to its center of mass, in body space */
     Vec3f local_space_position1;
-    /** attachment point on body 2 relative to its center of mass, in body space */
     Vec3f local_space_position2;
-
-    /** rotation from constraint space to body 1 space */
     Quatf constraint_to_body1;
-    /** rotation from constraint space to body 2 space */
     Quatf constraint_to_body2;
-
-    /** swing limit about the z axis (radians) */
+    Quatf local_space_frame1;
+    Quatf local_space_frame2;
+    SwingType swing_type;
+    uint32_t rotation_flags;
     float normal_half_cone_angle;
-    /** swing limit about the y axis (radians) */
     float plane_half_cone_angle;
-    /** twist limits (radians), in [-pi, pi] */
     float twist_min_angle;
     float twist_max_angle;
-
-    /** maximum friction torque (N m) while not driven by a motor */
     float max_friction_torque;
-
     MotorState swing_motor_state;
     MotorState twist_motor_state;
-    /** target angular velocity in constraint space of body 2 */
     Vec3f target_angular_velocity;
-    /** target orientation in constraint space */
     Quatf target_orientation;
     MotorSettings swing_motor_settings;
     MotorSettings twist_motor_settings;
-
-    /** world space motor axes (x, y, z) */
-    Vec3f world_space_motor_axis[3];
-
-    /** point constraint for translation (3 DOF) */
-    PointConstraintPart point_constraint_part;
-    /** the rotation limits */
-    SwingTwistConstraintPart swing_twist_constraint_part;
-    /** motors: twist = 0, swing y = 1, swing z = 2 */
-    AngleConstraintPart motor_constraint_parts[3];
+    Quatf frame_a;
+    Quatf frame_b;
+    Vec3f anchor_a;
+    Vec3f anchor_b;
+    Vec3f delta_center;
+    Vec3f motor_axes[3];
+    float motor_masses[3];
+    Softness drive_softness[3];
+    SwingTwistRows limit_rows;
+    Vec3f linear_impulse;
+    float drive_impulses[3];
+    float motor_impulses[3];
 };
 
 struct SwingTwistConstraintSettings {
@@ -86,18 +72,24 @@ struct SwingTwistConstraintSettings {
     float max_friction_torque = 0.0f;
     MotorSettings swing_motor_settings = {};
     MotorSettings twist_motor_settings = {};
-    /** higher numbers are more likely to be solved correctly (solved later) */
-    uint32_t constraint_priority = 0;
     /** 0 takes the world's iteration counts */
-    uint32_t num_velocity_steps_override = 0;
-    uint32_t num_position_steps_override = 0;
+    /** the stiffness the constraint holds with, capped at a quarter of the substep rate */
+    float constraint_hertz = 60.0f;
+    /** 1 is critically damped */
+    float constraint_damping_ratio = 2.0f;
+    /** N: a joint event each step the constraint force reaches it; 0 reports every step it is awake */
+    float force_threshold = scalar::FLOAT_MAX;
+    /** N m: a joint event each step the constraint torque reaches it */
+    float torque_threshold = scalar::FLOAT_MAX;
+    uint64_t user_data = 0;
+    /** whether the two bodies collide with each other; off by default, so no pair is made between them */
+    bool collide_connected = false;
 };
 
 namespace swing_twist_constraint {
 
 /** a swing twist constraint between two live bodies, linked into both bodies' constraint_ids; INVALID_CONSTRAINT_ID (Error::QUOTA) when the pool is at its most */
-ConstraintId create(World &world, RigidBody *body_a,
-                                   RigidBody *body_b, const SwingTwistConstraintSettings &settings);
+ConstraintId create(World &world, BodyId body_id_a, BodyId body_id_b, const SwingTwistConstraintSettings &settings);
 /** null when the id is stale or not a swing twist constraint */
 SwingTwistConstraint *get(World &world, ConstraintId id);
 
@@ -118,15 +110,15 @@ void set_target_orientation_bs(SwingTwistConstraint &constraint, Quatf orientati
 /** the current rotation of the constraint in constraint space, (q1 c1)^-1 (q2 c2) */
 Quatf get_rotation_in_constraint_space(const SwingTwistConstraint &constraint, const Bodies &bodies);
 
-void setup_velocity(SwingTwistConstraint &constraint, Bodies &bodies, float delta_time);
-void warm_start_velocity(SwingTwistConstraint &constraint, Bodies &bodies, float warm_start_impulse_ratio);
-bool solve_velocity(SwingTwistConstraint &constraint, Bodies &bodies, float delta_time);
-bool solve_position(SwingTwistConstraint &constraint, Bodies &bodies, float delta_time, float baumgarte);
+void prepare(SwingTwistConstraint &constraint, Bodies &bodies, const JointContext &context);
+void warm_start(SwingTwistConstraint &constraint, const JointContext &context);
+void solve(SwingTwistConstraint &constraint, const JointContext &context, bool use_bias);
 /** the body's centre of mass moved by delta_com in its local space: the point on it follows, so the joint holds where it was */
 void notify_shape_changed(SwingTwistConstraint &constraint, BodyId body_id, Vec3f delta_com);
 void reset_warm_start(SwingTwistConstraint &constraint);
-void get_iteration_overrides(Constraints::IterationOverrides &out, const SwingTwistConstraint &constraint);
-void get_sort_fields(Constraints::SortFields &out, const SwingTwistConstraint &constraint);
+/** world space, along the axes prepared for the last step: the substep impulse the warm start applies, the r x p aside */
+Vec3f get_linear_impulse(const SwingTwistConstraint &constraint);
+Vec3f get_angular_impulse(const SwingTwistConstraint &constraint);
 
 Vec3f get_total_lambda_position(const SwingTwistConstraint &constraint);
 float get_total_lambda_twist(const SwingTwistConstraint &constraint);

@@ -12,9 +12,19 @@
 #include "tumble/physics/shapes/sphere.h"
 #include "tumble/physics/update.h"
 #include "tumble/physics/world.h"
+#include "physics/event_log.h"
 #include "test.h"
 
 constexpr float WORLD_TEST_DELTA_TIME = 1.0f / 60.0f;
+
+/** a soft step's integration of one axis from velocity and position over the world's substeps: accelerate, damp, move */
+inline void substep_motion(float &velocity, float &position, float acceleration, float damping, float delta_time, uint32_t substeps) {
+    const float substep_time = delta_time / (float)substeps;
+    for (uint32_t i = 0; i < substeps; i++) {
+        velocity = (velocity + acceleration * substep_time) * (1.0f - damping * substep_time);
+        position += velocity * substep_time;
+    }
+}
 
 /** a moving and a not moving layer */
 struct WorldScene {
@@ -42,6 +52,7 @@ inline WorldScene make_world_scene(TestCtx &ctx, void (*tune)(WorldSettings &) =
     if (tune != nullptr) tune(settings);
     scene.world = world::create(settings);
     CHECK(ctx, scene.world != nullptr);
+    step_events(*scene.world);
     return scene;
 }
 
@@ -56,37 +67,37 @@ inline RigidBodySettings body_settings(Shape *shape, uint32_t object_layer, Moti
     return settings;
 }
 
-inline RigidBody *add_body(WorldScene &scene, Shape *shape, MotionType motion_type, const Float3 &position) {
+inline BodyId add_body(WorldScene &scene, Shape *shape, MotionType motion_type, const Float3 &position) {
     const uint32_t layer = motion_type == MotionType::STATIC ? scene.not_moving : scene.moving;
     return rigid_body::create(*scene.world, body_settings(shape, layer, motion_type, position));
 }
 
 inline void step_world(World &world, float delta_time = WORLD_TEST_DELTA_TIME) { world::step(world, delta_time); }
 
-/** the contacts nested under the pair record of the two bodies, 0 when there is no record */
-inline uint32_t pair_contact_count(const World &world, const RigidBody &a, const RigidBody &b) {
-    const int32_t record = pairs::find_pair_record(world.pairs, a, b);
-    if (record == pairs::INVALID_PAIR_KEY) return 0;
-    uint32_t count = 0;
-    for (int32_t id = world.pairs.first_contact[(uint32_t)record]; id != contacts::INVALID_CONTACT_KEY;
-         id = world.contacts.contacts[(uint32_t)id].next_in_pair) {
-        count++;
-    }
-    return count;
+/** the manifold record a contact event reports */
+inline Manifold &manifold_of(World &world, const ContactEvent &event) {
+    return *contacts::find_manifold(world.contacts, world.contacts.contacts[(uint32_t)event.contact_index], event.sub_shape_id_a, event.sub_shape_id_b);
 }
 
-/** the live contacts of a body, through its pair edges and each record's chain */
-inline uint32_t body_contact_count(const World &world, const RigidBody &body) {
+/** the contact's first manifold record */
+inline Manifold &first_manifold(World &world, uint32_t contact_index) {
+    return contacts::manifolds_of(world.contacts, world.contacts.contacts[contact_index])[0];
+}
+
+/** the manifolds of the contact of the two bodies, 0 when there is no contact */
+inline uint32_t pair_contact_count(const World &world, BodyId a, BodyId b) {
+    const int32_t index = contacts::find_contact(world.contacts, *bodies::get(world.bodies, a), *bodies::get(world.bodies, b));
+    return index == contacts::INVALID_CONTACT_KEY ? 0 : world.contacts.contacts[(uint32_t)index].manifold_count;
+}
+
+/** the live manifolds of a body, through its contact edges */
+inline uint32_t body_contact_count(const World &world, BodyId body_id) {
     uint32_t count = 0;
-    int32_t edge_key = body.head_pair_key;
-    while (edge_key != pairs::INVALID_PAIR_KEY) {
-        const int32_t record = pairs::get_pair_edge_record(edge_key);
-        const int32_t side = pairs::get_pair_edge_side(edge_key);
-        for (int32_t id = world.pairs.first_contact[(uint32_t)record]; id != contacts::INVALID_CONTACT_KEY;
-             id = world.contacts.contacts[(uint32_t)id].next_in_pair) {
-            count++;
-        }
-        edge_key = world.pairs.records[(uint32_t)record].edges[side].next;
+    int32_t key = bodies::get(world.bodies, body_id)->head_pair_key;
+    while (key != contacts::INVALID_CONTACT_KEY) {
+        const Contacts::Contact &contact = world.contacts.contacts[(uint32_t)contacts::edge_contact(key)];
+        count += contact.manifold_count;
+        key = contact.edges[contacts::edge_side(key)].next;
     }
     return count;
 }
