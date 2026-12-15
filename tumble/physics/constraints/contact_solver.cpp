@@ -793,7 +793,7 @@ void fill_batches(ContactSolver &solver, uint32_t first, uint32_t end) {
             const V128 max_impulse = v4f::mul(batch.friction, total_twist_limit);
             const V128 old_impulse = batch.twist_impulse;
             V128 impulse = v4f::neg(v4f::mul(batch.twist_mass, twist_speed));
-            impulse = v4f::max(v4f::sub(v4f::neg(max_impulse), old_impulse), v4f::min(impulse, v4f::sub(max_impulse, old_impulse)));
+            impulse = v4f::clamp(impulse, v4f::sub(v4f::neg(max_impulse), old_impulse), v4f::sub(max_impulse, old_impulse));
             batch.twist_impulse = v4f::add(old_impulse, impulse);
             if constexpr (STATIC != StaticBody::A) a.angular = multiply_sub(a.angular, impulse, multiply(inv_inertia_a, normal));
             if constexpr (STATIC != StaticBody::B) b.angular = multiply_add(b.angular, impulse, multiply(inv_inertia_b, normal));

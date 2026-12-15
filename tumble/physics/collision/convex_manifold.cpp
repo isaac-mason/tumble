@@ -1350,11 +1350,7 @@ bool closest_triangle_edge_wide(TriangleDistance &best, const V3 *t, const V3 se
     const V128 e = v4f::splat(axis_squared);
     const V128 f = dot_w(direction, offset);
     const V128 zero = v4f::splat(0.0f), one = v4f::splat(1.0f);
-    const auto clamp_fraction = [&](V128 v) {
-        // Match scalar::clamp at signed zero; unordered values pass through.
-        v = v4f::select(zero, v, v4f::le(v, zero));
-        return v4f::select(one, v, v4f::gt(v, one));
-    };
+    const auto clamp_fraction = [&](V128 v) { return v4f::clamp(v, zero, one); };
 
     const V128 denom = v4f::sub(v4f::mul(a, e), v4f::mul(b, b));
     const V128 nonparallel = v4f::gt(denom, v4f::splat(1000.0f * FLT_MIN));

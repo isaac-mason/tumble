@@ -17,6 +17,16 @@ float rod_height(float t) {
 
 }
 
+void test_toi_rotation_matches_quaternion_transform(TestCtx &ctx) {
+    const Vec3f point = vec3f::make(1, 2, 3);
+    const Quatf rotation = quatf::set_axis_angle(vec3f::axis_z(), 1.0f);
+    Support core = support::create();
+    support::set_point_support(core, point);
+    const Transform local = transform::make(vec3f::zero(), rotation);
+    const auto result = toi::cast_plane(stationary(), {core, 1, local}, plane3f::make(vec3f::axis_z(), -3.0f));
+    CHECK(ctx, vec3f::exact_equals(result.point_a, vec3f::transform_quat(point, rotation)));
+}
+
 void test_toi_square_and_segment(TestCtx &ctx) {
     const Vec3f square[] = {vec3f::make(-1, -1, 0), vec3f::make(1, -1, 0), vec3f::make(1, 1, 0), vec3f::make(-1, 1, 0)};
     const Vec3f edge[] = {vec3f::make(2, -1, 0), vec3f::make(2, 1, 0)};
@@ -126,7 +136,7 @@ void test_toi_long_hull_near_triangle_edge(TestCtx &ctx) {
                                       vec3f::make(-11, 0.2322191f, 64.5f), vec3f::make(-11.5f, 0.319622457f, 64.5f));
         const auto hit = toi::time_of_impact(stationary(), {triangle, 3}, sweep, {hull, 18, local});
         CHECK(ctx, hit.state == toi::State::FAILED && hit.distances == 25);
-        CHECK_NEAR(ctx, hit.fraction, 0.734098017f, 1e-6f);
+        CHECK_NEAR(ctx, hit.fraction, 0.734089732f, 1e-6f);
         CHECK(ctx, vec3f::squared_length(hit.normal) > 0);
     }
     {
@@ -137,7 +147,7 @@ void test_toi_long_hull_near_triangle_edge(TestCtx &ctx) {
                                       vec3f::make(51, 0.22360757f, 74), vec3f::make(51.5f, 0.307769924f, 74));
         const auto hit = toi::time_of_impact(stationary(), {triangle, 3}, sweep, {hull, 18, local});
         CHECK(ctx, hit.state == toi::State::HIT && hit.distances == 6);
-        CHECK_NEAR(ctx, hit.fraction, 0.821024418f, 1e-6f);
+        CHECK_NEAR(ctx, hit.fraction, 0.821026325f, 1e-6f);
         CHECK(ctx, vec3f::squared_length(hit.normal) > 0);
     }
 }

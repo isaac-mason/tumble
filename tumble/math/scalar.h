@@ -49,7 +49,10 @@ float atan(float x);
 float atan2(float y, float x);
 float acos(float x);
 
-inline float clamp(float value, float lo, float hi) { return max(lo, min(hi, value)); }
+inline float clamp(float value, float lo, float hi) {
+    const float lower = __builtin_isnan(value) ? lo : (value > lo ? value : lo);
+    return __builtin_isnan(lower) ? hi : (lower < hi ? lower : hi);
+}
 
 }  // namespace scalar
 

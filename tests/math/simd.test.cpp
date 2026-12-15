@@ -27,3 +27,15 @@ void test_simd(TestCtx &ctx) {
     CHECK(ctx, v4f::lane<1>(v4f::min(v4f::make(1.0f, 5.0f, 3.0f, 7.0f), v4f::splat(4.0f))) == 4.0f);
     CHECK(ctx, v4f::lane<0>(v4f::sqrt(v4f::splat(16.0f))) == 4.0f);
 }
+
+void test_simd_clamp(TestCtx &ctx) {
+    volatile uint32_t signaling_nan = 0x7f800001u;
+    const V128 value = v4f::make(0.5f, 0.0f, -0.0f, __builtin_bit_cast(float, signaling_nan));
+    const V128 lo = v4f::make(1.0f, -0.0f, -1.0f, -1.0f);
+    const V128 hi = v4f::make(0.0f, 1.0f, 0.0f, 2.0f);
+    const V128 result = v4f::clamp(value, lo, hi);
+    CHECK(ctx, v4f::lane<0>(result) == 0.0f);
+    CHECK(ctx, __builtin_signbit(v4f::lane<1>(result)));
+    CHECK(ctx, !__builtin_signbit(v4f::lane<2>(result)));
+    CHECK(ctx, v4f::lane<3>(result) == -1.0f);
+}

@@ -41,18 +41,12 @@ Vec3f point_motion(const Sweep &s, Vec3f point, float t) {
     return vec3f::add(s.displacement, vec3f::cross(spin, vec3f::subtract(point, center)));
 }
 
-static Vec3f rotate(Quatf q, Vec3f v) {
-    const Vec3f axis = quatf::xyz(q);
-    const Vec3f t = vec3f::scale_and_add(vec3f::cross(axis, v), v, quatf::w(q));
-    return vec3f::scale_and_add(v, vec3f::cross(axis, t), 2);
-}
-
 struct Pose {
     Vec3f position;
     Quatf rotation;
 
-    Vec3f vector(Vec3f v) const { return rotate(rotation, v); }
-    Vec3f inverse_vector(Vec3f v) const { return rotate(quatf::conjugate(rotation), v); }
+    Vec3f vector(Vec3f v) const { return vec3f::transform_quat(v, rotation); }
+    Vec3f inverse_vector(Vec3f v) const { return vec3f::transform_quat(v, quatf::conjugate(rotation)); }
     Vec3f point(Vec3f v) const { return vec3f::add(position, vector(v)); }
 
     Mat4f relative(const Pose &b) const {
@@ -73,7 +67,7 @@ struct Operand {
         const Quatf q = normalized_rotation(sweep, t);
         const Vec3f end = vec3f::add(sweep.center, sweep.displacement);
         const Vec3f center = vec3f::scale_and_add(vec3f::scale(sweep.center, 1.0f - t), end, t);
-        return {vec3f::add(center, rotate(q, proxy.local.position)), quatf::multiply(q, proxy.local.quaternion)};
+        return {vec3f::add(center, vec3f::transform_quat(proxy.local.position, q)), quatf::multiply(q, proxy.local.quaternion)};
     }
 };
 

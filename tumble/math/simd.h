@@ -402,6 +402,11 @@ inline uint32_t bitmask(V128 mask) {
 
 #endif
 
+inline V128 clamp(V128 value, V128 lo, V128 hi) {
+    const V128 lower = select(max(lo, value), lo, eq(value, value));
+    return select(min(hi, lower), hi, eq(lower, lower));
+}
+
 /** lane 3 kept */
 inline V128 neg_xyz(V128 a) { return bit_xor(a, make(-0.0f, -0.0f, -0.0f, 0.0f)); }
 

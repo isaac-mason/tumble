@@ -1,7 +1,5 @@
 #include "tumble/physics/manifold/clip.h"
 
-#include <math.h>
-
 #include "tumble/math/scalar.h"
 #include "test.h"
 #include "test_math.h"
@@ -49,7 +47,7 @@ void test_clip_poly_vs_plane_keeps_a_full_face_in_bounds(TestCtx &ctx) {
     polygon.num_vertices = face::FACE_MAX_VERTICES;
     for (uint32_t i = 0; i < face::FACE_MAX_VERTICES; i++) {
         const float angle = 2.0f * scalar::PI * (float)i / (float)face::FACE_MAX_VERTICES;
-        polygon.vertices[i] = vec3f::make(cosf(angle), sinf(angle), 0);
+        polygon.vertices[i] = vec3f::make(scalar::cos(angle), scalar::sin(angle), 0);
     }
 
     SupportingFace out;
