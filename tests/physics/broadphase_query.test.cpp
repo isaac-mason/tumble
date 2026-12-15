@@ -38,6 +38,12 @@ struct Random {
         state = state * 1664525u + 1013904223u;
         return min + (max - min) * (float)(state >> 8) / 16777216.0f;
     }
+    Vec3f vector(Float3 min, Float3 max) {
+        const float x = next(min.x, max.x);
+        const float y = next(min.y, max.y);
+        const float z = next(min.z, max.z);
+        return vec3f::make(x, y, z);
+    }
 };
 
 bool holds(const collections::Array<BodyId> &ids, BodyId id) {
@@ -78,10 +84,10 @@ void test_broadphase_query_oriented_box_meets_the_bodies_its_shape_does(TestCtx 
     Random random = {7};
     uint32_t hits = 0;
     for (uint32_t i = 0; i < 200; i++) {
-        const Vec3f position = vec3f::make(random.next(-1.0f, 14.0f), random.next(-1.0f, 6.0f), random.next(-1.0f, 14.0f));
-        const Vec3f axis = vec3f::normalize(vec3f::make(random.next(-1.0f, 1.0f), random.next(-1.0f, 1.0f), random.next(-1.0f, 1.0f)));
+        const Vec3f position = random.vector({-1.0f, -1.0f, -1.0f}, {14.0f, 6.0f, 14.0f});
+        const Vec3f axis = vec3f::normalize(random.vector({-1.0f, -1.0f, -1.0f}, {1.0f, 1.0f, 1.0f}));
         const Quatf rotation = quatf::set_axis_angle(axis, random.next(0.0f, 3.1f));
-        const Vec3f half = vec3f::make(random.next(0.1f, 2.0f), random.next(0.1f, 2.0f), random.next(0.1f, 2.0f));
+        const Vec3f half = random.vector({0.1f, 0.1f, 0.1f}, {2.0f, 2.0f, 2.0f});
 
         broadphase_query::reset(found);
         broadphase_query::collide_oriented_box(*scene.world, found, {mat4f::from_rotation_translation(rotation, position), half}, filter);
@@ -110,7 +116,7 @@ void test_broadphase_query_sphere_meets_the_bodies_its_shape_does(TestCtx &ctx) 
     Random random = {11};
     uint32_t hits = 0;
     for (uint32_t i = 0; i < 200; i++) {
-        const Vec3f center = vec3f::make(random.next(-1.0f, 14.0f), random.next(-1.0f, 6.0f), random.next(-1.0f, 14.0f));
+        const Vec3f center = random.vector({-1.0f, -1.0f, -1.0f}, {14.0f, 6.0f, 14.0f});
         const float radius = random.next(0.1f, 2.5f);
 
         broadphase_query::reset(found);
@@ -138,8 +144,8 @@ void test_broadphase_query_box_and_point_meet_the_bodies_their_shapes_do(TestCtx
     collections::Array<BodyId> inner = {}, outer = {};
     Random random = {13};
     for (uint32_t i = 0; i < 200; i++) {
-        const Vec3f center = vec3f::make(random.next(-1.0f, 14.0f), random.next(-1.0f, 6.0f), random.next(-1.0f, 14.0f));
-        const Vec3f half = vec3f::make(random.next(0.1f, 2.0f), random.next(0.1f, 2.0f), random.next(0.1f, 2.0f));
+        const Vec3f center = random.vector({-1.0f, -1.0f, -1.0f}, {14.0f, 6.0f, 14.0f});
+        const Vec3f half = random.vector({0.1f, 0.1f, 0.1f}, {2.0f, 2.0f, 2.0f});
         broadphase_query::reset(found);
         broadphase_query::collide_aabb(*scene.world, found, aabox::make(vec3f::subtract(center, half), vec3f::add(center, half)), filter);
         Ref<Shape> inner_box = box::create({.half_extents = vec3f::subtract(half, vec3f::splat(1e-3f))});
@@ -171,8 +177,8 @@ void test_broadphase_query_casts_find_the_nearest_body_where_the_shape_casts_do(
     Random random = {17};
     uint32_t hits = 0;
     for (uint32_t i = 0; i < 200; i++) {
-        const Vec3f origin = vec3f::make(random.next(-3.0f, 16.0f), random.next(-3.0f, 8.0f), random.next(-3.0f, 16.0f));
-        const Vec3f direction = vec3f::normalize(vec3f::make(random.next(-1.0f, 1.0f), random.next(-1.0f, 1.0f), random.next(-1.0f, 1.0f)));
+        const Vec3f origin = random.vector({-3.0f, -3.0f, -3.0f}, {16.0f, 8.0f, 16.0f});
+        const Vec3f direction = vec3f::normalize(random.vector({-1.0f, -1.0f, -1.0f}, {1.0f, 1.0f, 1.0f}));
         const Rayf ray = {origin, direction, random.next(1.0f, 15.0f)};
 
         broadphase_query::reset(nearest);
@@ -196,7 +202,7 @@ void test_broadphase_query_casts_find_the_nearest_body_where_the_shape_casts_do(
         if (body_hit != nullptr) CHECK(ctx, all.hits[0].fraction == body_hit->fraction);
 
         // a box swept as far: the shape cast of the same box agrees
-        const Vec3f half = vec3f::make(random.next(0.1f, 1.0f), random.next(0.1f, 1.0f), random.next(0.1f, 1.0f));
+        const Vec3f half = random.vector({0.1f, 0.1f, 0.1f}, {1.0f, 1.0f, 1.0f});
         const Vec3f displacement = vec3f::scale(direction, ray.length);
         broadphase_query::reset(nearest);
         broadphase_query::cast_aabb(*scene.world, nearest, aabox::make(vec3f::subtract(origin, half), vec3f::add(origin, half)), displacement, filter);
