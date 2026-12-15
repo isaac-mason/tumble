@@ -18,7 +18,7 @@ cp -r js/examples/dist/. site/examples/
 samples=build/samples/web/samples
 cp "$samples/tumble_samples.js" "$samples/tumble_samples.wasm" "$samples/tumble_samples.data" site/samples/
 cp "$samples/tumble_samples.html" site/samples/index.html
-for demo in grocery destruction wizard; do
+for demo in grocery destruction wizard racing; do
     mkdir -p "site/demos/$demo"
     cp -r "build/demo/web/demos/$demo/dist/." "site/demos/$demo/"
 done

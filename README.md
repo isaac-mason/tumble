@@ -29,13 +29,16 @@ A step can spread its work over threads through your task system, or through the
 
 Try these multithreaded C++ demos in a browser with WebGPU.
 
-| [Grocery][Grocery] | [Destruction][Destruction] | [Wizard][Wizard] |
-| --- | --- | --- |
-| [![Grocery](./website/public/demos/grocery.jpg)][Grocery] | [![Destruction](./website/public/demos/destruction.jpg)][Destruction] | [![Wizard](./website/public/demos/wizard.jpg)][Wizard] |
+| [Grocery][Grocery] | [Destruction][Destruction] |
+| --- | --- |
+| [![Grocery](./website/public/demos/grocery.jpg)][Grocery] | [![Destruction](./website/public/demos/destruction.jpg)][Destruction] |
+| [Wizard][Wizard] | [Racing][Racing] |
+| [![Wizard](./website/public/demos/wizard.jpg)][Wizard] | [![Racing](./website/public/demos/racing.jpg)][Racing] |
 
 [Grocery]: https://isaac-mason.github.io/tumble/demos/grocery/
 [Destruction]: https://isaac-mason.github.io/tumble/demos/destruction/
 [Wizard]: https://isaac-mason.github.io/tumble/demos/wizard/
+[Racing]: https://isaac-mason.github.io/tumble/demos/racing/
 
 **Samples**
 
