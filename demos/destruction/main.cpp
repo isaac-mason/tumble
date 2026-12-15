@@ -3,7 +3,7 @@
 
 #include <algorithm>
 #include <cmath>
-#include "samples/app/vec.h"
+#include "draw_math.h"
 
 using tumble::Float3;
 

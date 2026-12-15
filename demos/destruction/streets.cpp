@@ -1,6 +1,6 @@
 #include "city.h"
 
-#include "samples/app/vec.h"
+#include "draw_math.h"
 
 using namespace tumble;
 

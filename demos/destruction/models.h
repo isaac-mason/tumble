@@ -1,7 +1,7 @@
 #pragma once
 
 #include <cmath>
-#include "samples/app/vec.h"
+#include "draw_math.h"
 
 namespace {
 using tumble::Float3;

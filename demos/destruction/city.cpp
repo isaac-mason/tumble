@@ -2,7 +2,7 @@
 
 #include <cassert>
 #include <cstring>
-#include "samples/app/vec.h"
+#include "draw_math.h"
 
 using namespace tumble;
 

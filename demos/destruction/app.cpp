@@ -14,7 +14,7 @@
 #include "sokol_log.h"
 
 #include "app.h"
-#include "samples/app/vec.h"
+#include "draw_math.h"
 #include "simulation.h"
 #include "hud.h"
 

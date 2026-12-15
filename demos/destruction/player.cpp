@@ -3,7 +3,7 @@
 #include <algorithm>
 #include <atomic>
 #include <cmath>
-#include "samples/app/vec.h"
+#include "draw_math.h"
 
 using namespace tumble;
 

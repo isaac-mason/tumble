@@ -7,7 +7,7 @@
 #include <thread>
 
 #include "city.h"
-#include "samples/app/vec.h"
+#include "draw_math.h"
 #include "tumble_thread_pool/thread_pool.h"
 
 using namespace tumble;
