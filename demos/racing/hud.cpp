@@ -83,7 +83,17 @@ static void clock_text(int x, int y, int ticks, uint32_t color, int scale = 1) {
     label(x, y, time, color, scale);
 }
 
-static void minimap(const Track &track, Float3 car) {
+static uint32_t paint(int model) {
+    return tint(garage[model].color) | 0xff000000;
+}
+
+static void marker(Float3 car, uint32_t color, int r) {
+    int x = 592 + int(car.x / tile * 5), y = 47 + int(car.z / tile * 5);
+    box(x - r - 1, y - r - 1, 2 * r + 3, 2 * r + 3, ink);
+    box(x - r, y - r, 2 * r + 1, 2 * r + 1, color);
+}
+
+static void minimap(const Track &track, const Playback &sample) {
     box(555, 10, 74, 74, ink);
     for (int i = 0; i < cells; ++i) {
         auto piece = track.grid[i].piece;
@@ -91,24 +101,83 @@ static void minimap(const Track &track, Float3 car) {
         int x = 562 + i % side * 5, y = 17 + i / side * 5;
         box(x, y, 5, 5, piece == FINISH ? mint : piece == GATE ? yellow : 0xffc2a99f);
     }
-    int x = 592 + int(car.x / tile * 5), y = 47 + int(car.z / tile * 5);
-    box(x - 3, y - 3, 7, 7, ink);
-    box(x - 2, y - 2, 5, 5, coral);
+    if (sample.to.race) {
+        for (auto row : sample.to.standings)
+            if (row.instance && !row.time) marker(sample.pose(row.instance).position, paint(row.car), 1);
+    }
+    marker(sample.pose(0).position, cream, 2);
+}
+
+static const char *ordinal[] = {"", "1ST", "2ND", "3RD", "4TH", "5TH"};
+
+static void results(const Frame &frame) {
+    box(201, 68, 238, 224, ink);
+    for (int x = 0; x < 34; ++x)
+        box(201 + x * 7, 68 + x % 2 * 7, 7, 7, cream);
+    label(214, 95, "FINISH", yellow, 3);
+    label(370, 102, "TIME", cream);
+    for (const auto &row : frame.standings) {
+        int y = 104 + row.place * 26;
+        bool you = row.instance == 0;
+        box(211, y, 218, 24, you ? mint : navy);
+        box(211, y, 5, 24, paint(row.car));
+        uint32_t color = you ? ink : cream;
+        label(224, y + 8, ordinal[row.place], color);
+        label(252, y + 5, garage[row.car].name, color, 2);
+        if (you) label(320, y + 8, "YOU", ink);
+        if (row.time) clock_text(370, y + 8, row.time, color);
+        else {
+            char text[16];
+            snprintf(text, sizeof(text), "LAP %d/%d", row.lap, race_laps);
+            label(370, y + 8, text, yellow);
+        }
+    }
+    label(225, 270, "ENTER  RESTART    M  TIME TRIAL", yellow);
+}
+
+static void race_hud(const Frame &frame, const char *name) {
+    auto &player = frame.standings[0];
+    char text[32];
+    box(10, 10, 138, 68, ink);
+    box(10, 10, 3, 68, mint);
+    label(19, 17, name, mint);
+    label(19, 32, ordinal[player.place], yellow, 3);
+    snprintf(text, sizeof(text), "/%d", racers);
+    label(75, 39, text, cream, 2);
+    label(108, 17, "LAP", mint);
+    snprintf(text, sizeof(text), "%d/%d", frame.lap, race_laps);
+    label(104, 39, text, cream, 2);
+    label(19, 63, "RACE");
+    clock_text(82, 63, player.time ? player.time : std::max(0, frame.ticks), cream);
+    if (player.time) results(frame);
+    else if (frame.ticks < frequency * 2 / 3) {
+        int count = (frequency - 1 - frame.ticks) / frequency;
+        const char *word[] = {"GO", "1", "2", "3"};
+        box(264, 36, 112, 68, ink);
+        for (int i = 0; i < 3; ++i)
+            box(273 + i * 32, 43, 30, 5, count == 0 ? mint : i <= 3 - count ? coral : navy);
+        label(count ? 305 : 287, 55, word[count], count ? cream : mint, 6);
+    }
 }
 
 static void dashboard(const Playback &sample, const Editor &editor) {
     const auto &frame = sample.to;
-    char text[96];
-    box(10, 10, 120, 68, ink);
-    box(10, 10, 3, 68, yellow);
-    snprintf(text, sizeof(text), "%s  LAP %02d", names[editor.number], frame.lap);
-    label(19, 16, text, yellow);
-    clock_text(19, 29, frame.ticks, cream, 2);
-    label(19, 50, "BEST", mint);
-    clock_text(69, 50, frame.best, mint);
-    label(19, 63, "LAST");
-    clock_text(69, 63, frame.last, cream);
-    minimap(editor.session.track, sample.pose(0).position);
+    char text[112];
+    if (frame.race) race_hud(frame, names[editor.number]);
+    else {
+        box(10, 10, 128, 81, ink);
+        box(10, 10, 3, 81, yellow);
+        snprintf(text, sizeof(text), "%s  LAP %02d", names[editor.number], frame.lap);
+        label(19, 16, text, yellow);
+        clock_text(19, 29, frame.ticks, cream, 2);
+        label(19, 50, "BEST", mint);
+        clock_text(69, 50, frame.best, mint);
+        label(19, 63, "LAST");
+        clock_text(69, 63, frame.last, cream);
+        label(19, 77, editor.session.race ? "OPEN TRACK   SOLO" : "TIME TRIAL", yellow);
+    }
+    if (frame.race && frame.standings[0].time) return;
+    minimap(editor.session.track, sample);
     if (frame.total) {
         box(555, 85, 74, 16, ink);
         snprintf(text, sizeof(text), "CHECK %d/%d", frame.gates, frame.total);
@@ -130,7 +199,9 @@ static void dashboard(const Playback &sample, const Editor &editor) {
     box(629 - w, 311, w, 16, ink);
     label(635 - w, 315, text);
     box(10, 331, 619, 18, ink);
-    label(17, 337, "WASD DRIVE   SPACE DRIFT   R RESET   C CAR   1/2/3 TRACK   E EDIT   N NIGHT   T WORKERS   H UI");
+    snprintf(text, sizeof(text), "WASD  SPACE DRIFT  R RESET  C CAR  123 TRACK  E EDIT  M %s  N NIGHT  T CPU  H UI  ENTER RESTART",
+             editor.session.race ? "TRIAL" : "RACE");
+    label(17, 337, text);
 }
 
 static void icon(int x, int y, Tile t) {

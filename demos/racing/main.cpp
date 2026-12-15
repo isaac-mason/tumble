@@ -1,4 +1,4 @@
-#include "lap.h"
+#include "rivals.h"
 #include "renderer.h"
 #include "hud.h"
 #include "sokol_log.h"
@@ -50,7 +50,23 @@ bool Run::step(unsigned keys) {
     car.drive(lap.track, keys);
     world::step(*world, STEP);
     car.read();
-    return lap.advance(car, keys);
+    lap.recording.inputs.push_back(uint8_t(keys));
+    return lap.advance(car);
+}
+
+void Race::step(unsigned keys) {
+    if (finished == racers || ++ticks <= 0) return;
+    if (drivers[0].time) keys = steer(0, player.car, player.lap);
+    if (keys & RESET || cell_at(player.car.state.position) < 0)
+        player.car.reset(spawn(player.lap.track, player.lap.checkpoint));
+    player.car.drive(player.lap.track, keys);
+    for (int i = 1; i < racers; ++i) {
+        Rival &r = rivals[i - 1];
+        r.car.drive(r.lap.track, steer(i, r.car, r.lap));
+    }
+    world::step(*player.world, STEP);
+    update(0, player.car, player.lap);
+    for (int i = 1; i < racers; ++i) update(i, rivals[i - 1].car, rivals[i - 1].lap);
 }
 
 static void run_race(WorldSettings &settings, RaceLayers layers, const Session &session, uint32_t &generation) {
@@ -61,6 +77,11 @@ static void run_race(WorldSettings &settings, RaceLayers layers, const Session &
     constexpr auto interval = std::chrono::round<std::chrono::nanoseconds>(std::chrono::duration<double>(1.0 / frequency));
     while (running) {
         Run player(settings, layers, session, course, start);
+        std::optional<Race> race;
+        if (session.race) {
+            race.emplace(player, layers, session.car);
+            if (race->rivals.empty()) race.reset();
+        }
         std::optional<Run> ghost;
         if (!best.inputs.empty()) ghost.emplace(settings, layers, session, course, best.initial);
         ++generation;
@@ -77,7 +98,9 @@ static void run_race(WorldSettings &settings, RaceLayers layers, const Session &
             if (keys & RESET) ++generation;
             auto begin = Clock::now();
             size_t tick = player.lap.recording.inputs.size();
-            if (!paused && (tick || (keys & (GAS | REVERSE)))) {
+            bool driving = !paused;
+            if (driving && race) race->step(keys);
+            else if (driving && (tick || (keys & (GAS | REVERSE)))) {
                 if (player.step(keys)) {
                     start = player.car.state;
                     last = int(tick + 1);
@@ -91,11 +114,13 @@ static void run_race(WorldSettings &settings, RaceLayers layers, const Session &
             frame.milliseconds = std::chrono::duration<float, std::milli>(Clock::now() - begin).count();
             player.snapshot(frame);
             if (ghost && tick < best.inputs.size()) ghost->car.draw(frame, true);
+            frame.race = race.has_value();
+            frame.lap = lap;
+            if (race) race->snapshot(frame);
             frame.count = int(frame.instances.size());
             frame.revision = session.revision;
             frame.generation = generation;
             frame.time = next;
-            frame.lap = lap;
             frame.best = int(best.inputs.size());
             frame.last = last;
             publish_frame();
@@ -125,8 +150,9 @@ static void event(const sapp_event *event) {
     else if (down && key == SAPP_KEYCODE_T) controls.fetch_or(THREADS);
     else if (down && key >= SAPP_KEYCODE_1 && key <= SAPP_KEYCODE_3) editor.select(key - SAPP_KEYCODE_1);
     else if (down && editor.active) editor.key(key);
-    else if (down && key == SAPP_KEYCODE_C) {
-        editor.session.car = (editor.session.car + 1) % std::size(garage);
+    else if (down && (key == SAPP_KEYCODE_C || key == SAPP_KEYCODE_M || key == SAPP_KEYCODE_ENTER)) {
+        if (key == SAPP_KEYCODE_C) editor.session.car = (editor.session.car + 1) % std::size(garage);
+        if (key == SAPP_KEYCODE_M) editor.session.race = !editor.session.race;
         ++editor.session.revision;
         start_race(editor.session);
     } else if (down && key == SAPP_KEYCODE_R) controls.fetch_or(RESET);

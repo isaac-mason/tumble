@@ -7,7 +7,7 @@ include(shaders.cmake)
 
 add_executable(racing
     main.cpp renderer.cpp sokol.cpp hud.cpp effects.cpp racing.glsl.h
-    playback.cpp track.cpp editor.cpp circuit.cpp scenery.cpp car.cpp lap.cpp)
+    playback.cpp track.cpp editor.cpp circuit.cpp scenery.cpp car.cpp lap.cpp line.cpp rivals.cpp)
 target_include_directories(racing PRIVATE ${sokol_SOURCE_DIR} ${CMAKE_CURRENT_BINARY_DIR})
 target_link_libraries(racing PRIVATE tumble::thread_pool)
 target_compile_options(racing PRIVATE -Wall -Wextra -fno-exceptions -fno-rtti)

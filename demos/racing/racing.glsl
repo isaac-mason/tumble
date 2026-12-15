@@ -81,7 +81,8 @@ void main() {
 @include_block ids
 @include_block bayer
 layout(binding = 1) uniform lighting {
-    vec4 rig;
+    vec4 rigs[5];
+    vec4 heights[5];
     vec4 options;
 };
 layout(binding = 0) uniform texture2D colormap;
@@ -145,13 +146,19 @@ vec3 details(vec3 color) {
     return color;
 }
 
-vec3 headlights(vec3 lit, float d) {
+float headlight(vec4 rig, float height) {
     vec2 delta = world.xz - rig.xy;
     float z = dot(delta, rig.zw) - 1.95;
     float x = abs(dot(delta, vec2(-rig.w,rig.z)));
     float beam = 1.0 - smoothstep(.24, 1.0, abs(x - .82) / (.74 + .31 * max(z,0.0)));
     beam *= step(0.0, z) * (1.0 - smoothstep(10.0, 38.0, z));
-    beam *= 1.0 - smoothstep(1.0, 4.0, world.y - options.z);
+    return beam * (1.0 - smoothstep(1.0, 4.0, world.y - height));
+}
+
+vec3 headlights(vec3 lit, float d) {
+    float beam = 0.0;
+    for (int i = 0; i < int(options.w); ++i)
+        beam = max(beam, headlight(rigs[i], heights[i].x));
     vec3 dark = lit * vec3(.25,.33,.58) + vec3(.012,.018,.08);
     if (kind == RACER || kind == WHEEL) dark = lit * vec3(.86,.62,.81) + vec3(.05,.04,.1);
     float level = floor(beam * 4.0 + d) * .25;

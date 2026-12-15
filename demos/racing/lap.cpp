@@ -1,5 +1,7 @@
 #include "lap.h"
 
+#include <algorithm>
+
 using namespace tumble;
 
 Lap::Lap(const Track &track, Start start) : track(track), finish(track.start()), checkpoint(finish) {
@@ -8,8 +10,13 @@ Lap::Lap(const Track &track, Start start) : track(track), finish(track.start()),
         total += t.piece == GATE;
 }
 
-bool Lap::advance(const Car &car, unsigned keys) {
-    recording.inputs.push_back(uint8_t(keys));
+void Lap::restart() {
+    checkpoint = finish;
+    passed = 0;
+    std::fill_n(visited, cells, false);
+}
+
+bool Lap::advance(const Car &car) {
     Float3 p = car.state.position;
     int i = cell_at(p);
     if (i >= 0 && track.grid[i].piece == GATE && track.asphalt(p)) {
@@ -40,6 +47,7 @@ Run::~Run() { world::destroy(world); }
 
 void Run::snapshot(Frame &frame) const {
     frame.instances.clear();
+    frame.instances.reserve(toys.size() + racers * 9);
     car.draw(frame, false);
     for (size_t i = 0; i < toys.size(); ++i) {
         Instance model = course.toys[i].model;

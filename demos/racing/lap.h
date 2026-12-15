@@ -16,7 +16,8 @@ struct Lap {
     Replay recording;
 
     Lap(const Track &track, Start start);
-    bool advance(const Car &car, unsigned keys);
+    bool advance(const Car &car);
+    void restart();
 };
 
 struct Run {

@@ -123,6 +123,8 @@ void Car::draw(Frame &frame, bool ghost) const {
         Float4 wheel = vec::quat_multiply(steer, vec::quat_axis_angle({1, 0, 0}, state.spin));
         part(WHEEL, p, wheel, {i % 2 ? .53f : -.53f, .9f, .9f}, 0x26233a);
     }
-    for (float sign : {-1.f, 1.f})
+    for (float sign : {-1.f, 1.f}) {
+        part(BLOCK, {sign * .44f, -.33f, -2.08f}, identity, {.38f, .15f, .24f}, 0xfff4b2, LIGHTS);
         part(BLOCK, {sign * .46f, -.12f, 2.21f}, identity, {.36f, .13f, .19f}, 0xff233c, LIGHTS);
+    }
 }

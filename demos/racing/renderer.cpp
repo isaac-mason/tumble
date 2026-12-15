@@ -165,7 +165,10 @@ static void collect(const Playback &sample, const Editor &editor, View view, flo
         items.push_back(item);
         if (item.color >> 24 == GHOST || item.mesh == WHEEL || (item.mesh == BLOCK && item.color >> 24 != WOOD)) continue;
         if (item.mesh != RACER && item.position.y > 2) continue;
-        item.rotation = item.mesh == RACER ? sample.to.heading : identity;
+        if (item.mesh == RACER) {
+            Float3 forward = vec::rotate(item.rotation, {0, 0, 1});
+            item.rotation = vec::quat_axis_angle({0, 1, 0}, atan2f(forward.x, forward.z));
+        } else item.rotation = identity;
         shadow(item, item.mesh == RACER ? 1.46f : 1.35f);
     }
     effects(sample, dt, items);
@@ -200,10 +203,24 @@ void render(const Playback &sample, const Editor &editor, View view, float dt) {
     Batches batches;
     batches.upload();
     auto lens = camera(view, editor.active);
-    Float3 p = editor.active ? Float3{} : sample.pose(0).position;
-    Float3 beam = vec::rotate(sample.to.heading, {0, 0, -1});
     float night = view.night && !editor.active ? 1 : 0;
-    lighting_t light = {{p.x, p.z, beam.x, beam.z}, {night, editor.active ? 1.f : 0.f, p.y, 0}};
+    lighting_t light{};
+    light.options[0] = night;
+    light.options[1] = editor.active ? 1 : 0;
+    if (night) {
+        static_assert(std::size(light.rigs) == racers);
+        int count = sample.to.race ? racers : 1;
+        light.options[3] = float(count);
+        for (int i = 0; i < count; ++i) {
+            auto body = sample.pose(i ? sample.to.standings[i].instance : 0);
+            Float3 beam = vec::rotate(body.rotation, {0, 0, 1});
+            light.rigs[i][0] = body.position.x;
+            light.rigs[i][1] = body.position.z;
+            light.rigs[i][2] = beam.x;
+            light.rigs[i][3] = beam.z;
+            light.heights[i][0] = body.position.y;
+        }
+    }
     auto apply = [&](sg_pipeline pipeline) {
         sg_apply_pipeline(pipeline);
         sg_apply_uniforms(UB_camera, SG_RANGE(lens));

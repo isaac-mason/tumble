@@ -15,8 +15,11 @@ struct Tuning {
 constexpr Tuning garage[] = {
     {"COMET", 0xff343e, 760, 16, 30, 2.05f, 11},
     {"WASP", 0xffc623, 580, 18, 27, 2.4f, 14},
-    {"TIDAL", 0x30dbe8, 950, 14, 34, 1.85f, 8}
+    {"TIDAL", 0x30dbe8, 950, 14, 34, 1.85f, 8},
+    {"VIPER", 0x83ef46, 690, 17, 29, 2.2f, 12},
+    {"NOVA", 0xd555ff, 825, 15, 32, 2.f, 10}
 };
+static_assert(std::size(garage) == racers);
 
 struct Start {
     Float3 position, velocity{};
