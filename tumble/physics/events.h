@@ -98,12 +98,12 @@ typedef void (*OnContactRemoved)(ContactListener &listener, const ContactRemoved
  * are buffered and kept in pair order, are the same for every worker count
  */
 struct ContactListener {
-    OnBodyPairValidate on_body_pair_validate;
-    OnContactValidate on_contact_validate;
-    OnContactAdded on_contact_added;
-    OnContactPersisted on_contact_persisted;
-    OnContactRemoved on_contact_removed;
-    void *context;
+    OnBodyPairValidate on_body_pair_validate = nullptr;
+    OnContactValidate on_contact_validate = nullptr;
+    OnContactAdded on_contact_added = nullptr;
+    OnContactPersisted on_contact_persisted = nullptr;
+    OnContactRemoved on_contact_removed = nullptr;
+    void *context = nullptr;
 };
 
 struct WorldEvents {
