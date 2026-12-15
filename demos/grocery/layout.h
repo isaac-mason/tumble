@@ -1,6 +1,6 @@
 #pragma once
 
-#include "tumble/math/types.h"
+#include "simulation.h"
 
 namespace layout {
 constexpr float WALL = 47;
@@ -21,6 +21,12 @@ constexpr float bottom_shelf = .21f;
 
 constexpr uint32_t teal = 0x218c92, ice = 0xbfeeff, glass = 0x76c5df, wood = 0xad6235, pine = 0xe9aa60;
 constexpr uint32_t navy = 0x203458, cream = 0xfff7d2, red = 0xf43f46, yellow = 0xffca35;
+
+struct Part {
+    tumble::Float3 center, size;
+    uint32_t color;
+    Mesh mesh = CUBE;
+};
 
 struct Stand {
     tumble::Float3 size;
@@ -55,6 +61,7 @@ struct Shelving {
 };
 
 constexpr Shelving bread_rack{.width = 2.6f, .depth = 4.3f, .bottom = .63f, .pitch = .77f, .levels = 4, .color = wood};
-constexpr Shelving warehouse_rack{.width = 4.68f, .depth = 2.55f, .bottom = .22f, .pitch = 2.46f, .levels = 3, .color = 0x285b92};
+constexpr Shelving warehouse_rack{
+    .width = 4.68f, .depth = 2.55f, .bottom = .22f, .pitch = 2.46f, .levels = 3, .color = 0x285b92};
 constexpr Shelving soda_rack{.width = 2.64f, .depth = 2.2f, .bottom = .25f, .pitch = .8f, .levels = 4, .color = 0x258db2};
 }

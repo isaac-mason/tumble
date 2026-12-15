@@ -10,11 +10,18 @@ Store::Store(World &world, uint32_t moving, uint32_t fixed)
     interior();
     build_shell();
     entrance();
-    front();
+    checkout_lanes();
+    self_checkouts();
+    service_desk();
     produce();
-    fresh();
+    misting_station();
+    bakery();
+    fresh_counters();
     chilled();
-    receiving();
+    freezers();
+    stockroom_doors();
+    stockroom();
+    pallet_truck();
     aisles();
     promotions();
     create_truck();
@@ -87,12 +94,14 @@ void Store::stand(Float3 p, const Stand &stand) {
     size_t first = objects.size();
     BodyId body = prop(block(size), p, size, color, CUBE, mass);
     if (yaw) rigid_body::set_quaternion(world, body, quatf::set_axis_angle(vec3f::axis_y(), yaw), false);
-    fixtures.push_back(
-        {.body = body, .first = first, .half_size = {size.x * .5f, size.y * .5f, size.z * .5f}, .stock_begin = objects.size()});
+    fixtures.push_back({.body = body,
+                        .first = first,
+                        .half_size = {size.x * .5f, size.y * .5f, size.z * .5f},
+                        .stock_begin = objects.size()});
 }
 
-void Store::trim(Float3 p, Float3 size, uint32_t color, Mesh mesh) {
-    decorate(p, size, color, mesh);
+void Store::trim(Part part) {
+    decorate(part.center, part.size, part.color, part.mesh);
     objects.back().body = fixtures.back().body;
     fixtures.back().stock_begin = objects.size();
 }
@@ -104,12 +113,8 @@ BodyId Store::put(Product &item, float x, float bottom, float z, uint32_t color)
     auto &shape = item.shape;
     if (!shape) {
         switch (item.collider) {
-        case Product::BOX:
-            shape = block(size);
-            break;
-        case Product::SPHERE:
-            shape = sphere::create({.radius = size.y * .5f});
-            break;
+        case Product::BOX: shape = block(size); break;
+        case Product::SPHERE: shape = sphere::create({.radius = size.y * .5f}); break;
         case Product::CAPSULE:
             shape = capsule::create({.half_height_of_cylinder = (size.y - size.x) * .5f, .radius = size.x * .5f});
             break;

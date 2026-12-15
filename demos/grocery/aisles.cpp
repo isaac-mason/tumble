@@ -27,6 +27,50 @@ static Ref<Shape> rack_shape() {
     return compound::create({parts, shelf_levels + 3});
 }
 
+void Store::hang_sign(BodyId body, float x) {
+    Vec3f pivot = vec3f::make(x, ceiling_height, SIGN_ROW);
+    hinge_constraint::create(world, ceiling, body,
+                             {.point_a = pivot,
+                              .point_b = pivot,
+                              .hinge_axis_a = vec3f::axis_x(),
+                              .hinge_axis_b = vec3f::axis_x(),
+                              .normal_axis_a = vec3f::axis_y(),
+                              .normal_axis_b = vec3f::axis_y(),
+                              .limits_min = -1.1f,
+                              .limits_max = 1.1f});
+}
+
+static void fill_rack(Store &store, const Aisle &aisle, int section, float z) {
+    constexpr float shelf_length = 5.55f, display_length = 5.56f, gap = .034f, first_level = .256f;
+    for (int level = 0; level < shelf_levels; level++) {
+        Product &item = (section + level) % 2 ? aisle.second : aisle.first;
+        int count = int(shelf_length / (item.size.z + gap));
+        for (float side : {-1.f, 1.f}) {
+            for (int i = 0; i < count; i++) {
+                auto color = level % 2 ? aisle.color : colors[(section + level + i / 4) % std::size(colors)];
+                if (item.mesh == TOY) color = colors[(level + i) % std::size(colors)];
+                const float offset = ((i + .5f) / count - .5f) * display_length;
+                store.put(item, aisle.x + side * .37f, first_level + shelf_pitch * level, z + offset, color);
+            }
+        }
+    }
+}
+
+static void endcap(Store &store, const Aisle &aisle, int index, float end) {
+    store.stand({aisle.x, .19f, end}, {.size = {2.44f, .38f, 1.85f}, .color = aisle.color, .kg = 36});
+    Product &item = aisle.endcap;
+    const float spacing = item.size.x + .024f;
+    int width = int(2.35f / spacing);
+    for (int row = 0; row < 5; row++) {
+        int count = width - (item.mesh == CAN ? row : row / 3);
+        for (int i = 0; i < count; i++)
+            for (int j : {-1, 1})
+                store.put(item, aisle.x + (i - (count - 1) * .5f) * spacing, .38f + row * item.size.y, end + j * .39f,
+                          row % 2 ? aisle.color : colors[(i / 3 + index) % std::size(colors)]);
+    }
+    store.stocked();
+}
+
 void Store::aisles() {
     const Aisle rows[] = {
         {.name = "BREAKFAST", .x = -24.5f, .color = 0xf5ac29, .first = goods.flakes, .second = goods.juice},
@@ -43,16 +87,7 @@ void Store::aisles() {
     for (const Aisle &aisle : rows) {
         float x = aisle.x;
         BodyId body = spawn(sign, {x, 7, SIGN_ROW}, 9);
-        Vec3f pivot = vec3f::make(x, ceiling_height, SIGN_ROW);
-        hinge_constraint::create(world, ceiling, body,
-                                 {.point_a = pivot,
-                                  .point_b = pivot,
-                                  .hinge_axis_a = vec3f::axis_x(),
-                                  .hinge_axis_b = vec3f::axis_x(),
-                                  .normal_axis_a = vec3f::axis_y(),
-                                  .normal_axis_b = vec3f::axis_y(),
-                                  .limits_min = -1.1f,
-                                  .limits_max = 1.1f});
+        hang_sign(body, x);
         size_t first = objects.size();
         sign_details(number++, aisle.name);
         attach(body, first);
@@ -70,17 +105,7 @@ void Store::aisles() {
             rack_details(aisle.color);
             attach(shelf, details);
             size_t stock = objects.size();
-            for (int level = 0; level < shelf_levels; level++) {
-                Product &item = (section + level) % 2 ? aisle.second : aisle.first;
-                int count = int(5.55f / (item.size.z + .034f));
-                for (float side : {-1.f, 1.f}) {
-                    for (int i = 0; i < count; i++) {
-                        auto color = level % 2 ? aisle.color : colors[(section + level + i / 4) % std::size(colors)];
-                        if (item.mesh == TOY) color = colors[(level + i) % std::size(colors)];
-                        put(item, x + side * .37f, .256f + shelf_pitch * level, z + ((i + .5f) / count - .5f) * 5.56f, color);
-                    }
-                }
-            }
+            fill_rack(*this, aisle, section, z);
             fixtures.push_back({.body = shelf,
                                 .first = details,
                                 .half_size = {.61f, 1.7f, 2.95f},
@@ -88,19 +113,8 @@ void Store::aisles() {
                                 .stock_end = objects.size(),
                                 .tip_on_impact = true});
         }
-        for (float end : {-25.f, 17.f}) {
-            stand({x, .19f, end}, {.size = {2.44f, .38f, 1.85f}, .color = aisle.color, .kg = 36});
-            Product &item = aisle.endcap;
-            int width = int(2.35f / (item.size.x + .024f));
-            for (int row = 0; row < 5; row++) {
-                int n = width - (item.mesh == CAN ? row : row / 3);
-                for (int i = 0; i < n; i++)
-                    for (int j : {-1, 1})
-                        put(item, x + (i - (n - 1) * .5f) * (item.size.x + .024f), .38f + row * item.size.y, end + j * .39f,
-                            row % 2 ? aisle.color : colors[(i / 3 + index) % std::size(colors)]);
-            }
-            stocked();
-        }
+        for (float end : {-25.f, 17.f})
+            endcap(*this, aisle, index, end);
     }
 }
 
@@ -109,7 +123,7 @@ void Store::promotions() {
         Product &product;
         float z;
         int rows, width, depth, taper;
-        float dx, dz;
+        float spacing_x, spacing_z;
         uint32_t even, odd;
     };
     const Stack stacks[] = {
@@ -119,8 +133,8 @@ void Store::promotions() {
          .width = 18,
          .depth = 3,
          .taper = 1,
-         .dx = .355f,
-         .dz = .36f,
+         .spacing_x = .355f,
+         .spacing_z = .36f,
          .even = colors[0],
          .odd = colors[1]},
         {.product = goods.water,
@@ -129,8 +143,8 @@ void Store::promotions() {
          .width = 6,
          .depth = 2,
          .taper = 0,
-         .dx = .85f,
-         .dz = .64f,
+         .spacing_x = .85f,
+         .spacing_z = .64f,
          .even = 0x2b5aaf,
          .odd = 0x32aeeb},
     };
@@ -141,8 +155,8 @@ void Store::promotions() {
             int width = stack.width - row * stack.taper;
             for (int i = 0; i < width; ++i)
                 for (int j = 0; j < stack.depth; ++j) {
-                    float x = (i - (width - 1) * .5f) * stack.dx;
-                    float z = stack.z + (j - (stack.depth - 1) * .5f) * stack.dz;
+                    float x = (i - (width - 1) * .5f) * stack.spacing_x;
+                    float z = stack.z + (j - (stack.depth - 1) * .5f) * stack.spacing_z;
                     BodyId body = put(stack.product, x, stack.product.size.y * row, z, row % 2 ? stack.odd : stack.even);
                     displays[index].push_back(body);
                 }
@@ -153,7 +167,8 @@ void Store::promotions() {
         for (int level = 0; level < soda_rack.levels; ++level)
             for (int i = 0; i < 6; i++)
                 for (int j = -2; j <= 2; j++)
-                    put(goods.soda, side * 16 + (i - 2.5f) * .37f, .33f + level * soda_rack.pitch, -38 + j * .37f, colors[level]);
+                    put(goods.soda, side * 16 + (i - 2.5f) * .37f, .33f + level * soda_rack.pitch, -38 + j * .37f,
+                        colors[level]);
         stocked();
         float x = side * 4.55f;
         pallet(x, 0, 27);

@@ -15,10 +15,10 @@ void Store::pallet(float x, float y, float z) {
     objects.back().instance.size.y = .26f;
     objects.back().instance.position.y = -.03f;
     for (int i = -3; i <= 3; i++)
-        trim({i * .36f, .13f, 0}, {.31f, .06f, 2.18f}, pine);
+        trim({.center = {i * .36f, .13f, 0}, .size = {.31f, .06f, 2.18f}, .color = pine});
     for (float s : {-1.f, 1.f})
         for (float j : {-.6f, .6f})
-            trim({j, -.015f, 1.125f * s}, {.87f, .14f, .05f}, 0x713e2f);
+            trim({.center = {j, -.015f, 1.125f * s}, .size = {.87f, .14f, .05f}, .color = 0x713e2f});
 }
 
 void Store::shelving(Float3 p, const Shelving &shelf) {
@@ -47,18 +47,23 @@ void Store::shelving(Float3 p, const Shelving &shelf) {
         {.body = body, .first = first, .half_size = {width * .5f, height * .5f, depth * .5f}, .stock_begin = objects.size()});
 }
 
-void Store::receiving() {
+void Store::stockroom_doors() {
+    constexpr uint32_t partition_color = 0x77859c;
     for (float x : {29.5f, 43.5f}) {
-        partition({x, 3.5f, -36}, {7, 7, .35f}, 0x77859c);
+        partition({x, 3.5f, -36}, {7, 7, .35f}, partition_color);
         panel({x, 1, -35.78f}, 7, .26f, yellow);
     }
-    partition({26, 3.5f, -41.5875f}, {.3f, 7, 10.825f}, 0x77859c);
+    partition({26, 3.5f, -41.5875f}, {.3f, 7, 10.825f}, partition_color);
     marquee({36.5f, 6.8f, -35.75f}, 20, 0, "STOCKROOM", navy);
     for (float s : {-1.f, 1.f}) {
         stand({36.5f + s * 1.75f, 2.66f, -36}, stockroom_door);
-        trim({0, .85f, 0}, {2.25f, 1.55f, .26f}, navy);
-        trim({0, .85f, 0}, {2.04f, 1.37f, .32f}, glass);
-        trim({0, -1.67f, 0}, {3.42f, .64f, .28f}, navy);
+        constexpr Part door_panels[] = {
+            {.center = {0, .85f, 0}, .size = {2.25f, 1.55f, .26f}, .color = navy},
+            {.center = {0, .85f, 0}, .size = {2.04f, 1.37f, .32f}, .color = glass},
+            {.center = {0, -1.67f, 0}, .size = {3.42f, .64f, .28f}, .color = navy},
+        };
+        for (const Part &part : door_panels)
+            trim(part);
         auto door = fixtures.back().body;
         Vec3f pivot = vec3f::make(36.5f + s * 3.5f, 2.66f, -36);
         hinge_constraint::create(world, ceiling, door,
@@ -72,6 +77,9 @@ void Store::receiving() {
                                   .limits_max = quarter});
         rigid_body::sleep(world, door);
     }
+}
+
+void Store::stockroom() {
     for (int i = 0; i < 4; i++) {
         float x = 29 + i * 4.9f;
         shelving({x, 0, -45.1f}, warehouse_rack);
@@ -97,15 +105,22 @@ void Store::receiving() {
                     put(goods.boxes, x + a, .96f + k * goods.boxes.size.y, -40 + b, pine);
         stocked();
     }
+}
+
+void Store::pallet_truck() {
     stand({31.7f, .26f, -40}, pallet_jack);
     objects.back().instance.size = {1.34f, .25f, .36f};
     objects.back().instance.position.z = -.95f;
     for (float s : {-1.f, 1.f}) {
-        trim({s * .46f, -.06f, .1f}, {.27f, .21f, 2.57f}, yellow);
-        trim({s * .46f, -.18f, 1.17f}, {.2f, .17f, .22f}, navy);
-        trim({s * .46f, 0, -.95f}, {.36f, .54f, .51f}, navy);
+        trim({.center = {s * .46f, -.06f, .1f}, .size = {.27f, .21f, 2.57f}, .color = yellow});
+        trim({.center = {s * .46f, -.18f, 1.17f}, .size = {.2f, .17f, .22f}, .color = navy});
+        trim({.center = {s * .46f, 0, -.95f}, .size = {.36f, .54f, .51f}, .color = navy});
     }
-    trim({0, .4f, -1}, {1.44f, .55f, .53f}, yellow);
-    trim({0, 1.13f, -1}, {.12f, 1.33f, .12f}, navy);
-    trim({0, 1.82f, -1}, {.84f, .13f, .16f}, navy);
+    constexpr Part handle[] = {
+        {.center = {0, .4f, -1}, .size = {1.44f, .55f, .53f}, .color = yellow},
+        {.center = {0, 1.13f, -1}, .size = {.12f, 1.33f, .12f}, .color = navy},
+        {.center = {0, 1.82f, -1}, .size = {.84f, .13f, .16f}, .color = navy},
+    };
+    for (const Part &part : handle)
+        trim(part);
 }

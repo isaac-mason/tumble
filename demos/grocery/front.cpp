@@ -28,18 +28,7 @@ void Store::entrance() {
         partition({side * 6.1f, 3, ENTRY - .3f}, {4.15f, 6, .2f}, 0x387899);
         for (float x : {4.18f, 6.f, 8.1f})
             panel({side * x, 3, ENTRY - .165f}, .15f, 6, navy);
-        for (int j = 0; j < 3; j++) {
-            float x = side * (4.8f + j * 1.27f);
-            stand({x, .53f, 34.9f}, flower_pot);
-            trim({0, .9f, 0}, {1.3f, 1.56f, 1.3f}, 0x149046, PLANT);
-            for (int k = -1; k <= 1; k++) {
-                trim({k * .34f, 1.66f - .23f * std::abs(k), .15f * k}, {.53f, .51f, .53f},
-                     j == 1 ? yellow
-                     : k    ? red
-                            : cream,
-                     EGG);
-            }
-        }
+        flowers(side);
     }
     decorate({0, 6.43f, ENTRY}, {16.4f, .86f, .64f}, navy);
     panel({0, 6.36f, ENTRY + .36f}, 16.3f, .13f, yellow);
@@ -50,6 +39,22 @@ void Store::entrance() {
         stand({x, .44f, 40.5f}, cart_rail);
     for (float x : {-7.f, 7.f})
         cart(x, -37);
+}
+
+void Store::flowers(float side) {
+    constexpr uint32_t petals[] = {red, cream, red};
+    for (int pot = 0; pot < 3; ++pot) {
+        float x = side * (4.8f + pot * 1.27f);
+        stand({x, .53f, 34.9f}, flower_pot);
+        trim({.center = {0, .9f, 0}, .size = {1.3f, 1.56f, 1.3f}, .color = 0x149046, .mesh = PLANT});
+        for (int k = -1; k <= 1; ++k) {
+            uint32_t color = pot == 1 ? yellow : petals[k + 1];
+            trim({.center = {k * .34f, 1.66f - .23f * std::abs(k), .15f * k},
+                  .size = {.53f, .51f, .53f},
+                  .color = color,
+                  .mesh = EGG});
+        }
+    }
 }
 
 void Store::slide_doors(bool reset) {
@@ -71,7 +76,7 @@ void Store::slide_doors(bool reset) {
     }
 }
 
-void Store::front() {
+void Store::checkout_lanes() {
     constexpr int checkout_count = 5;
     constexpr float checkout_spacing = 5.9f, first_checkout = 10;
     for (int i = 0; i < checkout_count; i++) {
@@ -94,9 +99,9 @@ void Store::front() {
         fixtures.push_back(
             {.body = body, .first = first, .half_size = {1, .75f, 2.5f}, .stock_begin = stock, .stock_end = stock + 1});
         stand({x, .89f, 27.6f}, candy_display);
-        trim({0, 0, -.75f}, {1.72f, 1.58f, .06f}, navy);
+        trim({.center = {0, 0, -.75f}, .size = {1.72f, 1.58f, .06f}, .color = navy});
         for (int j = -2; j <= 2; j++) {
-            trim({j * .34f, .43f, -.8f}, {.29f, .57f, .09f}, j % 2 ? yellow : glass);
+            trim({.center = {j * .34f, .43f, -.8f}, .size = {.29f, .57f, .09f}, .color = j % 2 ? yellow : glass});
         }
         for (int j = -2; j <= 2; j++) {
             for (int k = 0; k < 6; k++)
@@ -104,26 +109,36 @@ void Store::front() {
         }
         stocked();
     }
+}
+
+void Store::self_checkouts() {
     for (float z : {38.f, 42.f})
         for (float x : {14.f, 19.f, 24.f, 29.f}) {
             stand({x, .74f, z}, self_checkout);
-            trim({0, .78f, 0}, {1.87f, .13f, 1.38f}, cream);
-            trim({0, 1.25f, -.27f}, {.94f, .89f, .27f}, navy);
-            trim({0, 1.25f, -.11f}, {.81f, .67f, .06f}, 0x65f7cc);
-            trim({.66f, 1.77f, -.49f}, {.07f, 2, .07f}, navy);
-            trim({.66f, 2.85f, -.49f}, {.28f, .34f, .28f}, 0x49fa86);
+            constexpr Part terminal[] = {
+                {.center = {0, .78f, 0}, .size = {1.87f, .13f, 1.38f}, .color = cream},
+                {.center = {0, 1.25f, -.27f}, .size = {.94f, .89f, .27f}, .color = navy},
+                {.center = {0, 1.25f, -.11f}, .size = {.81f, .67f, .06f}, .color = 0x65f7cc},
+                {.center = {.66f, 1.77f, -.49f}, .size = {.07f, 2, .07f}, .color = navy},
+                {.center = {.66f, 2.85f, -.49f}, .size = {.28f, .34f, .28f}, .color = 0x49fa86},
+            };
+            for (const Part &part : terminal)
+                trim(part);
         }
     marquee({21.5f, 7.6f, 36}, 18, 3.14159f, "SELF CHECKOUT", teal);
     for (float x : {14.f, 29.f})
         decorate({x, 9.5f, 36}, {.11f, 1, .11f}, navy);
+}
+
+void Store::service_desk() {
     for (int i = -1; i <= 1; i++) {
         float z = 30 + i * 4.2f;
         stand({42, .94f, z}, service_counter);
-        trim({0, 1, 0}, {2.6f, .16f, 4.16f}, cream);
-        trim({0, 0, 0}, {2.51f, .25f, 4.f}, yellow);
+        trim({.center = {0, 1, 0}, .size = {2.6f, .16f, 4.16f}, .color = cream});
+        trim({.center = {0, 0, 0}, .size = {2.51f, .25f, 4.f}, .color = yellow});
         if (i == 0) {
-            trim({0, 1.55f, 0}, {.39f, 1, 1.45f}, navy);
-            trim({-.21f, 1.55f, 0}, {.05f, .84f, 1.26f}, glass);
+            trim({.center = {0, 1.55f, 0}, .size = {.39f, 1, 1.45f}, .color = navy});
+            trim({.center = {-.21f, 1.55f, 0}, .size = {.05f, .84f, 1.26f}, .color = glass});
         }
     }
     constexpr Float3 basket_size{.8f, .36f, 1.2f};
