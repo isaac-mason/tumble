@@ -142,21 +142,18 @@ inline Mat4f adjoint(const Mat4f &m) {
 inline float determinant(const Mat4f &m) {
     Float4x4 a;
     store(a, m);
-    const float a00 = a.m[0], a01 = a.m[1], a02 = a.m[2], a03 = a.m[3];
-    const float a10 = a.m[4], a11 = a.m[5], a12 = a.m[6], a13 = a.m[7];
-    const float a20 = a.m[8], a21 = a.m[9], a22 = a.m[10], a23 = a.m[11];
-    const float a30 = a.m[12], a31 = a.m[13], a32 = a.m[14], a33 = a.m[15];
-    const float b0 = a00 * a11 - a01 * a10;
-    const float b1 = a00 * a12 - a02 * a10;
-    const float b2 = a01 * a12 - a02 * a11;
-    const float b3 = a20 * a31 - a21 * a30;
-    const float b4 = a20 * a32 - a22 * a30;
-    const float b5 = a21 * a32 - a22 * a31;
-    const float b6 = a00 * b5 - a01 * b4 + a02 * b3;
-    const float b7 = a10 * b5 - a11 * b4 + a12 * b3;
-    const float b8 = a20 * b2 - a21 * b1 + a22 * b0;
-    const float b9 = a30 * b2 - a31 * b1 + a32 * b0;
-    return a13 * b6 - a03 * b7 + a33 * b8 - a23 * b9;
+    const float m00 = a.m[0], m01 = a.m[1], m02 = a.m[2], m03 = a.m[3];
+    const float m10 = a.m[4], m11 = a.m[5], m12 = a.m[6], m13 = a.m[7];
+    const float m20 = a.m[8], m21 = a.m[9], m22 = a.m[10], m23 = a.m[11];
+    const float m30 = a.m[12], m31 = a.m[13], m32 = a.m[14], m33 = a.m[15];
+    const float a2323 = m22 * m33 - m23 * m32;
+    const float a1323 = m21 * m33 - m23 * m31;
+    const float a1223 = m21 * m32 - m22 * m31;
+    const float a0323 = m20 * m33 - m23 * m30;
+    const float a0223 = m20 * m32 - m22 * m30;
+    const float a0123 = m20 * m31 - m21 * m30;
+    return m00 * (m11 * a2323 - m12 * a1323 + m13 * a1223) - m01 * (m10 * a2323 - m12 * a0323 + m13 * a0223) +
+           m02 * (m10 * a1323 - m11 * a0323 + m13 * a0123) - m03 * (m10 * a1223 - m11 * a0223 + m12 * a0123);
 }
 
 /** a's columns weighted by the lanes of v: a0 v.x + a1 v.y + a2 v.z + a3 v.w, summed in that order. */
