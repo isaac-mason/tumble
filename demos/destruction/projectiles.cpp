@@ -19,7 +19,26 @@ static constexpr Projectile types[] = {{.radius = .14f, .mass = 1, .speed = 90, 
 void City::shoot() {
     if (weapon == REMOTE && placed == MAX_CHARGES) return;
     Shot *shot = nullptr;
-    const Float3 start = eye();
+    const Projectile &type = types[weapon];
+    Ref<Shape> shape = sphere::create({.radius = type.radius});
+    const Float3 origin = eye();
+    const Float3 offset = vec::subtract(muzzle(), origin);
+    auto sweep = cast_shape::create_collector(CollectorKind::CLOSEST);
+    const auto pose = transform::make(vec3f::load(origin), quatf::identity());
+    query::cast_shape(world, sweep, cast_shape::default_settings(), shape, pose, vec3f::load(offset), filter);
+    Float3 start = vec::add(origin, offset);
+    if (const auto *hit = cast_shape::hit(sweep)) {
+        const auto contact = vec3f::scale_and_add(vec3f::load(origin), vec3f::load(offset), hit->fraction);
+        vec3f::store(start, vec3f::scale_and_add(contact, hit->normal, hit->penetration_depth + .01f));
+    }
+
+    auto ray = cast_ray::create_collector(CollectorKind::CLOSEST);
+    const Float3 forward = view.direction();
+    constexpr float reach = 250;
+    query::cast_ray(world, ray, cast_ray::default_settings(), {vec3f::load(origin), vec3f::load(forward), reach}, filter);
+    const auto *hit = cast_ray::hit(ray);
+    const Float3 target = vec::scale_and_add(origin, forward, hit ? reach * hit->fraction : reach);
+    const Float3 direction = vec::normalize(vec::subtract(target, start));
     if (weapon == ROCKET) {
         const int slot = num_rockets++ % MAX_ROCKETS;
         shot = &rockets[slot];
@@ -31,14 +50,13 @@ void City::shoot() {
         shot = &charges[placed++];
     }
 
-    const Projectile &type = types[weapon];
-    Ref<Shape> shape = sphere::create({.radius = type.radius});
     RigidBodySettings settings{};
     settings.shape = shape;
     settings.position = vec3f::load(start);
     settings.motion_type = MotionType::DYNAMIC;
     settings.motion_quality = MotionQuality::LINEAR_CAST;
     settings.object_layer = moving;
+    settings.collision_groups = projectile_group;
     settings.observes_contacts = true;
     settings.gravity_factor = type.gravity;
     settings.mass = type.mass;
@@ -46,7 +64,7 @@ void City::shoot() {
     *shot = {};
     shot->body = rigid_body::create(world, settings);
     shot->fired = fired = tick;
-    rigid_body::set_linear_velocity(world, shot->body, vec3f::scale(vec3f::load(view.direction()), type.speed));
+    rigid_body::set_linear_velocity(world, shot->body, vec3f::scale(vec3f::load(direction), type.speed));
 }
 
 void City::projectiles(unsigned keys) {

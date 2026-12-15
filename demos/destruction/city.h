@@ -76,6 +76,8 @@ struct Stride {
     void update(float speed, bool on_ground, bool sprint);
 };
 
+constexpr uint32_t projectile_group = 1;
+
 struct City {
     tumble::World &world;
     uint32_t moving, fixed;
@@ -105,6 +107,7 @@ struct City {
     void create_player();
     void walk(unsigned keys);
     tumble::Float3 eye() const;
+    tumble::Float3 muzzle() const;
     void knockback(tumble::Float3 center, float radius);
 
     void skyline();

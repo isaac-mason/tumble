@@ -19,12 +19,8 @@ int effects(const Frame &frame, Instance *out) {
         float age = float(frame.tick - trail.last);
         if (age == 0) sprite(trail.end, .84f, 1, 0xffde69, FLAME);
         int steps = int(trail.last - trail.tick + 1);
-        Float3 travel = vec::normalize(vec::subtract(trail.end, trail.start));
-        Float3 side = vec::normalize(vec::cross(travel, {0, 1, 0}));
-        Float3 start = vec::scale_and_add(trail.start, side, .5f);
-        start.y -= .38f;
         for (int i = 1; i < std::min(steps - 1, trail_length); ++i) {
-            Float3 p = vec::lerp(trail.end, start, float(i) / steps);
+            Float3 p = vec::lerp(trail.end, trail.start, float(i) / steps);
             float t = (age + i) / trail_length;
             p.y += .16f * t * t;
             sprite(p, .19f + .36f * t, .85f - t, 0xecd9c6);

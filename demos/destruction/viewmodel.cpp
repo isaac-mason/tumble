@@ -26,24 +26,43 @@ static constexpr Part remote[] = {{.center = {}, .size = {.38f, .37f, .39f}, .co
                                   {.center = {0, .21f, 0}, .size = {.29f, .05f, .31f}, .color = 0x272b42},
                                   {.center = {0, .254f, 0}, .size = {.12f, .038f, .13f}, .color = 0xff6039, .surface = GLOW}};
 
-int viewmodel(const Playback &sample, Aim view, Float3 eye, Instance *out) {
-    const Frame &frame = sample.to;
+static constexpr float scale = .25f;
+
+struct Pose {
+    Float3 origin, tip;
+    Float4 rotation;
+
+    Float3 point(Float3 local) const { return vec::scale_and_add(origin, vec::rotate(rotation, local), scale); }
+};
+
+static Pose pose(Aim view, Float3 eye, Weapon weapon, float sway, float time, uint32_t fired) {
+    const float elapsed = time - fired * STEP;
     constexpr float attack = .09f, cooldown = COOLDOWN * STEP;
-    float elapsed = (float(frame.tick - frame.fired) - (1 - sample.fraction) * (frame.tick - sample.from.tick)) * STEP;
-    float kick = !frame.fired ? 0 : std::clamp(std::min(elapsed / attack, (cooldown - elapsed) / (cooldown - attack)), 0.f, 1.f);
-    float sway = std::lerp(sample.from.sway, frame.sway, sample.fraction);
+    float kick = !fired ? 0 : std::clamp(std::min(elapsed / attack, (cooldown - elapsed) / (cooldown - attack)), 0.f, 1.f);
     Float3 rest = {.5f + sway, -.4f + std::abs(sway) - .22f * kick, -.9f + .22f * kick};
     Float4 camera = vec::quat_multiply(vec::quat_axis_angle({0, 1, 0}, -view.yaw), vec::quat_axis_angle({1, 0, 0}, view.pitch));
     Float4 pitch = vec::quat_axis_angle({1, 0, 0}, .69813f * kick);
-    constexpr float scale = .25f;
+    Float3 end = {0, 0, weapon == ROCKET ? -.31f : weapon == CANNON ? -.44f : -.195f};
+    return {vec::scale_and_add(eye, vec::rotate(camera, rest), scale), end, vec::quat_multiply(camera, pitch)};
+}
+
+Float3 City::muzzle() const {
+    const Pose held = pose(view, eye(), weapon, stride.sway, tick * STEP, fired);
+    return held.point(held.tip);
+}
+
+int viewmodel(const Playback &sample, Aim view, Float3 eye, Instance *out) {
+    const Frame &frame = sample.to;
+    const float time = std::lerp(float(sample.from.tick), float(frame.tick), sample.fraction) * STEP;
+    const float sway = std::lerp(sample.from.sway, frame.sway, sample.fraction);
+    const Pose held = pose(view, eye, frame.weapon, sway, time, frame.fired);
     int count = 0;
     auto draw = [&](const auto &parts) {
         for (const Part &part : parts) {
             Instance &item = out[count++];
             item = model(part);
-            Float3 local = vec::add(rest, vec::rotate(pitch, part.center));
-            item.position = vec::scale_and_add(eye, vec::rotate(camera, local), scale);
-            item.rotation = vec::quat_multiply(camera, pitch);
+            item.position = held.point(part.center);
+            item.rotation = held.rotation;
             if (part.mesh == DRUM) item.rotation = vec::quat_multiply(item.rotation, vec::quat_axis_angle({1, 0, 0}, -1.570796f));
             item.size = vec::scale(item.size, scale);
         }
@@ -53,6 +72,12 @@ int viewmodel(const Playback &sample, Aim view, Float3 eye, Instance *out) {
     case CANNON: draw(cannon); break;
     case REMOTE: draw(remote); break;
     default: break;
+    }
+    const float age = time - frame.fired * STEP;
+    if (frame.fired && age >= 0 && age < .1f && frame.weapon != REMOTE) {
+        const float size = .12f * (1 - age / .1f);
+        out[count++] = model({.center = held.point(held.tip), .size = {size, size, size},
+                              .color = 0xffcf48, .surface = GLOW, .mesh = BALL});
     }
     return count;
 }
