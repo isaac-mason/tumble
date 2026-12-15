@@ -35,9 +35,7 @@ struct QuadTree {
         /** this part of the tree changed since the last rebuild; if not, a rebuild grafts it as one unit */
         uint32_t is_changed : 1;
         uint32_t leaf_count : 31;
-        uint32_t moved_children;
-        /** moved_children holds only while this is the tree's moved_stamp */
-        uint32_t moved_stamp;
+        uint64_t moved_children;
     };
 
     struct BuildEntry {

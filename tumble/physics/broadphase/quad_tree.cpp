@@ -30,11 +30,12 @@ static void init_node(QuadTree::Node &node, bool is_changed) {
     node.moved_children = 0;
 }
 
-static uint32_t moved_lanes(const QuadTree &tree, const QuadTree::Node &node) { return node.moved_stamp == tree.moved_stamp ? node.moved_children : 0u; }
+static uint32_t moved_lanes(const QuadTree &tree, const QuadTree::Node &node) {
+    return node.moved_children >> 32 == tree.moved_stamp ? (uint32_t)node.moved_children : 0u;
+}
 
 static void set_moved_lanes(const QuadTree &tree, QuadTree::Node &node, uint32_t lanes) {
-    node.moved_children = lanes;
-    node.moved_stamp = tree.moved_stamp;
+    node.moved_children = ((uint64_t)tree.moved_stamp << 32) | lanes;
 }
 
 static AABox get_child_bounds(const QuadTree::Node &node, uint32_t child_index) {
@@ -112,7 +113,7 @@ static uint32_t allocate_node(QuadTree &tree, bool is_changed) {
         tree.nodes.push({});
     }
     init_node(tree.nodes[index], is_changed);
-    tree.nodes[index].moved_stamp = tree.moved_stamp;
+    set_moved_lanes(tree, tree.nodes[index], 0);
     return index;
 }
 
@@ -220,7 +221,7 @@ static void create_new_root(QuadTree &tree, RigidBody *body, const AABox &leaf_b
     tree.root_node = new_root_index;
     set_body_location(*body, new_root_index, 1);
     root.parent_node_index = new_root_index;
-    new_root.moved_children = (moved_lanes(tree, root) != 0 ? 1u : 0u) | 2u;
+    set_moved_lanes(tree, new_root, (moved_lanes(tree, root) != 0 ? 1u : 0u) | 2u);
     tree.num_bodies++;
 }
 
@@ -255,14 +256,14 @@ void remove(QuadTree &tree, RigidBody *body) {
     tree.num_bodies--;
 }
 
-static void replace_leaf(QuadTree &tree, const RigidBody *body, const AABox &new_bounds, bool widening) {
+static void replace_leaf(QuadTree &tree, const RigidBody *body, const AABox &new_bounds) {
     uint32_t node_index, child_index;
     get_body_location(*body, node_index, child_index);
     QuadTree::Node &node = tree.nodes[node_index];
 
     // the fat box is replaced, so the persistent pairs see where the body is now, then the ancestors widen to fit
     set_child_bounds(node, child_index, new_bounds);
-    widen_and_mark_moved(tree, node_index, child_index, new_bounds, widening);
+    widen_and_mark_moved(tree, node_index, child_index, new_bounds, true);
     tree.dirty = true;
 }
 
@@ -278,34 +279,52 @@ bool prepare_move(AABox &fat_bounds, const QuadTree &tree, const RigidBody *body
 bool update(QuadTree &tree, const RigidBody *body, const BodySim &sim) {
     AABox fat_bounds;
     if (!prepare_move(fat_bounds, tree, body, sim)) return false;
-    replace_leaf(tree, body, fat_bounds, true);
+    replace_leaf(tree, body, fat_bounds);
     return true;
 }
 
-void move_escaped(QuadTree &tree, const RigidBody *body, const AABox &fat_bounds) { replace_leaf(tree, body, fat_bounds, false); }
+static void mark_path(QuadTree &tree, uint32_t index, uint32_t child_index) {
+    const uint64_t stamp = (uint64_t)tree.moved_stamp << 32;
+    for (;;) {
+        QuadTree::Node &node = tree.nodes[index];
+        uint64_t old = __atomic_load_n(&node.moved_children, __ATOMIC_RELAXED);
+        uint32_t moved;
+        do {
+            moved = old >> 32 == tree.moved_stamp ? (uint32_t)old : 0;
+            const uint64_t next = stamp | moved | (1u << child_index);
+            if (old == next) return;
+            if (__atomic_compare_exchange_n(&node.moved_children, &old, next, true, __ATOMIC_RELAXED, __ATOMIC_RELAXED)) break;
+        } while (true);
+        const uint32_t parent = node.parent_node_index;
+        if (moved || parent == INVALID_NODE_INDEX) return;
+        child_index = child_slot(tree.nodes[parent], index);
+        index = parent;
+    }
+}
+
+void move_escaped(QuadTree &tree, const RigidBody *body, const AABox &fat_bounds) {
+    uint32_t index, child;
+    get_body_location(*body, index, child);
+    set_child_bounds(tree.nodes[index], child, fat_bounds);
+    mark_path(tree, index, child);
+}
 
 void mark_moved(QuadTree &tree, const RigidBody *body) {
     if (body->broadphase_node == -1) return;
-    uint32_t index, child_index;
-    get_body_location(*body, index, child_index);
-    for (;;) {
-        QuadTree::Node &node = tree.nodes[index];
-        const uint32_t was_moved = moved_lanes(tree, node);
-        set_moved_lanes(tree, node, was_moved | (1u << child_index));
-        const uint32_t parent_index = node.parent_node_index;
-        if (was_moved != 0 || parent_index == INVALID_NODE_INDEX) return;
-        child_index = child_slot(tree.nodes[parent_index], index);
-        index = parent_index;
-    }
+    uint32_t index, child;
+    get_body_location(*body, index, child);
+    mark_path(tree, index, child);
 }
 
 void refit(QuadTree &tree) {
     if (moved_lanes(tree, tree.nodes[tree.root_node]) == 0) return;
+    tree.dirty = true;
     collections::Array<uint32_t> &order = tree.refit_order;
     order.length = 0;
     order.push(tree.root_node);
     for (uint32_t i = 0; i < order.length; i++) {
-        const QuadTree::Node &node = tree.nodes[order[i]];
+        QuadTree::Node &node = tree.nodes[order[i]];
+        node.is_changed = 1;
         uint32_t mask = moved_lanes(tree, node);
         while (mask != 0) {
             const uint32_t lane = bits::count_trailing_zeros(mask);
@@ -547,7 +566,7 @@ static QuadTree::NodeId update_prepare(QuadTree &tree, const Bodies &bodies) {
         root.leaf_count = 1;
         root.child_node_id[0] = root_id;
         set_body_location(*bodies.pool[root_id], root_index, 0);
-        if (bodies.pool[root_id]->in_move_set) root.moved_children = 1u;
+        if (bodies.pool[root_id]->in_move_set) set_moved_lanes(tree, root, 1u);
         root_id = from_node_index(root_index);
     }
     return root_id;

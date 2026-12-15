@@ -37,11 +37,7 @@ struct CollideOutput {
 };
 
 struct FinishOutput {
-    struct Move {
-        uint32_t body_index;
-        AABox fat_bounds;
-    };
-    collections::Array<Move> escaped;
+    collections::Array<uint32_t> escaped;
     collections::Array<CCD::Body> ccd_bodies;
     collections::Array<CCD::Turn> turns;
     uint32_t downgraded = 0;

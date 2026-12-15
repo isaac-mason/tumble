@@ -583,7 +583,13 @@ static constexpr uint32_t FINISH_MIN_RANGE = 16;
 static void finish_body(FinishOutput &out, World &world, RigidBody *body, BodySim &sim) {
     rigid_body_step::derive_transform(*body, sim);
     AABox fat_bounds;
-    if (broadphase::prepare_move(fat_bounds, world.broadphase, body, sim)) out.escaped.push({body->index, fat_bounds});
+    if (broadphase::prepare_move(fat_bounds, world.broadphase, body, sim)) {
+        broadphase::move_escaped(world.broadphase, body, fat_bounds);
+        if (!body->in_move_set) {
+            body->in_move_set = true;
+            out.escaped.push(body->index);
+        }
+    }
     islands::finish_body(out, world.islands, body, sim, world.settings, world.delta_time);
 }
 
@@ -642,12 +648,7 @@ static void finish_range(FinishOutput &out, World &world, const BodyState *state
 }
 
 static void apply_finish(World &world, FinishOutput &out) {
-    for (uint32_t i = 0; i < out.escaped.length; i++) {
-        RigidBody *body = world.bodies.pool[out.escaped[i].body_index];
-        broadphase::move_escaped(world.broadphase, body, out.escaped[i].fat_bounds);
-        pairs::mark_moved(world.pairs, *body);
-    }
-    out.escaped.length = 0;
+    concatenate(world.pairs.moved, out.escaped);
     islands::merge_finish(world.islands, out);
 }
 
