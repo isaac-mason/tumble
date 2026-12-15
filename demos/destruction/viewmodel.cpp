@@ -75,9 +75,10 @@ int viewmodel(const Playback &sample, Aim view, Float3 eye, Instance *out) {
     }
     const float age = time - frame.fired * STEP;
     if (frame.fired && age >= 0 && age < .1f && frame.weapon != REMOTE) {
-        const float size = .12f * (1 - age / .1f);
-        out[count++] = model({.center = held.point(held.tip), .size = {size, size, size},
-                              .color = 0xffcf48, .surface = GLOW, .mesh = BALL});
+        const float size = .18f * (1 - age / .1f);
+        const Float3 center = vec::add(held.tip, {0, 0, -size / scale});
+        out[count++] = model({.center = held.point(center), .size = {size, size, 2 * size},
+                              .color = 0xffcf48, .surface = GLOW, .mesh = BALL, .rotation = held.rotation});
     }
     return count;
 }
