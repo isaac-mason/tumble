@@ -45,7 +45,7 @@ static float strength(const Instance &item) {
     case WINDOW:
     case LIT_WINDOW: return 16000;
     case BRICKS: return 42000;
-    default: return 95000;
+    default: return 130000;
     }
 }
 
