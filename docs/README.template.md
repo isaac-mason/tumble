@@ -33,10 +33,10 @@ Try these multithreaded C++ demos in a browser with WebGPU.
 | [Wizard][Wizard] | [Racing][Racing] |
 | [![Wizard](./website/public/demos/wizard.jpg)][Wizard] | [![Racing](./website/public/demos/racing.jpg)][Racing] |
 
-[Grocery]: https://isaac-mason.github.io/tumble/demos/grocery/
-[Destruction]: https://isaac-mason.github.io/tumble/demos/destruction/
-[Wizard]: https://isaac-mason.github.io/tumble/demos/wizard/
-[Racing]: https://isaac-mason.github.io/tumble/demos/racing/
+[Grocery]: https://isaac-mason.github.io/tumble/next/demos/grocery/
+[Destruction]: https://isaac-mason.github.io/tumble/next/demos/destruction/
+[Wizard]: https://isaac-mason.github.io/tumble/next/demos/wizard/
+[Racing]: https://isaac-mason.github.io/tumble/next/demos/racing/
 
 **Samples**
 
