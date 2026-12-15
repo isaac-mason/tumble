@@ -28,11 +28,12 @@ void Store::create_truck() {
                                        .friction = 0.16f,
                                        .observes_contacts = true,
                                        .mass = truck_mass});
-    ++bodies;
     rigid_body::sleep(world, truck);
 }
 
-static Vec3f mount(int i) { return vec3f::make(i % 2 ? half_track : -half_track, 0, i < 2 ? wheelbase_front : wheelbase_rear); }
+static Vec3f mount(int i) {
+    return vec3f::make(i % 2 ? half_track : -half_track, 0, i < 2 ? wheelbase_front : wheelbase_rear);
+}
 
 void Store::drive(unsigned keys) {
     if (keys & RESET) {
@@ -58,35 +59,42 @@ void Store::drive(unsigned keys) {
     steer += (turn * 0.63f / (1 + 0.04f * std::abs(speed)) - steer) * 0.2f;
     spin -= speed * STEP / wheel_radius;
     const bool brake = keys & BRAKE;
-    const float drive = brake ? scalar::clamp(-speed * 6, -23, 23) : gas * 16 - speed * (gas ? .56f : .85f);
+    constexpr float acceleration = 16, max_braking = 23;
+    const float drag = gas ? .56f : .85f;
+    const float drive = brake ? scalar::clamp(-speed * 6, -max_braking, max_braking) : gas * acceleration - speed * drag;
 
-    const Vec3f down = vec3f::negate(vec3f::axis_y());
     for (int i = 0; i < wheel_count; ++i) {
-        const bool rear = i >= 2;
         const Vec3f origin = vec3f::add(center, vec3f::transform_quat(mount(i), rotation));
-        cast_ray::reset(ray);
-        query::cast_ray(world, ray, cast_ray::default_settings(), {origin, down, suspension_length}, road);
-        const CastRayHit *hit = cast_ray::hit(ray);
-        if (!hit) {
-            travel[i] = suspension_length;
-            continue;
-        }
-        travel[i] = suspension_length * hit->fraction;
-        const Vec3f velocity = rigid_body::get_velocity_at_point(world, truck, origin);
-        const float spring = scalar::clamp((spring_rest - travel[i]) * spring_rate - vec3f::y(velocity) * damping, 0, 45);
-
-        const Quatf wheel = quatf::multiply(rotation, quatf::set_axis_angle(vec3f::axis_y(), rear ? 0 : steer));
-        const Vec3f axle = vec3f::transform_quat(vec3f::axis_x(), wheel);
-        const Vec3f direction = vec3f::cross(vec3f::axis_y(), axle);
-        const float sideways = vec3f::dot(velocity, axle);
-        if (rear && ((brake && std::abs(speed) > 1.5f) || std::abs(sideways) > 1.2f)) sliding = true;
-        const float grip = brake && rear ? 3 : 26;
-        const float lateral = scalar::clamp(-sideways * 14, -grip, grip);
-
-        Vec3f force = vec3f::scale_and_add(vec3f::scale(axle, lateral), direction, drive);
-        force = vec3f::with_y(force, spring);
-        rigid_body::add_impulse_at_position(world, truck, vec3f::scale(force, truck_mass * STEP / wheel_count), origin);
+        apply_wheel_forces(i, origin, rotation, drive, brake);
     }
+}
+
+void Store::apply_wheel_forces(int i, Vec3f origin, Quatf rotation, float drive, bool brake) {
+    const bool rear = i >= 2;
+    const Vec3f down = vec3f::negate(vec3f::axis_y());
+    cast_ray::reset(ray);
+    query::cast_ray(world, ray, cast_ray::default_settings(), {origin, down, suspension_length}, road);
+    const CastRayHit *hit = cast_ray::hit(ray);
+    if (!hit) {
+        travel[i] = suspension_length;
+        return;
+    }
+    travel[i] = suspension_length * hit->fraction;
+    const Vec3f velocity = rigid_body::get_velocity_at_point(world, truck, origin);
+    const float compression = spring_rest - travel[i];
+    const float spring = scalar::clamp(compression * spring_rate - vec3f::y(velocity) * damping, 0, 45);
+
+    const Quatf wheel = quatf::multiply(rotation, quatf::set_axis_angle(vec3f::axis_y(), rear ? 0 : steer));
+    const Vec3f axle = vec3f::transform_quat(vec3f::axis_x(), wheel);
+    const Vec3f direction = vec3f::cross(vec3f::axis_y(), axle);
+    const float sideways = vec3f::dot(velocity, axle);
+    if (rear && ((brake && approach_speed > 1.5f) || std::abs(sideways) > 1.2f)) sliding = true;
+    const float grip = brake && rear ? 3 : 26;
+    const float lateral = scalar::clamp(-sideways * 14, -grip, grip);
+
+    Vec3f force = vec3f::scale_and_add(vec3f::scale(axle, lateral), direction, drive);
+    force = vec3f::with_y(force, spring);
+    rigid_body::add_impulse_at_position(world, truck, vec3f::scale(force, truck_mass * STEP / wheel_count), origin);
 }
 
 void Store::snapshot_truck(Frame &frame) const {

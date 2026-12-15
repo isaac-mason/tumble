@@ -13,7 +13,6 @@ void Store::entrance() {
                                                  .object_layer = moving,
                                                  .motion_type = MotionType::KINEMATIC,
                                                  .position = vec3f::make(side * (2 + opening), 3, ENTRY)});
-        ++bodies;
         doors[i] = body;
         size_t first = objects.size();
         decorate({0, 0, 0}, {3.76f, 5.76f, .16f}, glass);

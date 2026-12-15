@@ -27,7 +27,6 @@ struct Store {
 
     tumble::World &world;
     uint32_t moving, fixed;
-    int bodies = 0;
     Products goods;
     std::vector<Object> objects;
     std::vector<Fixture> fixtures;
@@ -50,14 +49,16 @@ struct Store {
 
     Store(tumble::World &world, uint32_t moving, uint32_t fixed);
     void drive(unsigned keys);
+    void apply_wheel_forces(int index, tumble::Vec3f origin, tumble::Quatf rotation, float drive, bool brake);
     void slide_doors(bool reset);
     void collapse_displays();
+    void tip_rack(tumble::BodyId body);
     void record_impacts();
     void snapshot(Frame &frame) const;
     void snapshot_truck(Frame &frame) const;
 
     void create_truck();
-    void build();
+    void build_shell();
     void interior();
     void aisles();
     void promotions();
@@ -88,6 +89,7 @@ struct Store {
     void panel(tumble::Float3 p, float width, float height, uint32_t color);
     void decorate(tumble::Float3 p, tumble::Float3 size, uint32_t color, Mesh mesh = CUBE);
 
+    tumble::BodyId fixed_box(tumble::Float3 position, tumble::Float3 size);
     tumble::BodyId spawn(tumble::Shape *shape, tumble::Float3 p, float mass,
                          tumble::MotionQuality quality = tumble::MotionQuality::LINEAR_CAST);
     tumble::BodyId prop(tumble::Shape *shape, tumble::Float3 p, tumble::Float3 size, uint32_t color, Mesh mesh, float mass);

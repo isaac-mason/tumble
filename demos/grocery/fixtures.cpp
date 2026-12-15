@@ -4,7 +4,7 @@ using namespace tumble;
 using namespace layout;
 
 void Store::partition(Float3 p, Float3 size, uint32_t color) {
-    auto body = spawn(block(size), p, 0);
+    auto body = fixed_box(p, size);
     size_t first = objects.size();
     decorate(p, size, color);
     fixtures.push_back({.body = body, .first = first, .half_size = {size.x * .5f, size.y * .5f, size.z * .5f}});

@@ -6,27 +6,9 @@ using namespace layout;
 Store::Store(World &world, uint32_t moving, uint32_t fixed)
     : world(world), moving(moving), fixed(fixed), road(filter::create(world.settings.layers)),
       ray(cast_ray::create_collector(CollectorKind::CLOSEST)) {
-    build();
-    create_truck();
-    views.resize(world.bodies.pool.length);
-    for (auto it = objects.rbegin(); it != objects.rend(); ++it) {
-        if (it->body != body_id::INVALID_BODY_ID) views[body_id::index(it->body)].mesh = it->instance.mesh;
-    }
-}
-
-void Store::build() {
     objects.reserve(20000);
     interior();
-    auto wall = [&](Float3 p, Float3 size, uint32_t color, Mesh mesh = CUBE) {
-        spawn(block(size), p, 0);
-        decorate(p, size, color, mesh);
-    };
-    wall({0, -.5f, 0}, {span + 2, 1, span + 2}, 0xffebce, FLOOR);
-    for (float side : {-1.f, 1.f}) {
-        wall({side * (WALL + .5f), 5, 0}, {1, ceiling_height, span + 2}, 0x8ad6cc);
-        wall({0, 5, side * (WALL + .5f)}, {span, ceiling_height, 1}, 0x8ad6cc);
-    }
-    ceiling = spawn(block({span, .4f, span}), {0, 10.2f, 0}, 0);
+    build_shell();
     entrance();
     front();
     produce();
@@ -35,6 +17,25 @@ void Store::build() {
     receiving();
     aisles();
     promotions();
+    create_truck();
+
+    views.resize(world.bodies.pool.length);
+    for (auto it = objects.rbegin(); it != objects.rend(); ++it) {
+        if (it->body != body_id::INVALID_BODY_ID) views[body_id::index(it->body)].mesh = it->instance.mesh;
+    }
+}
+
+void Store::build_shell() {
+    auto wall = [&](Float3 p, Float3 size, uint32_t color, Mesh mesh = CUBE) {
+        fixed_box(p, size);
+        decorate(p, size, color, mesh);
+    };
+    wall({0, -.5f, 0}, {span + 2, 1, span + 2}, 0xffebce, FLOOR);
+    for (float side : {-1.f, 1.f}) {
+        wall({side * (WALL + .5f), 5, 0}, {1, ceiling_height, span + 2}, 0x8ad6cc);
+        wall({0, 5, side * (WALL + .5f)}, {span, ceiling_height, 1}, 0x8ad6cc);
+    }
+    ceiling = fixed_box({0, 10.2f, 0}, {span, .4f, span});
 }
 
 static uint32_t rgba(uint32_t rgb) { return (rgb & 0xff00ff00) | (rgb & 255) << 16 | ((rgb >> 16) & 255); }
@@ -43,21 +44,26 @@ void Store::decorate(Float3 p, Float3 size, uint32_t color, Mesh mesh) {
     objects.push_back({body_id::INVALID_BODY_ID, {p, {0, 0, 0, 1}, size, rgba(color), mesh}});
 }
 
-BodyId Store::spawn(Shape *shape, Float3 p, float mass, MotionQuality quality) {
-    ++bodies;
-    RigidBodySettings body{};
-    body.shape = shape;
-    body.position = vec3f::load(p);
-    const bool dynamic = mass > 0;
-    body.object_layer = dynamic ? moving : fixed;
-    body.motion_type = dynamic ? MotionType::DYNAMIC : MotionType::STATIC;
-    body.motion_quality = dynamic ? quality : MotionQuality::DISCRETE;
-    body.mass = dynamic ? mass : -1;
-    body.observes_contacts = dynamic;
-    body.friction = 0.42f;
-    body.restitution = dynamic ? 0.28f : 0;
-    body.angular_damping = 0.6f;
-    return rigid_body::create(world, body);
+BodyId Store::fixed_box(Float3 position, Float3 size) {
+    return rigid_body::create(world, {.shape = block(size),
+                                      .object_layer = fixed,
+                                      .motion_type = MotionType::STATIC,
+                                      .position = vec3f::load(position),
+                                      .angular_damping = .6f,
+                                      .friction = .42f});
+}
+
+BodyId Store::spawn(Shape *shape, Float3 position, float mass, MotionQuality quality) {
+    return rigid_body::create(world, {.shape = shape,
+                                      .object_layer = moving,
+                                      .motion_type = MotionType::DYNAMIC,
+                                      .position = vec3f::load(position),
+                                      .motion_quality = quality,
+                                      .angular_damping = .6f,
+                                      .friction = .42f,
+                                      .restitution = .28f,
+                                      .observes_contacts = true,
+                                      .mass = mass});
 }
 
 void Store::attach(BodyId body, size_t begin) {
@@ -68,7 +74,8 @@ void Store::attach(BodyId body, size_t begin) {
 
 BodyId Store::prop(Shape *shape, Float3 p, Float3 size, uint32_t color, Mesh mesh, float mass) {
     BodyId body = spawn(shape, p, mass);
-    objects.push_back({body, {{}, {0, 0, 0, 1}, size, rgba(color), mesh}});
+    decorate({}, size, color, mesh);
+    objects.back().body = body;
     rigid_body::sleep(world, body);
     return body;
 }
@@ -119,7 +126,7 @@ BodyId Store::put(Product &item, float x, float bottom, float z, uint32_t color)
 void Store::snapshot(Frame &frame) const {
     frame.impacts = impacts;
     frame.sliding = sliding;
-    frame.bodies = bodies;
+    frame.bodies = int(views.size());
     frame.awake = world::get_num_active_bodies(world);
     frame.count = 0;
     snapshot_truck(frame);
