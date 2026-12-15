@@ -72,41 +72,22 @@ inline Float4x4 &transpose(Float4x4 &out, const Float4x4 &a) {
 
 /** false, out untouched, for a singular matrix. */
 inline bool invert(Float4x4 &out, const Float4x4 &a) {
-    const float a00 = a.m[0], a01 = a.m[1], a02 = a.m[2], a03 = a.m[3];
-    const float a10 = a.m[4], a11 = a.m[5], a12 = a.m[6], a13 = a.m[7];
-    const float a20 = a.m[8], a21 = a.m[9], a22 = a.m[10], a23 = a.m[11];
-    const float a30 = a.m[12], a31 = a.m[13], a32 = a.m[14], a33 = a.m[15];
-    const float b00 = a00 * a11 - a01 * a10;
-    const float b01 = a00 * a12 - a02 * a10;
-    const float b02 = a00 * a13 - a03 * a10;
-    const float b03 = a01 * a12 - a02 * a11;
-    const float b04 = a01 * a13 - a03 * a11;
-    const float b05 = a02 * a13 - a03 * a12;
-    const float b06 = a20 * a31 - a21 * a30;
-    const float b07 = a20 * a32 - a22 * a30;
-    const float b08 = a20 * a33 - a23 * a30;
-    const float b09 = a21 * a32 - a22 * a31;
-    const float b10 = a21 * a33 - a23 * a31;
-    const float b11 = a22 * a33 - a23 * a32;
-    float det = b00 * b11 - b01 * b10 + b02 * b09 + b03 * b08 - b04 * b07 + b05 * b06;
+    Float4x4 inv;
+    for (int i = 0; i < 4; i++) {
+        const float *x = &a.m[i == 0 ? 4 : 0];
+        const float *y = &a.m[i <= 1 ? 8 : 4];
+        const float *z = &a.m[i <= 2 ? 12 : 8];
+        const auto minor = [&](int j, int k) { return y[j] * z[k] - z[j] * y[k]; };
+        const float sign = i % 2 == 0 ? 1.0f : -1.0f;
+        inv.m[i] = sign * (x[1] * minor(2, 3) - x[2] * minor(1, 3) + x[3] * minor(1, 2));
+        inv.m[i + 4] = -sign * (x[0] * minor(2, 3) - x[2] * minor(0, 3) + x[3] * minor(0, 2));
+        inv.m[i + 8] = sign * (x[0] * minor(1, 3) - x[1] * minor(0, 3) + x[3] * minor(0, 1));
+        inv.m[i + 12] = -sign * (x[0] * minor(1, 2) - x[1] * minor(0, 2) + x[2] * minor(0, 1));
+    }
+    const float det = a.m[0] * inv.m[0] + a.m[1] * inv.m[4] + a.m[2] * inv.m[8] + a.m[3] * inv.m[12];
     if (det == 0.0f) return false;
-    det = 1.0f / det;
-    out.m[0] = (a11 * b11 - a12 * b10 + a13 * b09) * det;
-    out.m[1] = (a02 * b10 - a01 * b11 - a03 * b09) * det;
-    out.m[2] = (a31 * b05 - a32 * b04 + a33 * b03) * det;
-    out.m[3] = (a22 * b04 - a21 * b05 - a23 * b03) * det;
-    out.m[4] = (a12 * b08 - a10 * b11 - a13 * b07) * det;
-    out.m[5] = (a00 * b11 - a02 * b08 + a03 * b07) * det;
-    out.m[6] = (a32 * b02 - a30 * b05 - a33 * b01) * det;
-    out.m[7] = (a20 * b05 - a22 * b02 + a23 * b01) * det;
-    out.m[8] = (a10 * b10 - a11 * b08 + a13 * b06) * det;
-    out.m[9] = (a01 * b08 - a00 * b10 - a03 * b06) * det;
-    out.m[10] = (a30 * b04 - a31 * b02 + a33 * b00) * det;
-    out.m[11] = (a21 * b02 - a20 * b04 - a23 * b00) * det;
-    out.m[12] = (a11 * b07 - a10 * b09 - a12 * b06) * det;
-    out.m[13] = (a00 * b09 - a01 * b07 + a02 * b06) * det;
-    out.m[14] = (a31 * b01 - a30 * b03 - a32 * b00) * det;
-    out.m[15] = (a20 * b03 - a21 * b01 + a22 * b00) * det;
+    const float inv_det = 1.0f / det;
+    for (int i = 0; i < 16; i++) out.m[i] = inv.m[i] * inv_det;
     return true;
 }
 
@@ -125,31 +106,6 @@ inline bool invert3x3(Float4x4 &out, const Float4x4 &a) {
         (a22 * a00 - a02 * a20) * det, (-a12 * a00 + a02 * a10) * det, 0, b21 * det, (-a21 * a00 + a01 * a20) * det,
         (a11 * a00 - a01 * a10) * det, 0, 0, 0, 0, 1);
     return true;
-}
-
-inline Float4x4 &adjoint(Float4x4 &out, const Float4x4 &a) {
-    const float a00 = a.m[0], a01 = a.m[1], a02 = a.m[2], a03 = a.m[3];
-    const float a10 = a.m[4], a11 = a.m[5], a12 = a.m[6], a13 = a.m[7];
-    const float a20 = a.m[8], a21 = a.m[9], a22 = a.m[10], a23 = a.m[11];
-    const float a30 = a.m[12], a31 = a.m[13], a32 = a.m[14], a33 = a.m[15];
-    const float b00 = a00 * a11 - a01 * a10;
-    const float b01 = a00 * a12 - a02 * a10;
-    const float b02 = a00 * a13 - a03 * a10;
-    const float b03 = a01 * a12 - a02 * a11;
-    const float b04 = a01 * a13 - a03 * a11;
-    const float b05 = a02 * a13 - a03 * a12;
-    const float b06 = a20 * a31 - a21 * a30;
-    const float b07 = a20 * a32 - a22 * a30;
-    const float b08 = a20 * a33 - a23 * a30;
-    const float b09 = a21 * a32 - a22 * a31;
-    const float b10 = a21 * a33 - a23 * a31;
-    const float b11 = a22 * a33 - a23 * a32;
-    return set(out, a11 * b11 - a12 * b10 + a13 * b09, a02 * b10 - a01 * b11 - a03 * b09, a31 * b05 - a32 * b04 + a33 * b03,
-               a22 * b04 - a21 * b05 - a23 * b03, a12 * b08 - a10 * b11 - a13 * b07, a00 * b11 - a02 * b08 + a03 * b07,
-               a32 * b02 - a30 * b05 - a33 * b01, a20 * b05 - a22 * b02 + a23 * b01, a10 * b10 - a11 * b08 + a13 * b06,
-               a01 * b08 - a00 * b10 - a03 * b06, a30 * b04 - a31 * b02 + a33 * b00, a21 * b02 - a20 * b04 - a23 * b00,
-               a11 * b07 - a10 * b09 - a12 * b06, a00 * b09 - a01 * b07 + a02 * b06, a31 * b01 - a30 * b03 - a32 * b00,
-               a20 * b03 - a21 * b01 + a22 * b00);
 }
 
 inline float determinant(const Float4x4 &a) {
@@ -225,37 +181,20 @@ inline Float3 &multiply3x3_vec(Float3 &out, const Float4x4 &mat, const Float3 &v
     return out;
 }
 
-/** the matrix whose product with u is v x u. */
-inline Float4x4 &cross_product_matrix(Float4x4 &out, const Float3 &v) {
-    return set(out, 0, v.z, -v.y, 0, -v.z, 0, v.x, 0, v.y, -v.x, 0, 0, 0, 0, 0, 1);
-}
-
 /** a translated by v (a * T(v)). */
 inline Float4x4 &translate(Float4x4 &out, const Float4x4 &a, const Float3 &v) {
-    const V128 a0 = col(a, 0), a1 = col(a, 1), a2 = col(a, 2), a3 = col(a, 3);
-    if (&a != &out) {
-        set_col(out, 0, a0);
-        set_col(out, 1, a1);
-        set_col(out, 2, a2);
-    }
-    V128 r = v4f::mul_add(a0, v4f::splat(v.x), a3);
-    r = v4f::mul_add(a1, v4f::splat(v.y), r);
-    r = v4f::mul_add(a2, v4f::splat(v.z), r);
-    set_col(out, 3, r);
-    return out;
-}
-
-/** a scaled by v (a * S(v)). */
-inline Float4x4 &scale(Float4x4 &out, const Float4x4 &a, const Float3 &v) {
-    set_col(out, 0, v4f::mul(col(a, 0), v4f::splat(v.x)));
-    set_col(out, 1, v4f::mul(col(a, 1), v4f::splat(v.y)));
-    set_col(out, 2, v4f::mul(col(a, 2), v4f::splat(v.z)));
-    if (&a != &out) set_col(out, 3, col(a, 3));
-    return out;
+    const Float4x4 t = from_values(1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, v.x, v.y, v.z, 1);
+    return multiply(out, a, t);
 }
 
 inline Float4x4 &from_scaling(Float4x4 &out, const Float3 &v) {
     return set(out, v.x, 0, 0, 0, 0, v.y, 0, 0, 0, 0, v.z, 0, 0, 0, 0, 1);
+}
+
+/** a scaled by v (a * S(v)). */
+inline Float4x4 &scale(Float4x4 &out, const Float4x4 &a, const Float3 &v) {
+    Float4x4 s;
+    return multiply(out, a, from_scaling(s, v));
 }
 
 inline Float4x4 &from_rotation_translation(Float4x4 &out, const Float4 &q, const Float3 &v) {
@@ -275,14 +214,12 @@ inline Float3 &get_translation(Float3 &out, const Float4x4 &mat) {
 }
 
 inline Float4x4 &from_rotation_translation_scale(Float4x4 &out, const Float4 &q, const Float3 &v, const Float3 &s) {
-    const float x2 = q.x + q.x, y2 = q.y + q.y, z2 = q.z + q.z;
-    const float xx = q.x * x2, xy = q.x * y2, xz = q.x * z2;
-    const float yy = q.y * y2, yz = q.y * z2, zz = q.z * z2;
-    const float wx = q.w * x2, wy = q.w * y2, wz = q.w * z2;
-    set_col(out, 0, v4f::mul(v4f::make(1.0f - (yy + zz), xy + wz, xz - wy, 0.0f), v4f::splat(s.x)));
-    set_col(out, 1, v4f::mul(v4f::make(xy - wz, 1.0f - (xx + zz), yz + wx, 0.0f), v4f::splat(s.y)));
-    set_col(out, 2, v4f::mul(v4f::make(xz + wy, yz - wx, 1.0f - (xx + yy), 0.0f), v4f::splat(s.z)));
-    set_col(out, 3, v4f::make(v.x, v.y, v.z, 1.0f));
+    from_rotation_translation(out, q, v);
+    for (int i = 0; i < 3; i++) {
+        out.m[i] *= s.x;
+        out.m[i + 4] *= s.y;
+        out.m[i + 8] *= s.z;
+    }
     return out;
 }
 

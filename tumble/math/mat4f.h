@@ -60,35 +60,33 @@ inline Mat4f transpose(const Mat4f &a) {
 
 /** false, out untouched, for a singular matrix. */
 inline bool invert(Mat4f &out, const Mat4f &m) {
-    Float4x4 a;
-    store(a, m);
-    const float a00 = a.m[0], a01 = a.m[1], a02 = a.m[2], a03 = a.m[3];
-    const float a10 = a.m[4], a11 = a.m[5], a12 = a.m[6], a13 = a.m[7];
-    const float a20 = a.m[8], a21 = a.m[9], a22 = a.m[10], a23 = a.m[11];
-    const float a30 = a.m[12], a31 = a.m[13], a32 = a.m[14], a33 = a.m[15];
-    const float b00 = a00 * a11 - a01 * a10;
-    const float b01 = a00 * a12 - a02 * a10;
-    const float b02 = a00 * a13 - a03 * a10;
-    const float b03 = a01 * a12 - a02 * a11;
-    const float b04 = a01 * a13 - a03 * a11;
-    const float b05 = a02 * a13 - a03 * a12;
-    const float b06 = a20 * a31 - a21 * a30;
-    const float b07 = a20 * a32 - a22 * a30;
-    const float b08 = a20 * a33 - a23 * a30;
-    const float b09 = a21 * a32 - a22 * a31;
-    const float b10 = a21 * a33 - a23 * a31;
-    const float b11 = a22 * a33 - a23 * a32;
-    float det = b00 * b11 - b01 * b10 + b02 * b09 + b03 * b08 - b04 * b07 + b05 * b06;
+    const Mat4f rows = transpose(m);
+    const auto minors = [](V128 a, V128 b) {
+        const V128 left = v4f::mul(v4f::shuffle<2, 2, 1, 1>(a), v4f::shuffle<3, 3, 3, 2>(b));
+        const V128 right = v4f::mul(v4f::shuffle<3, 3, 3, 2>(a), v4f::shuffle<2, 2, 1, 1>(b));
+        return v4f::sub(left, right);
+    };
+    const V128 f23 = minors(rows.c[2], rows.c[3]);
+    const V128 f13 = minors(rows.c[1], rows.c[3]);
+    const V128 f12 = minors(rows.c[1], rows.c[2]);
+    const V128 f03 = minors(rows.c[0], rows.c[3]);
+    const V128 f02 = minors(rows.c[0], rows.c[2]);
+    const V128 f01 = minors(rows.c[0], rows.c[1]);
+    const V128 v0 = v4f::shuffle<1, 0, 0, 0>(rows.c[0]);
+    const V128 v1 = v4f::shuffle<1, 0, 0, 0>(rows.c[1]);
+    const V128 v2 = v4f::shuffle<1, 0, 0, 0>(rows.c[2]);
+    const V128 v3 = v4f::shuffle<1, 0, 0, 0>(rows.c[3]);
+    const V128 even = v4f::make(1, -1, 1, -1);
+    const V128 odd = v4f::make(-1, 1, -1, 1);
+    const V128 c0 = v4f::mul(even, v4f::add(v4f::sub(v4f::mul(v1, f23), v4f::mul(v2, f13)), v4f::mul(v3, f12)));
+    const V128 c1 = v4f::mul(odd, v4f::add(v4f::sub(v4f::mul(v0, f23), v4f::mul(v2, f03)), v4f::mul(v3, f02)));
+    const V128 c2 = v4f::mul(even, v4f::add(v4f::sub(v4f::mul(v0, f13), v4f::mul(v1, f03)), v4f::mul(v3, f01)));
+    const V128 c3 = v4f::mul(odd, v4f::add(v4f::sub(v4f::mul(v0, f12), v4f::mul(v1, f02)), v4f::mul(v2, f01)));
+    const V128 row0 = v4f::make(v4f::lane<0>(c0), v4f::lane<0>(c1), v4f::lane<0>(c2), v4f::lane<0>(c3));
+    const float det = v4f::dot4(m.c[0], row0);
     if (det == 0.0f) return false;
-    det = 1.0f / det;
-    out.c[0] = v4f::make((a11 * b11 - a12 * b10 + a13 * b09) * det, (a02 * b10 - a01 * b11 - a03 * b09) * det,
-                         (a31 * b05 - a32 * b04 + a33 * b03) * det, (a22 * b04 - a21 * b05 - a23 * b03) * det);
-    out.c[1] = v4f::make((a12 * b08 - a10 * b11 - a13 * b07) * det, (a00 * b11 - a02 * b08 + a03 * b07) * det,
-                         (a32 * b02 - a30 * b05 - a33 * b01) * det, (a20 * b05 - a22 * b02 + a23 * b01) * det);
-    out.c[2] = v4f::make((a10 * b10 - a11 * b08 + a13 * b06) * det, (a01 * b08 - a00 * b10 - a03 * b06) * det,
-                         (a30 * b04 - a31 * b02 + a33 * b00) * det, (a21 * b02 - a20 * b04 - a23 * b00) * det);
-    out.c[3] = v4f::make((a11 * b07 - a10 * b09 - a12 * b06) * det, (a00 * b09 - a01 * b07 + a02 * b06) * det,
-                         (a31 * b01 - a30 * b03 - a32 * b00) * det, (a20 * b03 - a21 * b01 + a22 * b00) * det);
+    const V128 inv_det = v4f::splat(1.0f / det);
+    out = {{v4f::mul(c0, inv_det), v4f::mul(c1, inv_det), v4f::mul(c2, inv_det), v4f::mul(c3, inv_det)}};
     return true;
 }
 
@@ -108,35 +106,6 @@ inline bool invert3x3(Mat4f &out, const Mat4f &m) {
     out.c[2] = v4f::make(b21 * det, (-a21 * a00 + a01 * a20) * det, (a11 * a00 - a01 * a10) * det, 0.0f);
     out.c[3] = v4f::make(0.0f, 0.0f, 0.0f, 1.0f);
     return true;
-}
-
-inline Mat4f adjoint(const Mat4f &m) {
-    Float4x4 a;
-    store(a, m);
-    const float a00 = a.m[0], a01 = a.m[1], a02 = a.m[2], a03 = a.m[3];
-    const float a10 = a.m[4], a11 = a.m[5], a12 = a.m[6], a13 = a.m[7];
-    const float a20 = a.m[8], a21 = a.m[9], a22 = a.m[10], a23 = a.m[11];
-    const float a30 = a.m[12], a31 = a.m[13], a32 = a.m[14], a33 = a.m[15];
-    const float b00 = a00 * a11 - a01 * a10;
-    const float b01 = a00 * a12 - a02 * a10;
-    const float b02 = a00 * a13 - a03 * a10;
-    const float b03 = a01 * a12 - a02 * a11;
-    const float b04 = a01 * a13 - a03 * a11;
-    const float b05 = a02 * a13 - a03 * a12;
-    const float b06 = a20 * a31 - a21 * a30;
-    const float b07 = a20 * a32 - a22 * a30;
-    const float b08 = a20 * a33 - a23 * a30;
-    const float b09 = a21 * a32 - a22 * a31;
-    const float b10 = a21 * a33 - a23 * a31;
-    const float b11 = a22 * a33 - a23 * a32;
-    return {{v4f::make(a11 * b11 - a12 * b10 + a13 * b09, a02 * b10 - a01 * b11 - a03 * b09, a31 * b05 - a32 * b04 + a33 * b03,
-                       a22 * b04 - a21 * b05 - a23 * b03),
-             v4f::make(a12 * b08 - a10 * b11 - a13 * b07, a00 * b11 - a02 * b08 + a03 * b07, a32 * b02 - a30 * b05 - a33 * b01,
-                       a20 * b05 - a22 * b02 + a23 * b01),
-             v4f::make(a10 * b10 - a11 * b08 + a13 * b06, a01 * b08 - a00 * b10 - a03 * b06, a30 * b04 - a31 * b02 + a33 * b00,
-                       a21 * b02 - a20 * b04 - a23 * b00),
-             v4f::make(a11 * b07 - a10 * b09 - a12 * b06, a00 * b09 - a01 * b07 + a02 * b06, a31 * b01 - a30 * b03 - a32 * b00,
-                       a20 * b03 - a21 * b01 + a22 * b00)}};
 }
 
 inline float determinant(const Mat4f &m) {
@@ -205,29 +174,21 @@ inline Vec3f project_point3(const Mat4f &mat, Vec3f vec) {
     return {vec3f::fix_w(v4f::div(point, v4f::shuffle<3, 3, 3, 3>(point)))};
 }
 
-/** the matrix whose product with u is v x u. */
-inline Mat4f cross_product_matrix(Vec3f v) {
-    const float x = vec3f::x(v), y = vec3f::y(v), z = vec3f::z(v);
-    return {{v4f::make(0, z, -y, 0), v4f::make(-z, 0, x, 0), v4f::make(y, -x, 0, 0), v4f::make(0, 0, 0, 1)}};
-}
-
 /** a translated by v (a * T(v)). */
 inline Mat4f translate(const Mat4f &a, Vec3f v) {
-    V128 r = v4f::mul_add(a.c[0], v4f::splat(vec3f::x(v)), a.c[3]);
-    r = v4f::mul_add(a.c[1], v4f::splat(vec3f::y(v)), r);
-    r = v4f::mul_add(a.c[2], v4f::splat(vec3f::z(v)), r);
-    return {{a.c[0], a.c[1], a.c[2], r}};
-}
-
-/** a scaled by v (a * S(v)). */
-inline Mat4f scale(const Mat4f &a, Vec3f v) {
-    return {{v4f::mul(a.c[0], v4f::splat(vec3f::x(v))), v4f::mul(a.c[1], v4f::splat(vec3f::y(v))),
-             v4f::mul(a.c[2], v4f::splat(vec3f::z(v))), a.c[3]}};
+    Mat4f t = identity();
+    set_axis(t, 3, v);
+    return multiply(a, t);
 }
 
 inline Mat4f from_scaling(Vec3f v) {
     return {{v4f::make(vec3f::x(v), 0, 0, 0), v4f::make(0, vec3f::y(v), 0, 0), v4f::make(0, 0, vec3f::z(v), 0),
              v4f::make(0, 0, 0, 1)}};
+}
+
+/** a scaled by v (a * S(v)). */
+inline Mat4f scale(const Mat4f &a, Vec3f v) {
+    return multiply(a, from_scaling(v));
 }
 
 /** the three rotation columns of q, lane 3 zero */
@@ -261,9 +222,9 @@ inline Mat4f invert_rotation_translation(const Mat4f &m) {
 inline Mat4f from_rotation_translation_scale(Quatf q, Vec3f v, Vec3f s) {
     Mat4f out;
     rotation_columns(out.c[0], out.c[1], out.c[2], q);
-    out.c[0] = v4f::mul(out.c[0], v4f::splat(vec3f::x(s)));
-    out.c[1] = v4f::mul(out.c[1], v4f::splat(vec3f::y(s)));
-    out.c[2] = v4f::mul(out.c[2], v4f::splat(vec3f::z(s)));
+    out.c[0] = v4f::set_lane<3>(v4f::mul(out.c[0], v4f::splat(vec3f::x(s))), 0.0f);
+    out.c[1] = v4f::set_lane<3>(v4f::mul(out.c[1], v4f::splat(vec3f::y(s))), 0.0f);
+    out.c[2] = v4f::set_lane<3>(v4f::mul(out.c[2], v4f::splat(vec3f::z(s))), 0.0f);
     out.c[3] = v4f::set_lane<3>(v.v, 1.0f);
     return out;
 }

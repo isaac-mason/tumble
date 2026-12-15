@@ -47,12 +47,6 @@ void test_mat4f(TestCtx &ctx) {
     mat4f::multiply3x3(out, a, inv);
     CHECK(ctx, near16(out, I, 1e-4f));
     CHECK(ctx, inv.m[12] == 0.0f && inv.m[15] == 1.0f);
-    // adjoint is det times inverse
-    Float4x4 adj;
-    mat4f::adjoint(adj, a);
-    mat4f::invert(inv, a);
-    mat4f::multiply_scalar(inv, inv, mat4f::determinant(a));
-    CHECK(ctx, near16(adj, inv, 1e-3f));
 
     // multiply against the scalar definition, and aliasing both ways
     const Float4x4 b = mat4f::from_values(2, 0, 1, 0, 1, 3, 0, 0, 0, 1, 4, 0, 5, 6, 7, 1);
@@ -87,14 +81,6 @@ void test_mat4f(TestCtx &ctx) {
     mat4f::multiply3x3_transposed_vec(v, a, p);
     CHECK(ctx, near3(v, 1 * 1 + 2 * 2 + 3 * 3, 4 * 1 + 5 * 2 + 6 * 3, 7 * 1 + 8 * 2 + 10 * 3, 1e-5f));
 
-    // the cross product matrix of w times u is w x u
-    const Float3 w = vec3f::from_values(0.5f, -1.0f, 2.0f);
-    Float4x4 cpm;
-    mat4f::cross_product_matrix(cpm, w);
-    mat4f::multiply3x3_vec(v, cpm, p);
-    Float3 c;
-    vec3f::cross(c, w, p);
-    CHECK(ctx, near3(v, c.x, c.y, c.z, 1e-5f));
 
     // translate and scale are a * T and a * S; aliasing too
     Float4x4 t;

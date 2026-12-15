@@ -191,6 +191,27 @@ void test_register_quatf_matches_storage(TestCtx &ctx) {
     CHECK(ctx, bad == 0);
 }
 
+void test_mat4f_rounding(TestCtx &ctx) {
+    const Mat4f identity = mat4f::identity();
+    Mat4f inv = mat4f::zero();
+    CHECK(ctx, mat4f::invert(inv, identity));
+    CHECK(ctx, float_to_bits(mat4f::element(inv, 1, 0)) == 0x80000000u);
+
+    const Float4x4 a = mat4f::from_values(1.1f, 2.2f, 3.3f, 4.4f, 5.5f, 6.6f, 7.7f, 8.8f,
+                                         9.9f, 1.2f, 3.4f, 5.6f, 7.8f, 9.1f, 2.3f, 4.5f);
+    CHECK(ctx, mat4f::invert(inv, L(a)));
+    CHECK(ctx, float_to_bits(mat4f::element(inv, 2, 0)) == 0x3dbbe3d2u);
+
+    const Float4x4 b = mat4f::from_values(0x1p24f, 0, 0, 0, 1, 1, 0, 0, 0, 0, 1, 0, -0x1p24f, 0, 0, 1);
+    const Mat4f translated = mat4f::translate(L(b), vec3f::make(1, 1, 1));
+    CHECK(ctx, float_to_bits(mat4f::element(translated, 0, 3)) == 0u);
+
+    const Vec3f scale = vec3f::make(-1, 1, 1);
+    CHECK(ctx, float_to_bits(mat4f::element(mat4f::scale(identity, scale), 1, 0)) == 0u);
+    const Mat4f trs = mat4f::from_rotation_translation_scale(quatf::identity(), vec3f::zero(), scale);
+    CHECK(ctx, float_to_bits(mat4f::element(trs, 3, 0)) == 0u);
+}
+
 void test_register_mat4f_matches_storage(TestCtx &ctx) {
     uint32_t rng = 0x27d4eb2fu;
     uint32_t bad = 0;
@@ -221,14 +242,12 @@ void test_register_mat4f_matches_storage(TestCtx &ctx) {
             const bool rok = mat4f::invert3x3(ro, L(a));
             bad += sok != rok || !same16(ro, so);
         }
-        bad += !same16(mat4f::adjoint(L(a)), mat4f::adjoint(o, a));
         bad += !same(mat4f::determinant(L(a)), mat4f::determinant(a));
         bad += !same16(mat4f::multiply(L(a), L(b)), mat4f::multiply(o, a, b));
         bad += !same16(mat4f::multiply3x3(L(a), L(b)), mat4f::multiply3x3(o, a, b));
         bad += !same16(mat4f::multiply3x3_right_transposed(L(a), L(b)), mat4f::multiply3x3_right_transposed(o, a, b));
         bad += !same3(mat4f::multiply3x3_transposed_vec(L(a), L(u)), mat4f::multiply3x3_transposed_vec(o3, a, u));
         bad += !same3(mat4f::multiply3x3_vec(L(a), L(u)), mat4f::multiply3x3_vec(o3, a, u));
-        bad += !same16(mat4f::cross_product_matrix(L(u)), mat4f::cross_product_matrix(o, u));
         bad += !same16(mat4f::translate(L(a), L(u)), mat4f::translate(o, a, u));
         bad += !same16(mat4f::scale(L(a), L(u)), mat4f::scale(o, a, u));
         bad += !same16(mat4f::from_scaling(L(u)), mat4f::from_scaling(o, u));
