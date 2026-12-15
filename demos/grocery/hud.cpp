@@ -43,9 +43,9 @@ void update_hud(const Frame &frame, bool visible, int width) {
         snprintf(text, sizeof(text), "%d BODIES  %d AWAKE  %.2f MS  %d WORKER%s", frame.bodies, frame.awake, average,
                  frame.workers, frame.workers == 1 ? "" : "S");
         line(0, text);
-        line(16, width >= 510   ? "WASD MOVE  SPACE BRAKE  R RESET  B RESTOCK  T THREADS  N NIGHT  J SHAKE  H: HIDE UI"
-                 : width >= 312 ? "H: HIDE UI  WASD  SPACE  R  B  T  N NIGHT  J SHAKE"
-                                : "H: HIDE UI  N NIGHT  J");
+        line(16, width >= 460   ? "WASD DRIVE  SPACE BRAKE  R RESET  B RESTOCK  T THREADS  N NIGHT  H: HIDE UI"
+                 : width >= 268 ? "H: HIDE UI  WASD  SPACE  R  B  T  N NIGHT"
+                                : "H: HIDE UI  N NIGHT");
     }
     sg_write_image_desc upload{};
     upload.src.data = SG_RANGE(pixels);

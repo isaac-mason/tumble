@@ -70,7 +70,7 @@ void main() {
             vec2 motion = swing(position.xz,jolt);
             p.x += motion.x*(10.0-p.y)*.94;
             p.y += motion.x*local.x*extent.x*.58;
-            if(surface==1u && motion.y>.12)surface=6u;
+            if(surface==1u && motion.y>.12)surface=5u;
         }
         n = rotate(normal.xyz * sign(extent));
         paint = vec4(tint.rgb, point.w * 128.0);
@@ -220,8 +220,7 @@ void main() {
         if(surface==4u)lit=color*1.24+vec3(.05,.22,.08);
         if(kind==1u && local.z<-.44 && abs(abs(local.x)-.34)<.097 && abs(local.y)<.099)lit=vec3(1,.95,.68);
     }
-    if(surface==6u)lit=night?vec3(.09,.14,.24):vec3(.48,.61,.73);
-    if(surface==5u)lit=min(vec3(1),lit*1.52+vec3(.42,.36,.21));
+    if(surface==5u)lit=night?vec3(.09,.14,.24):vec3(.48,.61,.73);
     float fog = clamp((z-13.0)/89.0,0,0.66);
     fog = floor(fog*10.0+0.5+d)*0.1;
     frag = vec4(mix(lit,night?vec3(.055,.074,.19):vec3(.68,.79,.96),fog),1);

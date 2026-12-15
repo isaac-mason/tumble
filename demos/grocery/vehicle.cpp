@@ -27,12 +27,8 @@ Store::Store(World &world, uint32_t moving, uint32_t fixed)
     ++bodies;
     rigid_body::sleep(world, truck);
     views.resize(world.bodies.pool.length);
-    for (size_t i = 0; i < objects.size(); i++) {
-        const auto id = objects[i].body;
-        if (id == body_id::INVALID_BODY_ID) continue;
-        auto &view = views[body_id::index(id)];
-        if (!view.first) view.first = 5 + i;
-        view.end = 6 + i;
+    for (auto it = objects.rbegin(); it != objects.rend(); ++it) {
+        if (it->body != body_id::INVALID_BODY_ID) views[body_id::index(it->body)].mesh = it->instance.mesh;
     }
 }
 

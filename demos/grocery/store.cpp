@@ -341,13 +341,11 @@ void Store::record_impacts() {
         auto record = [&](BodyId id, float inverse_mass) {
             if (id == truck) return;
             auto &view = views[body_id::index(id)];
-            if (tick < view.next_hit || (!view.first && !truck_hit)) return;
+            if (tick < view.next_hit) return;
             bool fixture = inverse_mass < .04f;
             if (!truck_hit && (inverse_mass == 0 || (fixture && impulse < 100))) return;
             view.next_hit = tick + 45;
-            bool crash = truck_hit && impulse > 550;
-            impacts.data[impacts.total++ % HIT_LIMIT] = {point,   normal, scalar::min(speed, 24), view.first, view.end, truck_hit,
-                                                         fixture, crash};
+            impacts.data[impacts.total++ % HIT_LIMIT] = {point, scalar::min(speed, 24), view.mesh, fixture};
             if (truck_hit) ++direct;
             else ++indirect;
         };

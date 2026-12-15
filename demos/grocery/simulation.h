@@ -59,16 +59,16 @@ struct Instance {
     Mesh mesh;
 };
 
-constexpr uint32_t LAMP = 1u << 24, HOUSING = 2u << 24, COLD = 3u << 24, EXIT_LIGHT = 4u << 24, FLASH = 5u << 24;
+constexpr uint32_t LAMP = 1u << 24, HOUSING = 2u << 24, COLD = 3u << 24, EXIT_LIGHT = 4u << 24;
 constexpr int MARK_LIMIT = 1024;
 constexpr int PARTICLE_LIMIT = 128;
 constexpr int HIT_LIMIT = 128;
 
 struct Impact {
-    tumble::Float3 point, normal;
+    tumble::Float3 point;
     float speed;
-    uint16_t first, end;
-    bool direct, fixture, crash;
+    Mesh mesh;
+    bool fixture;
 };
 
 struct Impacts {

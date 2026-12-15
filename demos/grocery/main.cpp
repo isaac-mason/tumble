@@ -199,9 +199,6 @@ static void event(const sapp_event *e) {
     case SAPP_KEYCODE_N:
         if (down) night = !night;
         break;
-    case SAPP_KEYCODE_J:
-        if (down) effects.shake = !effects.shake;
-        break;
     case SAPP_KEYCODE_H:
         if (down) show_ui(!show_hud);
         break;
@@ -302,7 +299,7 @@ static void draw() {
     const float near_sign = std::clamp((4.f - std::abs(eye.z - SIGN_ROW)) * .35f, 0.f, 1.f);
     eye.y = std::min(eye.y, 9.1f - 3.3f * near_sign);
     Float3 target = vec::scale_and_add(car.position, offset, -.32f * reach);
-    camera_t view = camera(eye, vec::add(target, effects.shake_offset()));
+    camera_t view = camera(eye, target);
     Float3 beam = vec::rotate(car.rotation, {0, 0, -1});
     lighting_t light = {{car.position.x, car.position.z, beam.x, beam.z},
                         {effects.ripple.x, effects.ripple.y, effects.ripple.z, effects.ripple.w},
@@ -319,7 +316,6 @@ static void draw() {
     for (int i = 0; i < frame.count; i++) {
         Instance &item = grouped[starts[frame.instances[i].mesh]++];
         item = sample.pose(i);
-        if (effects.flash[i]) item.color = (item.color & 0xffffff) | FLASH;
         bool structure = fixture < frame.fixture_count && frame.fixtures[fixture].instance == i;
         bool body = caster < frame.caster_count && frame.casters[caster] == i;
         if (!structure && !body) continue;

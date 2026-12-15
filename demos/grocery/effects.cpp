@@ -3,7 +3,6 @@
 
 #include <algorithm>
 #include <cmath>
-#include <cstring>
 
 using tumble::Float3;
 
@@ -20,10 +19,11 @@ void Effects::mark(Float3 p, float x, float z, float angle, uint32_t color, int 
         p, {std::cos(angle), std::sin(angle), float(kind), random()}, {x, 1, z}, pigment(color), DECAL};
 }
 
-enum Debris { DUST, DROP, CRUMB };
+enum Debris { FLOUR, DROP, CRUMB };
 enum Stain { RUBBER, SPILL, YOLK, POWDER };
 
-void Effects::burst(const Impact &hit, Mesh mesh) {
+void Effects::burst(const Impact &hit) {
+    Mesh mesh = hit.mesh;
     const float strength = std::min(1.f, hit.speed * .072f);
     auto spray = [&](int kind, int count, float size, uint32_t color) {
         for (int i = 0; i < count; i++) {
@@ -31,10 +31,10 @@ void Effects::burst(const Impact &hit, Mesh mesh) {
             float speed = (1 + random() * 5) * strength;
             float rise = (1 + random() * 5) * strength;
             float life = .38f + random() * .48f;
-            if (kind == DUST) {
+            if (kind == FLOUR) {
                 speed *= .29f;
                 rise *= .38f;
-                life = mesh == SACK ? .32f : .22f;
+                life = .32f;
             }
             Float3 v = {std::cos(angle) * speed, rise, std::sin(angle) * speed};
             Float3 p = vec::scale_and_add(hit.point, v, .048f);
@@ -42,10 +42,8 @@ void Effects::burst(const Impact &hit, Mesh mesh) {
                                                      kind};
         }
     };
-    if (mesh == CUBE) {
-        spray(DUST, hit.fixture ? 2 : 1, hit.fixture ? 1.65f : 1.24f, 0xffe4be);
-    } else if (mesh == SACK) {
-        spray(DUST, 2, 1.94f, 0xffefcd);
+    if (mesh == SACK) {
+        spray(FLOUR, 2, 1.94f, 0xffefcd);
         mark(hit.point, 1.6f, 1.35f, random() * 6, 0xe3c395, POWDER);
     } else if (mesh == BAG) {
         spray(CRUMB, 4, .18f, 0xffb82c);
@@ -60,14 +58,8 @@ void Effects::burst(const Impact &hit, Mesh mesh) {
     }
 }
 
-Float3 Effects::shake_offset() const {
-    float t = elapsed * 50;
-    return vec::scale(direction, amplitude * t * std::exp(1 - t));
-}
-
 void Effects::update(const Playback &sample, float dt) {
     const auto &frame = sample.to;
-    std::memset(flash, 0, sizeof(flash));
     if (store != frame.store) {
         seed = 1;
         store = frame.store;
@@ -79,18 +71,15 @@ void Effects::update(const Playback &sample, float dt) {
         generation = frame.generation;
         tracking = false;
         ripple = {};
-        amplitude = next_puff = next_debris = 0;
+        next_debris = 0;
     }
-    elapsed += dt;
-    if (!shake || elapsed > .16f) amplitude = 0;
-    next_puff -= dt;
     next_debris -= dt;
     ripple.z += dt;
     for (auto &p : particles) {
         if (p.age >= p.life) continue;
         p.age += dt;
         p.p = vec::scale_and_add(p.p, p.v, dt);
-        p.v.y -= (p.kind == DUST ? 1.3f : 16.f) * dt;
+        p.v.y -= (p.kind == FLOUR ? 1.3f : 16.f) * dt;
         if (p.p.y < .04f) {
             if (p.kind == DROP && random() < .38f) mark(p.p, .23f, .19f, random() * 6, pigment(p.color), SPILL);
             p.life = 0;
@@ -99,42 +88,21 @@ void Effects::update(const Playback &sample, float dt) {
     const Float3 car = sample.pose(0).position;
     auto &log = frame.impacts;
     if (log.total - seen > HIT_LIMIT) seen = log.total - HIT_LIMIT;
-    const Impact *puff = nullptr, *debris = nullptr;
-    Mesh product = CUBE;
+    const Impact *debris = nullptr;
     while (seen != log.total) {
         const Impact &hit = log.data[seen++ % HIT_LIMIT];
         Float3 delta = vec::subtract(hit.point, car);
         if (vec::dot(delta, delta) > 24 * 24) continue;
-        Mesh mesh = hit.first ? frame.instances[hit.first].mesh : CUBE;
-        for (int j = hit.first; j < hit.end; j++)
-            flash[j] = 1;
-        if (hit.crash) {
-            flash[0] = 1;
-            float strength = std::min(.034f, hit.speed * .0017f);
-            if (shake && strength > amplitude) {
-                direction = hit.normal;
-                amplitude = strength;
-                elapsed = 0;
-            }
-        }
-        if ((hit.fixture || hit.crash) && (ripple.w == 0 || ripple.z > .32f))
+        if (hit.fixture && (ripple.w == 0 || ripple.z > .32f))
             ripple = {hit.point.x, hit.point.z, 0, std::min(1.f, hit.speed * .1f)};
-        if ((hit.direct || hit.fixture) && (!puff || hit.speed > puff->speed)) puff = &hit;
+        Mesh mesh = hit.mesh;
         if (mesh != SACK && mesh != BAG && mesh != EGG && mesh != BOTTLE && mesh != CAN && mesh != CARTON && mesh != SAUCE)
             continue;
-        if (!debris || hit.speed > debris->speed) {
-            debris = &hit;
-            product = mesh;
-        }
+        if (!debris || hit.speed > debris->speed) debris = &hit;
     }
-    if (debris && next_debris <= 0 && (product != SACK || next_puff <= 0)) {
-        burst(*debris, product);
-        next_debris = .055f;
-        if (product == SACK) next_puff = .16f;
-    }
-    if (puff && next_puff <= 0) {
-        burst(*puff, CUBE);
-        next_puff = .16f;
+    if (debris && next_debris <= 0) {
+        burst(*debris);
+        next_debris = debris->mesh == SACK ? .16f : .055f;
     }
     for (int i = 0; i < 2; i++) {
         Float3 at = sample.pose(3 + i).position;
@@ -161,7 +129,7 @@ int Effects::draw_particles(Instance *out) const {
     for (const auto &p : particles) {
         if (p.age >= p.life) continue;
         float age = p.age / p.life;
-        float r = p.size * (p.kind == DUST ? .78f + age * .54f : 1);
+        float r = p.size * (p.kind == FLOUR ? .78f + age * .54f : 1);
         out[count++] = {p.p, {float(p.kind), age, 0, 0}, {r, r * (p.kind == DROP ? 1.44f : 1), r}, p.color, MOTES};
     }
     return count;

@@ -67,7 +67,7 @@ struct Store {
     float approach_speed = 0;
     tumble::Vec3f approach{};
     struct BodyView {
-        uint16_t first, end;
+        Mesh mesh;
         uint32_t next_hit;
     };
     std::vector<BodyView> views;
