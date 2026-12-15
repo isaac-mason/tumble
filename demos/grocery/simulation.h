@@ -80,19 +80,13 @@ struct Impacts {
     uint32_t total = 0;
 };
 
-enum class Activity { PUSHING, RIDING, FLYING, DOWN, WALKING };
-
 struct Frame {
     static constexpr int basket = 0, rear_wheels = 3;
     static constexpr int max_instances = 24576, max_casters = 12288;
     Impacts impacts;
     uint32_t store;
-    bool sliding;
+    bool sliding, riding;
     int groceries;
-    Activity activity;
-    bool detached() const { return activity != Activity::PUSHING && activity != Activity::RIDING; }
-    int hip;
-    tumble::Float4 facing;
 
     Instance instances[max_instances];
     std::chrono::steady_clock::time_point time;

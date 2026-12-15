@@ -61,8 +61,7 @@ static void run_store(Store &store, uint32_t &generation, uint32_t restock) {
         store.slide_doors(keys & RESET);
         world::step(world, STEP);
         store.collapse_displays();
-        const float impact = store.record_impacts();
-        store.finish_move(impact);
+        store.record_impacts();
         store.collect_groceries();
         const auto elapsed = Clock::now() - start;
 

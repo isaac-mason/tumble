@@ -4,7 +4,7 @@ using namespace tumble;
 using namespace layout;
 
 Store::Store(World &world, uint32_t moving, uint32_t fixed)
-    : world(world), moving(moving), fixed(fixed), shopper(world, moving) {
+    : world(world), moving(moving), fixed(fixed) {
     objects.reserve(20000);
     interior();
     build_shell();

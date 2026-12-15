@@ -76,9 +76,7 @@ void update_hud(const Frame &frame, int width) {
         snprintf(text, sizeof(text), "CART %d  %d BODIES  %d AWAKE  %.2f MS  %d WORKER%s", frame.groceries,
                  frame.bodies, frame.awake, average, frame.workers, frame.workers == 1 ? "" : "S");
         line(0, text);
-        if (frame.activity == Activity::RIDING) line(16, "A D LEAN  RELEASE SPACE TO PUSH  R RESET");
-        else if (frame.activity == Activity::WALKING) line(16, "W RETURN TO CART  A D SIDESTEP  SHIFT SPRINT  R RESET");
-        else if (frame.detached()) line(16, "BAIL  R RESET");
+        if (frame.riding) line(16, "A D LEAN  RELEASE SPACE TO PUSH  R RESET");
         else line(16, width >= 510   ? "WASD PUSH  SHIFT SPRINT  SPACE RIDE  R RESET  B RESTOCK  T THREADS  N NIGHT  H HIDE"
                  : width >= 340 ? "WASD PUSH  SHIFT SPRINT  SPACE RIDE  R  B  T  N  H HIDE"
                                 : "WASD  SHIFT RUN  SPACE RIDE");

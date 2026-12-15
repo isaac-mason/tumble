@@ -7,7 +7,7 @@ include(shaders.cmake)
 
 add_executable(grocery
     main.cpp renderer.cpp sokol.cpp hud.cpp effects.cpp grocery.glsl.h
-    camera.cpp playback.cpp shopper.cpp ride.cpp recovery.cpp trolley.cpp outfit.cpp contacts.cpp
+    camera.cpp playback.cpp shopper.cpp trolley.cpp outfit.cpp contacts.cpp
     store.cpp fixtures.cpp aisles.cpp front.cpp produce.cpp departments.cpp interior.cpp)
 target_include_directories(grocery PRIVATE ${sokol_SOURCE_DIR} ${CMAKE_CURRENT_BINARY_DIR})
 target_link_libraries(grocery PRIVATE tumble::thread_pool)

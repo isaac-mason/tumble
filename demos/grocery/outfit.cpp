@@ -68,25 +68,19 @@ void Store::snapshot_trolley(Frame &frame) const {
 
 void Shopper::draw(Frame &frame, Vec3f origin, Quatf heading) const {
     constexpr uint32_t skin = 0xffad71, hair = 0x502735, denim = 0x2953a0, shoe = 0xeb3047;
-    frame.hip = frame.count;
-    frame.activity = activity;
-    quatf::store(frame.facing, character->quaternion);
-    const bool flying = activity == Activity::FLYING;
-    const float sit = seated();
-    const Float3 foot = attached() ? feet() : Float3{};
-    Model root{frame, attached() ? origin : character->position, attached() ? heading : character->quaternion};
+    frame.riding = riding;
+    const Float3 foot = feet();
+    Model legs{frame, origin, heading};
     const float running = stride * (1 - ride);
     const float swing = sinf(phase) * running;
-    const float hip = foot.y + .79f - .53f * sit + .07f * std::abs(swing) - .09f * ride;
+    const float hip = foot.y + .79f + .07f * std::abs(swing) - .09f * ride;
     const float back = foot.z + .08f * ride;
     const float pitch = .11f + .28f * running - .16f * ride;
     const float neck = back - pitch * .68f;
     const auto tilt = quatf::set_axis_angle(vec3f::axis_x(), -pitch);
     const auto pivot = vec3f::make(0, hip, back);
-    const auto spin = quatf::set_axis_angle(vec3f::axis_x(), tumble_angle);
-    Model legs = flying ? root.pivot(pivot, spin) : root;
     const float bank = .42f * lean;
-    Model man = attached() ? root.pivot(pivot, quatf::set_axis_angle(vec3f::axis_z(), bank)) : root.pivot(pivot, spin);
+    Model man = legs.pivot(pivot, quatf::set_axis_angle(vec3f::axis_z(), bank));
 
     man.part({0, hip, back}, {.59f, .26f, .41f}, denim, tilt);
     man.part({0, hip + .38f, (back + neck) * .5f}, {.69f, .64f, .46f}, yellow, tilt);
@@ -107,13 +101,8 @@ void Shopper::draw(Frame &frame, Vec3f origin, Quatf heading) const {
         man.part({s * .36f, face - .05f, neck + .055f}, {.11f, .16f, .16f}, skin);
         const float arm = s * .41f;
         const Float3 shoulder{arm, hip + .56f, neck};
-        Float3 hand{arm, Trolley::rim, Trolley::handle};
-        if (attached()) {
-            const float height = Trolley::rim - hip;
-            hand.x = arm * cosf(bank) + height * sinf(bank);
-            hand.y = hip + height * cosf(bank) - arm * sinf(bank);
-        } else if (flying) hand = {s * .78f, hip + .85f, back - .49f + s * .23f};
-        else hand = {arm, hip - .09f, back - .11f - s * swing * .45f - sit * .26f};
+        const float reach_y = Trolley::rim - hip;
+        const Float3 hand{arm * cosf(bank) + reach_y * sinf(bank), hip + reach_y * cosf(bank) - arm * sinf(bank), Trolley::handle};
         auto elbow = vec::lerp(shoulder, hand, .47f);
         elbow.y -= .13f + .12f * ride;
         man.limb(shoulder, elbow, .23f, yellow);
@@ -123,15 +112,13 @@ void Shopper::draw(Frame &frame, Vec3f origin, Quatf heading) const {
         const float leg = s * .17f;
         const float lift = scalar::max(0, -s * cosf(phase)) * running;
         const float kick = s > 0 ? ride : 0;
-        const float tuck = flying ? .32f + s * .14f : 0;
-        const float height = foot.y + .11f + lift * .29f + .34f * kick + tuck;
-        const float shoe_z = foot.z + s * swing * .44f - .13f * ride + .86f * kick - .72f * sit + s * tuck;
+        const float height = foot.y + .11f + lift * .29f + .34f * kick;
+        const float shoe_z = foot.z + s * swing * .44f - .13f * ride + .86f * kick;
         const Float3 thigh{leg, hip, back};
         const Float3 ankle{leg, height, shoe_z};
         auto knee = vec::lerp(thigh, ankle, .5f);
         knee.z -= .06f + lift * .18f + .12f * ride;
-        knee.y += .18f * sit - .13f * kick;
-        knee.z -= tuck;
+        knee.y -= .13f * kick;
         legs.limb(thigh, knee, .25f, denim);
         legs.limb(knee, ankle, .19f, navy);
         legs.shadow();
