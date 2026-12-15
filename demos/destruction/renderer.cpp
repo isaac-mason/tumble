@@ -1,22 +1,18 @@
-#include <algorithm>
-#include <cmath>
-#include <iterator>
-#include <cstdint>
+#include "renderer.h"
+#include "city.h"
+#include "draw_math.h"
 #include "models.h"
-#include <cstdio>
-#ifdef __EMSCRIPTEN__
-#include <emscripten.h>
-#endif
+#include "hud.h"
 
 #include "sokol_app.h"
 #include "sokol_gfx.h"
 #include "sokol_glue.h"
 #include "sokol_log.h"
+#include "destruction.glsl.h"
 
-#include "app.h"
-#include "draw_math.h"
-#include "simulation.h"
-#include "hud.h"
+#include <algorithm>
+#include <cmath>
+#include <iterator>
 
 using tumble::Float3;
 
@@ -26,7 +22,6 @@ static sg_pass offscreen;
 static sg_bindings screen;
 static sg_image targets[3];
 static int width;
-bool night;
 static Instance grouped[MAX_DRAW];
 
 static void resize() {
@@ -69,23 +64,7 @@ static void resize() {
 
 static sg_bindings bindings;
 
-bool show_hud = true;
-
-void show_ui(bool visible) {
-    show_hud = visible;
-#ifdef __EMSCRIPTEN__
-    EM_ASM({ document.documentElement.classList.toggle("clean", !$0); }, visible);
-    if (!visible) emscripten_set_window_title(TITLE);
-#else
-    sapp_show_mouse(visible);
-    if (!visible) sapp_set_window_title(TITLE);
-#endif
-}
-
-static void init() {
-#ifdef __EMSCRIPTEN__
-    show_ui(!EM_ASM_INT({ return document.documentElement.classList.contains("clean"); }));
-#endif
+void init_renderer() {
     sg_desc gfx{};
     gfx.environment = sglue_environment();
     gfx.logger.func = slog_func;
@@ -135,10 +114,10 @@ static void init() {
     resolve.shader = sg_make_shader(post_shader_desc(sg_query_backend()));
     post = sg_make_pipeline(resolve);
     screen.views[VIEW_hud] = create_hud();
-    start_simulation();
 }
 
-camera_t camera(Float3 eye, Float3 target, float zoom) {
+static camera_t camera(Float3 eye, Float3 target) {
+    constexpr float zoom = 1.49f;
     const Float3 forward = vec::normalize(vec::subtract(target, eye));
     const Float3 right = vec::normalize(vec::cross(forward, {0, 1, 0}));
     const Float3 up = vec::cross(right, forward);
@@ -147,52 +126,87 @@ camera_t camera(Float3 eye, Float3 target, float zoom) {
     return {{eye.x, eye.y, eye.z}, {x.x, x.y, x.z}, {y.x, y.y, y.z}, {forward.x, forward.y, forward.z}};
 }
 
-static void draw() {
-    const Playback sample = playback();
-    const Frame &frame = sample.to;
-    if (!frame.count || sapp_width() <= 0 || sapp_height() <= 0) return;
-    if (show_hud && sapp_frame_count() % 15 == 0) {
-        char title[80];
-        snprintf(title, sizeof(title), "Tumble | %d worker%s | %.2f ms | %d/%d awake", frame.workers,
-                 frame.workers == 1 ? "" : "s", frame.milliseconds, frame.awake, frame.bodies);
-#ifdef __EMSCRIPTEN__
-        emscripten_set_window_title(title);
-#else
-        sapp_set_window_title(title);
-#endif
+static lighting_t lighting(const Frame &frame, Float3 eye, bool night) {
+    lighting_t light = {{eye.x, eye.y, eye.z, night ? 1.f : 0.f}, {}};
+    uint32_t recent = 0;
+    for (const Blast &blast : frame.blasts) {
+        if (blast.tick <= recent || blast.effect == IMPACT) continue;
+        recent = blast.tick;
+        float strength = expf(-5.f * (frame.tick - recent) * STEP);
+        auto &fire = light.fire;
+        fire[0] = blast.center.x;
+        fire[1] = blast.center.y;
+        fire[2] = blast.center.z;
+        fire[3] = strength * blast.radius * 3;
     }
-    Draw draw;
-    prepare(draw, sample, grouped);
-    auto &counts = draw.counts;
-    auto &ends = draw.ends;
-    resize();
-    update_hud(frame, show_hud, width);
-    sg_write_buffer_desc upload{};
-    upload.src.data = {grouped, ends[MOTES] * sizeof(Instance)};
-    upload.dst.buffer = bindings.vertex_buffers[1];
-    sg_write_buffer_transient(upload);
-    auto apply = [&](sg_pipeline pipeline) {
-        sg_apply_pipeline(pipeline);
-        sg_apply_uniforms(UB_camera, SG_RANGE(draw.view));
-        sg_apply_uniforms(UB_lighting, SG_RANGE(draw.light));
-    };
-    auto batch = [&](int i) {
+    return light;
+}
+
+struct Batches {
+    int counts[MESH_COUNT]{};
+    int ends[MESH_COUNT]{};
+
+    void upload(const Playback &sample, Aim view, Float3 eye) {
+        const Frame &frame = sample.to;
+        for (int i = 0; i < frame.count; ++i)
+            ++counts[frame.instances[i].mesh];
+        Instance held[8];
+        int held_count = viewmodel(sample, view, eye, held);
+        for (int i = 0; i < held_count; ++i)
+            ++counts[held[i].mesh];
+        for (int i = 1; i < MESH_COUNT; ++i)
+            ends[i] = ends[i - 1] + counts[i - 1];
+        for (int i = 0; i < frame.count; ++i) {
+            Instance item = sample.pose(i);
+            grouped[ends[item.mesh]++] = item;
+            if (item.mesh >= FLOOR || item.position.y > 3 || item.color >> 24 == SKY) continue;
+            float width = std::min(item.size.x + .65f, 5.f), depth = std::min(item.size.z + .65f, 5.f);
+            grouped[ends[SHADOW]++] = {{item.position.x, 0, item.position.z}, {0, 0, 0, 1}, {width, 1, depth}, 0, SHADOW};
+            ++counts[SHADOW];
+        }
+        for (int i = 0; i < held_count; ++i)
+            grouped[ends[held[i].mesh]++] = held[i];
+        counts[MOTES] = effects(frame, grouped + ends[SHADOW]);
+        ends[MOTES] = ends[SHADOW] + counts[MOTES];
+        sg_write_buffer_desc upload{};
+        upload.src.data = {grouped, ends[MOTES] * sizeof(Instance)};
+        upload.dst.buffer = bindings.vertex_buffers[1];
+        sg_write_buffer_transient(upload);
+    }
+
+    void draw(int i) const {
         if (!counts[i]) return;
         bindings.vertex_buffer_offsets[1] = (ends[i] - counts[i]) * sizeof(Instance);
         sg_apply_bindings(bindings);
         sg_draw(offsets[i], offsets[i + 1] - offsets[i], counts[i]);
+    }
+};
+
+void render(const Playback &sample, const View &settings) {
+    const Frame &frame = sample.to;
+    const Float3 eye = vec::lerp(sample.from.eye, frame.eye, sample.fraction);
+    const camera_t view = camera(eye, vec::add(eye, settings.aim.direction()));
+    const lighting_t light = lighting(frame, eye, settings.night);
+    resize();
+    const bool show_hud = update_hud(frame, width);
+    Batches batches;
+    batches.upload(sample, settings.aim, eye);
+    auto apply = [&](sg_pipeline pipeline) {
+        sg_apply_pipeline(pipeline);
+        sg_apply_uniforms(UB_camera, SG_RANGE(view));
+        sg_apply_uniforms(UB_lighting, SG_RANGE(light));
     };
     offscreen.action.depth = {SG_LOADACTION_CLEAR, SG_STOREACTION_DONTCARE, 0};
     sg_begin_pass(offscreen);
     apply(scene);
-    batch(FLOOR);
+    batches.draw(FLOOR);
     apply(ground_marks);
-    batch(SHADOW);
+    batches.draw(SHADOW);
     apply(scene);
-    batch(BLOCK);
-    batch(DRUM);
-    batch(BALL);
-    batch(MOTES);
+    batches.draw(BLOCK);
+    batches.draw(DRUM);
+    batches.draw(BALL);
+    batches.draw(MOTES);
     sg_end_pass();
     sg_pass pass{};
     pass.swapchain = sglue_swapchain();
@@ -206,21 +220,4 @@ static void draw() {
     sg_commit();
 }
 
-static void cleanup() {
-    stop_simulation();
-    sg_shutdown();
-}
-
-sapp_desc sokol_main(int, char **) {
-    sapp_desc app{};
-    app.init_cb = init;
-    app.event_cb = event;
-    app.frame_cb = draw;
-    app.cleanup_cb = cleanup;
-    app.high_dpi = true;
-    app.width = 1280;
-    app.height = 720;
-    app.window_title = TITLE;
-    app.logger.func = slog_func;
-    return app;
-}
+void stop_renderer() { sg_shutdown(); }

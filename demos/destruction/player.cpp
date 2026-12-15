@@ -1,19 +1,13 @@
 #include "city.h"
 
 #include <algorithm>
-#include <atomic>
 #include <cmath>
 #include "draw_math.h"
 
 using namespace tumble;
 
-static std::atomic<Aim> look;
-static std::atomic<Weapon> selected;
 static constexpr Float3 SPAWN = {21, .05f, 39};
 static constexpr float WALK_SPEED = 5, RUN_SPEED = 6.5f;
-
-void aim(Aim value) { look.store(value); }
-void select_weapon(Weapon value) { selected.store(value); }
 
 Float3 Aim::direction() const { return {sinf(yaw) * cosf(pitch), sinf(pitch), -cosf(yaw) * cosf(pitch)}; }
 
@@ -100,16 +94,4 @@ void City::walk(unsigned keys) {
         player->linear_velocity = vec3f::zero();
         boost = {};
     }
-}
-
-void City::step(unsigned keys) {
-    ++tick;
-    view = look.load();
-    weapon = selected.load();
-    walk(keys);
-    if (keys & DEMOLISH) countdown = 0;
-    if (countdown >= 0) demolition();
-    projectiles(keys);
-    world::step(world, STEP);
-    contacts();
 }

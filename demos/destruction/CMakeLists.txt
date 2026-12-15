@@ -5,8 +5,10 @@ FetchContent_Declare(sokol
 FetchContent_MakeAvailable(sokol)
 include(shaders.cmake)
 
-add_executable(destruction app.cpp main.cpp viewmodel.cpp effects.cpp hud.cpp simulation.cpp city.cpp player.cpp projectiles.cpp
-    support.cpp buildings.cpp explosions.cpp streets.cpp sokol.cpp destruction.glsl.h)
+add_executable(destruction
+    main.cpp renderer.cpp sokol.cpp hud.cpp effects.cpp viewmodel.cpp destruction.glsl.h
+    playback.cpp city.cpp player.cpp projectiles.cpp explosions.cpp
+    support.cpp buildings.cpp streets.cpp)
 target_include_directories(destruction PRIVATE ${sokol_SOURCE_DIR} ${CMAKE_CURRENT_BINARY_DIR})
 target_link_libraries(destruction PRIVATE tumble::thread_pool)
 target_compile_options(destruction PRIVATE -Wall -Wextra -fno-exceptions -fno-rtti)

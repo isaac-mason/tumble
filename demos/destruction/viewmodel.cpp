@@ -1,4 +1,5 @@
 #include "city.h"
+#include "renderer.h"
 
 #include <algorithm>
 #include <cmath>

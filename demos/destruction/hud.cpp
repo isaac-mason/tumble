@@ -4,10 +4,42 @@
 #include <cstdio>
 #include <cstring>
 
+#include "sokol_app.h"
+#ifdef __EMSCRIPTEN__
+#include <emscripten.h>
+#endif
+
+static bool visible = true;
+
+void toggle_hud() {
+    visible = !visible;
+#ifdef __EMSCRIPTEN__
+    EM_ASM({ document.documentElement.classList.toggle("clean", !$0); }, visible);
+    if (!visible) emscripten_set_window_title(TITLE);
+#else
+    sapp_show_mouse(visible);
+    if (!visible) sapp_set_window_title(TITLE);
+#endif
+}
+
+static void update_title(const Frame &frame) {
+    char title[80];
+    snprintf(title, sizeof(title), "Tumble | %d worker%s | %.2f ms | %d/%d awake", frame.workers,
+             frame.workers == 1 ? "" : "s", frame.milliseconds, frame.awake, frame.bodies);
+#ifdef __EMSCRIPTEN__
+    emscripten_set_window_title(title);
+#else
+    sapp_set_window_title(title);
+#endif
+}
+
 static sg_image image;
 static uint32_t pixels[32][512];
 
 sg_view create_hud() {
+#ifdef __EMSCRIPTEN__
+    if (EM_ASM_INT({ return document.documentElement.classList.contains("clean"); })) toggle_hud();
+#endif
     sg_image_desc desc{};
     desc.width = 512;
     desc.height = 32;
@@ -31,15 +63,17 @@ static void line(int y, const char *text) {
         for (int col = 0; col < 5; col++) {
             int bits = glyph(*text, col);
             for (int row = 0; row < 7; row++) {
-                if (bits & (1 << row)) pixels[y + 4 + row][x + col] = (*text >= '0' && *text <= '9') ? 0xff3dcfff : 0xffecf7ff;
+                if (bits & (1 << row))
+                    pixels[y + 4 + row][x + col] = (*text >= '0' && *text <= '9') ? 0xff3dcfff : 0xffecf7ff;
             }
         }
     }
 }
 
-void update_hud(const Frame &frame, bool visible, int width) {
+bool update_hud(const Frame &frame, int width) {
     memset(pixels, 0, sizeof(pixels));
     if (visible) {
+        if (sapp_frame_count() % 15 == 0) update_title(frame);
         static float average;
         average += (frame.milliseconds - average) * .12f;
         char text[80];
@@ -53,8 +87,8 @@ void update_hud(const Frame &frame, bool visible, int width) {
                      "3 CHARGES %d/%d  LMB THROW  RMB DETONATE  Q CYCLE  M DEMO  R RESET  N NIGHT  H UI", frame.placed,
                      MAX_CHARGES);
         else
-            snprintf(controls, sizeof(controls), "%s  LMB FIRE  Q CYCLE  WASD  SPACE JUMP  M DEMO  R RESET  T MT  N NIGHT  H UI",
-                     names[frame.weapon]);
+            snprintf(controls, sizeof(controls),
+                     "%s  LMB FIRE  Q CYCLE  WASD  SPACE JUMP  M DEMO  R RESET  T MT  N NIGHT  H UI", names[frame.weapon]);
         line(16, width < 360 ? names[frame.weapon] : controls);
     }
     sg_write_image_desc upload{};
@@ -62,4 +96,5 @@ void update_hud(const Frame &frame, bool visible, int width) {
     upload.dst.image = image;
     upload.size = {512, 32, 1};
     sg_write_image_transient(upload);
+    return visible;
 }

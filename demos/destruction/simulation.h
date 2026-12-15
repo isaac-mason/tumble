@@ -20,9 +20,9 @@ enum Control : unsigned {
     SPRINT = 2048
 };
 
-constexpr float STEP = 1.0f / 60;
+constexpr int steps_per_second = 60;
+constexpr float STEP = 1.0f / steps_per_second;
 constexpr int COOLDOWN = 30;
-constexpr auto TITLE = "Tumble | Destruction";
 constexpr int MAX_INSTANCES = 32768;
 constexpr int MAX_DRAW = MAX_INSTANCES * 2 + 4096;
 constexpr int MAX_ROCKETS = 8, MAX_BALLS = 16, MAX_CHARGES = 8;
@@ -78,9 +78,6 @@ struct Playback {
     Instance pose(int index) const;
 };
 
-void aim(Aim value);
-void select_weapon(Weapon weapon);
-void start_simulation();
-void stop_simulation();
-void control(unsigned key, bool down);
+Frame &writable_frame();
+void publish_frame();
 Playback playback();
