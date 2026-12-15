@@ -16,7 +16,11 @@ static const SubShapeIdBuilder NO_SUB_SHAPE = {sub_shape::EMPTY_SUB_SHAPE_ID, 0}
 
 static float between(uint32_t &rng, float low, float high) { return low + (high - low) * mulberry32_unit(rng); }
 
-static Vec3f random_vector(uint32_t &rng, float half) { return vec3f::make(between(rng, -half, half), between(rng, -half, half), between(rng, -half, half)); }
+static Float3 random_components(uint32_t &rng, float low, float high) {
+    return {between(rng, low, high), between(rng, low, high), between(rng, low, high)};
+}
+
+static Vec3f random_vector(uint32_t &rng, float half) { return vec3f::load(random_components(rng, -half, half)); }
 
 static Float4 random_rotation(uint32_t &rng) {
     Vec3f axis = random_vector(rng, 1.0f);
@@ -24,16 +28,15 @@ static Float4 random_rotation(uint32_t &rng) {
     return stored_axis_angle(vec3f::normalize(axis), between(rng, 0.0f, 6.2831853f));
 }
 
-static Float3 stored(Vec3f v) {
-    Float3 out;
-    vec3f::store(out, v);
-    return out;
+static Transform random_pose(uint32_t &rng, float half, const Float3 &scale) {
+    const Float3 position = random_components(rng, -half, half);
+    return pose(position, random_rotation(rng), scale);
 }
 
 static Shape *random_convex(uint32_t &rng, uint32_t kind) {
     switch (kind) {
         case 0:
-            return box::create({.half_extents = vec3f::make(between(rng, 0.02f, 0.6f), between(rng, 0.02f, 0.6f), between(rng, 0.02f, 0.6f))});
+            return box::create({.half_extents = vec3f::load(random_components(rng, 0.02f, 0.6f))});
         case 1:
             return sphere::create({.radius = between(rng, 0.05f, 0.5f)});
         case 2:
@@ -63,10 +66,10 @@ void test_container_cast_triangle_never_culls_a_hit(TestCtx &ctx) {
         settings.extra_radius = (trial % 5 == 0) ? between(rng, 0.0f, 0.05f) : 0.0f;
         settings.collision_tolerance = (trial % 7 == 0) ? 1e-2f : 1e-4f;
 
-        const Float3 scale = (trial % 3 == 0) ? stored(vec3f::make(between(rng, 0.5f, 2.0f), between(rng, 0.5f, 2.0f), between(rng, 0.5f, 2.0f))) : Float3{1.0f, 1.0f, 1.0f};
-        const Transform shape_pose = pose(stored(random_vector(rng, 1.5f)), random_rotation(rng), (trial % 4 == 0 || trial % 4 == 3) ? Float3{1.0f, 1.0f, 1.0f} : scale);
-        const Float3 container_scale = (trial % 5 == 1) ? stored(vec3f::make(between(rng, 0.5f, 2.0f), between(rng, 0.5f, 2.0f), between(rng, 0.5f, 2.0f))) : Float3{1.0f, 1.0f, 1.0f};
-        const Transform container_pose = pose(stored(random_vector(rng, 1.0f)), random_rotation(rng), container_scale);
+        const Float3 scale = (trial % 3 == 0) ? random_components(rng, 0.5f, 2.0f) : Float3{1.0f, 1.0f, 1.0f};
+        const Transform shape_pose = random_pose(rng, 1.5f, (trial % 4 == 0 || trial % 4 == 3) ? Float3{1.0f, 1.0f, 1.0f} : scale);
+        const Float3 container_scale = (trial % 5 == 1) ? random_components(rng, 0.5f, 2.0f) : Float3{1.0f, 1.0f, 1.0f};
+        const Transform container_pose = random_pose(rng, 1.0f, container_scale);
         const Vec3f displacement = (trial % 11 == 0) ? vec3f::zero() : random_vector(rng, 2.0f);
 
         container::CastFrame frame;
