@@ -26,4 +26,4 @@ endif()
 
 add_custom_command(OUTPUT destruction.glsl.h
     COMMAND "${SHDC}" -i "${CMAKE_CURRENT_SOURCE_DIR}/destruction.glsl" -o destruction.glsl.h -l metal_macos:wgsl
-    DEPENDS destruction.glsl shading.glsl VERBATIM)
+    DEPENDS destruction.glsl VERBATIM)

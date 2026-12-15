@@ -17,7 +17,7 @@
 using tumble::Float3;
 
 static_assert(std::size(offsets) == MESH_COUNT + 1);
-static sg_pipeline scene, ground_marks, post;
+static sg_pipeline scene, ground_marks, outline;
 static sg_pass offscreen;
 static sg_bindings screen;
 static sg_image targets[3];
@@ -111,8 +111,8 @@ void init_renderer() {
     pipeline.depth.bias_slope_scale = .5f;
     ground_marks = sg_make_pipeline(pipeline);
     sg_pipeline_desc resolve{};
-    resolve.shader = sg_make_shader(post_shader_desc(sg_query_backend()));
-    post = sg_make_pipeline(resolve);
+    resolve.shader = sg_make_shader(outline_shader_desc(sg_query_backend()));
+    outline = sg_make_pipeline(resolve);
     screen.views[VIEW_hud] = create_hud();
 }
 
@@ -211,7 +211,7 @@ void render(const Playback &sample, const View &settings) {
     sg_pass pass{};
     pass.swapchain = sglue_swapchain();
     sg_begin_pass(pass);
-    sg_apply_pipeline(post);
+    sg_apply_pipeline(outline);
     display_t display = {{sapp_widthf(), sapp_heightf(), show_hud ? 1.f : 0.f, 0}};
     sg_apply_uniforms(UB_display, SG_RANGE(display));
     sg_apply_bindings(screen);
