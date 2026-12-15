@@ -1,5 +1,7 @@
 #include "tumble/physics/manifold/clip.h"
 
+#include <math.h>
+
 #include "tumble/math/scalar.h"
 #include "test.h"
 #include "test_math.h"
@@ -40,6 +42,23 @@ void test_clip_poly_vs_plane_triangle_through_center(TestCtx &ctx) {
     // an unnormalised normal clips the same
     clip::clip_poly_vs_plane(out, triangle, vec3f::make(0, 1, 0), vec3f::make(0, -5, 0));
     CHECK(ctx, vertices_close(out, expected, 4));
+}
+
+void test_clip_poly_vs_plane_keeps_a_full_face_in_bounds(TestCtx &ctx) {
+    SupportingFace polygon;
+    polygon.num_vertices = face::FACE_MAX_VERTICES;
+    for (uint32_t i = 0; i < face::FACE_MAX_VERTICES; i++) {
+        const float angle = 2.0f * scalar::PI * (float)i / (float)face::FACE_MAX_VERTICES;
+        polygon.vertices[i] = vec3f::make(cosf(angle), sinf(angle), 0);
+    }
+
+    SupportingFace out;
+    clip::clip_poly_vs_plane(out, polygon, vec3f::make(0.999f, 0, 0), vec3f::make(-1, 0, 0));
+
+    CHECK(ctx, out.num_vertices == face::FACE_MAX_VERTICES);
+    bool inside = true;
+    for (uint32_t i = 0; i < out.num_vertices; i++) inside &= vec3f::x(out.vertices[i]) <= 0.999f + 1e-6f;
+    CHECK(ctx, inside);
 }
 
 void test_clip_poly_vs_plane_inside_and_outside(TestCtx &ctx) {

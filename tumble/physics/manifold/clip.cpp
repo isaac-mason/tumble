@@ -6,7 +6,9 @@ TUMBLE_NAMESPACE_BEGIN
 
 namespace clip {
 
-static void push_vertex(SupportingFace &out, Vec3f v) { out.vertices[out.num_vertices++] = v; }
+static void push_vertex(SupportingFace &out, Vec3f v) {
+    if (out.num_vertices < face::FACE_MAX_VERTICES) out.vertices[out.num_vertices++] = v;
+}
 
 void clip_poly_vs_plane(SupportingFace &out, const SupportingFace &polygon, Vec3f plane_origin, Vec3f plane_normal) {
     out.num_vertices = 0;
