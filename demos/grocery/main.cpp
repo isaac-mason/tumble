@@ -17,17 +17,21 @@
 #include "samples/app/vec.h"
 #include "simulation.h"
 #include "hud.h"
+#include "effects.h"
 #include "tumble/physics/collision/cast_utils.h"
 
 using tumble::Float3;
 
 static_assert(std::size(offsets) == MESH_COUNT + 1);
-static sg_pipeline scene, post;
+static sg_pipeline scene, ground_marks, post;
 static sg_pass offscreen;
 static sg_bindings screen;
 static sg_image targets[3];
 static int width;
-static Instance grouped[(sizeof(Frame::instances) / sizeof(Instance)) + (sizeof(Frame::casters) / sizeof(uint16_t))];
+static Effects effects;
+static bool night;
+static Instance grouped[(sizeof(Frame::instances) / sizeof(Instance)) + (sizeof(Frame::casters) / sizeof(uint16_t)) + MARK_LIMIT +
+                        PARTICLE_LIMIT];
 
 static void resize() {
     constexpr int height = 360;
@@ -70,7 +74,23 @@ static void resize() {
 
 static sg_bindings bindings;
 
+static bool show_hud = true;
+
+static void show_ui(bool visible) {
+    show_hud = visible;
+#ifdef __EMSCRIPTEN__
+    EM_ASM({ document.documentElement.classList.toggle("clean", !$0); }, visible);
+    if (!visible) emscripten_set_window_title("Tumble | Grocery");
+#else
+    sapp_show_mouse(visible);
+    if (!visible) sapp_set_window_title("Tumble | Grocery");
+#endif
+}
+
 static void init() {
+#ifdef __EMSCRIPTEN__
+    show_ui(!EM_ASM_INT({ return document.documentElement.classList.contains("clean"); }));
+#endif
     sg_desc gfx{};
     gfx.environment = sglue_environment();
     gfx.logger.func = slog_func;
@@ -119,6 +139,10 @@ static void init() {
     pipeline.depth.compare = SG_COMPAREFUNC_LESS_EQUAL;
     pipeline.depth.write_enabled = true;
     scene = sg_make_pipeline(pipeline);
+    pipeline.depth.write_enabled = false;
+    pipeline.depth.bias = -2;
+    pipeline.depth.bias_slope_scale = -.5f;
+    ground_marks = sg_make_pipeline(pipeline);
     sg_pipeline_desc resolve{};
     resolve.shader = sg_make_shader(post_shader_desc(sg_query_backend()));
     post = sg_make_pipeline(resolve);
@@ -127,15 +151,19 @@ static void init() {
 }
 
 static camera_t camera(Float3 eye, Float3 target) {
+    constexpr float zoom = 1.7f;
     const Float3 forward = vec::normalize(vec::subtract(target, eye));
     const Float3 right = vec::normalize(vec::cross(forward, {0, 1, 0}));
     const Float3 up = vec::cross(right, forward);
-    const Float3 x = vec::scale(right, 1.7f * sapp_heightf() / sapp_widthf());
-    const Float3 y = vec::scale(up, 1.7f);
-    return {{eye.x, eye.y, eye.z}, {x.x, x.y, x.z}, {y.x, y.y, y.z}, {forward.x, forward.y, forward.z}};
+    const Float3 x = vec::scale(right, zoom * sapp_heightf() / sapp_widthf());
+    const Float3 y = vec::scale(up, zoom);
+    return {{eye.x, eye.y, eye.z},
+            {x.x, x.y, x.z},
+            {y.x, y.y, y.z},
+            {forward.x, forward.y, forward.z},
+            {effects.ripple.x, effects.ripple.y, effects.ripple.z, effects.ripple.w}};
 }
 
-static bool show_hud = true;
 static bool following = true;
 static float orbit = -0.22f;
 static float elevation = 4.4f;
@@ -168,8 +196,14 @@ static void event(const sapp_event *e) {
     case SAPP_KEYCODE_T:
         if (down) control(THREADS, true);
         break;
+    case SAPP_KEYCODE_N:
+        if (down) night = !night;
+        break;
+    case SAPP_KEYCODE_J:
+        if (down) effects.shake = !effects.shake;
+        break;
     case SAPP_KEYCODE_H:
-        if (down) show_hud = !show_hud;
+        if (down) show_ui(!show_hud);
         break;
     case SAPP_KEYCODE_B:
     case SAPP_KEYCODE_R:
@@ -220,7 +254,7 @@ static bool contact_shadow(Instance &shadow, const Instance &item, Float3 half, 
     };
     float w = radius(u, v), h = radius(-v, u);
     float blur = .14f + .35f * std::min(w, h);
-    shadow = {{item.position.x, .008f, item.position.z}, {u, v, blur, std::clamp(1 - gap, 0.f, 1.f)}, {w, 1, h}, 0, SHADOW};
+    shadow = {{item.position.x, 0, item.position.z}, {u, v, blur, std::clamp(1 - gap, 0.f, 1.f)}, {w, 1, h}, 0, SHADOW};
     return true;
 }
 
@@ -228,7 +262,7 @@ static void draw() {
     const Playback sample = playback();
     const Frame &frame = sample.to;
     if (!frame.count || sapp_width() <= 0 || sapp_height() <= 0) return;
-    if (sapp_frame_count() % 15 == 0) {
+    if (show_hud && sapp_frame_count() % 15 == 0) {
         char title[80];
         snprintf(title, sizeof(title), "Tumble | %d worker%s | %.2f ms | %d/%d awake", frame.workers,
                  frame.workers == 1 ? "" : "s", frame.milliseconds, frame.awake, frame.bodies);
@@ -244,6 +278,7 @@ static void draw() {
     static uint32_t generation = frame.generation;
     static float reach = 1;
     const float dt = fminf(float(sapp_frame_duration()), 0.05f);
+    effects.update(sample, dt);
     float movement = vec::length(vec::subtract(previous, car.position));
     previous = car.position;
     if (generation != frame.generation || movement > 3) {
@@ -266,7 +301,12 @@ static void draw() {
     eye.y = std::min(9.1f, eye.y + 2.8f * (1 - reach));
     const float near_sign = std::clamp((4.f - std::abs(eye.z - SIGN_ROW)) * .35f, 0.f, 1.f);
     eye.y = std::min(eye.y, 9.1f - 3.3f * near_sign);
-    camera_t view = camera(eye, vec::scale_and_add(car.position, offset, -0.32f * reach));
+    Float3 target = vec::scale_and_add(car.position, offset, -.32f * reach);
+    camera_t view = camera(eye, vec::add(target, effects.shake_offset()));
+    Float3 beam = vec::rotate(car.rotation, {0, 0, -1});
+    lighting_t light = {{car.position.x, car.position.z, beam.x, beam.z},
+                        {effects.ripple.x, effects.ripple.y, effects.ripple.z, effects.ripple.w},
+                        {night ? 1.f : 0.f, 0, 0, 0}};
     resize();
     update_hud(frame, show_hud, width);
     int counts[MESH_COUNT]{};
@@ -279,6 +319,7 @@ static void draw() {
     for (int i = 0; i < frame.count; i++) {
         Instance &item = grouped[starts[frame.instances[i].mesh]++];
         item = sample.pose(i);
+        if (effects.flash[i]) item.color = (item.color & 0xffffff) | FLASH;
         bool structure = fixture < frame.fixture_count && frame.fixtures[fixture].instance == i;
         bool body = caster < frame.caster_count && frame.casters[caster] == i;
         if (!structure && !body) continue;
@@ -289,19 +330,41 @@ static void draw() {
             ++counts[SHADOW];
         }
     }
+    counts[DECAL] = effects.draw_marks(grouped + starts[SHADOW]);
+    starts[DECAL] = starts[SHADOW] + counts[DECAL];
+    counts[MOTES] = effects.draw_particles(grouped + starts[DECAL]);
+    starts[MOTES] = starts[DECAL] + counts[MOTES];
     sg_write_buffer_desc upload{};
-    upload.src.data = {grouped, starts[SHADOW] * sizeof(Instance)};
+    upload.src.data = {grouped, starts[MOTES] * sizeof(Instance)};
     upload.dst.buffer = bindings.vertex_buffers[1];
     sg_write_buffer_transient(upload);
-    sg_begin_pass(offscreen);
-    sg_apply_pipeline(scene);
-    sg_apply_uniforms(UB_camera, SG_RANGE(view));
-    for (int i = 0; i < MESH_COUNT; i++) {
-        if (!counts[i]) continue;
+    auto apply = [&](sg_pipeline pipeline) {
+        sg_apply_pipeline(pipeline);
+        sg_apply_uniforms(UB_camera, SG_RANGE(view));
+        sg_apply_uniforms(UB_lighting, SG_RANGE(light));
+    };
+    auto batch = [&](int i) {
+        if (!counts[i]) return;
         bindings.vertex_buffer_offsets[1] = (starts[i] - counts[i]) * sizeof(Instance);
         sg_apply_bindings(bindings);
         sg_draw(offsets[i], offsets[i + 1] - offsets[i], counts[i]);
-    }
+    };
+    offscreen.action.depth.store_action = SG_STOREACTION_STORE;
+    sg_begin_pass(offscreen);
+    apply(scene);
+    batch(FLOOR);
+    sg_end_pass();
+    sg_pass overlay = offscreen;
+    overlay.action.colors[0].load_action = overlay.action.colors[1].load_action = SG_LOADACTION_LOAD;
+    overlay.action.depth.load_action = SG_LOADACTION_LOAD;
+    overlay.action.depth.store_action = SG_STOREACTION_DONTCARE;
+    sg_begin_pass(overlay);
+    apply(ground_marks);
+    batch(SHADOW);
+    batch(DECAL);
+    apply(scene);
+    for (int i = 0; i < MESH_COUNT; i++)
+        if (i != FLOOR && i != SHADOW && i != DECAL) batch(i);
     sg_end_pass();
     sg_pass pass{};
     pass.swapchain = sglue_swapchain();

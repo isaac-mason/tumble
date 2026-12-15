@@ -15,6 +15,7 @@ inline uint8_t glyph(char c, int column) {
         {39, 69, 69, 69, 57}, {62, 73, 73, 73, 50}, {1, 113, 9, 5, 3},    {54, 73, 73, 73, 54}, {38, 73, 73, 73, 62}};
     if (c >= 'A' && c <= 'Z') return letters[c - 'A'][column];
     if (c >= '0' && c <= '9') return digits[c - '0'][column];
+    if (c == ':') return column == 2 ? 36 : 0;
     if (c == '.') return column == 2 ? 96 : 0;
     if (c == '/') return 32 >> column;
     return 0;

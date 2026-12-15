@@ -313,14 +313,14 @@ void Store::chilled() {
     for (int i = 0; i < 31; i++) {
         float x = -43.5f + i * 2.19f;
         stand({x, 2, -45.64f}, {2.14f, 4, 2.14f}, 0x407799, 145);
-        trim({0, 0, 1.07f}, {1.95f, 3.85f, .07f}, ice);
-        trim({0, 0, 1.12f}, {1.77f, 3.49f, .06f}, glass);
+        trim({0, 0, 1.07f}, {1.95f, 3.85f, .07f}, COLD | ice);
+        trim({0, 0, 1.12f}, {1.77f, 3.49f, .06f}, COLD | glass);
         for (int level = 0; level < 4; level++)
-            trim({0, -1.69f + level * .82f, 1.18f}, {1.87f, .13f, .1f}, cream);
+            trim({0, -1.69f + level * .82f, 1.18f}, {1.87f, .13f, .1f}, COLD | cream);
         trim({.8f, -.11f, 1.27f}, {.09f, 1.32f, .18f}, navy);
         if (i < 9) continue;
         stand({x, .59f, -43.86f}, {2.14f, 1.18f, 1.32f}, teal, 58);
-        trim({0, .45f, 0}, {2.17f, .16f, 1.36f}, ice);
+        trim({0, .45f, 0}, {2.17f, .16f, 1.36f}, COLD | ice);
         Goods kind = i < 19 ? MILK : i < 25 ? CHEDDAR : EGGS;
         int nx = kind == EGGS ? 8 : kind == MILK ? 5 : 4;
         int nz = kind == EGGS ? 4 : kind == MILK ? 3 : 2;
@@ -336,15 +336,15 @@ void Store::chilled() {
         float z = -29 + i * 2.48f;
         stand({45.6f, 1.94f, z}, {1.94f, 3.88f, 2.36f}, ice, 142, -quarter);
         trim({0, 0, 1}, {2.28f, 3.72f, .14f}, ice, FRIDGE);
-        trim({0, .37f, 1.08f}, {1.99f, 2.26f, .12f}, glass);
+        trim({0, .37f, 1.08f}, {1.99f, 2.26f, .12f}, COLD | glass);
         trim({.93f, .26f, 1.16f}, {.08f, 1.24f, .1f}, navy);
     }
     for (int k = 0; k < 6; k++) {
         float z = -24 + k * 5;
         stand({37, .84f, z}, {2.72f, 1.68f, 4.72f}, 0x358cb9, 93);
-        trim({0, .8f, 0}, {2.79f, .19f, 4.8f}, cream);
+        trim({0, .8f, 0}, {2.79f, .19f, 4.8f}, COLD | cream);
         for (float s : {-1.f, 1.f}) {
-            trim({0, .93f, s * 1.16f}, {2.54f, .09f, 2.17f}, glass);
+            trim({0, .93f, s * 1.16f}, {2.54f, .09f, 2.17f}, COLD | glass);
             trim({0, .99f, s * .22f}, {.62f, .08f, .11f}, navy);
         }
     }

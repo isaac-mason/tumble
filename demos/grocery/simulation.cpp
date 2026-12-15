@@ -68,11 +68,12 @@ static void simulate() {
     settings.ccd.linear_cast_threshold = 0.65f;
 
     int back = 1;
-    uint32_t generation = 0;
+    uint32_t generation = 0, restocks = 0;
     while (running) {
         World *world = world::create(settings);
         {
             Store store(*world, moving, fixed);
+            ++restocks;
             ++generation;
             auto next = Clock::now();
             while (running) {
@@ -87,12 +88,14 @@ static void simulate() {
                 Frame &frame = frames[back];
                 frame.time = next;
                 frame.generation = generation;
+                frame.store = restocks;
                 const auto start = Clock::now();
                 store.drive(keys & ~(THREADS | RESTOCK));
                 world::step(*world, STEP);
                 store.collapse_displays();
                 frame.milliseconds = std::chrono::duration<float, std::milli>(Clock::now() - start).count();
                 frame.workers = world->settings.tasks.worker_count;
+                store.record_impacts();
                 store.snapshot(frame);
                 back = pending.exchange(back | READY) & ~READY;
                 next = std::max(next + std::chrono::nanoseconds(16666667), Clock::now());

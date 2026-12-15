@@ -4,7 +4,7 @@
 
 using namespace tumble;
 
-static uint32_t rgba(uint32_t rgb) { return 0xff000000 | (rgb & 255) << 16 | (rgb & 0xff00) | (rgb >> 16); }
+static uint32_t rgba(uint32_t rgb) { return (rgb & 0xff00ff00) | (rgb & 255) << 16 | ((rgb >> 16) & 255); }
 
 void Store::decorate(Float3 p, Float3 size, uint32_t color, Mesh mesh) {
     objects.push_back({body_id::INVALID_BODY_ID, {p, {0, 0, 0, 1}, size, rgba(color), mesh}});
@@ -19,6 +19,7 @@ BodyId Store::spawn(Shape *shape, Float3 p, float mass, MotionQuality quality) {
     body.motion_type = mass ? MotionType::DYNAMIC : MotionType::STATIC;
     body.motion_quality = mass ? quality : MotionQuality::DISCRETE;
     body.mass = mass ? mass : -1;
+    body.observes_contacts = mass > 0;
     body.friction = 0.42f;
     body.restitution = mass ? 0.28f : 0;
     body.angular_damping = 0.6f;
@@ -307,5 +308,50 @@ void Store::collapse_displays() {
             rigid_body::add_linear_velocity(world, body, vec3f::scale(burst, strength));
         }
         stack.clear();
+    }
+}
+
+void Store::record_impacts() {
+    ++tick;
+    const auto hits = world::contact_begin_events(world);
+    unsigned direct = 0, indirect = 0;
+    for (uint32_t j = 0; j < hits.length; ++j) {
+        const auto &hit = hits[j];
+        const bool truck_hit = hit.body_id_a == truck || hit.body_id_b == truck;
+        if (truck_hit ? direct >= 12 : indirect >= 12) continue;
+        if (hit.contact_index < 0) continue;
+        auto &pair = world.contacts.contacts[hit.contact_index];
+        auto *m = contacts::find_manifold(world.contacts, pair, hit.sub_shape_id_a, hit.sub_shape_id_b);
+        if (!m || !m->point_count) continue;
+        float impulse = 0;
+        Vec3f offset = vec3f::zero();
+        for (uint32_t i = 0; i < m->point_count; i++) {
+            impulse += m->points[i].normal_impulse;
+            offset = vec3f::add(offset, vec3f::load(m->points[i].anchor_a));
+        }
+        float a = rigid_body::get_inverse_mass(world, hit.body_id_a), b = rigid_body::get_inverse_mass(world, hit.body_id_b);
+        Float3 normal = m->normal;
+        if (hit.body_id_a == truck) vec3f::store(normal, vec3f::negate(vec3f::load(normal)));
+        float speed = impulse * (a + b);
+        if (truck_hit) speed = scalar::max(speed, -vec3f::dot(approach, vec3f::load(normal)));
+        if (speed < (truck_hit ? 9.f : 13.f)) continue;
+        Float3 point;
+        vec3f::store(point, vec3f::scale_and_add(rigid_body::get_center_of_mass_position(world, hit.body_id_a), offset,
+                                                 1.f / m->point_count));
+        auto record = [&](BodyId id, float inverse_mass) {
+            if (id == truck) return;
+            auto &view = views[body_id::index(id)];
+            if (tick < view.next_hit || (!view.first && !truck_hit)) return;
+            bool fixture = inverse_mass < .04f;
+            if (!truck_hit && (inverse_mass == 0 || (fixture && impulse < 100))) return;
+            view.next_hit = tick + 45;
+            bool crash = truck_hit && impulse > 550;
+            impacts.data[impacts.total++ % HIT_LIMIT] = {point,   normal, scalar::min(speed, 24), view.first, view.end, truck_hit,
+                                                         fixture, crash};
+            if (truck_hit) ++direct;
+            else ++indirect;
+        };
+        record(hit.body_id_a, a);
+        record(hit.body_id_b, b);
     }
 }

@@ -65,6 +65,16 @@ struct Store {
     };
     std::vector<Fixture> fixtures;
     float approach_speed = 0;
+    tumble::Vec3f approach{};
+    struct BodyView {
+        uint16_t first, end;
+        uint32_t next_hit;
+    };
+    std::vector<BodyView> views;
+    Impacts impacts{};
+    uint32_t tick = 0;
+    bool sliding = false;
+    void record_impacts();
     std::vector<tumble::BodyId> displays[2];
 
     tumble::Ref<tumble::Shape> shapes[GOODS_COUNT];

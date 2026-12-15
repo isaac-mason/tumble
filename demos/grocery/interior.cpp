@@ -72,14 +72,29 @@ void Store::interior() {
         decorate({i * 5.5f, 9.91f, 0}, {.1f, .18f, 94}, 0x667896);
         decorate({0, 9.91f, i * 5.5f}, {94, .18f, .1f}, 0x667896);
         for (int j = -5; j <= 5; j++) {
-            decorate({i * 5.5f, 9.72f, j * 8.f}, {.82f, .32f, 5.3f}, 0x61758d);
-            decorate({i * 5.5f, 9.52f, j * 8.f}, {.69f, .12f, 5.12f}, 0xfffdeb);
+            decorate({i * 5.5f, 9.72f, j * 8.f}, {.82f, .32f, 5.3f}, HOUSING | 0x61758d);
+            decorate({i * 5.5f, 9.52f, j * 8.f}, {.69f, .12f, 5.12f}, LAMP | 0xfffdeb);
         }
     }
     for (float s : {-1.f, 1.f}) {
         decorate({0, 6.5f, s * 46.97f}, {94, 4, .1f}, navy);
         decorate({s * 46.97f, 6.5f, 0}, {.1f, 4, 94}, navy);
     }
+    for (float side : {-1.f, 1.f}) {
+        size_t first = objects.size();
+        decorate({0, 0, 0}, {4.3f, 1.59f, .22f}, EXIT_LIGHT | 0x0fd67c);
+        text(0, 0, .14f, .151f, "EXIT", EXIT_LIGHT | cream);
+        rotate_group(first, {side * 24.5f, 5.15f, -44.33f}, quatf::identity());
+        first = objects.size();
+        decorate({0, 0, 0}, {4.3f, 1.59f, .22f}, EXIT_LIGHT | 0x0fd67c);
+        text(0, 0, .14f, .151f, "EXIT", EXIT_LIGHT | cream);
+        rotate_group(first, {side * 46.7f, 3.5f, 10}, quatf::set_axis_angle(vec3f::axis_y(), -side * 1.5708f));
+    }
+    decorate({0, 6.9f, ENTRY - .28f}, {4.4f, 1.65f, .08f}, navy);
+    size_t exit = objects.size();
+    decorate({0, 0, 0}, {4.3f, 1.59f, .22f}, EXIT_LIGHT | 0x0fd67c);
+    text(0, 0, .14f, .151f, "EXIT", EXIT_LIGHT | cream);
+    rotate_group(exit, {0, 6.9f, ENTRY - .42f}, quatf::set_axis_angle(vec3f::axis_y(), 3.14159f));
     marquee({-35, 6.6f, -46.7f}, 22, 0, "FROZEN", 0x326baf);
     marquee({-13, 6.6f, -46.7f}, 21, 0, "MILK", 0x1c9aae);
     marquee({11, 6.6f, -46.7f}, 26, 0, "DAIRY", 0x2258a1);

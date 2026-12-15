@@ -26,6 +26,14 @@ Store::Store(World &world, uint32_t moving, uint32_t fixed)
                                        .mass = MASS});
     ++bodies;
     rigid_body::sleep(world, truck);
+    views.resize(world.bodies.pool.length);
+    for (size_t i = 0; i < objects.size(); i++) {
+        const auto id = objects[i].body;
+        if (id == body_id::INVALID_BODY_ID) continue;
+        auto &view = views[body_id::index(id)];
+        if (!view.first) view.first = 5 + i;
+        view.end = 6 + i;
+    }
 }
 
 static Vec3f mount(int i) { return vec3f::make(i % 2 ? 1.04f : -1.04f, 0, i < 2 ? -1.64f : 1.44f); }
@@ -38,11 +46,15 @@ void Store::drive(unsigned keys) {
         steer = spin = 0;
     }
     slide_doors(keys & RESET);
+    sliding = false;
+    approach_speed = 0;
+    approach = vec3f::zero();
     if (!keys && rigid_body::is_sleeping(world, truck)) return;
     const Vec3f center = rigid_body::get_position(world, truck);
     const Quatf rotation = rigid_body::get_quaternion(world, truck);
     const Vec3f forward = vec3f::transform_quat(vec3f::negate(vec3f::axis_z()), rotation);
-    const float speed = vec3f::dot(rigid_body::get_linear_velocity(world, truck), forward);
+    approach = rigid_body::get_linear_velocity(world, truck);
+    const float speed = vec3f::dot(approach, forward);
     approach_speed = std::abs(speed);
     const int turn = !!(keys & LEFT) - !!(keys & RIGHT);
     const int gas = !!(keys & GAS) - !!(keys & REVERSE);
@@ -65,6 +77,7 @@ void Store::drive(unsigned keys) {
         const Vec3f axle = vec3f::transform_quat(vec3f::axis_x(), wheel);
         const Vec3f direction = vec3f::cross(vec3f::axis_y(), axle);
         const bool brake = keys & BRAKE;
+        if (i >= 2 && ((brake && std::abs(speed) > 1.5f) || std::abs(vec3f::dot(velocity, axle)) > 1.2f)) sliding = true;
         const float grip = brake && i >= 2 ? 3 : 26;
         const float lateral = scalar::clamp(-vec3f::dot(velocity, axle) * 14, -grip, grip);
         const float drive = brake ? scalar::clamp(-speed * 6, -23, 23) : gas * 16 - speed * (gas ? 0.56f : 0.85f);
@@ -75,6 +88,8 @@ void Store::drive(unsigned keys) {
 }
 
 void Store::snapshot(Frame &frame) const {
+    frame.impacts = impacts;
+    frame.sliding = sliding;
     frame.bodies = bodies;
     frame.awake = world::get_num_active_bodies(world);
     frame.count = 0;

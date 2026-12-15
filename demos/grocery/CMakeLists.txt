@@ -5,7 +5,7 @@ FetchContent_Declare(sokol
 FetchContent_MakeAvailable(sokol)
 include(shaders.cmake)
 
-add_executable(grocery main.cpp hud.cpp interior.cpp departments.cpp store.cpp vehicle.cpp simulation.cpp sokol.cpp grocery.glsl.h)
+add_executable(grocery main.cpp effects.cpp hud.cpp interior.cpp departments.cpp store.cpp vehicle.cpp simulation.cpp sokol.cpp grocery.glsl.h)
 target_include_directories(grocery PRIVATE ${sokol_SOURCE_DIR} ${CMAKE_CURRENT_BINARY_DIR})
 target_link_libraries(grocery PRIVATE tumble::thread_pool)
 target_compile_options(grocery PRIVATE -Wall -Wextra -fno-exceptions -fno-rtti)

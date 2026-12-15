@@ -203,9 +203,11 @@ int main(int argc, char **argv) {
     sphere();
     sphere();
     offsets.push_back(indices.size());
-    for (int i : {0, 2, 3, 0, 3, 1})
-        vertex({i & 1 ? .5f : -.5f, 0, i & 2 ? .5f : -.5f}, {0, 1, 0}, 0);
-    offsets.push_back(indices.size());
+    for (int batch = 0; batch < 3; batch++) {
+        for (int i : {0, 2, 3, 0, 3, 1})
+            vertex({i & 1 ? .5f : -.5f, 0, i & 2 ? .5f : -.5f}, {0, 1, 0}, 0);
+        offsets.push_back(indices.size());
+    }
     if (vertices.size() > 65535 || palette.size() > 128) return 1;
     FILE *out = fopen(argv[1], "w");
     if (!out) return 1;
