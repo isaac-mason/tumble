@@ -29,6 +29,7 @@ struct Part {
     uint32_t color;
     Surface surface = MATTE;
     Mesh mesh = BLOCK;
+    tumble::Float4 rotation{0, 0, 0, 1};
 };
 
 struct Bond {
@@ -112,6 +113,7 @@ struct City {
     void connect_building(int first);
     void damage(tumble::BodyId body, float amount);
     void release_unsupported();
+    std::vector<int> support_order(const Building &building);
     void stress(Building &building, const std::vector<int> &order);
 
     void shoot();

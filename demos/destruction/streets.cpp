@@ -2,6 +2,8 @@
 
 #include "draw_math.h"
 
+#include <span>
+
 using namespace tumble;
 
 struct ParkingSpace {
@@ -15,37 +17,84 @@ static constexpr ParkingSpace cars[] = {
     {.x = 16, .z = 46, .paint = 0xf85142},  {.x = 30, .z = 46, .paint = 0x593753},   {.x = -30, .z = 2, .paint = 0xf65045},
     {.x = 36, .z = 2, .paint = 0x5ba8bb},   {.x = -12, .z = -34, .paint = 0xfccc52}, {.x = 8, .z = -34, .paint = 0xffffff}};
 
-static void car(City &city, uint32_t paint) {
-    auto &items = city.instances;
-    items.push_back(model({.center = {0, -.15f, 0}, .size = {4.4f, .64f, 1.9f}, .color = paint}));
-    items.push_back(model({.center = {-.2f, .47f, 0}, .size = {2.45f, .6f, 1.65f}, .color = 0x284266, .surface = WINDOW}));
-    items.push_back(model({.center = {-.2f, .84f, 0}, .size = {2.55f, .14f, 1.75f}, .color = paint}));
-    for (float side : {-1.f, 1.f}) {
-        items.push_back(
-            model({.center = {2.23f, -.09f, side * .64f}, .size = {.06f, .22f, .44f}, .color = 0xffeb9a, .surface = GLOW}));
-        for (float x : {-1.38f, 1.38f}) {
-            Instance wheel =
-                model({.center = {x, -.43f, side * .91f}, .size = {.74f, .32f, .74f}, .color = 0x27243b, .mesh = DRUM});
-            wheel.rotation = vec::quat_axis_angle({1, 0, 0}, 1.570796f);
-            items.push_back(wheel);
-        }
-    }
+static constexpr Part tree[] = {
+    {.center = {0, -.8f, 0}, .size = {.42f, 3.4f, .42f}, .color = 0x835452},
+    {.center = {0, 1.15f, 0}, .size = {3.65f, 2.1f, 3.65f}, .color = 0x258068, .surface = CANOPY, .mesh = DRUM},
+    {.center = {.3f, 2.77f, .16f}, .size = {2.68f, 1.14f, 2.68f}, .color = 0x81bd53, .surface = CANOPY, .mesh = DRUM},
+};
+
+static constexpr Part streetlight[] = {
+    {.center = {}, .size = {.19f, 6, .19f}, .color = 0x3d4c69},
+    {.center = {0, 3.12f, .85f}, .size = {.38f, .24f, 2.1f}, .color = 0x43526e},
+    {.center = {0, 2.89f, 1.33f}, .size = {.46f, .22f, 1.06f}, .color = 0xffedaa, .surface = GLOW},
+};
+
+static constexpr Float3 barrel_size{.82f, 1.22f, .82f}, crate_size{1.5f, 1.5f, 1.5f};
+static constexpr Part barrel[] = {
+    {.center = {}, .size = barrel_size, .color = 0xe9513e, .surface = BARREL, .mesh = DRUM},
+};
+
+static constexpr Part crate[] = {
+    {.center = {}, .size = crate_size, .color = 0xd48a48, .surface = WOOD},
+};
+
+static Ref<Shape> box_shape(Float3 size) { return box::create({.half_extents = vec3f::scale(vec3f::load(size), .5f)}); }
+
+static Ref<Shape> tree_shape() {
+    Ref<Shape> trunk = box_shape({.42f, 2.6f, .42f});
+    Ref<Shape> leaves = cylinder::create({.half_height = 1.6f, .radius = 1.74f, .sides = 12});
+    const CompoundShapeSettings::Child parts[] = {
+        {.position = vec3f::make(0, -1.2f, 0), .quaternion = quatf::identity(), .shape = trunk},
+        {.position = vec3f::make(0, 1.7f, 0), .quaternion = quatf::identity(), .shape = leaves}};
+    return compound::create({.children = parts, .num_children = std::size(parts)});
 }
 
-static void tree(City &city) {
-    auto &items = city.instances;
-    items.push_back(model({.center = {0, -.8f, 0}, .size = {.42f, 3.4f, .42f}, .color = 0x835452}));
-    items.push_back(
-        model({.center = {0, 1.15f, 0}, .size = {3.65f, 2.1f, 3.65f}, .color = 0x258068, .surface = CANOPY, .mesh = DRUM}));
-    items.push_back(
-        model({.center = {.3f, 2.77f, .16f}, .size = {2.68f, 1.14f, 2.68f}, .color = 0x81bd53, .surface = CANOPY, .mesh = DRUM}));
+struct StreetProp {
+    Ref<Shape> shape;
+    float mass;
+    std::span<const Part> parts;
+};
+
+static void place(City &city, Float3 center, const StreetProp &prop) {
+    BodyId body = rigid_body::create(city.world, {.shape = prop.shape,
+                                                  .object_layer = city.moving,
+                                                  .motion_type = MotionType::DYNAMIC,
+                                                  .position = vec3f::load(center),
+                                                  .angular_damping = .58f,
+                                                  .friction = .65f,
+                                                  .mass = prop.mass});
+    rigid_body::sleep(city.world, body);
+
+    const int first = int(city.instances.size());
+    for (const Part &part : prop.parts)
+        city.instances.push_back(model(part));
+    city.props.push_back({.body = body, .first = first, .end = int(city.instances.size())});
 }
 
-static void streetlight(City &city) {
-    auto &items = city.instances;
-    items.push_back(model({.center = {}, .size = {.19f, 6, .19f}, .color = 0x3d4c69}));
-    items.push_back(model({.center = {0, 3.12f, .85f}, .size = {.38f, .24f, 2.1f}, .color = 0x43526e}));
-    items.push_back(model({.center = {0, 2.89f, 1.33f}, .size = {.46f, .22f, 1.06f}, .color = 0xffedaa, .surface = GLOW}));
+static void park(City &city, const ParkingSpace &space) {
+    constexpr Float3 size{4.4f, 1.6f, 1.98f};
+    auto headlight = [](float z) {
+        return Part{.center = {2.23f, -.09f, z}, .size = {.06f, .22f, .44f}, .color = 0xffeb9a, .surface = GLOW};
+    };
+    auto wheel = [](float x, float z) {
+        return Part{.center = {x, -.43f, z},
+                    .size = {.74f, .32f, .74f},
+                    .color = 0x27243b,
+                    .mesh = DRUM,
+                    .rotation = vec::quat_axis_angle({1, 0, 0}, 1.570796f)};
+    };
+    const Part car[] = {
+        {.center = {0, -.15f, 0}, .size = {size.x, .64f, 1.9f}, .color = space.paint},
+        {.center = {-.2f, .47f, 0}, .size = {2.45f, .6f, 1.65f}, .color = 0x284266, .surface = WINDOW},
+        {.center = {-.2f, .84f, 0}, .size = {2.55f, .14f, 1.75f}, .color = space.paint},
+        headlight(-.64f),
+        wheel(-1.38f, -.91f),
+        wheel(1.38f, -.91f),
+        headlight(.64f),
+        wheel(-1.38f, .91f),
+        wheel(1.38f, .91f),
+    };
+    place(city, {space.x, size.y / 2, space.z}, {.shape = box_shape(size), .mass = 760, .parts = car});
 }
 
 void City::streets() {
@@ -58,52 +107,26 @@ void City::streets() {
     instances.push_back(model({.center = {}, .size = {360, 1, 360}, .color = 0, .surface = ROAD, .mesh = FLOOR}));
     instances.push_back(model({.center = {}, .size = {500, 500, 500}, .color = 0, .surface = SKY}));
 
-    int beginning = int(instances.size());
-    auto park = [&](Float3 center, Ref<Shape> shape, float mass) {
-        BodyId id = rigid_body::create(world, {.shape = shape,
-                                               .object_layer = moving,
-                                               .motion_type = MotionType::DYNAMIC,
-                                               .position = vec3f::load(center),
-                                               .angular_damping = .58f,
-                                               .friction = .65f,
-                                               .mass = mass});
-        rigid_body::sleep(world, id);
-        props.push_back({.body = id, .first = beginning, .end = int(instances.size())});
-        beginning = int(instances.size());
-    };
-    auto box_shape = [](Float3 size) -> Ref<Shape> {
-        return box::create({.half_extents = vec3f::scale(vec3f::load(size), .5f)});
-    };
-    Ref<Shape> trunk = box_shape({.42f, 2.6f, .42f});
-    Ref<Shape> leaves = cylinder::create({.half_height = 1.6f, .radius = 1.74f, .sides = 12});
-    const CompoundShapeSettings::Child parts[] = {
-        {.position = vec3f::make(0, -1.2f, 0), .quaternion = quatf::identity(), .shape = trunk},
-        {.position = vec3f::make(0, 1.7f, 0), .quaternion = quatf::identity(), .shape = leaves}};
-    Ref<Shape> tree_shape = compound::create({.children = parts, .num_children = 2});
-    Ref<Shape> barrel = cylinder::create({.half_height = .61f, .radius = .41f, .sides = 12});
-    for (const auto &space : cars) {
-        car(*this, space.paint);
-        park({space.x, .8f, space.z}, box_shape({4.4f, 1.6f, 1.98f}), 760);
-    }
+    const StreetProp trees{.shape = tree_shape(), .mass = 110, .parts = tree};
+    const StreetProp barrels{
+        .shape = cylinder::create({.half_height = barrel_size.y / 2, .radius = barrel_size.x / 2, .sides = 12}),
+        .mass = 38,
+        .parts = barrel};
+    const StreetProp lights{.shape = box_shape({.25f, 6, .25f}), .mass = 52, .parts = streetlight};
+    const StreetProp crates{.shape = box_shape(crate_size), .mass = 19, .parts = crate};
+    for (const auto &space : cars)
+        park(*this, space);
     for (float z : {-44.f, 0.f, 44.f}) {
-        for (float x : {-37.f, -15.f, 15.f, 37.f}) {
-            streetlight(*this);
-            park({x, 3, z}, box_shape({.25f, 6, .25f}), 52);
-        }
-        for (float x : {-32.f, -8.f, 10.f, 32.f}) {
-            tree(*this);
-            park({x, 2.5f, z - 2}, tree_shape, 110);
-        }
+        for (float x : {-37.f, -15.f, 15.f, 37.f})
+            place(*this, {x, 3, z}, lights);
+        for (float x : {-32.f, -8.f, 10.f, 32.f})
+            place(*this, {x, 2.5f, z - 2}, trees);
     }
     for (float z : {13.f, 39.f}) {
         for (float x : {-6.f, 8.f}) {
-            for (int i = 0; i < 3; ++i) {
-                instances.push_back(
-                    model({.center = {}, .size = {.82f, 1.22f, .82f}, .color = 0xe9513e, .surface = BARREL, .mesh = DRUM}));
-                park({x + i, .61f, z}, barrel, 38);
-            }
-            instances.push_back(model({.center = {}, .size = {1.5f, 1.5f, 1.5f}, .color = 0xd48a48, .surface = WOOD}));
-            park({x - 1.5f, .75f, z}, box_shape({1.5f, 1.5f, 1.5f}), 19);
+            for (int i = 0; i < 3; ++i)
+                place(*this, {x + i, barrel_size.y / 2, z}, barrels);
+            place(*this, {x - crate_size.x, crate_size.y / 2, z}, crates);
         }
     }
 }

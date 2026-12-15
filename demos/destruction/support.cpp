@@ -2,6 +2,7 @@
 
 #include <algorithm>
 #include <cmath>
+#include <numeric>
 #include "draw_math.h"
 
 using namespace tumble;
@@ -52,9 +53,8 @@ static float strength(const Instance &item) {
 void City::connect_building(int first) {
     const int end = int(chunks.size());
     buildings.push_back({.first = first, .end = end});
-    std::vector<int> order;
-    for (int i = first; i < end; ++i)
-        order.push_back(i);
+    std::vector<int> order(end - first);
+    std::iota(order.begin(), order.end(), first);
     auto bottom = [&](int i) { return instances[i].position.y - instances[i].size.y * .5f; };
     std::sort(order.begin(), order.end(), [&](int a, int b) { return bottom(a) < bottom(b); });
     for (int i = 0; i < end - first; ++i) {
@@ -86,6 +86,28 @@ void City::damage(BodyId body, float amount) {
         weaken(bonds[link].health);
 }
 
+std::vector<int> City::support_order(const Building &building) {
+    std::vector<int> queue;
+    queue.reserve(building.end - building.first);
+    for (int i = building.first; i < building.end; ++i) {
+        Chunk &chunk = chunks[i];
+        chunk.load = chunk.mass;
+        chunk.distance = chunk.foundation > 0 ? 0 : -1;
+        if (chunk.distance == 0) queue.push_back(i);
+    }
+    for (size_t head = 0; head < queue.size(); ++head) {
+        int i = queue[head];
+        for (int link : chunks[i].bonds) {
+            const Bond &bond = bonds[link];
+            int other = bond.other(i);
+            if (bond.health <= 0 || chunks[other].distance >= 0) continue;
+            chunks[other].distance = chunks[i].distance + 1;
+            queue.push_back(other);
+        }
+    }
+    return queue;
+}
+
 void City::stress(Building &building, const std::vector<int> &order) {
     for (auto it = order.rbegin(); it != order.rend(); ++it) {
         Chunk &chunk = chunks[*it];
@@ -97,19 +119,21 @@ void City::stress(Building &building, const std::vector<int> &order) {
             }
             continue;
         }
+        const int below_distance = chunk.distance - 1;
         float capacity = 0;
         for (int link : chunk.bonds) {
             const Bond &bond = bonds[link];
-            if (bond.health > 0 && chunks[bond.other(*it)].distance == chunk.distance - 1)
+            if (bond.health > 0 && chunks[bond.other(*it)].distance == below_distance)
                 capacity += bond.capacity * bond.health;
         }
         for (int link : chunk.bonds) {
             Bond &bond = bonds[link];
             Chunk &below = chunks[bond.other(*it)];
-            if (bond.health <= 0 || below.distance != chunk.distance - 1) continue;
-            float share = bond.capacity * bond.health / capacity;
-            below.load += share * chunk.load;
-            if (chunk.load * share > bond.capacity * bond.health) {
+            if (bond.health <= 0 || below.distance != below_distance) continue;
+            const float strength = bond.capacity * bond.health;
+            const float load = (strength / capacity) * chunk.load;
+            below.load += load;
+            if (load > strength) {
                 bond.health = 0;
                 building.dirty = true;
             }
@@ -122,24 +146,8 @@ void City::release_unsupported() {
         if (!building.dirty || tick < building.next_check) continue;
         building.dirty = false;
         building.next_check = tick + 1;
-        std::vector<int> queue;
-        for (int i = building.first; i < building.end; ++i) {
-            Chunk &chunk = chunks[i];
-            chunk.load = chunk.mass;
-            chunk.distance = chunk.foundation > 0 ? 0 : -1;
-            if (chunk.distance == 0) queue.push_back(i);
-        }
-        for (size_t head = 0; head < queue.size(); ++head) {
-            int i = queue[head];
-            for (int link : chunks[i].bonds) {
-                const Bond &bond = bonds[link];
-                int other = bond.other(i);
-                if (bond.health <= 0 || chunks[other].distance >= 0) continue;
-                chunks[other].distance = chunks[i].distance + 1;
-                queue.push_back(other);
-            }
-        }
-        stress(building, queue);
+        const auto order = support_order(building);
+        stress(building, order);
         for (int i = building.first; i < building.end; ++i) {
             Chunk &chunk = chunks[i];
             if (chunk.distance >= 0 || chunk.loose) continue;

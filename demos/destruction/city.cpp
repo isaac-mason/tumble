@@ -9,7 +9,7 @@ using namespace tumble;
 Instance model(Part part) {
     const uint32_t rgb = part.color;
     const uint32_t rgba = (part.surface << 24) | ((rgb & 255) << 16) | (rgb & 0xff00) | (rgb >> 16);
-    return {part.center, {0, 0, 0, 1}, part.size, rgba, part.mesh};
+    return {part.center, part.rotation, part.size, rgba, part.mesh};
 }
 
 City::City(World &world, uint32_t moving, uint32_t fixed)
