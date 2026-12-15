@@ -48,6 +48,10 @@ enum Mesh {
     MESH_COUNT
 };
 
+inline uint32_t swap_red_blue(uint32_t color) {
+    return (color & 0xff00ff00) | (color & 255) << 16 | ((color >> 16) & 255);
+}
+
 struct Instance {
     tumble::Float3 position;
     tumble::Float4 rotation;

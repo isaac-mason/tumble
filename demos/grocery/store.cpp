@@ -45,10 +45,8 @@ void Store::build_shell() {
     ceiling = fixed_box({0, 10.2f, 0}, {span, .4f, span});
 }
 
-static uint32_t rgba(uint32_t rgb) { return (rgb & 0xff00ff00) | (rgb & 255) << 16 | ((rgb >> 16) & 255); }
-
 void Store::decorate(Float3 p, Float3 size, uint32_t color, Mesh mesh) {
-    objects.push_back({body_id::INVALID_BODY_ID, {p, {0, 0, 0, 1}, size, rgba(color), mesh}});
+    objects.push_back({body_id::INVALID_BODY_ID, {p, {0, 0, 0, 1}, size, swap_red_blue(color), mesh}});
 }
 
 BodyId Store::fixed_box(Float3 position, Float3 size) {

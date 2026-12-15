@@ -11,50 +11,70 @@ float Effects::random() {
     return (seed >> 8) * (1.f / 16777216.f);
 }
 
-static uint32_t pigment(uint32_t rgb) { return (rgb & 255) << 16 | (rgb & 0xff00) | (rgb >> 16); }
-
 void Effects::mark(Float3 p, float x, float z, float angle, uint32_t color, int kind) {
     p.y = 0;
     marks[written++ % MARK_LIMIT] = {
-        p, {std::cos(angle), std::sin(angle), float(kind), random()}, {x, 1, z}, pigment(color), DECAL};
+        p, {std::cos(angle), std::sin(angle), float(kind), random()}, {x, 1, z}, swap_red_blue(color), DECAL};
 }
 
 enum Debris { FLOUR, DROP, CRUMB };
 enum Stain { RUBBER, SPILL, YOLK, POWDER };
 
-void Effects::burst(const Impact &hit) {
-    Mesh mesh = hit.mesh;
-    const float strength = std::min(1.f, hit.speed * .072f);
-    auto spray = [&](int kind, int count, float size, uint32_t color) {
-        for (int i = 0; i < count; i++) {
-            float angle = random() * 6.283f;
-            float speed = (1 + random() * 5) * strength;
-            float rise = (1 + random() * 5) * strength;
-            float life = .38f + random() * .48f;
-            if (kind == FLOUR) {
-                speed *= .29f;
-                rise *= .38f;
-                life = .32f;
-            }
-            Float3 v = {std::cos(angle) * speed, rise, std::sin(angle) * speed};
-            Float3 p = vec::scale_and_add(hit.point, v, .048f);
-            particles[emitted++ % PARTICLE_LIMIT] = {p,   v, 0, life, size * (.85f + .3f * random()) * strength, pigment(color),
-                                                     kind};
-        }
+struct Spray {
+    Mesh mesh;
+    Debris kind;
+    int count;
+    float size;
+    uint32_t color;
+};
+
+static const Spray *spray_for(Mesh mesh) {
+    static constexpr Spray sprays[] = {
+        {.mesh = SACK, .kind = FLOUR, .count = 2, .size = 1.94f, .color = 0xffefcd},
+        {.mesh = BAG, .kind = CRUMB, .count = 4, .size = .18f, .color = 0xffb82c},
+        {.mesh = EGG, .kind = DROP, .count = 3, .size = .18f, .color = 0xffca2c},
+        {.mesh = CAN, .kind = DROP, .count = 2, .size = .19f, .color = 0xfa8530},
+        {.mesh = CARTON, .kind = DROP, .count = 5, .size = .19f, .color = 0xfff4cd},
+        {.mesh = SAUCE, .kind = DROP, .count = 5, .size = .19f, .color = 0xe43830},
+        {.mesh = BOTTLE, .kind = DROP, .count = 5, .size = .19f, .color = 0xf94a42},
     };
-    if (mesh == SACK) {
-        spray(FLOUR, 2, 1.94f, 0xffefcd);
+    for (const Spray &spray : sprays)
+        if (spray.mesh == mesh) return &spray;
+    return nullptr;
+}
+
+void Effects::burst(const Impact &hit) {
+    const Spray *spray = spray_for(hit.mesh);
+    if (!spray) return;
+    const float strength = std::min(1.f, hit.speed * .072f);
+    for (int i = 0; i < spray->count; i++) {
+        float angle = random() * 6.283f;
+        float speed = (1 + random() * 5) * strength;
+        float rise = (1 + random() * 5) * strength;
+        float life = .38f + random() * .48f;
+        if (spray->kind == FLOUR) {
+            speed *= .29f;
+            rise *= .38f;
+            life = .32f;
+        }
+        Float3 velocity = {std::cos(angle) * speed, rise, std::sin(angle) * speed};
+        particles[emitted++ % PARTICLE_LIMIT] = {
+            .position = vec::scale_and_add(hit.point, velocity, .048f),
+            .velocity = velocity,
+            .age = 0,
+            .life = life,
+            .size = spray->size * (.85f + .3f * random()) * strength,
+            .color = swap_red_blue(spray->color),
+            .kind = spray->kind,
+        };
+    }
+    if (hit.mesh == SACK) {
         mark(hit.point, 1.6f, 1.35f, random() * 6, 0xe3c395, POWDER);
-    } else if (mesh == BAG) {
-        spray(CRUMB, 4, .18f, 0xffb82c);
-    } else if (mesh == EGG) {
-        spray(DROP, 3, .18f, 0xffca2c);
+    } else if (hit.mesh == EGG) {
         mark(hit.point, .93f, .81f, random() * 6, 0xfff8d1, YOLK);
-    } else if (mesh == BOTTLE || mesh == CAN || mesh == CARTON || mesh == SAUCE) {
-        uint32_t color = mesh == CARTON ? 0xfff4cd : mesh == SAUCE ? 0xe43830 : mesh == CAN ? 0xfa8530 : 0xf94a42;
-        spray(DROP, mesh == CAN ? 2 : 5, .19f, color);
-        float size = (mesh == CAN ? .72f : 1.4f) * (.68f + random() * .54f);
-        mark(hit.point, size, size * .72f, random() * 6, color, SPILL);
+    } else if (spray->kind == DROP) {
+        float size = (hit.mesh == CAN ? .72f : 1.4f) * (.68f + random() * .54f);
+        mark(hit.point, size, size * .72f, random() * 6, spray->color, SPILL);
     }
 }
 
@@ -78,15 +98,18 @@ void Effects::update(const Playback &sample, float dt) {
     for (auto &p : particles) {
         if (p.age >= p.life) continue;
         p.age += dt;
-        p.p = vec::scale_and_add(p.p, p.v, dt);
-        p.v.y -= (p.kind == FLOUR ? 1.3f : 16.f) * dt;
-        if (p.p.y < .04f) {
-            if (p.kind == DROP && random() < .38f) mark(p.p, .23f, .19f, random() * 6, pigment(p.color), SPILL);
+        p.position = vec::scale_and_add(p.position, p.velocity, dt);
+        p.velocity.y -= (p.kind == FLOUR ? 1.3f : 16.f) * dt;
+        if (p.position.y < .04f) {
+            if (p.kind == DROP && random() < .38f) mark(p.position, .23f, .19f, random() * 6, swap_red_blue(p.color), SPILL);
             p.life = 0;
         }
     }
-    const Float3 car = sample.pose(Frame::truck).position;
-    auto &log = frame.impacts;
+    react_to_impacts(frame.impacts, sample.pose(Frame::truck).position);
+    tire_marks(sample);
+}
+
+void Effects::react_to_impacts(const Impacts &log, Float3 car) {
     if (log.total - seen > HIT_LIMIT) seen = log.total - HIT_LIMIT;
     const Impact *debris = nullptr;
     while (seen != log.total) {
@@ -95,15 +118,17 @@ void Effects::update(const Playback &sample, float dt) {
         if (vec::dot(delta, delta) > 24 * 24) continue;
         if (hit.fixture && (ripple.w == 0 || ripple.z > .32f))
             ripple = {hit.point.x, hit.point.z, 0, std::min(1.f, hit.speed * .1f)};
-        Mesh mesh = hit.mesh;
-        if (mesh != SACK && mesh != BAG && mesh != EGG && mesh != BOTTLE && mesh != CAN && mesh != CARTON && mesh != SAUCE)
-            continue;
+        if (!spray_for(hit.mesh)) continue;
         if (!debris || hit.speed > debris->speed) debris = &hit;
     }
     if (debris && next_debris <= 0) {
         burst(*debris);
         next_debris = debris->mesh == SACK ? .16f : .055f;
     }
+}
+
+void Effects::tire_marks(const Playback &sample) {
+    const Frame &frame = sample.to;
     for (int i = 0; i < 2; i++) {
         Float3 at = sample.pose(Frame::rear_wheels + i).position;
         float dx = at.x - tires[i].x, dz = at.z - tires[i].z;
@@ -130,7 +155,7 @@ int Effects::draw_particles(Instance *out) const {
         if (p.age >= p.life) continue;
         float age = p.age / p.life;
         float r = p.size * (p.kind == FLOUR ? .78f + age * .54f : 1);
-        out[count++] = {p.p, {float(p.kind), age, 0, 0}, {r, r * (p.kind == DROP ? 1.44f : 1), r}, p.color, MOTES};
+        out[count++] = {p.position, {float(p.kind), age, 0, 0}, {r, r * (p.kind == DROP ? 1.44f : 1), r}, p.color, MOTES};
     }
     return count;
 }

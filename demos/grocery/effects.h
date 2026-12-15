@@ -4,7 +4,7 @@
 
 struct Effects {
     struct Particle {
-        tumble::Float3 p, v;
+        tumble::Float3 position, velocity;
         float age, life, size;
         uint32_t color;
         int kind;
@@ -18,6 +18,8 @@ struct Effects {
     tumble::Float4 ripple{};
     void update(const Playback &sample, float dt);
     void mark(tumble::Float3 p, float x, float z, float angle, uint32_t color, int kind);
+    void tire_marks(const Playback &sample);
+    void react_to_impacts(const Impacts &log, tumble::Float3 car);
     void burst(const Impact &hit);
     int draw_marks(Instance *out) const;
     int draw_particles(Instance *out) const;
