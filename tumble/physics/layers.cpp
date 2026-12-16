@@ -1,5 +1,7 @@
 #include "tumble/physics/layers.h"
 
+#include "tumble/util/assert.h"
+
 TUMBLE_NAMESPACE_BEGIN
 
 namespace layers {
@@ -74,14 +76,17 @@ void disable_collision(Layers &layers, uint32_t object_layer_a, uint32_t object_
 }
 
 bool object_layer_collides_with_broadphase_layer(const Layers &layers, uint32_t object_layer, uint32_t broadphase_layer) {
+    TUMBLE_ASSERT(object_layer < layers.object_layers && broadphase_layer < layers.broadphase_layers);
     return layers.object_vs_broadphase[object_layer * layers.broadphase_layers + broadphase_layer] == 1;
 }
 
 bool broadphase_layer_collides_with_broadphase_layer(const Layers &layers, uint32_t broadphase_layer_a, uint32_t broadphase_layer_b) {
+    TUMBLE_ASSERT(broadphase_layer_a < layers.broadphase_layers && broadphase_layer_b < layers.broadphase_layers);
     return layers.broadphase_pairs[broadphase_layer_a * layers.broadphase_layers + broadphase_layer_b] == 1;
 }
 
 bool object_layer_collides_with_object_layer(const Layers &layers, uint32_t object_layer_a, uint32_t object_layer_b) {
+    TUMBLE_ASSERT(object_layer_a < layers.object_layers && object_layer_b < layers.object_layers);
     return layers.object_layer_pairs[object_layer_a * layers.object_layers + object_layer_b] == 1;
 }
 
