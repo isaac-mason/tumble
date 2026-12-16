@@ -84,14 +84,14 @@ inline Vec3f delta_rotation_to(Quatf q, Quatf target) {
 }
 
 inline float twist_angle(Quatf q) {
-    const float twist = quatf::w(q) < 0.0f ? scalar::atan2(-quatf::z(q), -quatf::w(q)) : scalar::atan2(quatf::z(q), quatf::w(q));
+    const float twist = quatf::w(q) < 0.0f ? scalar::atan2_approximate(-quatf::z(q), -quatf::w(q)) : scalar::atan2_approximate(quatf::z(q), quatf::w(q));
     return 2.0f * twist;
 }
 
 inline float swing_angle(Quatf q) {
     const float x = scalar::sqrt(quatf::z(q) * quatf::z(q) + quatf::w(q) * quatf::w(q));
     const float y = scalar::sqrt(quatf::x(q) * quatf::x(q) + quatf::y(q) * quatf::y(q));
-    return 2.0f * scalar::atan2(y, x);
+    return 2.0f * scalar::atan2_approximate(y, x);
 }
 
 inline float unwind_angle(float radians) {

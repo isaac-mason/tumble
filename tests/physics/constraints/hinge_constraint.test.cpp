@@ -90,7 +90,7 @@ void test_hinge_constraint_create(TestCtx &ctx) {
     CHECK(ctx, scalar::abs(hinge_constraint::get_current_angle(*local)) < 1e-6f);
     bodies::sim(scene.world->bodies, *bodies::get(scene.world->bodies, d)).quaternion = axis_angle(vec3f::axis_x(), -0.4f);
     prepare_joint(scene, local->base.id);
-    CHECK_NEAR(ctx, hinge_constraint::get_current_angle(*local), -0.4f, 1e-5f);
+    CHECK_NEAR(ctx, hinge_constraint::get_current_angle(*local), -0.4f, 1e-4f);
 
     // another type's id is not a hinge
     CHECK(ctx, hinge_constraint::get(*scene.world, constraint_id::ser(0, ConstraintType::SLIDER, 0)) == nullptr);

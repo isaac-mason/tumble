@@ -263,8 +263,8 @@ uint32_t clamp_swing_twist(const SwingTwistConstraintPart &part, Quatf &io_swing
             }
         } else {
             // pyramid limit: clamp y and z independently, y/2 = atan2(q.y, q.w) and z/2 = atan2(q.z, q.w)
-            const float half_angle_y = scalar::atan2(quatf::y(io_swing), quatf::w(io_swing));
-            const float half_angle_z = scalar::atan2(quatf::z(io_swing), quatf::w(io_swing));
+            const float half_angle_y = scalar::atan2_approximate(quatf::y(io_swing), quatf::w(io_swing));
+            const float half_angle_z = scalar::atan2_approximate(quatf::z(io_swing), quatf::w(io_swing));
 
             const float clamped_half_y =
                 scalar::max(part.swing_y_half_min_angle, scalar::min(part.swing_y_half_max_angle, half_angle_y));
@@ -307,7 +307,7 @@ static SwingAngle pyramid_swing(Quatf relative, float numerator, float nx, float
     const float z = quatf::z(relative);
     const float w = quatf::w(relative);
     const float denominator = w * w + z * z;
-    const float angle = 2.0f * scalar::atan2(numerator, denominator);
+    const float angle = 2.0f * scalar::atan2_approximate(numerator, denominator);
     const float squared = numerator * numerator + denominator * denominator;
     if (squared <= 1000.0f * scalar::FLOAT_MIN_NORMAL) return {angle, vec3f::zero()};
     const float scale = 2.0f / squared;
@@ -340,7 +340,7 @@ ConeMargin elliptical_cone_margin(Quatf relative, float half_angle_x, float half
     const float w = quatf::w(relative);
     const float twist_length = scalar::sqrt(w * w + z * z);
     const float swing_sine = scalar::sqrt(x * x + y * y);
-    const float swing = 2.0f * scalar::atan2(swing_sine, twist_length);
+    const float swing = 2.0f * scalar::atan2_approximate(swing_sine, twist_length);
     if (swing_sine * twist_length <= 1000.0f * scalar::FLOAT_MIN_NORMAL) {
         return {scalar::min(half_angle_x, half_angle_y) - swing, vec3f::zero()};
     }
@@ -357,7 +357,7 @@ ConeMargin elliptical_cone_margin(Quatf relative, float half_angle_x, float half
     float edge_slope = 0.0f;
     if (edge_sine < 1.0f) {
         const float edge_cosine = scalar::sqrt(1.0f - edge_sine * edge_sine);
-        edge = 2.0f * scalar::atan2(edge_sine, edge_cosine);
+        edge = 2.0f * scalar::atan2_approximate(edge_sine, edge_cosine);
         const float edge_sine_slope = -edge_sine * edge_sine * edge_sine * sin_direction * cos_direction * (inv_y - inv_x);
         edge_slope = 2.0f * edge_sine_slope / edge_cosine;
     }
