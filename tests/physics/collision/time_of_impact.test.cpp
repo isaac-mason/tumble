@@ -73,6 +73,21 @@ void test_toi_rounded_cores_and_endpoint_states(TestCtx &ctx) {
     CHECK(ctx, cast().state == toi::State::OVERLAPPED);
 }
 
+void test_toi_invalid_plane_normal_fails_without_witnesses(TestCtx &ctx) {
+    Support core = support::create();
+    support::set_point_support(core, vec3f::axis_x());
+    toi::Sweep sweep = stationary(vec3f::make(1, 2, 3));
+    sweep.displacement = vec3f::make(0, -4, 0);
+    const Vec3f normals[] = {vec3f::zero(), vec3f::make(0, __builtin_nanf(""), 0)};
+    for (Vec3f normal : normals) {
+        const auto result = toi::cast_plane(sweep, {core, 1}, plane3f::make(normal, 0));
+        CHECK(ctx, result.state == toi::State::FAILED);
+        CHECK(ctx, result.fraction == 0.0f && result.distances == 1 && result.roots == 0);
+        CHECK(ctx, vec3f::exact_equals(result.point_a, vec3f::zero()));
+        CHECK(ctx, vec3f::exact_equals(result.point_b, vec3f::zero()));
+    }
+}
+
 void test_toi_spinning_rod_plane(TestCtx &ctx) {
     Support rod = support::create();
     rod.get_support = support::box_support;

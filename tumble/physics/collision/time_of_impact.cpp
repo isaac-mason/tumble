@@ -162,7 +162,7 @@ static bool advance(ToiResult &out, Separation s, const Operand &a, const Operan
     const float lower = out.fraction;
     float upper = limit;
     for (uint32_t push = 0; push < a.proxy.count + b.proxy.count; push++) {
-        Witnesses points;
+        Witnesses points = {};
         float s2 = find_min_separation(points, s, a, b, upper);
         if (!__builtin_isfinite(s2)) return false;
         if (s2 - target > TOLERANCE) {
@@ -265,8 +265,13 @@ ToiResult cast_plane(const Sweep &sa, const ToiProxy &pa, Plane plane) {
     out.normal = vec3f::negate(plane3f::normal(plane));
     const Separation axis{Kind::FACE_B, out.normal, vec3f::scale(out.normal, plane3f::distance_to_point(plane, origin))};
     do {
-        Witnesses points;
+        Witnesses points = {};
         out.distance = find_min_separation(points, axis, a, b, out.fraction);
+        if (!__builtin_isfinite(out.distance)) {
+            out.distances++;
+            out.state = State::FAILED;
+            return out;
+        }
         out.point_a = vec3f::add(origin, a.at(out.fraction).point(points.a));
         out.point_b = vec3f::scale_and_add(out.point_a, out.normal, out.distance);
         if (finished(out, target)) break;
