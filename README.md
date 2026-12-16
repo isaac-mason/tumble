@@ -469,10 +469,14 @@ cmake_minimum_required(VERSION 3.20)
 project(installed_game LANGUAGES CXX)
 
 find_package(tumble CONFIG REQUIRED)
+set(CMAKE_INTERPROCEDURAL_OPTIMIZATION ON)
 
 add_executable(game main.cpp)
 target_link_libraries(game PRIVATE tumble::tumble)
 ```
+
+The `release` preset builds tumble with interprocedural optimization, so its archive holds compiler bitcode. A project
+that links it turns interprocedural optimization on too, or the linker reports `file format not recognized`.
 
 The tests only build when tumble is the top-level project. It has these options:
 

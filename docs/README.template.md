@@ -66,6 +66,9 @@ Or install it with `cmake --install`, and find it from your project:
 
 <Snippet source="./cmake/find_package/CMakeLists.txt" />
 
+The `release` preset builds tumble with interprocedural optimization, so its archive holds compiler bitcode. A project
+that links it turns interprocedural optimization on too, or the linker reports `file format not recognized`.
+
 The tests only build when tumble is the top-level project. It has these options:
 
 - `TUMBLE_DEBUG` enables the library's asserts.
