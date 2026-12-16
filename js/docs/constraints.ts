@@ -57,8 +57,8 @@ const dynamic = (shape: typeof nothing, position: Vec3): number =>
     rigidBody.create(world, { shape, objectLayer: moving, motionType: MotionType.DYNAMIC, position });
 
 /* SNIPPET_START: hinge */
-// a door hinged along y at its left edge. it opens a quarter turn at most, and its motor drives it open. a motor's
-// torque is unbounded unless you limit it. an unbounded motor pushes past the hinge limit, so this one has a limit
+// a door hinged along y at its left edge. it opens a quarter turn at most, and its motor drives it open. a velocity
+// motor applies no torque until it is given a maximum, so this one has one
 const frame = anchor([0, 1, 0]);
 const door = dynamic(doorShape, [0.5, 1, 0]);
 const hinge = hingeConstraint.create(world, frame, door, {
@@ -70,7 +70,7 @@ const hinge = hingeConstraint.create(world, frame, door, {
     normalAxisB: [1, 0, 0],
     limitsMin: 0,
     limitsMax: 0.5 * Math.PI,
-    motorSettings: { minTorqueLimit: -100, maxTorqueLimit: 100 },
+    motorSettings: { maxMotorTorque: 100 },
 });
 hingeConstraint.setMotorState(world, hinge, MotorState.VELOCITY);
 hingeConstraint.setTargetAngularVelocity(world, hinge, 2);

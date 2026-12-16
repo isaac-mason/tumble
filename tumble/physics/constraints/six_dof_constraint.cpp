@@ -261,14 +261,14 @@ static float target_velocity_of(const SixDOFConstraint &constraint, uint32_t axi
                                                           : component(constraint.target_angular_velocity, axis - SixDOFConstraint::Axis::ROTATION_X);
 }
 
-static float min_motor_impulse(const SixDOFConstraint &constraint, uint32_t axis, float substep_time) {
+static float max_spring_impulse(const SixDOFConstraint &constraint, uint32_t axis, float substep_time) {
     const MotorSettings &settings = constraint.motor_settings[axis];
-    return (axis < SixDOFConstraint::Axis::NUM_TRANSLATION ? settings.min_force_limit : settings.min_torque_limit) * substep_time;
+    return (axis < SixDOFConstraint::Axis::NUM_TRANSLATION ? settings.max_spring_force : settings.max_spring_torque) * substep_time;
 }
 
 static float max_motor_impulse(const SixDOFConstraint &constraint, uint32_t axis, float substep_time) {
     const MotorSettings &settings = constraint.motor_settings[axis];
-    return (axis < SixDOFConstraint::Axis::NUM_TRANSLATION ? settings.max_force_limit : settings.max_torque_limit) * substep_time;
+    return (axis < SixDOFConstraint::Axis::NUM_TRANSLATION ? settings.max_motor_force : settings.max_motor_torque) * substep_time;
 }
 
 static SwingTwistLimits rotation_limits(const SixDOFConstraint &constraint) {
@@ -464,21 +464,19 @@ static void solve_translation(SixDOFConstraint &constraint, JointVelocities &v, 
         const AxialRow row = joint_rows::axial_row(frame.axes[i], frame.r_a_plus_d, frame.r_b);
         const float translation = vec3f::dot(frame.d, row.axis);
         const float mass = joint_rows::axial_mass(base, row.s_a, row.s_b);
-        const float min_impulse = min_motor_impulse(constraint, i, context.substep_time);
-        const float max_impulse = max_motor_impulse(constraint, i, context.substep_time);
 
         if (drive) {
             const float target_velocity = constraint.motor_state[i] == MotorState::POSITION_AND_VELOCITY ? target_velocity_of(constraint, i) : 0.0f;
             joint_rows::solve_axial_drive(v, base, row, mass, constraint.drive_impulses[i], translation - component(constraint.target_position, i),
-                                          target_velocity, constraint.drive_softness[i], min_impulse, max_impulse);
+                                          target_velocity, constraint.drive_softness[i], -max_spring_impulse(constraint, i, context.substep_time),
+                                          max_spring_impulse(constraint, i, context.substep_time));
         }
 
         if (motor) {
             const bool friction = constraint.motor_state[i] == MotorState::OFF;
             const float speed = friction ? 0.0f : target_velocity_of(constraint, i);
-            const float lower = friction ? -constraint.max_friction[i] * context.substep_time : min_impulse;
-            const float upper = friction ? constraint.max_friction[i] * context.substep_time : max_impulse;
-            joint_rows::solve_axial_motor(v, base, row, mass, constraint.motor_impulses[i], speed, lower, upper);
+            const float max_impulse = friction ? constraint.max_friction[i] * context.substep_time : max_motor_impulse(constraint, i, context.substep_time);
+            joint_rows::solve_axial_motor(v, base, row, mass, constraint.motor_impulses[i], speed, -max_impulse, max_impulse);
         }
 
         if (limits) {
@@ -526,8 +524,8 @@ static void solve_rotation(SixDOFConstraint &constraint, JointVelocities &v, con
             const Vec3f motor_axis = constraint.motor_axes[i];
             const float target_velocity = constraint.motor_state[axis] == MotorState::POSITION_AND_VELOCITY ? target_velocity_of(constraint, axis) : 0.0f;
             joint_rows::solve_angular_drive(rows, constraint.drive_impulses[axis], motor_axis, constraint.motor_masses[i], constraint.drive_softness[axis],
-                                            vec3f::dot(c, motor_axis), target_velocity, min_motor_impulse(constraint, axis, context.substep_time),
-                                            max_motor_impulse(constraint, axis, context.substep_time));
+                                            vec3f::dot(c, motor_axis), target_velocity, -max_spring_impulse(constraint, axis, context.substep_time),
+                                            max_spring_impulse(constraint, axis, context.substep_time));
         }
     }
 
@@ -536,9 +534,9 @@ static void solve_rotation(SixDOFConstraint &constraint, JointVelocities &v, con
         if (!has_motor_row(constraint, axis)) continue;
         const bool friction = constraint.motor_state[axis] == MotorState::OFF;
         const float speed = friction ? 0.0f : target_velocity_of(constraint, axis);
-        const float lower = friction ? -constraint.max_friction[axis] * context.substep_time : min_motor_impulse(constraint, axis, context.substep_time);
-        const float upper = friction ? constraint.max_friction[axis] * context.substep_time : max_motor_impulse(constraint, axis, context.substep_time);
-        joint_rows::solve_angular_motor(rows, constraint.motor_impulses[axis], constraint.motor_axes[i], constraint.motor_masses[i], speed, lower, upper);
+        const float max_impulse = friction ? constraint.max_friction[axis] * context.substep_time : max_motor_impulse(constraint, axis, context.substep_time);
+        joint_rows::solve_angular_motor(rows, constraint.motor_impulses[axis], constraint.motor_axes[i], constraint.motor_masses[i], speed, -max_impulse,
+                                        max_impulse);
     }
 
     swing_twist_constraint_part::solve_rows(constraint.limit_rows, rows, limits, relative, base.softness, use_bias, context.inv_substep_time);

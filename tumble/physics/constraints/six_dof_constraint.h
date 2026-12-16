@@ -51,7 +51,7 @@ struct SixDOFConstraint {
     float max_friction[Axis::NUM];
 
     MotorState motor_state[Axis::NUM];
-    /** per axis motor settings: translation motors use the force limits, rotation motors the torque limits */
+    /** per axis motor settings: translation motors use the forces, rotation motors the torques */
     MotorSettings motor_settings[Axis::NUM];
 
     /** motor targets, in constraint space */
@@ -109,7 +109,7 @@ struct SixDOFConstraintSettings {
     float max_friction[SixDOFConstraint::Axis::NUM] = {0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f};
     SpringSettings limits_spring_settings[SixDOFConstraint::Axis::NUM_TRANSLATION] = {SpringSettings{}, SpringSettings{},
                                                                                       SpringSettings{}};
-    /** per axis motor settings; 2 hz critically damped, no force or torque limits by default */
+    /** per axis motor settings; a 2 hz critically damped spring of unbounded strength and a velocity motor of none by default */
     MotorSettings motor_settings[SixDOFConstraint::Axis::NUM] = {MotorSettings{}, MotorSettings{}, MotorSettings{},
                                                                  MotorSettings{}, MotorSettings{}, MotorSettings{}};
     /** 0 takes the world's iteration counts */

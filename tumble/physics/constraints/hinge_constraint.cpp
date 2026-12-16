@@ -270,8 +270,8 @@ void solve(HingeConstraint &constraint, const JointContext &context, bool use_bi
         const float k = vec3f::dot(axis, vec3f::add(g_a, g_b));
         float axial_cdot = vec3f::dot(vec3f::subtract(v.angular_b, v.angular_a), axis);
         float axial_impulse = 0.0f;
-        const float min_impulse = constraint.motor_settings.min_torque_limit * context.substep_time;
-        const float max_impulse = constraint.motor_settings.max_torque_limit * context.substep_time;
+        const float max_spring_impulse = constraint.motor_settings.max_spring_torque * context.substep_time;
+        const float max_motor_impulse = constraint.motor_settings.max_motor_torque * context.substep_time;
 
         if (drives_position(constraint)) {
             const float c = joint_solver::unwind_angle(joint_solver::twist_angle(relative) - constraint.target_angle);
@@ -280,7 +280,7 @@ void solve(HingeConstraint &constraint, const JointContext &context, bool use_bi
             const float old_impulse = constraint.drive_impulse;
             const float unclamped = old_impulse - softness.mass_scale * constraint.axial_mass * (axial_cdot - target_velocity + softness.bias_rate * c) -
                                     softness.impulse_scale * old_impulse;
-            constraint.drive_impulse = scalar::min(scalar::max(unclamped, min_impulse), max_impulse);
+            constraint.drive_impulse = scalar::min(scalar::max(unclamped, -max_spring_impulse), max_spring_impulse);
             const float delta_impulse = constraint.drive_impulse - old_impulse;
             axial_cdot += k * delta_impulse;
             axial_impulse += delta_impulse;
@@ -289,10 +289,10 @@ void solve(HingeConstraint &constraint, const JointContext &context, bool use_bi
         if (has_motor_row(constraint)) {
             const bool friction = constraint.motor_state == MotorState::OFF;
             const float speed = friction ? 0.0f : constraint.target_angular_velocity;
-            const float lower = friction ? -constraint.max_friction_torque * context.substep_time : min_impulse;
-            const float upper = friction ? constraint.max_friction_torque * context.substep_time : max_impulse;
+            const float max_impulse = friction ? constraint.max_friction_torque * context.substep_time : max_motor_impulse;
             const float old_impulse = constraint.motor_impulse;
-            const float delta_impulse = scalar::min(scalar::max(-constraint.axial_mass * (axial_cdot - speed), lower - old_impulse), upper - old_impulse);
+            const float delta_impulse =
+                scalar::min(scalar::max(-constraint.axial_mass * (axial_cdot - speed), -max_impulse - old_impulse), max_impulse - old_impulse);
             constraint.motor_impulse = old_impulse + delta_impulse;
             axial_cdot += k * delta_impulse;
             axial_impulse += delta_impulse;

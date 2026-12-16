@@ -82,7 +82,7 @@ describe('constraints', () => {
             pointB: [0, 3, 0],
             limitsMin: 0,
             limitsMax: 0.5 * Math.PI,
-            motorSettings: { minTorqueLimit: -100, maxTorqueLimit: 100 },
+            motorSettings: { maxMotorTorque: 100 },
         });
         expect(constraints.getType(hinge)).toBe(ConstraintType.HINGE);
         expect(hingeConstraint.setMotorState(world, hinge, MotorState.VELOCITY)).toBe(true);
@@ -111,24 +111,25 @@ describe('constraints', () => {
             motorSettings: { spring: { frequencyOrStiffness: 7, damping: 0.5 } },
         });
         // only the torque given: the spring stays as created
-        expect(hingeConstraint.setMotorSettings(world, hinge, { minTorqueLimit: -40, maxTorqueLimit: 40 })).toBe(true);
+        expect(hingeConstraint.setMotorSettings(world, hinge, { maxMotorTorque: 40 })).toBe(true);
         const read = {
             spring: { mode: SpringMode.FREQUENCY_AND_DAMPING, frequencyOrStiffness: 0, damping: 0 },
-            minForceLimit: 0,
-            maxForceLimit: 0,
-            minTorqueLimit: 0,
-            maxTorqueLimit: 0,
+            maxMotorForce: 1,
+            maxMotorTorque: 0,
+            maxSpringForce: 0,
+            maxSpringTorque: 0,
         };
         expect(hingeConstraint.getMotorSettings(read, world, hinge)).toBe(true);
-        expect(read.maxTorqueLimit).toBe(40);
-        expect(read.minTorqueLimit).toBe(-40);
+        expect(read.maxMotorTorque).toBe(40);
+        expect(read.maxMotorForce).toBe(0);
+        expect(read.maxSpringTorque).toBe(Math.fround(3.4028234663852886e38));
         expect(read.spring.frequencyOrStiffness).toBe(7);
         expect(read.spring.damping).toBe(0.5);
-        expect(() => hingeConstraint.setMotorSettings(world, hinge, { minTorqueLimit: 50 })).toThrow(RangeError);
+        expect(() => hingeConstraint.setMotorSettings(world, hinge, { maxMotorTorque: -1 })).toThrow(RangeError);
 
         constraints.remove(world, hinge);
         expect(hingeConstraint.getMotorSettings(read, world, hinge)).toBe(false);
-        expect(hingeConstraint.setMotorSettings(world, hinge, { maxTorqueLimit: 1 })).toBe(false);
+        expect(hingeConstraint.setMotorSettings(world, hinge, { maxMotorTorque: 1 })).toBe(false);
         releaseScene(scene);
         releaseParts(parts);
     });

@@ -69,6 +69,7 @@ static void sails(Village &v, BodyId axle) {
     parts.push_back({.center = {}, .size = {1.3f, 1.3f, 1.3f}, .color = gold, .mesh = BALL});
     auto rotor = v.place(center, {.shape = compound::create({.children = blades, .num_children = 4}), .mass = 120, .parts = parts});
     auto *motor = hinge_constraint::get(v.world, hinge(v, axle, rotor, center));
+    motor->motor_settings.max_motor_torque = 1e6f;
     hinge_constraint::set_motor_state(*motor, MotorState::VELOCITY);
     hinge_constraint::set_target_angular_velocity(*motor, -.72f);
 }

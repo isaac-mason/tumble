@@ -362,6 +362,7 @@ void test_six_dof_constraint_motors(TestCtx &ctx) {
         settings.limit_min[i] = 0.0f;
         settings.limit_max[i] = 0.0f;
     }
+    settings.motor_settings[SixDOFConstraint::Axis::TRANSLATION_X].max_motor_force = 1e6f;
     BodyId ball = body_id::INVALID_BODY_ID;
     SixDOFConstraint *constraint = make_joint(scene, ball, settings);
     six_dof_constraint::set_motor_state(*constraint, SixDOFConstraint::Axis::TRANSLATION_X, MotorState::VELOCITY);
@@ -533,15 +534,13 @@ void test_six_dof_constraint_fixed_rotation_offsets_euler_zyx(TestCtx &ctx) {
 }
 
 void test_six_dof_constraint_motor_limits_and_targets(TestCtx &ctx) {
-    // rotation motors are limited by the torque limits, translation motors by the force limits
+    // rotation motors are limited by the motor torque, translation motors by the motor force
     {
         ConstraintScene scene = make_constraint_scene();
         BodyId ball = body_id::INVALID_BODY_ID;
         SixDOFConstraintSettings settings;
-        settings.motor_settings[SixDOFConstraint::Axis::ROTATION_X].min_torque_limit = -3.0f;
-        settings.motor_settings[SixDOFConstraint::Axis::ROTATION_X].max_torque_limit = 3.0f;
-        settings.motor_settings[SixDOFConstraint::Axis::TRANSLATION_X].min_force_limit = -5.0f;
-        settings.motor_settings[SixDOFConstraint::Axis::TRANSLATION_X].max_force_limit = 5.0f;
+        settings.motor_settings[SixDOFConstraint::Axis::ROTATION_X].max_motor_torque = 3.0f;
+        settings.motor_settings[SixDOFConstraint::Axis::TRANSLATION_X].max_motor_force = 5.0f;
         SixDOFConstraint *constraint = make_joint(scene, ball, settings);
         six_dof_constraint::set_motor_state(*constraint, SixDOFConstraint::Axis::ROTATION_X, MotorState::VELOCITY);
         six_dof_constraint::set_motor_state(*constraint, SixDOFConstraint::Axis::TRANSLATION_X, MotorState::VELOCITY);
@@ -755,4 +754,38 @@ void test_six_dof_constraint_twist_fixed_at_an_offset(TestCtx &ctx) {
     CHECK_NEAR(ctx, axis_angle_of_about(rigid_body::get_quaternion(*scene.world, ball), vec3f::axis_x()), 0.4f, 1e-3f);
     CHECK(ctx, vec3f::length(rigid_body::get_angular_velocity(*scene.world, ball)) < 1e-2f);
     release_constraint_scene(scene);
+}
+
+void test_six_dof_constraint_holds_its_translation_limits_against_a_velocity_motor(TestCtx &ctx) {
+    const float speeds[3] = {2.0f, 3.1f, 0.7f};
+    uint32_t held = 0;
+    for (uint32_t limit_index = 0; limit_index < 60; limit_index++) {
+        for (uint32_t speed_index = 0; speed_index < 3; speed_index++) {
+            const float limit = 0.3f + 0.047f * (float)limit_index;
+            ConstraintScene scene = make_constraint_scene();
+            SixDOFConstraintSettings settings = translation_fixed_settings(ZERO);
+            settings.limit_min[0] = -limit;
+            settings.limit_max[0] = limit;
+            for (uint32_t i = 3; i < 6; i++) {
+                settings.limit_min[i] = 0.0f;
+                settings.limit_max[i] = 0.0f;
+            }
+            settings.motor_settings[SixDOFConstraint::Axis::TRANSLATION_X].max_motor_force = 3e5f;
+            BodyId ball = body_id::INVALID_BODY_ID;
+            SixDOFConstraint *constraint = make_joint(scene, ball, settings);
+            six_dof_constraint::set_motor_state(*constraint, SixDOFConstraint::Axis::TRANSLATION_X, MotorState::VELOCITY);
+            six_dof_constraint::set_target_velocity_cs(*constraint, vec3f::make(speeds[speed_index], 0.0f, 0.0f));
+
+            LimitHold hold;
+            for (int i = 0; i < 900; i++) {
+                step_constraint_scene(scene, DT, vec3f::zero());
+                observe_limit_hold(hold, i >= 600, scalar::abs(vec3f::x(rigid_body::get_center_of_mass_position(*scene.world, ball))) - limit,
+                                   constraint->motor_impulses[SixDOFConstraint::Axis::TRANSLATION_X]);
+            }
+            const float substep_time = DT / (float)scene.world->settings.solver.substeps;
+            if (limit_held(hold, 1e-2f, 3e5f * substep_time)) held++;
+            release_constraint_scene(scene);
+        }
+    }
+    CHECK(ctx, held == 180);
 }

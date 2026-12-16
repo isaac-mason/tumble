@@ -305,21 +305,20 @@ void solve(SliderConstraint &constraint, const JointContext &context, bool use_b
     const AxialRow row = joint_rows::axial_row(joint_solver::rotate(delta_a.rotation, constraint.slider_axis), r_a_plus_d, r_b);
     const float translation = vec3f::dot(d, row.axis);
     const float mass = joint_rows::axial_mass(base, row.s_a, row.s_b);
-    const float min_impulse = constraint.motor_settings.min_force_limit * context.substep_time;
-    const float max_impulse = constraint.motor_settings.max_force_limit * context.substep_time;
+    const float max_spring_impulse = constraint.motor_settings.max_spring_force * context.substep_time;
+    const float max_motor_impulse = constraint.motor_settings.max_motor_force * context.substep_time;
 
     if (drives_position(constraint)) {
         const float target_velocity = constraint.motor_state == MotorState::POSITION_AND_VELOCITY ? constraint.target_velocity : 0.0f;
         joint_rows::solve_axial_drive(v, base, row, mass, constraint.drive_impulse, translation - constraint.target_position, target_velocity,
-                                      constraint.drive_softness, min_impulse, max_impulse);
+                                      constraint.drive_softness, -max_spring_impulse, max_spring_impulse);
     }
 
     if (has_motor_row(constraint)) {
         const bool friction = constraint.motor_state == MotorState::OFF;
         const float speed = friction ? 0.0f : constraint.target_velocity;
-        const float lower = friction ? -constraint.max_friction_force * context.substep_time : min_impulse;
-        const float upper = friction ? constraint.max_friction_force * context.substep_time : max_impulse;
-        joint_rows::solve_axial_motor(v, base, row, mass, constraint.motor_impulse, speed, lower, upper);
+        const float max_impulse = friction ? constraint.max_friction_force * context.substep_time : max_motor_impulse;
+        joint_rows::solve_axial_motor(v, base, row, mass, constraint.motor_impulse, speed, -max_impulse, max_impulse);
     }
 
     if (constraint.has_limits) {

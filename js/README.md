@@ -217,7 +217,7 @@ await init({ wasm });
 - Bodies and constraints are ids. An id is a plain number, and every call checks it. The id of a removed body names
   nothing, even after its slot is reused.
 - Settings are object literals. Leave out what you do not need, and the defaults fill in the rest at every depth. For
-  example, `motorSettings: { maxTorqueLimit: 100 }` keeps the motor's default spring.
+  example, `motorSettings: { maxMotorTorque: 100 }` keeps the motor's default spring.
 - The simulation uses 32-bit floats. Values you read back are float32 values.
 - Units are metres, kilograms, seconds and radians.
 
@@ -943,8 +943,8 @@ Points and axes are in world space by default. With `space: ConstraintSpace.LOCA
 ### Hinge
 
 ```ts
-// a door hinged along y at its left edge. it opens a quarter turn at most, and its motor drives it open. a motor's
-// torque is unbounded unless you limit it. an unbounded motor pushes past the hinge limit, so this one has a limit
+// a door hinged along y at its left edge. it opens a quarter turn at most, and its motor drives it open. a velocity
+// motor applies no torque until it is given a maximum, so this one has one
 const frame = anchor([0, 1, 0]);
 const door = dynamic(doorShape, [0.5, 1, 0]);
 const hinge = hingeConstraint.create(world, frame, door, {
@@ -956,7 +956,7 @@ const hinge = hingeConstraint.create(world, frame, door, {
     normalAxisB: [1, 0, 0],
     limitsMin: 0,
     limitsMax: 0.5 * Math.PI,
-    motorSettings: { minTorqueLimit: -100, maxTorqueLimit: 100 },
+    motorSettings: { maxMotorTorque: 100 },
 });
 hingeConstraint.setMotorState(world, hinge, MotorState.VELOCITY);
 hingeConstraint.setTargetAngularVelocity(world, hinge, 2);
@@ -1076,8 +1076,12 @@ A motor drives a hinge, slider, swing-twist or six-dof axis.
 - `MotorState.VELOCITY` drives to a target velocity.
 - `MotorState.POSITION` drives to a target position, using the motor's spring.
 
-A motor's torque and force are unbounded unless its `motorSettings` limit them. Set a limit on a motor that drives
-against a constraint limit. Otherwise it pushes past the constraint limit.
+A velocity motor applies at most `maxMotorTorque` or `maxMotorForce` from its `motorSettings`. Both are 0 by
+default, so give a velocity motor the strength it needs. A position motor's spring applies at most
+`maxSpringTorque` or `maxSpringForce`, which are unbounded by default.
+
+A limit gives way under a motor in proportion to the motor's strength. Keep a motor that drives against a limit no
+stronger than it needs to be.
 
 A spring with `frequencyOrStiffness` above 0 makes a limit or a distance soft.
 

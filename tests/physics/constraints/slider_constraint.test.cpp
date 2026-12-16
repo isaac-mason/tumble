@@ -194,15 +194,14 @@ void test_slider_constraint_position_motor(TestCtx &ctx) {
 void test_slider_constraint_velocity_motor_and_friction(TestCtx &ctx) {
     ConstraintScene scene = make_constraint_scene();
     BodyId ball = body_id::INVALID_BODY_ID;
-    SliderConstraint *constraint = make_rail(scene, ball, {});
+    SliderConstraint *constraint = make_rail(scene, ball, {.motor_settings = {.max_motor_force = 1e6f}});
     slider_constraint::set_motor_state(*constraint, MotorState::VELOCITY);
     slider_constraint::set_target_velocity(*constraint, 1.5f);
     for (int i = 0; i < 30; i++) step_constraint_scene(scene, DT, vec3f::load(GRAVITY));
     CHECK_NEAR(ctx, vec3f::x(rigid_body::get_linear_velocity(*scene.world, ball)), 1.5f, 1e-4f);
 
     // a force limit of m accelerates at 1 m/s^2
-    constraint->motor_settings.min_force_limit = -SPHERE_MASS;
-    constraint->motor_settings.max_force_limit = SPHERE_MASS;
+    constraint->motor_settings.max_motor_force = SPHERE_MASS;
     slider_constraint::set_target_velocity(*constraint, -1.5f);
     for (int i = 0; i < 60; i++) step_constraint_scene(scene, DT, vec3f::load(GRAVITY));
     CHECK_NEAR(ctx, vec3f::x(rigid_body::get_linear_velocity(*scene.world, ball)), 0.5f, 1e-3f);
@@ -304,4 +303,30 @@ void test_slider_constraint_position_and_velocity_motor(TestCtx &ctx) {
         CHECK(ctx, vec3f::x(rigid_body::get_linear_velocity(*scene.world, ball)) == 0.0f);
         release_constraint_scene(scene);
     }
+}
+
+void test_slider_constraint_holds_its_limits_against_a_velocity_motor(TestCtx &ctx) {
+    const float speeds[3] = {2.0f, 3.1f, 0.7f};
+    uint32_t held = 0;
+    for (uint32_t limit_index = 0; limit_index < 60; limit_index++) {
+        for (uint32_t speed_index = 0; speed_index < 3; speed_index++) {
+            const float limit = 0.3f + 0.047f * (float)limit_index;
+            ConstraintScene scene = make_constraint_scene();
+            BodyId ball = body_id::INVALID_BODY_ID;
+            SliderConstraint *constraint = make_rail(scene, ball, {.limits_min = -limit, .limits_max = limit, .motor_settings = {.max_motor_force = 3e5f}});
+            slider_constraint::set_motor_state(*constraint, MotorState::VELOCITY);
+            slider_constraint::set_target_velocity(*constraint, speeds[speed_index]);
+
+            LimitHold hold;
+            for (int i = 0; i < 900; i++) {
+                step_constraint_scene(scene, DT, vec3f::zero());
+                observe_limit_hold(hold, i >= 600, scalar::abs(slider_constraint::get_current_position(*scene.world, *constraint)) - limit,
+                                   constraint->motor_impulse);
+            }
+            const float substep_time = DT / (float)scene.world->settings.solver.substeps;
+            if (limit_held(hold, 1e-2f, 3e5f * substep_time)) held++;
+            release_constraint_scene(scene);
+        }
+    }
+    CHECK(ctx, held == 180);
 }

@@ -552,10 +552,10 @@ TUMBLE_BINDINGS {
         .field(FIELD(SpringSettings, damping));
     VALUE_AS(MotorSettings, "MotorSettings")
         .field(FIELD(MotorSettings, spring))
-        .field(FIELD(MotorSettings, min_force_limit))
-        .field(FIELD(MotorSettings, max_force_limit))
-        .field(FIELD(MotorSettings, min_torque_limit))
-        .field(FIELD(MotorSettings, max_torque_limit));
+        .field(FIELD(MotorSettings, max_motor_force))
+        .field(FIELD(MotorSettings, max_motor_torque))
+        .field(FIELD(MotorSettings, max_spring_force))
+        .field(FIELD(MotorSettings, max_spring_torque));
 
     bind::fn(b, BIND(adapters::constraint::get_type), names("constraint"));
     bind::fn(b, BIND(adapters::constraint::exists), names("world", "constraint"));

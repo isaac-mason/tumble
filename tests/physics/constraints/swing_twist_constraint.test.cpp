@@ -253,6 +253,7 @@ void test_swing_twist_constraint_twist_motor_and_friction(TestCtx &ctx) {
                                                    .plane_half_cone_angle = 0.4f,
                                                    .twist_min_angle = -3.0f,
                                                    .twist_max_angle = 3.0f});
+    constraint->twist_motor_settings.max_motor_torque = 1e6f;
     swing_twist_constraint::set_twist_motor_state(*constraint, MotorState::VELOCITY);
     swing_twist_constraint::set_target_angular_velocity_cs(*constraint, vec3f::make(1.0f, 0.0f, 0.0f));
 
@@ -409,8 +410,7 @@ void test_swing_twist_constraint_motor_torque_limits(TestCtx &ctx) {
     SwingTwistConstraintSettings settings = {.normal_half_cone_angle = 0.4f, .plane_half_cone_angle = 0.4f};
     settings.twist_min_angle = -scalar::PI;
     settings.twist_max_angle = scalar::PI;
-    settings.twist_motor_settings.min_torque_limit = -4.0f * SPHERE_INERTIA;
-    settings.twist_motor_settings.max_torque_limit = SPHERE_INERTIA;
+    settings.twist_motor_settings.max_motor_torque = SPHERE_INERTIA;
     SwingTwistConstraint *constraint = make_joint(scene, ball, settings);
     swing_twist_constraint::set_twist_motor_state(*constraint, MotorState::VELOCITY);
     swing_twist_constraint::set_target_angular_velocity_cs(*constraint, vec3f::make(5.0f, 0.0f, 0.0f));
@@ -419,7 +419,38 @@ void test_swing_twist_constraint_motor_torque_limits(TestCtx &ctx) {
 
     swing_twist_constraint::set_target_angular_velocity_cs(*constraint, vec3f::make(-5.0f, 0.0f, 0.0f));
     for (int i = 0; i < 30; i++) step_constraint_scene(scene, DT, vec3f::zero());
-    CHECK_NEAR(ctx, vec3f::x(rigid_body::get_angular_velocity(*scene.world, ball)), -1.0f, 1e-3f);
-    CHECK(ctx, vec3f::x(swing_twist_constraint::get_total_lambda_motor(*constraint)) >= -4.0f * SPHERE_INERTIA * DT - 1e-4f);
+    CHECK_NEAR(ctx, vec3f::x(rigid_body::get_angular_velocity(*scene.world, ball)), 0.5f, 1e-3f);
+    CHECK(ctx, vec3f::x(swing_twist_constraint::get_total_lambda_motor(*constraint)) >= -SPHERE_INERTIA * DT - 1e-4f);
     release_constraint_scene(scene);
+}
+
+void test_swing_twist_constraint_holds_its_twist_limits_against_a_velocity_motor(TestCtx &ctx) {
+    const float speeds[3] = {2.0f, 3.1f, 0.7f};
+    uint32_t held = 0;
+    for (uint32_t limit_index = 0; limit_index < 60; limit_index++) {
+        for (uint32_t speed_index = 0; speed_index < 3; speed_index++) {
+            const float limit = 0.3f + 0.047f * (float)limit_index;
+            ConstraintScene scene = make_constraint_scene();
+            BodyId ball = body_id::INVALID_BODY_ID;
+            SwingTwistConstraint *constraint = make_joint(scene, ball,
+                                                          {.normal_half_cone_angle = 0.4f,
+                                                           .plane_half_cone_angle = 0.4f,
+                                                           .twist_min_angle = -limit,
+                                                           .twist_max_angle = limit});
+            constraint->twist_motor_settings.max_motor_torque = 3e4f;
+            swing_twist_constraint::set_twist_motor_state(*constraint, MotorState::VELOCITY);
+            swing_twist_constraint::set_target_angular_velocity_cs(*constraint, vec3f::make(speeds[speed_index], 0.0f, 0.0f));
+
+            LimitHold hold;
+            for (int i = 0; i < 900; i++) {
+                step_constraint_scene(scene, DT, vec3f::zero());
+                observe_limit_hold(hold, i >= 600, scalar::abs(angles(*constraint, scene.world->bodies).twist) - limit,
+                                   vec3f::x(swing_twist_constraint::get_total_lambda_motor(*constraint)));
+            }
+            const float substep_time = DT / (float)scene.world->settings.solver.substeps;
+            if (limit_held(hold, 1e-2f, 3e4f * substep_time)) held++;
+            release_constraint_scene(scene);
+        }
+    }
+    CHECK(ctx, held == 180);
 }

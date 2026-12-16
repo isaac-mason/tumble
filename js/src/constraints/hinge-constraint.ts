@@ -35,7 +35,7 @@ export type HingeConstraintSettings = {
     limitsSpringSettings?: Given<SpringSettings>;
     /** N m resisting the turn while the motor is off */
     maxFrictionTorque?: number;
-    /** the drive for the motor, which starts off; its torque is unbounded by default, and an unbounded motor pushes through its limits */
+    /** the drive for the motor, which starts off; a velocity motor needs a maxMotorTorque, which is 0 by default */
     motorSettings?: Given<MotorSettings>;
 } & Common;
 

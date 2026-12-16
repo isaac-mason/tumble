@@ -28,15 +28,17 @@ export type SpringSettings = {
     damping: number;
 };
 
-/** a motor's drive: its spring drives a position motor, and its limits bound what it may apply */
+/** a motor's drive: its spring drives a position motor, and its maximums bound what it may apply either way */
 export type MotorSettings = {
     spring: SpringSettings;
-    /** N, for a linear motor; usually min is -max, unless it pushes but never pulls */
-    minForceLimit: number;
-    maxForceLimit: number;
-    /** N m, for an angular motor */
-    minTorqueLimit: number;
-    maxTorqueLimit: number;
+    /** N, the most a linear velocity motor applies; 0 by default, so a velocity motor does nothing until it is given one */
+    maxMotorForce: number;
+    /** N m, the most an angular velocity motor applies; 0 by default, so a velocity motor does nothing until it is given one */
+    maxMotorTorque: number;
+    /** N, the most the spring of a linear position motor applies; unbounded by default */
+    maxSpringForce: number;
+    /** N m, the most the spring of an angular position motor applies; unbounded by default */
+    maxSpringTorque: number;
 };
 
 /** what every constraint's settings have */
@@ -72,10 +74,10 @@ export function readMotor(out: MotorSettings, read: (scratch: Low.MotorSettings)
     out.spring.mode = motor.spring.mode as SpringMode;
     out.spring.frequencyOrStiffness = motor.spring.frequencyOrStiffness;
     out.spring.damping = motor.spring.damping;
-    out.minForceLimit = motor.minForceLimit;
-    out.maxForceLimit = motor.maxForceLimit;
-    out.minTorqueLimit = motor.minTorqueLimit;
-    out.maxTorqueLimit = motor.maxTorqueLimit;
+    out.maxMotorForce = motor.maxMotorForce;
+    out.maxMotorTorque = motor.maxMotorTorque;
+    out.maxSpringForce = motor.maxSpringForce;
+    out.maxSpringTorque = motor.maxSpringTorque;
     return true;
 }
 
@@ -98,8 +100,13 @@ export function expectMotor(settings: Low.MotorSettings): void {
         spring.frequencyOrStiffness >= 0 && spring.damping >= 0,
         'a motor spring has no negative frequency, stiffness or damping',
     );
-    expect(settings.minForceLimit <= settings.maxForceLimit, 'a motor force limit has min <= max');
-    expect(settings.minTorqueLimit <= settings.maxTorqueLimit, 'a motor torque limit has min <= max');
+    expect(
+        settings.maxMotorForce >= 0 &&
+            settings.maxMotorTorque >= 0 &&
+            settings.maxSpringForce >= 0 &&
+            settings.maxSpringTorque >= 0,
+        'a motor has no negative maximum force or torque',
+    );
 }
 
 /** limits equal to each other hold the bodies still, which takes a fixed constraint unless the limits are soft */

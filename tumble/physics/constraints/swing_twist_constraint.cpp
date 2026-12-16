@@ -331,8 +331,8 @@ void solve(SwingTwistConstraint &constraint, const JointContext &context, bool u
                 const MotorSettings &settings = motor_settings_of(constraint, i);
                 const float target_velocity = motor_state(constraint, i) == MotorState::POSITION_AND_VELOCITY ? target_velocities[i] : 0.0f;
                 joint_rows::solve_angular_drive(rows, constraint.drive_impulses[i], axis, constraint.motor_masses[i], constraint.drive_softness[i],
-                                                vec3f::dot(c, axis), target_velocity, settings.min_torque_limit * context.substep_time,
-                                                settings.max_torque_limit * context.substep_time);
+                                                vec3f::dot(c, axis), target_velocity, -settings.max_spring_torque * context.substep_time,
+                                                settings.max_spring_torque * context.substep_time);
             }
         }
 
@@ -341,9 +341,9 @@ void solve(SwingTwistConstraint &constraint, const JointContext &context, bool u
             const MotorSettings &settings = motor_settings_of(constraint, i);
             const bool friction = motor_state(constraint, i) == MotorState::OFF;
             const float speed = friction ? 0.0f : target_velocities[i];
-            const float lower = friction ? -constraint.max_friction_torque * context.substep_time : settings.min_torque_limit * context.substep_time;
-            const float upper = friction ? constraint.max_friction_torque * context.substep_time : settings.max_torque_limit * context.substep_time;
-            joint_rows::solve_angular_motor(rows, constraint.motor_impulses[i], constraint.motor_axes[i], constraint.motor_masses[i], speed, lower, upper);
+            const float max_impulse = (friction ? constraint.max_friction_torque : settings.max_motor_torque) * context.substep_time;
+            joint_rows::solve_angular_motor(rows, constraint.motor_impulses[i], constraint.motor_axes[i], constraint.motor_masses[i], speed, -max_impulse,
+                                            max_impulse);
         }
 
         swing_twist_constraint_part::solve_rows(constraint.limit_rows, rows, limits_of(constraint), relative, base.softness, use_bias,

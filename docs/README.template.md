@@ -643,8 +643,12 @@ A motor drives a hinge, slider, swing-twist or six-dof axis.
 - `MotorState::VELOCITY` drives to a target velocity.
 - `MotorState::POSITION` drives to a target position, using the motor's spring.
 
-A motor's torque and force are unbounded unless its `MotorSettings` limit them. Set a limit on a motor that drives
-against a constraint limit. Otherwise it pushes past the constraint limit.
+A velocity motor applies at most `max_motor_torque` or `max_motor_force` from its `MotorSettings`. Both are 0 by
+default, so give a velocity motor the strength it needs. A position motor's spring applies at most
+`max_spring_torque` or `max_spring_force`, which are unbounded by default.
+
+A limit gives way under a motor in proportion to the motor's strength. Keep a motor that drives against a limit no
+stronger than it needs to be.
 
 A spring with `frequency_or_stiffness` above 0 makes a limit or a distance soft.
 

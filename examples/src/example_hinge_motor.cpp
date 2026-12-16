@@ -80,7 +80,7 @@ static void make_leg_set(App &app, float side, float crank_phase) {
     BodyId crank = add_part(app, vec3f::make(0.5f, crank_length, PART_DEPTH), vec3f::make(BODY_WIDTH * -0.5f, -1.5f / 2.0f, leg_z), crank_phase);
     state.crank_hinges[state.num_crank_hinges++] =
         hinge(app, crank, state.chassis, vec3f::make(0.0f, 0.5f * crank_length, 0.0f), vec3f::make(0.0f, BODY_WIDTH * 0.5f, body_pivot_z),
-              {.min_torque_limit = -1e6f, .max_torque_limit = 1e6f});
+              {.max_motor_torque = 1e6f});
     hinge_constraint::set_motor_state(*hinge_constraint::get(*app.world, state.crank_hinges[state.num_crank_hinges - 1]), MotorState::VELOCITY);
     update_motor_targets(app);
 

@@ -82,6 +82,7 @@ const windmill = hingeConstraint.create(world, hub, wings, {
     hingeAxisB: [0, 0, 1],
     normalAxisA: [1, 0, 0],
     normalAxisB: [1, 0, 0],
+    motorSettings: { maxMotorTorque: 1e6 },
 });
 const settings = { windmillSpeed: -5 };
 hingeConstraint.setMotorState(world, windmill, MotorState.VELOCITY);

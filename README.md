@@ -1981,8 +1981,8 @@ The two sides of a constraint are named `_a` and `_b`, like its bodies.
 
 ```cpp
 // a door hinged along y at its left edge. it opens a quarter turn at most, and its motor
-// drives it open. a motor's torque is unbounded unless you limit it. an unbounded motor
-// pushes past the hinge limit, so this one has a limit
+// drives it open. a velocity motor applies no torque until it is given a maximum, so this
+// one has one
 BodyId frame = rigid_body::create(*world, {
     .shape = nothing,
     .object_layer = not_moving,
@@ -2004,7 +2004,7 @@ const ConstraintId hinge_id = hinge_constraint::create(*world, frame, door, {
     .normal_axis_b = vec3f::make(1.0f, 0.0f, 0.0f),
     .limits_min = 0.0f,
     .limits_max = 0.5f * scalar::PI,
-    .motor_settings = {.min_torque_limit = -100.0f, .max_torque_limit = 100.0f},
+    .motor_settings = {.max_motor_torque = 100.0f},
 });
 
 // the id names the constraint. get returns its record for changes, valid until the next
@@ -2212,8 +2212,12 @@ A motor drives a hinge, slider, swing-twist or six-dof axis.
 - `MotorState::VELOCITY` drives to a target velocity.
 - `MotorState::POSITION` drives to a target position, using the motor's spring.
 
-A motor's torque and force are unbounded unless its `MotorSettings` limit them. Set a limit on a motor that drives
-against a constraint limit. Otherwise it pushes past the constraint limit.
+A velocity motor applies at most `max_motor_torque` or `max_motor_force` from its `MotorSettings`. Both are 0 by
+default, so give a velocity motor the strength it needs. A position motor's spring applies at most
+`max_spring_torque` or `max_spring_force`, which are unbounded by default.
+
+A limit gives way under a motor in proportion to the motor's strength. Keep a motor that drives against a limit no
+stronger than it needs to be.
 
 A spring with `frequency_or_stiffness` above 0 makes a limit or a distance soft.
 

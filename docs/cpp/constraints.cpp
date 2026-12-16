@@ -25,8 +25,8 @@ int main() {
     {
         /* SNIPPET_START: hinge */
         // a door hinged along y at its left edge. it opens a quarter turn at most, and its motor
-        // drives it open. a motor's torque is unbounded unless you limit it. an unbounded motor
-        // pushes past the hinge limit, so this one has a limit
+        // drives it open. a velocity motor applies no torque until it is given a maximum, so this
+        // one has one
         BodyId frame = rigid_body::create(*world, {
             .shape = nothing,
             .object_layer = not_moving,
@@ -48,7 +48,7 @@ int main() {
             .normal_axis_b = vec3f::make(1.0f, 0.0f, 0.0f),
             .limits_min = 0.0f,
             .limits_max = 0.5f * scalar::PI,
-            .motor_settings = {.min_torque_limit = -100.0f, .max_torque_limit = 100.0f},
+            .motor_settings = {.max_motor_torque = 100.0f},
         });
 
         // the id names the constraint. get returns its record for changes, valid until the next

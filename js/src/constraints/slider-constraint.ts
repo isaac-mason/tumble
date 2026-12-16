@@ -37,7 +37,7 @@ export type SliderConstraintSettings = {
     limitsSpringSettings?: Given<SpringSettings>;
     /** N resisting the slide while the motor is off */
     maxFrictionForce?: number;
-    /** the drive for the motor, which starts off; its force is unbounded by default */
+    /** the drive for the motor, which starts off; a velocity motor needs a maxMotorForce, which is 0 by default */
     motorSettings?: Given<MotorSettings>;
 } & Common;
 

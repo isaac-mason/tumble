@@ -139,3 +139,25 @@ inline void solve_joint_velocities(ConstraintScene &scene, ConstraintId id, uint
     constraints::warm_start_joints({&joint, 1}, context);
     for (uint32_t i = 0; i < iterations; i++) constraints::solve_joints({&joint, 1}, context, false);
 }
+/** a motor driven against a limit over a run: how far past the limit it got in each half, and its largest impulse */
+struct LimitHold {
+    float early_overshoot = 0.0f;
+    float late_overshoot = 0.0f;
+    float largest_impulse = 0.0f;
+};
+
+inline void observe_limit_hold(LimitHold &hold, bool late, float overshoot, float motor_impulse) {
+    float &furthest = late ? hold.late_overshoot : hold.early_overshoot;
+    furthest = scalar::max(furthest, overshoot);
+    hold.largest_impulse = scalar::max(hold.largest_impulse, scalar::abs(motor_impulse));
+}
+
+/**
+ * the overshoot stays under the bound in both halves, the motor impulse stays within the motor's strength, and the second half adds no more than a
+ * joint settling from resting on its limit to its soft offset past it
+ */
+inline bool limit_held(const LimitHold &hold, float max_overshoot, float max_impulse) {
+    return hold.early_overshoot < max_overshoot && hold.late_overshoot < max_overshoot &&
+           hold.late_overshoot <= hold.early_overshoot + 0.5f * max_overshoot && hold.largest_impulse <= max_impulse * 1.0001f;
+}
+

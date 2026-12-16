@@ -22,12 +22,14 @@ enum class MotorState : uint32_t {
 struct MotorSettings {
     /** drives the position motor; unused by a velocity motor. 2 hz, critically damped by default */
     SpringSettings spring = {SpringMode::FREQUENCY_AND_DAMPING, 2.0f, 1.0f};
-    /** force limits of a linear motor, N; usually min is -max unless the motor pushes but never pulls */
-    float min_force_limit = -scalar::FLOAT_MAX;
-    float max_force_limit = scalar::FLOAT_MAX;
-    /** torque limits of an angular motor, N m */
-    float min_torque_limit = -scalar::FLOAT_MAX;
-    float max_torque_limit = scalar::FLOAT_MAX;
+    /** the most force a linear velocity motor applies either way, N; 0 by default, so a velocity motor does nothing until it is given one */
+    float max_motor_force = 0.0f;
+    /** the most torque an angular velocity motor applies either way, N m; 0 by default, so a velocity motor does nothing until it is given one */
+    float max_motor_torque = 0.0f;
+    /** the most force the spring of a linear position motor applies either way, N */
+    float max_spring_force = scalar::FLOAT_MAX;
+    /** the most torque the spring of an angular position motor applies either way, N m */
+    float max_spring_torque = scalar::FLOAT_MAX;
 };
 
 namespace motor_settings {
@@ -36,7 +38,8 @@ inline MotorSettings create() { return {}; }
 
 inline bool is_valid(const MotorSettings &settings) {
     return settings.spring.frequency_or_stiffness >= 0.0f && settings.spring.damping >= 0.0f &&
-           settings.min_force_limit <= settings.max_force_limit && settings.min_torque_limit <= settings.max_torque_limit;
+           settings.max_motor_force >= 0.0f && settings.max_motor_torque >= 0.0f && settings.max_spring_force >= 0.0f &&
+           settings.max_spring_torque >= 0.0f;
 }
 
 }  // namespace motor_settings

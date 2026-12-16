@@ -194,11 +194,11 @@ void test_hinge_constraint_limits(TestCtx &ctx) {
 void test_hinge_constraint_velocity_motor(TestCtx &ctx) {
     ConstraintScene scene = make_constraint_scene();
     BodyId ball = body_id::INVALID_BODY_ID;
-    HingeConstraint *constraint = make_spinner(scene, ball, {});
+    HingeConstraint *constraint = make_spinner(scene, ball, {.motor_settings = {.max_motor_torque = 1e6f}});
     hinge_constraint::set_motor_state(*constraint, MotorState::VELOCITY);
     hinge_constraint::set_target_angular_velocity(*constraint, 2.0f);
 
-    // an unlimited motor reaches its target speed in a step and holds it
+    // a strong motor reaches its target speed in a step and holds it
     step_constraint_scene(scene, DT, vec3f::zero());
     CHECK_NEAR(ctx, vec3f::z(rigid_body::get_angular_velocity(*scene.world, ball)), 2.0f, 1e-3f);
     for (int i = 0; i < 59; i++) step_constraint_scene(scene, DT, vec3f::zero());
@@ -211,8 +211,7 @@ void test_hinge_constraint_velocity_motor(TestCtx &ctx) {
     // a torque limit of I rad/s^2 accelerates it from rest at 1 rad/s^2
     bodies::state(scene.world->bodies, *bodies::get(scene.world->bodies, ball)).angular_velocity = vec3f::zero();
     hinge_constraint::reset_warm_start(*constraint);
-    constraint->motor_settings.min_torque_limit = -SPHERE_INERTIA;
-    constraint->motor_settings.max_torque_limit = SPHERE_INERTIA;
+    constraint->motor_settings.max_motor_torque = SPHERE_INERTIA;
     for (int i = 0; i < 60; i++) step_constraint_scene(scene, DT, vec3f::zero());
     CHECK_NEAR(ctx, vec3f::z(rigid_body::get_angular_velocity(*scene.world, ball)), 1.0f, 1e-3f);
     release_constraint_scene(scene);
@@ -361,6 +360,7 @@ void test_hinge_constraint_drives_a_body_turning_only_about_its_axis(TestCtx &ct
     settings.normal_axis_b = vec3f::axis_x();
     settings.limits_min = -1.0f;
     settings.limits_max = 1.0f;
+    settings.motor_settings.max_motor_torque = 3e4f;
     const ConstraintId id = hinge_constraint::create(*scene.world, base, wheel, settings);
     scene.ids.push(id);
     HingeConstraint *constraint = hinge_constraint::get(*scene.world, id);
@@ -373,4 +373,29 @@ void test_hinge_constraint_drives_a_body_turning_only_about_its_axis(TestCtx &ct
     CHECK(ctx, hinge_constraint::get_current_angle(*constraint) < 1.0f + 1e-2f);
     CHECK(ctx, scalar::abs(vec3f::z(rigid_body::get_angular_velocity(*scene.world, wheel))) < 1e-2f);
     release_constraint_scene(scene);
+}
+
+void test_hinge_constraint_holds_its_limits_against_a_velocity_motor(TestCtx &ctx) {
+    const float speeds[3] = {2.0f, 3.1f, 0.7f};
+    uint32_t held = 0;
+    for (uint32_t limit_index = 0; limit_index < 60; limit_index++) {
+        for (uint32_t speed_index = 0; speed_index < 3; speed_index++) {
+            const float limit = 0.3f + 0.047f * (float)limit_index;
+            ConstraintScene scene = make_constraint_scene();
+            BodyId ball = body_id::INVALID_BODY_ID;
+            HingeConstraint *constraint = make_spinner(scene, ball, {.limits_min = -limit, .limits_max = limit, .motor_settings = {.max_motor_torque = 3e4f}});
+            hinge_constraint::set_motor_state(*constraint, MotorState::VELOCITY);
+            hinge_constraint::set_target_angular_velocity(*constraint, speeds[speed_index]);
+
+            LimitHold hold;
+            for (int i = 0; i < 900; i++) {
+                step_constraint_scene(scene, DT, vec3f::zero());
+                observe_limit_hold(hold, i >= 600, scalar::abs(hinge_constraint::get_current_angle(*constraint)) - limit, constraint->motor_impulse);
+            }
+            const float substep_time = DT / (float)scene.world->settings.solver.substeps;
+            if (limit_held(hold, 1e-2f, 3e4f * substep_time)) held++;
+            release_constraint_scene(scene);
+        }
+    }
+    CHECK(ctx, held == 180);
 }

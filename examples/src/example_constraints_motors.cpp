@@ -67,7 +67,8 @@ static void make_windmill(App &app) {
                                                                            .hinge_axis_a = vec3f::axis_z(),
                                                                            .hinge_axis_b = vec3f::axis_z(),
                                                                            .normal_axis_a = vec3f::axis_x(),
-                                                                           .normal_axis_b = vec3f::axis_x()});
+                                                                           .normal_axis_b = vec3f::axis_x(),
+                                                                           .motor_settings = {.max_motor_torque = 1e6f}});
     HingeConstraint *hinge = hinge_constraint::get(*app.world, hinge_id);
     hinge_constraint::set_motor_state(*hinge, MotorState::VELOCITY);
     hinge_constraint::set_target_angular_velocity(*hinge, -5.0f);

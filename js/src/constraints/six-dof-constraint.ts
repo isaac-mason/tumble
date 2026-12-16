@@ -43,7 +43,7 @@ export type SixDOFConstraintSettings = {
     maxFriction?: SixDOFValues;
     /** soft limits, for the translation axes */
     limitsSpringSettings?: readonly (Given<SpringSettings> | undefined)[];
-    /** per axis: translation motors use the force limits, rotation motors the torque limits */
+    /** per axis: translation motors use the forces, rotation motors the torques */
     motorSettings?: readonly (Given<MotorSettings> | undefined)[];
 } & Common;
 
