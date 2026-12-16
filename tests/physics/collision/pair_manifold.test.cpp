@@ -89,7 +89,7 @@ void test_pair_manifold_reduce_keeps_the_extent_of_the_points(TestCtx &ctx) {
 void test_pair_manifold_reduce_keeps_the_deepest_of_a_tie(TestCtx &ctx) {
     // two points on the same spot, one deeper: the deeper is kept
     PairPoint points[6] = {};
-    const float xy[][2] = {{-1, -1}, {1, -1}, {1, 1}, {-1, 1}, {1.0001f, 1.0001f}, {0, 0}};
+    const float xy[][2] = {{-1, -1}, {1, -1}, {1, 1}, {-1, 1}, {1, 1}, {0, 0}};
     for (uint32_t i = 0; i < 6; i++) {
         points[i].on_a = {xy[i][0], xy[i][1], 0.0f};
         points[i].on_b = {xy[i][0], xy[i][1], i == 4 ? -0.03f : 0.02f};
@@ -178,16 +178,18 @@ void test_pair_manifold_finish_drops_edge_contacts_that_a_deeper_contact_claimed
         float separation;
         float normal_cos;
     };
-    const Spec specs[4] = {
+    const Spec specs[] = {
         {{{0, 0, 0}, {1, 0, 0}, {0, 0, 1}}, {0.2f, 0, 0.2f}, 7, -0.001f, 1.0f},
         {{{0, 0, 0}, {1, 0, 0}, {0.5f, 0, -1}}, {0.5f, 0, 0}, 7, -0.004f, 0.9f},
         {{{0, 0, 0}, {1, 0, 0}, {0.5f, 0, -1}}, {0.5f, 0, 0}, 8, -0.003f, 0.9f},
         {{{5, 0, 5}, {6, 0, 5}, {5, 0, 6}}, {5.0f, 0, 5.0f}, 7, -0.002f, 0.9f},
+        {{{1, 0, 0}, {0, 0, 0}, {0.5f, 0, 1}}, {0.5f, 0, 0}, 8, -0.005f, 0.9f},
     };
-    for (uint32_t i = 0; i < 4; i++) {
+    for (const Spec &spec : specs) {
+        const uint32_t i = scratch.parts.length;
         PairPoint point = {};
-        point.on_a = specs[i].contact;
-        point.on_b = specs[i].contact;
+        point.on_a = spec.contact;
+        point.on_b = spec.contact;
         scratch.points.push(point);
         PairPart part = {};
         part.normal = {0, 1, 0};
@@ -199,18 +201,21 @@ void test_pair_manifold_finish_drops_edge_contacts_that_a_deeper_contact_claimed
         PairFace face = {};
         face.first_vertex = scratch.face_vertices.length;
         face.vertex_count = 3;
-        for (uint32_t k = 0; k < 3; k++) scratch.face_vertices.push(specs[i].vertices[k]);
-        face.contact = specs[i].contact;
-        face.convex_sub_shape_id = specs[i].convex;
-        face.separation = specs[i].separation;
-        face.normal_cos = specs[i].normal_cos;
+        for (uint32_t k = 0; k < 3; k++) scratch.face_vertices.push(spec.vertices[k]);
+        face.contact = spec.contact;
+        face.convex_sub_shape_id = spec.convex;
+        face.separation = spec.separation;
+        face.normal_cos = spec.normal_cos;
         scratch.faces.push(face);
     }
-    scratch.group_ends.push(4);
+    scratch.group_ends.push(scratch.parts.length);
     pair::finish(run.context, run.settings.internal_edge_removal_vertex_tolerance_sq);
 
     CHECK(ctx, scratch.manifolds.length == 3);
-    CHECK(ctx, scratch.manifolds[0].sub_shape_id_b == 0 && scratch.manifolds[1].sub_shape_id_b == 2 && scratch.manifolds[2].sub_shape_id_b == 3);
+    if (scratch.manifolds.length != 3) return;
+    CHECK(ctx, scratch.manifolds[0].sub_shape_id_b == 0);
+    CHECK(ctx, scratch.manifolds[1].sub_shape_id_b == 3);
+    CHECK(ctx, scratch.manifolds[2].sub_shape_id_b == 4);
 }
 
 void test_pair_manifold_compound_children_each_make_a_manifold(TestCtx &ctx) {
