@@ -741,6 +741,7 @@ inline int plane_separations_seed_wide(float *separations, const Polytope &p, V3
     const V128 cx = v4f::splat(other_center.x), cy = v4f::splat(other_center.y), cz = v4f::splat(other_center.z);
     const float *planes = &p.planes[0].x;
     V128 best = v4f::splat(-FLT_MAX);
+    v4f::store4(separations + p.face_stride - 4, best);
     uint32_t i = 0;
     for (; i + 4 <= p.face_count; i += 4) {
         V128 x, y, z, w;
@@ -755,7 +756,6 @@ inline int plane_separations_seed_wide(float *separations, const Polytope &p, V3
         separations[i] = plane.x * other_center.x + plane.y * other_center.y + plane.z * other_center.z - plane.w;
         best_value = scalar::max(best_value, separations[i]);
     }
-    for (uint32_t j = p.face_count; j < p.face_stride; ++j) separations[j] = -FLT_MAX;
     return first_index_equal(separations, p.face_stride, best_value);
 }
 
@@ -825,6 +825,8 @@ AxisQuery compute_separating_axis(const Polytope &a, const Polytope &b, const Xf
     alignas(16) float a_n0x[NE], a_n0y[NE], a_n0z[NE], a_n1x[NE], a_n1y[NE], a_n1z[NE];
     alignas(16) float a_dx[NE], a_dy[NE], a_dz[NE], a_v0x[NE], a_v0y[NE], a_v0z[NE];
 
+    float *const edge_lanes[] = {a_n0x, a_n0y, a_n0z, a_n1x, a_n1y, a_n1z, a_dx, a_dy, a_dz, a_v0x, a_v0y, a_v0z};
+    for (float *lanes : edge_lanes) v4f::store4(lanes + (na & ~3), v4f::zero());
     for (int k = 0; k < na; ++k) {
         const Polytope::HalfEdge &edge = a.edges[edge_indices_a[k]];
         const Polytope::HalfEdge &twin = a.edges[edge_indices_a[k] + 1];
@@ -844,10 +846,6 @@ AxisQuery compute_separating_axis(const Polytope &a, const Polytope &b, const Xf
         a_v0x[k] = v0.x;
         a_v0y[k] = v0.y;
         a_v0z[k] = v0.z;
-    }
-    for (int k = na; k < ((na + 3) & ~3); ++k) {
-        a_n0x[k] = a_n0y[k] = a_n0z[k] = a_n1x[k] = a_n1y[k] = a_n1z[k] = 0.0f;
-        a_dx[k] = a_dy[k] = a_dz[k] = a_v0x[k] = a_v0y[k] = a_v0z[k] = 0.0f;
     }
 
     const V128 inf = v4f::splat(scalar::INF);
