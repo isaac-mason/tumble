@@ -99,3 +99,11 @@ void test_quatf_get_angular_velocity(TestCtx &ctx) {
     const Vec3f flipped = quatf::get_angular_velocity(quatf::scale(turn, -1.0f), 0.25f);
     CHECK(ctx, near3(flipped, vec3f::x(big), vec3f::y(big), vec3f::z(big), 1e-6f));
 }
+
+void test_quatf_get_angular_velocity_flips_negative_zero_w(TestCtx &ctx) {
+    const Vec3f half_turn = quatf::get_angular_velocity(quatf::make(1.0f, 0.0f, 0.0f, -0.0f), 1.0f);
+    CHECK(ctx, __builtin_bit_cast(uint32_t, vec3f::x(half_turn)) == 0xc0490fdau);
+    const Quatf flipped = quatf::ensure_w_positive(quatf::make(1.0f, -2.0f, 0.0f, -0.0f));
+    CHECK(ctx, same_bits(flipped, quatf::make(-1.0f, 2.0f, -0.0f, 0.0f)));
+    CHECK(ctx, __builtin_bit_cast(uint32_t, quatf::z(flipped)) == 0x80000000u && __builtin_bit_cast(uint32_t, quatf::w(flipped)) == 0u);
+}
