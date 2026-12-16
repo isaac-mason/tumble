@@ -36,6 +36,7 @@ struct InternalEdgeRemovingCollector {
     collections::LocalArray<uint32_t, LOCAL_DELAYED_RESULTS> delayed_order;
     /** max squared distance to consider a vertex to be the same as another vertex, used to determine if a feature is voided */
     float vertex_tolerance_sq;
+    bool flushing;
 };
 
 namespace internal_edge_removing {

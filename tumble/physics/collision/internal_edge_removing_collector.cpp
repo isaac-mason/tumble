@@ -22,6 +22,7 @@ static void chain(InternalEdgeRemovingCollector &wrapper, const CollideShapeHit 
 
 static void add_hit(CollideShapeCollector &collector, const CollideShapeHit &hit) {
     InternalEdgeRemovingCollector &wrapper = wrapper_of(collector);
+    TUMBLE_ASSERT(!wrapper.flushing);
     const SupportingFace &face = hit.face_b;
     const Vec3f normal = vec3f::negate(hit.penetration_axis);
     const auto alignment = internal_edges::face_alignment(face.vertices, face.num_vertices, normal);
@@ -52,9 +53,11 @@ void set(InternalEdgeRemovingCollector &wrapper, CollideShapeCollector &chained,
     wrapper.collector.body_id_b = chained.body_id_b;
     wrapper.voided_features.length = 0;
     wrapper.delayed_results.length = 0;
+    wrapper.flushing = false;
 }
 
 void flush(InternalEdgeRemovingCollector &wrapper) {
+    wrapper.flushing = true;
     const uint32_t count = wrapper.delayed_results.length;
     const CollideShapeHit *delayed = wrapper.delayed_results.data();
 
@@ -72,6 +75,7 @@ void flush(InternalEdgeRemovingCollector &wrapper) {
 
     wrapper.voided_features.length = 0;
     wrapper.delayed_results.length = 0;
+    wrapper.flushing = false;
 }
 
 void reset(InternalEdgeRemovingCollector &wrapper) {
