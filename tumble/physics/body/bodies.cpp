@@ -57,6 +57,7 @@ bool remove_slot(Bodies &bodies, BodyId id) {
 }
 
 bool is_valid(const Bodies &bodies, BodyId id) {
+    if (id == body_id::INVALID_BODY_ID) return false;
     const uint32_t index = body_id::index(id);
     if (index >= bodies.sequences.length) return false;
     // check sequence matches to catch stale references

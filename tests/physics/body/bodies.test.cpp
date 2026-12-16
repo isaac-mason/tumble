@@ -73,3 +73,16 @@ void test_bodies_sequence_wraps(TestCtx &ctx) {
     CHECK(ctx, !bodies::is_valid(pool, body_id::INVALID_BODY_ID));
     CHECK(ctx, bodies::get(pool, body_id::INVALID_BODY_ID) == nullptr);
 }
+
+void test_bodies_invalid_id_misses_the_last_slot_at_the_last_sequence(TestCtx &ctx) {
+    Bodies pool;
+    pool.sequences.resize(body_id::MAX_BODIES);
+    for (uint32_t i = 0; i < body_id::MAX_BODIES; i++) pool.sequences[i] = bodies::SLOT_FREE;
+    pool.sequences[body_id::MAX_BODY_INDEX] = body_id::MAX_SEQUENCE;
+    const BodyId last = body_id::ser(body_id::MAX_BODY_INDEX, body_id::MAX_SEQUENCE);
+    CHECK(ctx, last == 0x7fffffffu);
+    CHECK(ctx, bodies::is_valid(pool, last));
+    CHECK(ctx, !bodies::is_valid(pool, body_id::INVALID_BODY_ID));
+    CHECK(ctx, !bodies::remove_slot(pool, body_id::INVALID_BODY_ID));
+    CHECK(ctx, bodies::is_valid(pool, last));
+}
