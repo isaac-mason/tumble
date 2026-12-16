@@ -11,7 +11,7 @@
         {
             "name": "release",
             "inherits": "debug",
-            "cacheVariables": { "CMAKE_BUILD_TYPE": "Release", "TUMBLE_DEBUG": "OFF" }
+            "cacheVariables": { "CMAKE_BUILD_TYPE": "Release", "TUMBLE_DEBUG": "OFF", "CMAKE_INTERPROCEDURAL_OPTIMIZATION": "ON" }
         },
         {
             "name": "gcc",
