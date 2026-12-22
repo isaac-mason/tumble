@@ -118,6 +118,62 @@ void test_update_gyroscopic_substeps(TestCtx &ctx) {
     CHECK(ctx, near3(substepped, stepped, 1e-5f));
 }
 
+void test_update_mixed_speed_limits_and_locked_axes(TestCtx &ctx) {
+    WorldScene scene = make_world_scene(ctx);
+    World &world = *scene.world;
+    world.settings.gravity_enabled = false;
+    world.settings.solver.substeps = 1;
+    Shape *shape = box::create({.half_extents = vec3f::splat(0.5f)});
+    const BodyId still = add_body(scene, shape, MotionType::KINEMATIC, {});
+    const BodyId fast = add_body(scene, shape, MotionType::DYNAMIC, {4.0f, 0.0f, 0.0f});
+    const BodyId locked = add_body(scene, shape, MotionType::DYNAMIC, {8.0f, 0.0f, 0.0f});
+    const BodyId moving = add_body(scene, shape, MotionType::KINEMATIC, {12.0f, 0.0f, 0.0f});
+    const BodyId last = add_body(scene, shape, MotionType::DYNAMIC, {16.0f, 0.0f, 0.0f});
+    MotionProperties &mp = sim_of(world, fast).motion;
+    mp.max_linear_velocity = 5.0f;
+    mp.max_angular_velocity = 2.0f;
+    mp.linear_damping = mp.angular_damping = 0.0f;
+    state_of(world, fast).linear_velocity = vec3f::make(3e20f, -4e20f, 0.0f);
+    state_of(world, fast).angular_velocity = vec3f::make(0.0f, 0.0f, 8.0f);
+    rigid_body::set_allowed_degrees_of_freedom(world, locked, dof::TRANSLATION_X | dof::ROTATION_Z);
+    state_of(world, locked).linear_velocity = vec3f::splat(1.0f);
+    state_of(world, locked).angular_velocity = vec3f::splat(1.0f);
+    state_of(world, moving).linear_velocity = vec3f::make(0.0f, 3.0f, 0.0f);
+    rigid_body::add_torque(world, last, vec3f::make(0.0f, 1000.0f, 0.0f), true);
+    step_world(world);
+    CHECK(ctx, near3(rigid_body::get_position(world, still), vec3f::zero(), 0.0f));
+    CHECK(ctx, near3(state_of(world, still).linear_velocity, vec3f::zero(), 0.0f));
+    CHECK(ctx, near3(state_of(world, still).angular_velocity, vec3f::zero(), 0.0f));
+    CHECK(ctx, near3(state_of(world, fast).linear_velocity, vec3f::make(3.0f, -4.0f, 0.0f), 1e-6f));
+    CHECK(ctx, near3(state_of(world, fast).angular_velocity, vec3f::make(0.0f, 0.0f, 2.0f), 1e-6f));
+    const float damped = 1.0f - 0.05f * WORLD_TEST_DELTA_TIME;
+    CHECK(ctx, near3(state_of(world, locked).linear_velocity, vec3f::make(damped, 0.0f, 0.0f), 1e-6f));
+    CHECK(ctx, near3(state_of(world, locked).angular_velocity, vec3f::make(0.0f, 0.0f, damped), 1e-6f));
+    CHECK(ctx, near3(state_of(world, moving).linear_velocity, vec3f::make(0.0f, 3.0f, 0.0f), 0.0f));
+    CHECK(ctx, near3(state_of(world, last).angular_velocity, vec3f::make(0.0f, 6.0f * WORLD_TEST_DELTA_TIME * damped, 0.0f), 1e-6f));
+    release_world_scene(scene);
+}
+
+void test_update_discarded_lane_inputs(TestCtx &ctx) {
+    WorldScene scene = make_world_scene(ctx);
+    Shape *cube = box::create({.half_extents = vec3f::splat(0.5f)});
+    Shape *rod = box::create({.half_extents = vec3f::make(0.25f, 0.25f, 1.0f)});
+    World &world = *scene.world;
+    const BodyId still = add_body(scene, cube, MotionType::KINEMATIC, {});
+    const BodyId fast = add_body(scene, cube, MotionType::DYNAMIC, {4.0f, 0.0f, 0.0f});
+    add_body(scene, rod, MotionType::DYNAMIC, {8.0f, 0.0f, 0.0f});
+    sim_of(world, still).motion.gravity_factor = 3e38f;
+    sim_of(world, still).motion.linear_damping = 1000.0f;
+    sim_of(world, still).motion.angular_damping = __builtin_nanf("");
+    sim_of(world, fast).motion.max_angular_velocity = 2.0f;
+    sim_of(world, fast).motion.angular_damping = 0.0f;
+    state_of(world, fast).angular_velocity = vec3f::make(scalar::INF, 0.0f, 0.0f);
+    step_world(world);
+    CHECK(ctx, near3(state_of(world, fast).angular_velocity, vec3f::make(2.0f, 0.0f, 0.0f), 0.0f));
+    CHECK(ctx, near3(state_of(world, still).linear_velocity, vec3f::zero(), 0.0f));
+    release_world_scene(scene);
+}
+
 void test_update_position_and_aabb_follow_center_of_mass(TestCtx &ctx) {
     WorldScene scene = make_world_scene(ctx);
     BodyId body = add_body(scene, sphere::create({.radius = 0.5f}), MotionType::DYNAMIC, {1.0f, 10.0f, 2.0f});

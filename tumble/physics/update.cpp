@@ -9,6 +9,7 @@
 #include "tumble/physics/body/sleep.h"
 #include "tumble/physics/collision/narrowphase.h"
 #include "tumble/physics/collision/linear_angular_cast.h"
+#include "tumble/physics/constraints/body_lanes.h"
 #include "tumble/physics/constraints/contact_solver.h"
 #include "tumble/physics/parallel_for.h"
 #include "tumble/physics/stage_runner.h"
@@ -27,22 +28,27 @@ static Transform body_transform(const Bodies &bodies, const RigidBody &body) {
     return transform::make(sim.position, sim.quaternion);
 }
 
-/** what integrating an awake body reads each substep, worked out once a step */
+using namespace body_lanes;
+
+constexpr uint32_t BODY_SLOTS[] = {0, 1, 2, 3};
+
 struct BodyMotion {
-    Vec3f linear_acceleration;
-    Vec3f angular_acceleration;
-    Vec3f inertia;
-    float linear_damping;
-    float angular_damping;
-    float max_linear_velocity;
-    float max_angular_velocity;
-    uint32_t allowed_degrees_of_freedom;
-    bool accelerates;
-    bool torqued;
-    bool gyroscopic;
+    W3 linear_delta;
+    V128 linear_damping;
+    V128 angular_damping;
+    V128 max_linear_velocity;
+    V128 max_angular_velocity;
+    V128 dynamic;
+    W3 translation_axes;
+    W3 rotation_axes;
+    V128 torqued;
+    V128 gyroscopic;
+    W3 angular_delta;
+    W3 inertia;
+    WQuat rotation;
+    WQuat inertia_rotation;
 };
 
-/** the awake bodies' stages of the solve over a range of them, a body at a time on whichever worker holds it */
 struct BodyStage {
     World *world;
     BodyMotion *motions;
@@ -53,96 +59,174 @@ struct BodyStage {
 
 constexpr uint32_t COLLIDE_MIN_RANGE = 20;
 
-static bool prepare_gyroscopic_inertia(Vec3f &inertia, Vec3f inverse_inertia) {
-    if (!v4f::all_true(v4f::gt(inverse_inertia.v, v4f::zero()))) return false;
-    inertia = vec3f::inverse(inverse_inertia);
-    const float mean = vec3f::reduce_sum(inertia) / 3.0f;
-    const float deviation = vec3f::squared_length(vec3f::subtract(inertia, vec3f::splat(mean)));
-    constexpr float isotropic_inertia_tolerance = 0.2f;
-    return 2.0f * deviation > 3.0f * isotropic_inertia_tolerance * isotropic_inertia_tolerance * mean * mean;
+static inline W3 select3(const W3 &a, const W3 &b, V128 mask) {
+    return {v4f::select(a.x, b.x, mask), v4f::select(a.y, b.y, mask), v4f::select(a.z, b.z, mask)};
+}
+
+static inline W3 keep_axes(const W3 &a, const W3 &axes) {
+    return {v4f::bit_and(a.x, axes.x), v4f::bit_and(a.y, axes.y), v4f::bit_and(a.z, axes.z)};
+}
+
+static inline V128 axis_mask(const uint32_t *axes, uint32_t bit) {
+    return v4i::make(-int((axes[0] >> bit) & 1), -int((axes[1] >> bit) & 1), -int((axes[2] >> bit) & 1), -int((axes[3] >> bit) & 1));
+}
+
+static void prepare_gyroscopic_inertia(BodyMotion &motion, const MotionProperties *const *mp, const BodySim *const *sims) {
+    const W3 inv = gather3(mp[0]->inv_inertia_diagonal, mp[1]->inv_inertia_diagonal, mp[2]->inv_inertia_diagonal, mp[3]->inv_inertia_diagonal);
+    const V128 valid = v4f::bit_and(motion.dynamic, v4f::gt(v4f::min(inv.x, v4f::min(inv.y, inv.z)), v4f::zero()));
+    const V128 one = v4f::splat(1.0f);
+    const W3 safe = select3(inv, {one, one, one}, valid);
+    const W3 inertia = {v4f::div(one, safe.x), v4f::div(one, safe.y), v4f::div(one, safe.z)};
+    const V128 mean = v4f::div(v4f::add(v4f::add(inertia.x, inertia.y), inertia.z), v4f::splat(3.0f));
+    const W3 offset = sub(inertia, {mean, mean, mean});
+    const V128 deviation = dot(offset, offset);
+    constexpr float tolerance = 0.2f;
+    const V128 threshold = v4f::mul(v4f::mul(v4f::splat(3.0f * tolerance * tolerance), mean), mean);
+    motion.gyroscopic = v4f::bit_and(valid, v4f::gt(v4f::add(deviation, deviation), threshold));
+    if (v4f::any_true(motion.gyroscopic)) {
+        motion.inertia = inertia;
+        motion.rotation = gather_quat(sims[0]->quaternion, sims[1]->quaternion, sims[2]->quaternion, sims[3]->quaternion);
+        motion.inertia_rotation = gather_quat(mp[0]->inertia_rotation, mp[1]->inertia_rotation, mp[2]->inertia_rotation, mp[3]->inertia_rotation);
+    }
 }
 
 static void read_motion_range(BodyStage &stage, uint32_t begin, uint32_t end) {
     const World &world = *stage.world;
-    BodyMotion *motions = stage.motions;
-    const float substep_time = stage.substep_time;
-    const float gravity_enabled = world.settings.gravity_enabled ? 1.0f : 0.0f;
+    const V128 h = v4f::splat(stage.substep_time);
+    const V128 gravity_enabled = v4f::splat(world.settings.gravity_enabled ? 1.0f : 0.0f);
     const Vec3f gravity = world.settings.gravity;
-    const collections::Array<BodySim> &sims = bodies::awake_sims(world.bodies);
-    for (uint32_t i = begin; i < end; i++) {
-        body_state::clear_motion(stage.states[i]);
-        const BodySim &sim = sims[i];
-        const RigidBody *body = world.bodies.pool[sim.body_index];
-        const MotionProperties &mp = sim.motion;
-        contact_solver::read_body(stage.solver_bodies[i], mp, body->motion_type);
-        BodyMotion &motion = motions[i];
-        const bool dynamic = body->motion_type == MotionType::DYNAMIC;
-        motion.accelerates = dynamic;
-        motion.max_linear_velocity = dynamic ? mp.max_linear_velocity : scalar::INF;
-        motion.max_angular_velocity = dynamic ? mp.max_angular_velocity : scalar::INF;
-        motion.allowed_degrees_of_freedom = mp.allowed_degrees_of_freedom;
-        if (!motion.accelerates) continue;
-
-        const float gravity_scale = gravity_enabled * mp.gravity_factor;
-        motion.linear_acceleration = vec3f::scale_and_add(vec3f::scale(vec3f::load(mp.force), mp.inv_mass), gravity, gravity_scale);
-        motion.linear_damping = scalar::max(0.0f, 1.0f - mp.linear_damping * substep_time);
-        motion.angular_damping = scalar::max(0.0f, 1.0f - mp.angular_damping * substep_time);
-        motion.gyroscopic = prepare_gyroscopic_inertia(motion.inertia, mp.inv_inertia_diagonal);
-        // gravity applies no torque, so most bodies have none and skip it; the vector form rotates t into inertia space and
-        // back without building the world inverse inertia
-        motion.torqued = mp.torque.x != 0.0f || mp.torque.y != 0.0f || mp.torque.z != 0.0f;
-        if (motion.torqued) {
-            motion.angular_acceleration = motion_properties::multiply_world_space_inverse_inertia_by_vector(mp, sim.quaternion, vec3f::load(mp.torque));
+    const W3 g = {v4f::splat(vec3f::x(gravity)), v4f::splat(vec3f::y(gravity)), v4f::splat(vec3f::z(gravity))};
+    const collections::Array<BodySim> &awake = bodies::awake_sims(world.bodies);
+    for (uint32_t batch = begin; batch < end; batch++) {
+        BodyMotion &motion = stage.motions[batch];
+        const BodySim *sims[4];
+        const MotionProperties *mp[4];
+        uint32_t axes[4];
+        int32_t dynamic[4], torqued[4];
+        Vec3f angular[4] = {};
+        for (uint32_t lane = 0; lane < 4; lane++) {
+            const uint32_t i = 4 * batch + lane;
+            const bool active = i < awake.length;
+            const BodySim &sim = awake[active ? i : 0];
+            sims[lane] = &sim;
+            mp[lane] = &sim.motion;
+            const MotionType type = world.bodies.pool[sim.body_index]->motion_type;
+            if (active) {
+                body_state::clear_motion(stage.states[i]);
+                contact_solver::read_body(stage.solver_bodies[i], sim.motion, type);
+            }
+            dynamic[lane] = -(active && type == MotionType::DYNAMIC);
+            axes[lane] = dynamic[lane] ? sim.motion.allowed_degrees_of_freedom : dof::DOF_ALL;
+            const Float3 &t = sim.motion.torque;
+            torqued[lane] = -(dynamic[lane] && (t.x != 0.0f || t.y != 0.0f || t.z != 0.0f));
+            if (torqued[lane]) {
+                angular[lane] = motion_properties::multiply_world_space_inverse_inertia_by_vector(sim.motion, sim.quaternion, vec3f::load(t));
+            }
         }
+        motion.dynamic = v4i::make(dynamic[0], dynamic[1], dynamic[2], dynamic[3]);
+        motion.torqued = v4i::make(torqued[0], torqued[1], torqued[2], torqued[3]);
+        if (v4f::any_true(motion.torqued)) motion.angular_delta = scale(gather3(angular[0], angular[1], angular[2], angular[3]), h);
+        motion.translation_axes = {axis_mask(axes, 0), axis_mask(axes, 1), axis_mask(axes, 2)};
+        motion.rotation_axes = {axis_mask(axes, 3), axis_mask(axes, 4), axis_mask(axes, 5)};
+        const V128 inf = v4f::splat(scalar::INF);
+        motion.max_linear_velocity = v4f::select(gather_scalar(mp, &MotionProperties::max_linear_velocity), inf, motion.dynamic);
+        motion.max_angular_velocity = v4f::select(gather_scalar(mp, &MotionProperties::max_angular_velocity), inf, motion.dynamic);
+        const W3 force = scale(gather_vector(mp, &MotionProperties::force), gather_scalar(mp, &MotionProperties::inv_mass));
+        const V128 gravity_scale = v4f::mul(gravity_enabled, gather_scalar(mp, &MotionProperties::gravity_factor));
+        motion.linear_delta = scale(add(force, scale(g, gravity_scale)), h);
+        const V128 one = v4f::splat(1.0f);
+        motion.linear_damping = v4f::fmax(v4f::zero(), v4f::sub(one, v4f::mul(gather_scalar(mp, &MotionProperties::linear_damping), h)));
+        motion.angular_damping = v4f::fmax(v4f::zero(), v4f::sub(one, v4f::mul(gather_scalar(mp, &MotionProperties::angular_damping), h)));
+        prepare_gyroscopic_inertia(motion, mp, sims);
     }
 }
 
-static Vec3f integrate_gyroscopic_torque(const BodySim &sim, Quatf delta_rotation, Vec3f inertia, Vec3f angular_velocity, float h) {
-    const Quatf rotation = quatf::multiply(delta_rotation, sim.quaternion);
-    const Mat4f principal = mat4f::from_quat(quatf::multiply(rotation, sim.motion.inertia_rotation));
-    const Vec3f omega = mat4f::multiply3x3_transposed_vec(principal, angular_velocity);
-    const float wx = vec3f::x(omega), wy = vec3f::y(omega), wz = vec3f::z(omega);
-    const float ix = vec3f::x(inertia), iy = vec3f::y(inertia), iz = vec3f::z(inertia);
-    const float dx = h * (iz - iy), dy = h * (ix - iz), dz = h * (iy - ix);
-    const Vec3f residual = vec3f::make(dx * wy * wz, dy * wz * wx, dz * wx * wy);
-    const Vec3f jx = vec3f::make(ix, dy * wz, dz * wy);
-    const Vec3f jy = vec3f::make(dx * wz, iy, dz * wx);
-    const Vec3f jz = vec3f::make(dx * wy, dy * wx, iz);
-    const Vec3f row_x = vec3f::cross(jy, jz);
-    const float determinant = vec3f::dot(jx, row_x);
-    if (scalar::abs(determinant) > 1000.0f * scalar::FLOAT_MIN_NORMAL) {
-        const Vec3f row_y = vec3f::cross(jz, jx);
-        const Vec3f row_z = vec3f::cross(jx, jy);
-        const Vec3f correction = vec3f::make(vec3f::dot(row_x, residual), vec3f::dot(row_y, residual), vec3f::dot(row_z, residual));
-        return mat4f::multiply3x3_vec(principal, vec3f::subtract(omega, vec3f::scale(correction, 1.0f / determinant)));
+static inline WQuat multiply_quat(const WQuat &a, const WQuat &b) {
+    const W3 &u = a.xyz, &v = b.xyz;
+    W3 xyz = add(scale(v, a.w), scale(u, b.w));
+    xyz = add(xyz, {v4f::mul(u.y, v.z), v4f::mul(u.z, v.x), v4f::mul(u.x, v.y)});
+    xyz = sub(xyz, {v4f::mul(u.z, v.y), v4f::mul(u.x, v.z), v4f::mul(u.y, v.x)});
+    V128 w = v4f::sub(v4f::mul(a.w, b.w), v4f::mul(u.x, v.x));
+    w = v4f::sub(w, v4f::mul(u.y, v.y));
+    return {xyz, v4f::sub(w, v4f::mul(u.z, v.z))};
+}
+
+static W3 integrate_gyroscopic_torque(const BodyMotion &motion, const WQuat &delta, const W3 &velocity, V128 h) {
+    const WQuat q = multiply_quat(multiply_quat(delta, motion.rotation), motion.inertia_rotation);
+    const W3 &v = q.xyz;
+    const W3 twice = add(v, v);
+    const V128 xx = v4f::mul(v.x, twice.x), xy = v4f::mul(v.x, twice.y), xz = v4f::mul(v.x, twice.z);
+    const V128 yy = v4f::mul(v.y, twice.y), yz = v4f::mul(v.y, twice.z), zz = v4f::mul(v.z, twice.z);
+    const W3 w = scale(twice, q.w);
+    const V128 one = v4f::splat(1.0f);
+    const W3 x = {v4f::sub(one, v4f::add(yy, zz)), v4f::add(xy, w.z), v4f::sub(xz, w.y)};
+    const W3 y = {v4f::sub(xy, w.z), v4f::sub(one, v4f::add(xx, zz)), v4f::add(yz, w.x)};
+    const W3 z = {v4f::add(xz, w.y), v4f::sub(yz, w.x), v4f::sub(one, v4f::add(xx, yy))};
+    const W3 omega = {dot(x, velocity), dot(y, velocity), dot(z, velocity)};
+    const W3 &i = motion.inertia;
+    const V128 dx = v4f::mul(h, v4f::sub(i.z, i.y)), dy = v4f::mul(h, v4f::sub(i.x, i.z)), dz = v4f::mul(h, v4f::sub(i.y, i.x));
+    const W3 jx = {i.x, v4f::mul(dy, omega.z), v4f::mul(dz, omega.y)};
+    const W3 jy = {v4f::mul(dx, omega.z), i.y, v4f::mul(dz, omega.x)};
+    const W3 jz = {v4f::mul(dx, omega.y), v4f::mul(dy, omega.x), i.z};
+    const W3 residual = {v4f::mul(jz.x, omega.z), v4f::mul(jx.y, omega.x), v4f::mul(jy.z, omega.y)};
+    const W3 row_x = cross(jy, jz);
+    const V128 determinant = dot(jx, row_x);
+    const V128 valid = v4f::gt(v4f::abs(determinant), v4f::splat(1000.0f * scalar::FLOAT_MIN_NORMAL));
+    const W3 correction = {dot(row_x, residual), dot(cross(jz, jx), residual), dot(cross(jx, jy), residual)};
+    const V128 inv = v4f::div(one, v4f::select(determinant, one, valid));
+    const W3 local = select3(sub(omega, scale(correction, inv)), omega, valid);
+    return add(add(scale(x, local.x), scale(y, local.y)), scale(z, local.z));
+}
+
+static inline V128 shrink_component(V128 component, V128 divisor, V128 infinite) {
+    const V128 sign = v4f::select(v4f::splat(1.0f), v4f::splat(-1.0f), v4f::gt(component, v4f::zero()));
+    const V128 direction = v4f::bit_and(sign, v4f::eq(v4f::abs(component), v4f::splat(scalar::INF)));
+    return v4f::select(direction, v4f::div(component, divisor), infinite);
+}
+
+static W3 clamp_speed(W3 v, V128 limit, V128 squared, V128 within) {
+    const V128 one = v4f::splat(1.0f);
+    const V128 overflow = v4f::select(v4f::zero(), v4f::eq(squared, v4f::splat(scalar::INF)), within);
+    if (v4f::any_true(overflow)) {
+        const V128 largest = v4f::max(v4f::abs(v.x), v4f::max(v4f::abs(v.y), v4f::abs(v.z)));
+        const V128 infinite = v4f::eq(largest, v4f::splat(scalar::INF));
+        const V128 divisor = v4f::select(largest, one, v4f::bit_and(overflow, v4f::lt(largest, v4f::splat(scalar::INF))));
+        const W3 shrunk = {shrink_component(v.x, divisor, infinite), shrink_component(v.y, divisor, infinite), shrink_component(v.z, divisor, infinite)};
+        v = select3(shrunk, v, overflow);
+        squared = dot(v, v);
     }
-    return mat4f::multiply3x3_vec(principal, omega);
+    const V128 length = v4f::sqrt(squared);
+    const V128 inverse = v4f::div(one, v4f::max(length, v4f::splat(scalar::FLOAT_MIN_NORMAL)));
+    return scale(scale(v, v4f::select(one, inverse, within)), v4f::select(one, limit, within));
+}
+
+static inline W3 clamp_length(const W3 &v, V128 limit) {
+    const V128 squared = dot(v, v);
+    TUMBLE_ASSERT(v4f::all_true(v4f::eq(squared, squared)));
+    const V128 within = v4f::le(squared, v4f::mul(limit, limit));
+    return v4f::all_true(within) ? v : clamp_speed(v, limit, squared, within);
 }
 
 static void acceleration_integration_range(const BodyStage &stage, uint32_t begin, uint32_t end) {
-    const BodyMotion *motions = stage.motions;
-    const collections::Array<BodySim> &sims = bodies::awake_sims(stage.world->bodies);
-    BodyState *states = stage.states;
-    const float delta_time = stage.substep_time;
-    for (uint32_t i = begin; i < end; i++) {
-        const BodyMotion &motion = motions[i];
-        if (!motion.accelerates) continue;
-        BodyState &state = states[i];
-
-        // v += a dt, then v *= max(0, 1 - damping dt)
-        Vec3f linear_velocity = vec3f::scale_and_add(state.linear_velocity, motion.linear_acceleration, delta_time);
-        linear_velocity = vec3f::scale(linear_velocity, motion.linear_damping);
-        state.linear_velocity = motion_properties::apply_translation_dof_constraint(
-            motion_properties::clamp_length(linear_velocity, motion.max_linear_velocity), motion.allowed_degrees_of_freedom);
-
-        Vec3f angular_velocity = state.angular_velocity;
-        if (motion.torqued) angular_velocity = vec3f::scale_and_add(angular_velocity, motion.angular_acceleration, delta_time);
-        angular_velocity = vec3f::scale(angular_velocity, motion.angular_damping);
-        if (motion.gyroscopic) {
-            angular_velocity = integrate_gyroscopic_torque(sims[i], state.rotation, motion.inertia, angular_velocity, delta_time);
+    const V128 h = v4f::splat(stage.substep_time);
+    for (uint32_t batch = begin; batch < end; batch++) {
+        const BodyMotion &motion = stage.motions[batch];
+        BodyState *states = stage.states + 4 * batch;
+        const W3 linear = gather<&BodyState::linear_velocity>(states, BODY_SLOTS);
+        const W3 angular = gather<&BodyState::angular_velocity>(states, BODY_SLOTS);
+        W3 v = select3(scale(add(linear, motion.linear_delta), motion.linear_damping), linear, motion.dynamic);
+        v = keep_axes(clamp_length(v, motion.max_linear_velocity), motion.translation_axes);
+        W3 w = angular;
+        if (v4f::any_true(motion.torqued)) w = select3(add(w, motion.angular_delta), w, motion.torqued);
+        w = scale(w, motion.angular_damping);
+        if (v4f::any_true(motion.gyroscopic)) {
+            const WQuat delta = gather_rotation(states, BODY_SLOTS);
+            w = select3(integrate_gyroscopic_torque(motion, delta, w, h), w, motion.gyroscopic);
         }
-        state.angular_velocity = motion_properties::apply_rotation_dof_constraint(
-            motion_properties::clamp_length(angular_velocity, motion.max_angular_velocity), motion.allowed_degrees_of_freedom);
+        w = select3(w, angular, motion.dynamic);
+        w = keep_axes(clamp_length(w, motion.max_angular_velocity), motion.rotation_axes);
+        scatter<&BodyState::linear_velocity>(states, BODY_SLOTS, v);
+        scatter<&BodyState::angular_velocity>(states, BODY_SLOTS, w);
     }
 }
 
@@ -563,18 +647,23 @@ static void add_woken_contacts(World &world, WorkerContext &worker, uint32_t &re
 
 /** integrates velocities into each body's motion this step, which finish_positions moves it by */
 static void integrate_positions_range(const BodyStage &stage, uint32_t begin, uint32_t end) {
-    const BodyMotion *motions = stage.motions;
-    BodyState *states = stage.states;
-    const float substep_time = stage.substep_time;
-    for (uint32_t i = begin; i < end; i++) {
-        const BodyMotion &motion = motions[i];
-        BodyState &state = states[i];
-        state.linear_velocity = motion_properties::clamp_length(state.linear_velocity, motion.max_linear_velocity);
-        state.angular_velocity = motion_properties::clamp_length(state.angular_velocity, motion.max_angular_velocity);
-
-        const Quatf spin = {v4f::set_lane<3>(vec3f::scale(state.angular_velocity, 0.5f * substep_time).v, 0.0f)};
-        state.rotation = quatf::normalize({v4f::add(state.rotation.v, quatf::multiply(spin, state.rotation).v)});
-        state.position = vec3f::scale_and_add(state.position, state.linear_velocity, substep_time);
+    const V128 h = v4f::splat(stage.substep_time);
+    const V128 half_h = v4f::splat(0.5f * stage.substep_time);
+    for (uint32_t batch = begin; batch < end; batch++) {
+        const BodyMotion &motion = stage.motions[batch];
+        BodyState *states = stage.states + 4 * batch;
+        const W3 v = clamp_length(gather<&BodyState::linear_velocity>(states, BODY_SLOTS), motion.max_linear_velocity);
+        const W3 w = clamp_length(gather<&BodyState::angular_velocity>(states, BODY_SLOTS), motion.max_angular_velocity);
+        const W3 position = gather<&BodyState::position>(states, BODY_SLOTS);
+        const WQuat rotation = gather_rotation(states, BODY_SLOTS);
+        const WQuat spin = multiply_quat({scale(w, half_h), v4f::zero()}, rotation);
+        const WQuat q = {add(rotation.xyz, spin.xyz), v4f::add(rotation.w, spin.w)};
+        const V128 length = v4f::sqrt(v4f::add(dot(q.xyz, q.xyz), v4f::mul(q.w, q.w)));
+        const V128 inverse = v4f::div(v4f::splat(1.0f), length);
+        scatter_rotation(states, {scale(q.xyz, inverse), v4f::mul(q.w, inverse)});
+        scatter<&BodyState::position>(states, BODY_SLOTS, add(position, scale(v, h)));
+        scatter<&BodyState::linear_velocity>(states, BODY_SLOTS, v);
+        scatter<&BodyState::angular_velocity>(states, BODY_SLOTS, w);
     }
 }
 
@@ -929,7 +1018,8 @@ static void add_group_stages(BlockPool &pool, SolveContext &solve, const Contact
 
     const uint32_t active_body_count = bodies::awake_count(world.bodies);
     BodyState *states = contact_solver::reserve_states(world.bodies);
-    BodyMotion *motions = temp_allocator::allocate<BodyMotion>(world.temp_allocator, active_body_count);
+    const uint32_t body_batches = (active_body_count + 3) / 4;
+    BodyMotion *motions = temp_allocator::allocate<BodyMotion>(world.temp_allocator, body_batches);
 
     const collections::Array<ConstraintId> &awake_joints = world.bodies.sets.sets[solver_set::AWAKE].joints;
 
@@ -965,7 +1055,7 @@ static void add_group_stages(BlockPool &pool, SolveContext &solve, const Contact
     solve_context.warm_starting = warm_start_ratio > 0.0f;
 
     stage_runner::Block *body_blocks = pool.blocks + pool.count;
-    const uint32_t body_block_count = pool.add_even_blocks(active_body_count, MIN_BODIES_PER_BLOCK);
+    const uint32_t body_block_count = pool.add_even_blocks(body_batches, MIN_BODIES_PER_BLOCK / 4);
     solve_context.read_motions = pool.add_stage(STAGE_READ_MOTIONS, body_blocks, body_block_count);
     solve_context.integrate_velocities = pool.add_stage(STAGE_INTEGRATE_VELOCITIES, body_blocks, body_block_count);
     solve_context.integrate_positions = pool.add_stage(STAGE_INTEGRATE_POSITIONS, body_blocks, body_block_count);
@@ -1004,7 +1094,7 @@ static void add_group_stages(BlockPool &pool, SolveContext &solve, const Contact
     islands::finish_split(split_tasks);
     task_dispatch::join(world, tree_task);
     islands::begin_finish(world.islands);
-    temp_allocator::free(world.temp_allocator, motions, active_body_count);
+    temp_allocator::free(world.temp_allocator, motions, body_batches);
     finish_positions(world, states);
     timer.finish(world.profile.finish_positions);
 

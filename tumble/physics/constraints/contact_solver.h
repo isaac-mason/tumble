@@ -103,7 +103,7 @@ struct ContactSolver {
     uint32_t awake_count;
     const uint32_t *awake_indices;
     collections::Span<contact_solver::SolverBody> bodies;
-    /** the awake set's states, then the still slot and the padding slot */
+    /** the awake set's states, then three spare ones: the still slot, the padding slot and one more to fill the last batch of bodies */
     BodyState *states;
     /** the awake set's sims, by the same slots */
     const BodySim *sims;
