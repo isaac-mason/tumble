@@ -9,7 +9,6 @@
 #include "tumble/physics/collision/pair_manifold.h"
 #include "tumble/physics/constraints/contact_constraints.h"
 #include "tumble/physics/events.h"
-#include "tumble/physics/filter.h"
 #include "tumble/physics/manifold/manifold.h"
 #include "tumble/physics/pairs.h"
 #include "tumble/physics/shapes/convex.h"
@@ -70,7 +69,6 @@ struct WorkerContext {
     NarrowphaseScratch narrowphase;
     PairsOutput pairs;
     collections::Array<CCDHit> ccd_hits;
-    Filter ccd_filter;
 };
 
 template <typename T>

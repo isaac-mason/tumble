@@ -1175,81 +1175,106 @@ void walk(const Bodies &bodies, const QuadTree &tree, BodyVisitor &visitor) {
         });
 }
 
-/**
- * slab_entry for the four children at once: each lane's entry t of the segment into the child grown by
- * expand, in [0, t_max], or infinity when it misses, lies behind the origin, or the child is empty
- */
-static inline V128 slab_entry4(const segment::Ray &ray, V128 expand, const QuadTree::Node &node) {
-    const V128 ex = v4f::shuffle<0, 0, 0, 0>(expand), ey = v4f::shuffle<1, 1, 1, 1>(expand), ez = v4f::shuffle<2, 2, 2, 2>(expand);
-    const V128 min_x = v4f::sub(v4f::load4(node.bounds_min_x), ex), max_x = v4f::add(v4f::load4(node.bounds_max_x), ex);
-    const V128 min_y = v4f::sub(v4f::load4(node.bounds_min_y), ey), max_y = v4f::add(v4f::load4(node.bounds_max_y), ey);
-    const V128 min_z = v4f::sub(v4f::load4(node.bounds_min_z), ez), max_z = v4f::add(v4f::load4(node.bounds_max_z), ez);
-    return segment::entry4(ray, min_x, min_y, min_z, max_x, max_y, max_z);
+using Plane4 = float (QuadTree::Node::*)[4];
+
+struct PlaneOrder {
+    Plane4 near[3];
+    Plane4 far[3];
+};
+
+static PlaneOrder plane_order(const segment::Ray4 &ray) {
+    constexpr Plane4 LOWER[] = {&QuadTree::Node::bounds_min_x, &QuadTree::Node::bounds_min_y, &QuadTree::Node::bounds_min_z};
+    constexpr Plane4 UPPER[] = {&QuadTree::Node::bounds_max_x, &QuadTree::Node::bounds_max_y, &QuadTree::Node::bounds_max_z};
+    PlaneOrder order;
+    for (uint32_t axis = 0; axis < 3; axis++) {
+        order.near[axis] = ray.reversed[axis] ? UPPER[axis] : LOWER[axis];
+        order.far[axis] = ray.reversed[axis] ? LOWER[axis] : UPPER[axis];
+    }
+    return order;
 }
 
-/**
- * closest first: a node's children pushed furthest first with their entry fractions, and any entry at or past the best
- * hit so far culled. children are grown by expand (a cast shape's half extents, zero for a ray); the body's own box is
- * tested at the leaf
- */
+struct CastEntry {
+    uint32_t id;
+    float fraction;
+};
+
+template <typename Leaf>
+static void cast_walk(const QuadTree &tree, const segment::Ray4 &ray, BodyVisitor &visitor, Leaf leaf) {
+    const PlaneOrder order = plane_order(ray);
+    WalkStack<CastEntry> stack;
+    uint32_t top = 0;
+    CastEntry current = {from_node_index(tree.root_node), -1.0f};
+    float limit = visitor.early_out_fraction;
+    for (;;) {
+        if (is_body(current.id)) {
+            if (!leaf(current.id, current.fraction)) return;
+            limit = visitor.early_out_fraction;
+        } else if (is_valid(current.id)) {
+            const QuadTree::Node &node = tree.nodes[node_index(current.id)];
+            const segment::Hits4 hits = segment::hits4(ray, {node.*order.near[0], node.*order.near[1], node.*order.near[2]},
+                                                       {node.*order.far[0], node.*order.far[1], node.*order.far[2]}, limit);
+            uint32_t mask = v4f::bitmask(hits.mask);
+            if (mask) {
+                float fractions[4];
+                v4f::store4(fractions, hits.entry);
+                const uint32_t first = bits::count_trailing_zeros(mask);
+                current = {node.child_node_id[first], fractions[first]};
+                mask &= mask - 1;
+                if (!mask) continue;
+                stack.grow_preserving(top + 4);
+                CastEntry *entries = stack.data();
+                const uint32_t base = top;
+                entries[top++] = current;
+                do {
+                    const uint32_t lane = bits::count_trailing_zeros(mask);
+                    mask &= mask - 1;
+                    const float f = fractions[lane];
+                    uint32_t at = top++;
+                    while (at > base && entries[at - 1].fraction < f) {
+                        entries[at] = entries[at - 1];
+                        at--;
+                    }
+                    entries[at] = {node.child_node_id[lane], f};
+                } while (mask);
+            }
+        }
+        do {
+            if (!top) return;
+            current = stack.data()[--top];
+        } while (!(current.fraction < limit));
+    }
+}
+
 static void cast_walk(const Bodies &bodies, const QuadTree &tree, const segment::Ray &ray, V128 expand, const Filter &query_filter,
                       BodyVisitor &visitor) {
-    WalkStack<QuadTree::NodeId> walk_stack;
-    WalkStack<float> fraction_stack;
-    QuadTree::NodeId *stack = reserve_stack(walk_stack, 0);
-    float *fractions = fraction_stack.data();
+    cast_walk(tree, segment::make4(ray, expand), visitor, [&](uint32_t id, float) {
+        const RigidBody *body = bodies.pool[id];
+        if (!filter_body(query_filter, body)) return true;
+        const AABox &box = bodies::sim(bodies, *body).aabb;
+        const float entry = segment::entry(ray, v4f::sub(box.min.v, expand), v4f::add(box.max.v, expand));
+        if (entry == scalar::INF) return true;
+        visitor.fraction = entry;
+        visitor.visit(&visitor, body);
+        return !visitor.should_exit;
+    });
+}
 
-    float best_fraction = visitor.early_out_fraction;
-    int32_t top = 0;
-    stack[0] = from_node_index(tree.root_node);
-    fractions[0] = -1.0f;
-    do {
-        const QuadTree::NodeId id = stack[top];
-        if (is_body(id)) {
-            const RigidBody *body = bodies.pool[id];
-            float entry = scalar::INF;
-            if (filter_body(query_filter, body)) {
-                const AABox &box = bodies::sim(bodies, *body).aabb;
-                entry = visitor.cast_fat_leaves ? fractions[top] : segment::entry(ray, v4f::sub(box.min.v, expand), v4f::add(box.max.v, expand));
-            }
-            if (entry != scalar::INF) {
-                visitor.fraction = entry;
-                visitor.visit(&visitor, body);
-                if (visitor.should_exit) return;
-                // a hit may have shrunk the collector's early-out fraction
-                best_fraction = visitor.early_out_fraction;
-            }
-        } else if (is_valid(id)) {
-            stack = reserve_stack(walk_stack, (uint32_t)top);
-            fraction_stack.grow_preserving(walk_stack.capacity);
-            fractions = fraction_stack.data();
-            const QuadTree::Node &node = tree.nodes[node_index(id)];
-            const V128 entry = slab_entry4(ray, expand, node);
-            float lane_fraction[4];
-            v4f::store4(lane_fraction, entry);
+void cast_leaves(const Bodies &bodies, const QuadTree &tree, const segment::Ray4 &ray, BodyVisitor &visitor) {
+    cast_walk(tree, ray, visitor, [&](uint32_t id, float fraction) {
+        visitor.fraction = fraction;
+        visitor.visit(&visitor, bodies.pool[id]);
+        return !visitor.should_exit;
+    });
+}
 
-            // furthest first, keeping only those closer than the best hit
-            uint32_t count = 0;
-            for (uint32_t lane = 0; lane < 4; lane++) {
-                const float f = lane_fraction[lane];
-                if (!(f < best_fraction)) continue;
-                uint32_t at = count++;
-                while (at > 0 && fractions[top + at - 1] < f) {
-                    fractions[top + at] = fractions[top + at - 1];
-                    stack[top + at] = stack[top + at - 1];
-                    at--;
-                }
-                fractions[top + at] = f;
-                stack[top + at] = node.child_node_id[lane];
-            }
-            top += (int32_t)count;
-        }
-
-        // the next entry that can still beat the best hit
-        do {
-            --top;
-        } while (top >= 0 && !(fractions[top] < best_fraction));
-    } while (top >= 0);
+void overlap_leaves(const Bodies &bodies, const QuadTree &tree, const AABox &aabb, BodyVisitor &visitor) {
+    const SplatBox box = splat_box(aabb);
+    walk_tree(
+        tree, bodies, [&](const QuadTree::Node &node) { return overlap4(node, box); },
+        [&](const RigidBody *body) {
+            visitor.visit(&visitor, body);
+            return !visitor.should_exit;
+        });
 }
 
 void cast_ray(const Bodies &bodies, const QuadTree &tree, const Rayf &ray, const Filter &query_filter, BodyVisitor &visitor) {

@@ -182,8 +182,10 @@ void test_cast_utils_closed_segment_in_every_lane(TestCtx &ctx) {
                 hi[1][lane] = box.max.y;
                 hi[2][lane] = box.max.z;
             }
-            v4f::store4(result, segment::entry4(ray, v4f::load4(lo[0]), v4f::load4(lo[1]), v4f::load4(lo[2]),
-                                               v4f::load4(hi[0]), v4f::load4(hi[1]), v4f::load4(hi[2])));
+            const auto wide = segment::make4(ray, v4f::zero());
+            const auto side = [&](uint32_t axis, bool far) { return wide.reversed[axis] == far ? lo[axis] : hi[axis]; };
+            const auto hits = segment::hits4(wide, {side(0, false), side(1, false), side(2, false)}, {side(0, true), side(1, true), side(2, true)}, 2.0f);
+            v4f::store4(result, v4f::select(hits.entry, v4f::splat(scalar::INF), hits.mask));
             for (uint32_t lane = 0; lane < 4; lane++) {
                 const uint32_t i = (lane + shift) % 4;
                 const AABox box = aabox::load(boxes[i]);

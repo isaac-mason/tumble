@@ -171,7 +171,11 @@ inline void obstacles(TestCtx &ctx, Hash &hash, const WorldSettings::Tasks &task
         CHECK(ctx, world.contacts.contact_count == count);
         if (tasks.worker_count > 1) CHECK(ctx, world.ccd_outputs.blocks.length > 1);
     }
-    if (policy != NONE) {
+    if (policy != NONE && !overlapping) {
+        const bool rejected = policy == REJECT_PAIR || policy == REJECT_MANIFOLD;
+        CHECK(ctx, listener.cast_pairs == (rejected ? 2 * count : count));
+        CHECK(ctx, listener.cast_points == (policy == REJECT_MANIFOLD ? 2 * count : count));
+    } else if (overlapping) {
         CHECK(ctx, listener.cast_pairs >= count);
         CHECK(ctx, listener.cast_points >= count);
     }

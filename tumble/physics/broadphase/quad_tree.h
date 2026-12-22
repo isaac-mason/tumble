@@ -7,6 +7,7 @@
 #include "tumble/physics/body/bodies.h"
 #include "tumble/physics/broadphase/body_visitor.h"
 #include "tumble/physics/collision/cast_ray_vs_shape.h"
+#include "tumble/physics/collision/segment.h"
 #include "tumble/physics/filter.h"
 #include "tumble/util/collections.h"
 
@@ -175,6 +176,9 @@ void run_pair_walk(PairVisitor &visitor, const PairWalk &walk, float margin);
 
 /** visit every body in the tree: no filtering, no aabb tests */
 void walk(const Bodies &bodies, const QuadTree &tree, BodyVisitor &visitor);
+
+void cast_leaves(const Bodies &bodies, const QuadTree &tree, const segment::Ray4 &ray, BodyVisitor &visitor);
+void overlap_leaves(const Bodies &bodies, const QuadTree &tree, const AABox &aabb, BodyVisitor &visitor);
 
 void cast_ray(const Bodies &bodies, const QuadTree &tree, const Rayf &ray, const Filter &query_filter, BodyVisitor &visitor);
 

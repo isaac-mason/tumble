@@ -62,6 +62,30 @@ void test_ccd_fast_sphere_stopped_by_thin_wall(TestCtx &ctx) {
     release_world_scene(scene);
 }
 
+void test_ccd_sweeps_only_enabled_layers_across_many_trees(TestCtx &ctx) {
+    dispatch::init();
+    WorldScene scene = {};
+    WorldSettings settings = make_world_test_settings(scene.moving, scene.not_moving);
+    uint32_t walls[9];
+    for (uint32_t i = 0; i < 9; i++) {
+        walls[i] = world_settings::add_object_layer(settings, world_settings::add_broadphase_layer(settings));
+        if (i % 2 == 0) world_settings::enable_collision(settings, scene.moving, walls[i]);
+        if (i < 6) world_settings::disable_collision(settings, scene.moving, walls[i]);
+    }
+    scene.world = world::create(settings);
+    BodyId ids[9];
+    for (uint32_t i = 0; i < 9; i++) {
+        Shape *shape = box::create({.half_extents = vec3f::make(0.02f, 5, 1)});
+        ids[i] = rigid_body::create(*scene.world, body_settings(shape, walls[i], MotionType::STATIC, {0.25f * (float)i, 0, 0}));
+    }
+    for (uint32_t i = 0; i < 5; i++) ccd_scene::fire(scene, -2, (float)i, 300);
+    step_world(*scene.world);
+    CHECK(ctx, scene.world->ccd.ccd_bodies.length == 5);
+    const uint32_t target = bodies::get(scene.world->bodies, ids[6])->index;
+    for (uint32_t i = 0; i < scene.world->ccd.ccd_bodies.length; i++) CHECK(ctx, scene.world->ccd.ccd_bodies[i].hit_body_index == target);
+    release_world_scene(scene);
+}
+
 void test_ccd_stopped_body_drops_the_unused_sweep_before_pair_discovery(TestCtx &ctx) {
     WorldScene scene = make_world_scene(ctx);
     World &world = *scene.world;

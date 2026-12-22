@@ -48,20 +48,62 @@ inline float entry(const Ray &ray, V128 lo, V128 hi) {
     return far < near ? scalar::INF : near;
 }
 
+struct Slab4 {
+    V128 origin;
+    V128 inverse;
+    V128 grow;
+    V128 whole;
+};
+
+struct Ray4 {
+    Slab4 axes[3];
+    bool reversed[3];
+};
+
+struct Planes4 {
+    const float *x;
+    const float *y;
+    const float *z;
+};
+
+struct Hits4 {
+    V128 entry;
+    V128 mask;
+};
+
 template <int axis>
-inline Ray splat(const Ray &ray) {
-    return {v4f::shuffle<axis, axis, axis, axis>(ray.origin), v4f::shuffle<axis, axis, axis, axis>(ray.inverse),
-            v4f::shuffle<axis, axis, axis, axis>(ray.parallel)};
+inline void set_slab4(Ray4 &out, const Ray &ray, V128 grow) {
+    const float inverse = v4f::lane<axis>(ray.inverse);
+    const bool reversed = inverse < 0.0f;
+    const float reach = v4f::lane<axis>(grow);
+    out.reversed[axis] = reversed;
+    out.axes[axis] = {v4f::shuffle<axis, axis, axis, axis>(ray.origin), v4f::splat(inverse == 0.0f ? scalar::FLOAT_MAX : inverse),
+                      v4f::splat(reversed ? -reach : reach), v4f::splat(inverse == 0.0f ? 1.0f : 0.0f)};
 }
 
-inline V128 entry4(const Ray &ray, V128 min_x, V128 min_y, V128 min_z, V128 max_x, V128 max_y, V128 max_z) {
-    const Interval x = slab(splat<0>(ray), min_x, max_x);
-    const Interval y = slab(splat<1>(ray), min_y, max_y);
-    const Interval z = slab(splat<2>(ray), min_z, max_z);
-    const V128 near = v4f::max(v4f::max(v4f::zero(), x.near), v4f::max(y.near, z.near));
-    const V128 far = v4f::min(v4f::min(v4f::splat(1.0f), x.far), v4f::min(y.far, z.far));
-    const V128 miss = v4f::bit_or(v4f::bit_or(x.miss, y.miss), v4f::bit_or(z.miss, v4f::lt(far, near)));
-    return v4f::select(v4f::splat(scalar::INF), near, miss);
+inline Ray4 make4(const Ray &ray, V128 grow) {
+    Ray4 out;
+    set_slab4<0>(out, ray, grow);
+    set_slab4<1>(out, ray, grow);
+    set_slab4<2>(out, ray, grow);
+    return out;
+}
+
+inline V128 enter4(const Slab4 &slab, V128 near_plane) {
+    return v4f::mul(v4f::sub(v4f::sub(near_plane, slab.grow), slab.origin), slab.inverse);
+}
+
+inline V128 leave4(const Slab4 &slab, V128 far_plane) {
+    return v4f::add(v4f::mul(v4f::sub(v4f::add(far_plane, slab.grow), slab.origin), slab.inverse), slab.whole);
+}
+
+inline Hits4 hits4(const Ray4 &ray, const Planes4 &near, const Planes4 &far, float limit) {
+    const V128 x = enter4(ray.axes[0], v4f::load4(near.x)), to_x = leave4(ray.axes[0], v4f::load4(far.x));
+    const V128 y = enter4(ray.axes[1], v4f::load4(near.y)), to_y = leave4(ray.axes[1], v4f::load4(far.y));
+    const V128 z = enter4(ray.axes[2], v4f::load4(near.z)), to_z = leave4(ray.axes[2], v4f::load4(far.z));
+    const V128 entry = v4f::max(v4f::max(v4f::zero(), x), v4f::max(y, z));
+    const V128 exit = v4f::min(v4f::min(v4f::splat(1.0f), to_x), v4f::min(to_y, to_z));
+    return {entry, v4f::bit_and(v4f::le(entry, exit), v4f::lt(entry, v4f::splat(limit)))};
 }
 
 }

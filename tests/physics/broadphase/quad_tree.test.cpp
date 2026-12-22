@@ -511,6 +511,16 @@ void test_quad_tree_agrees_with_brute_force(TestCtx &ctx) {
         const Vec3f point = vec3f::make(x, lcg32_unit(seed) * 30.0f, z);
         check([&](BodyVisitor &v) { quad_tree::intersect_point(world.physics->bodies, world.tree, point, world.filter, v); },
               [&](const RigidBody &b) { return aabox::contains_point(aabb_of(b), point); });
+        for (uint32_t axes = 0; axes < 8; axes++) {
+            const auto along = [&](uint32_t axis) { return (axes >> axis & 1) != 0 ? (lcg32_unit(seed) - 0.5f) * 80.0f : 0.0f; };
+            const auto cast = segment::make(vec3f::make(x, 15.0f, z), vec3f::make(along(0), along(1), along(2)));
+            const Vec3f half = vec3f::make(0.75f, 0.5f, 0.25f);
+            check([&](BodyVisitor &v) { quad_tree::cast_leaves(world.physics->bodies, world.tree, segment::make4(cast, half.v), v); },
+                  [&](const RigidBody &b) {
+                      const AABox grown = aabox::expand_by_extents(quad_tree::read_body_bounds(world.tree, b), half);
+                      return segment::entry(cast, grown.min.v, grown.max.v) != scalar::INF;
+                  });
+        }
     }
     CHECK(ctx, agrees);
 

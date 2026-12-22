@@ -51,8 +51,8 @@ void test_finish_workers_the_scene_uses_finish_blocks_and_runs_ccd_on_a_later_wo
         act(scene, step);
         step_world(world);
         used_finish_blocks = used_finish_blocks || world.finish_outputs.blocks.length > 1;
-        for (uint32_t w = 1; w < world.workers.length; w++) {
-            swept_on_a_later_worker = swept_on_a_later_worker || world.workers[w].ccd_filter.enabled_object_layers.capacity != 0;
+        for (uint32_t r = 0; r < world.ccd_outputs.blocks.length; r++) {
+            swept_on_a_later_worker = swept_on_a_later_worker || world.ccd_outputs.blocks[r].worker != 0;
         }
     }
     CHECK(ctx, used_finish_blocks);

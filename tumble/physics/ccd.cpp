@@ -54,17 +54,28 @@ void clear(CCD &ccd, Bodies &bodies, TempAllocator &temp) {
     ccd.ccd_bodies = {};
 }
 
+struct CCDCandidate {
+    const RigidBody *body;
+    float fraction;
+};
+
+constexpr uint32_t CANDIDATE_LOOKAHEAD = 8;
+
 struct CCDSweep {
     const World *world;
     CCD::Body *cast;
     const RigidBody *body_a;
     const RigidBody *body_b;
+    const BodySim *sim_a;
+    const uint8_t *layers;
     bool pair_validated;
     Vec3f target_displacement;
     CastShapeSettings cast_settings;
     CastShapeHit hit;
     CCD::Result *result;
     uint32_t ordinal;
+    CCDCandidate candidates[CANDIDATE_LOOKAHEAD];
+    uint32_t candidate_count;
 };
 
 static void collect_hit(WorkerContext &worker, CCDSweep &sweep, uint32_t index) {
@@ -224,15 +235,15 @@ static void visit_ccd_body(BodyVisitor *visitor, const RigidBody *body_b) {
     const World &world = *sweep.world;
     const RigidBody &body_a = *sweep.body_a;
 
-    if (body_a.index == body_b->index) return;
-
+    if (sweep.layers[body_b->object_layer] != 1 || body_b->sensor) return;
+    if (!filter::should_pair_collide(body_a.collision_groups, body_a.collision_mask, body_b->collision_groups, body_b->collision_mask)) return;
     const BodySim &sim_b = bodies::sim(world.bodies, *body_b);
     if (sim_b.ccd_body_index >= 0 && body_a.id > body_b->id) return;
-    if (!filter::should_pair_collide(body_a.collision_groups, body_a.collision_mask, body_b->collision_groups, body_b->collision_mask)) return;
-    if (!constraints::should_bodies_collide(world.constraints, body_a, *body_b) || body_b->sensor) return;
+    if (!constraints::should_bodies_collide(world.constraints, body_a, *body_b)) return;
 
     if constexpr (MIXED) {
-        const auto &a = world.ccd.paths[(uint32_t)bodies::sim(world.bodies, body_a).ccd_body_index];
+        const auto &a = world.ccd.paths[(uint32_t)sweep.sim_a->ccd_body_index];
+        if (a.swept && !aabox::intersects(a.bounds, sim_b.aabb)) return;
         if (a.swept || (sim_b.ccd_body_index >= 0 && world.ccd.paths[(uint32_t)sim_b.ccd_body_index].swept)) {
             visit_swept_pair(sweep, *body_b, sim_b, a);
             return;
@@ -242,7 +253,7 @@ static void visit_ccd_body(BodyVisitor *visitor, const RigidBody *body_b) {
     sweep.target_displacement = body_motion(world, *body_b, sim_b);
     const Vec3f direction = vec3f::subtract(sweep.cast->displacement, sweep.target_displacement);
     if (vec3f::squared_length(direction) < sweep.cast->threshold_sq) return;
-    const BodySim &sim_a = bodies::sim(world.bodies, body_a);
+    const BodySim &sim_a = *sweep.sim_a;
     const Vec3f extent = vec3f::scale(aabox::size(sim_a.aabb), 0.5f);
     const AABox expanded = aabox::expand_by_extents(sim_b.aabb, extent);
     const Rayf ray = {aabox::center(sim_a.aabb), direction, 1.0f};
@@ -257,6 +268,41 @@ static void visit_ccd_body(BodyVisitor *visitor, const RigidBody *body_b) {
     if (!MIXED && body_b->motion_type == MotionType::STATIC && !cast_shape::should_early_out(collector)) {
         visitor->early_out_fraction = collector.early_out_fraction;
     }
+}
+
+static void prefetch_sim(const World &world, const RigidBody &body) {
+    const BodySim *sim = &bodies::sim(world.bodies, body);
+    __builtin_prefetch(sim);
+    __builtin_prefetch(&sim->aabb);
+    __builtin_prefetch(&sim->motion);
+}
+
+template <bool MIXED>
+static void visit_candidate(BodyVisitor *visitor, const CCDCandidate &candidate) {
+    if (candidate.fraction < visitor->early_out_fraction) visit_ccd_body<MIXED>(visitor, candidate.body);
+}
+
+template <bool MIXED>
+static void add_candidate(BodyVisitor *visitor, const RigidBody *body) {
+    CCDSweep &sweep = *static_cast<CCDSweep *>(visitor->context);
+    if (body == sweep.body_a) return;
+    __builtin_prefetch(body);
+    __builtin_prefetch(&body->object_layer);
+    __builtin_prefetch(&body->set_index);
+    const uint32_t count = sweep.candidate_count++;
+    CCDCandidate &slot = sweep.candidates[count % CANDIDATE_LOOKAHEAD];
+    if (count >= CANDIDATE_LOOKAHEAD) visit_candidate<MIXED>(visitor, slot);
+    if (count >= CANDIDATE_LOOKAHEAD / 2) prefetch_sim(*sweep.world, *sweep.candidates[(count - CANDIDATE_LOOKAHEAD / 2) % CANDIDATE_LOOKAHEAD].body);
+    slot = {body, visitor->fraction};
+}
+
+template <bool MIXED>
+static void visit_remaining_candidates(BodyVisitor &visitor, CCDSweep &sweep) {
+    const uint32_t count = sweep.candidate_count;
+    for (uint32_t i = count < CANDIDATE_LOOKAHEAD ? 0 : count - CANDIDATE_LOOKAHEAD; i < count; i++) {
+        visit_candidate<MIXED>(&visitor, sweep.candidates[i % CANDIDATE_LOOKAHEAD]);
+    }
+    sweep.candidate_count = 0;
 }
 
 static void report_hit(World &world, const CCDHit &hit) {
@@ -304,7 +350,9 @@ static void find_ccd_range(HitRange &range, World &world, uint32_t begin, uint32
     WorkerContext &worker = world.workers[worker_index];
     range.worker = worker_index;
     range.begin = worker.ccd_hits.length;
-    Filter &body_filter = worker.ccd_filter;
+    const Layers &layers = world.settings.layers;
+    const Broadphase &broadphase = world.broadphase;
+    const uint32_t trees = broadphase.trees.length;
 
     CCDSweep sweep = {};
     sweep.world = &world;
@@ -316,25 +364,30 @@ static void find_ccd_range(HitRange &range, World &world, uint32_t begin, uint32
     sweep.cast_settings.collide_only_with_active_edges = world.settings.narrowphase.collide_only_with_active_edges;
 
     for (uint32_t i = begin; i < end; i++) {
-        CCD::Body &ccd_body = world.ccd.ccd_bodies[i];
-        RigidBody &body_a = *world.bodies.pool[ccd_body.body_index];
-
-        const AABox &bounds = bodies::sim(world.bodies, body_a).aabb;
-        sweep.cast = &ccd_body;
+        CCD::Body &cast = world.ccd.ccd_bodies[i];
+        const RigidBody &body_a = *world.bodies.pool[cast.body_index];
+        const BodySim &sim_a = bodies::sim(world.bodies, body_a);
+        sweep.cast = &cast;
         sweep.body_a = &body_a;
-
-        BodyVisitor visitor = body_visitor::create(visit_ccd_body<MIXED>, &sweep);
-        visitor.early_out_fraction = 1.0f;
-        visitor.cast_fat_leaves = true;
-
-        filter::set_from_layer(body_filter, world.settings.layers, body_a.object_layer, body_a.collision_groups, body_a.collision_mask);
+        sweep.sim_a = &sim_a;
+        sweep.layers = layers.object_layer_pairs.data + body_a.object_layer * layers.object_layers;
         if constexpr (MIXED) sweep.result = &world.ccd.results[i];
-        if (MIXED && world.ccd.paths[i].swept) {
-            broadphase::intersect_aabb(world.broadphase, world.bodies, world.ccd.paths[i].bounds, body_filter, visitor);
-        } else {
-            broadphase::cast_aabb(world.broadphase, world.bodies, bounds, ccd_body.displacement, body_filter, visitor);
+
+        BodyVisitor visitor = body_visitor::create(add_candidate<MIXED>, &sweep);
+        visitor.early_out_fraction = 1.0f;
+        const uint8_t *broadphase_layers = layers.object_vs_broadphase.data + body_a.object_layer * layers.broadphase_layers;
+        const segment::Ray4 ray = segment::make4(segment::make(aabox::center(sim_a.aabb), cast.displacement), aabox::extents(sim_a.aabb).v);
+        for (uint32_t t = 0; t < trees; t++) {
+            const QuadTree &tree = broadphase.trees[t];
+            if (tree.num_bodies == 0 || broadphase_layers[broadphase::tree_layer(broadphase, t)] != 1) continue;
+            if (MIXED && world.ccd.paths[i].swept) {
+                quad_tree::overlap_leaves(world.bodies, tree, world.ccd.paths[i].bounds, visitor);
+            } else {
+                quad_tree::cast_leaves(world.bodies, tree, ray, visitor);
+            }
         }
-        if (ccd_body.hit_body_index != ~0u) collect_hit(worker, sweep, i);
+        visit_remaining_candidates<MIXED>(visitor, sweep);
+        if (cast.hit_body_index != ~0u) collect_hit(worker, sweep, i);
     }
     range.end = worker.ccd_hits.length;
 }
